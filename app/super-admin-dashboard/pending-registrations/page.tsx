@@ -226,7 +226,7 @@ export default function PendingRegistrationsPage() {
         // Show success toast with comprehensive status
         toast.dismiss(loadingToast);
 
-        let successMessage = "✅ Registration rejected";
+        let successMessage = "Registration rejected";
 
         if (result.emailSent) {
           successMessage += ", email sent";

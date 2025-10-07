@@ -525,7 +525,6 @@ export default function CategoryCard({
   }) => {
     try {
       setIsCreatingItem(true);
-      console.log("💾 Creating new menu item:", itemData);
 
       const result = await createMenuItem({
         category_id: id,
@@ -539,7 +538,6 @@ export default function CategoryCard({
       });
 
       if (result.success && result.item) {
-        console.log("✅ Menu item created successfully");
         setShowNewItemForm(false);
 
         // Use callback to update parent state instead of page refresh
@@ -570,7 +568,6 @@ export default function CategoryCard({
 
     try {
       setIsUpdatingItem(true);
-      console.log("💾 Updating menu item:", editingItem.id, itemData);
 
       const result = await updateMenuItem(editingItem.id, {
         name: itemData.name,
@@ -583,7 +580,6 @@ export default function CategoryCard({
       });
 
       if (result.success && result.item) {
-        console.log("✅ Menu item updated successfully");
         setEditingItem(null);
 
         // Use callback to update parent state instead of page refresh
@@ -608,8 +604,6 @@ export default function CategoryCard({
         setIsDeletingItem(itemId);
         const result = await deleteMenuItem(itemId);
         if (result.success) {
-          console.log("✅ Menu item deleted successfully");
-
           // Use callback to update parent state instead of page refresh
           if (onMenuItemDelete) {
             onMenuItemDelete(id, itemId);
@@ -628,23 +622,15 @@ export default function CategoryCard({
 
   const handleSaveEdit = async () => {
     if (editedTitle.trim()) {
-      console.log("💾 Saving category:", {
-        id,
-        title,
-        editedTitle: editedTitle.trim(),
-      });
-
       const isTemporaryCategory = id.startsWith("temp-");
 
       if (isTemporaryCategory) {
-        console.log("🆕 Creating new category in database");
         try {
           setIsCreatingCategory(true);
           const result = await createMenuCategory({
             name: editedTitle.trim(),
           });
           if (result.success && result.category) {
-            console.log("✅ Category created successfully:", result.category);
             setIsEditingLocal(false);
 
             // Use callback to update parent state instead of page refresh
@@ -652,31 +638,25 @@ export default function CategoryCard({
               onCategoryCreate(id, result.category);
             }
           } else {
-            console.error("❌ Failed to create category:", result.error);
             alert("Failed to create category");
           }
         } catch (error) {
-          console.error("❌ Error creating category:", error);
           alert("Error creating category");
         } finally {
           setIsCreatingCategory(false);
         }
       } else if (onSave) {
-        console.log("📝 Updating existing category via onSave callback");
         onSave(id, editedTitle.trim());
         setIsEditingLocal(false);
       } else {
-        console.log("📝 Updating existing category in database");
         try {
           const result = await updateMenuCategory(id, {
             name: editedTitle.trim(),
           });
           if (result.success) {
-            console.log("✅ Category updated successfully");
             setIsEditingLocal(false);
             window.location.reload();
           } else {
-            console.error("❌ Failed to update category:", result.error);
             alert("Failed to update category");
           }
         } catch (error) {

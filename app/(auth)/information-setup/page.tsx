@@ -11,6 +11,7 @@ import TimeSelector from "@/components/ui/TimeSelector";
 import { useRouter } from "next/navigation";
 import InputField from "@/components/ui/InputField";
 import { createSupabaseClient } from "@/lib/supabase/client";
+import { compressFileForUpload } from "@/lib/utils/file-compression";
 
 const businessTypeOptions = [
   { value: "restaurant", label: "Restaurant" },
@@ -249,7 +250,7 @@ export default function InformationSetupPage() {
   };
 
   const handleMapClick = () => {
-    console.log("Open map functionality");
+    // Map functionality placeholder
   };
 
   // Handle form submission
@@ -281,13 +282,33 @@ export default function InformationSetupPage() {
       submitFormData.append("closingTime", formData.closingTime);
       submitFormData.append("description", formData.description || "");
 
-      // Add files if they exist
-      if (formData.logo) {
-        submitFormData.append("logo", formData.logo);
-      }
+      // Compress and add files if they exist
+      try {
+        if (formData.logo) {
+          const compressedLogo = await compressFileForUpload(
+            formData.logo,
+            "profile-image"
+          );
+          submitFormData.append("logo", compressedLogo);
+        }
 
-      if (formData.coverPhoto) {
-        submitFormData.append("coverPhoto", formData.coverPhoto);
+        if (formData.coverPhoto) {
+          const compressedCoverPhoto = await compressFileForUpload(
+            formData.coverPhoto,
+            "profile-image"
+          );
+          submitFormData.append("coverPhoto", compressedCoverPhoto);
+        }
+      } catch (compressionError) {
+        setFieldErrors({
+          ...fieldErrors,
+          logo:
+            compressionError instanceof Error
+              ? compressionError.message
+              : "Failed to compress image. Please use a smaller file.",
+        });
+        setSubmitting(false);
+        return;
       }
 
       // Submit to API

@@ -132,7 +132,6 @@ export default function AccountInfo() {
   };
 
   const handleMapClick = () => {
-    console.log("Open map functionality");
     // Map popup logic can go here
   };
 

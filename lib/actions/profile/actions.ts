@@ -3,7 +3,23 @@
 
 import { uploadBusinessImage } from "@/lib/actions/business/actions";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { revalidatePath } from "next/cache";
+
+// Helper function to extract file path from Supabase Storage URL
+function extractFilePathFromUrl(url: string): string | null {
+  try {
+    const urlObj = new URL(url);
+    const pathParts = urlObj.pathname.split("/");
+    const publicIndex = pathParts.indexOf("public");
+    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
+    const filePath = pathParts.slice(publicIndex + 2).join("/");
+    return filePath || null;
+  } catch (error) {
+    console.error("Error extracting file path from URL:", error);
+    return null;
+  }
+}
 
 export interface ProfileData {
   email: string;
@@ -146,6 +162,13 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
       return { success: false, error: "Business not found" };
     }
 
+    // Get existing business info to delete old images if new ones are uploaded
+    const { data: existingBusiness } = await supabase
+      .from("business_information")
+      .select("logo_url, cover_photo_url")
+      .eq("id", businessId)
+      .single();
+
     // Upload images if provided
     let logoUrl: string | undefined;
     let coverPhotoUrl: string | undefined;
@@ -158,6 +181,16 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
       );
       if (logoUploadResult.success) {
         logoUrl = logoUploadResult.url;
+        // Delete old logo if it exists and is different
+        if (
+          existingBusiness?.logo_url &&
+          existingBusiness.logo_url !== logoUrl
+        ) {
+          const oldFilePath = extractFilePathFromUrl(existingBusiness.logo_url);
+          if (oldFilePath) {
+            await deleteFileFromSupabase("business-images", oldFilePath);
+          }
+        }
       }
     }
 
@@ -169,6 +202,18 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
       );
       if (coverUploadResult.success) {
         coverPhotoUrl = coverUploadResult.url;
+        // Delete old cover photo if it exists and is different
+        if (
+          existingBusiness?.cover_photo_url &&
+          existingBusiness.cover_photo_url !== coverPhotoUrl
+        ) {
+          const oldFilePath = extractFilePathFromUrl(
+            existingBusiness.cover_photo_url
+          );
+          if (oldFilePath) {
+            await deleteFileFromSupabase("business-images", oldFilePath);
+          }
+        }
       }
     }
 

@@ -1,10 +1,10 @@
 // app/api/auth/signup/route.ts
 import { signupRestaurantOwner } from "@/lib/auth/helpers";
 import {
-  generateFileName,
-  uploadFileToGitHub,
+  generateUniqueFileName,
+  uploadFileWithServiceRole,
   validateBusinessLicenseFile,
-} from "@/lib/github/storage";
+} from "@/lib/supabase/storage";
 import { signupSchema } from "@/lib/validations/auth/signup";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -49,13 +49,22 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      // Upload file to GitHub
-      const fileName = generateFileName(licenseFile.name, businessName);
-      const uploadResult = await uploadFileToGitHub(licenseFile, fileName);
+      // Upload file to Supabase Storage using service role (no auth required)
+      const fileName = generateUniqueFileName(licenseFile.name, businessName);
+      const uploadResult = await uploadFileWithServiceRole(
+        licenseFile,
+        "business-licenses", // bucket name
+        "", // no subfolder
+        fileName
+      );
 
       if (!uploadResult.success) {
+        console.error("Upload error:", uploadResult.error);
         return NextResponse.json(
-          { success: false, error: "Failed to upload license file" },
+          {
+            success: false,
+            error: uploadResult.error || "Failed to upload license file",
+          },
           { status: 500 }
         );
       }

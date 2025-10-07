@@ -74,11 +74,6 @@ export async function compressImage(
                   }
                 );
 
-                console.log(
-                  `Image compressed: ${(file.size / 1024).toFixed(
-                    1
-                  )}KB → ${compressedSizeKB.toFixed(1)}KB`
-                );
                 resolve(compressedFile);
                 return;
               }
@@ -173,9 +168,6 @@ export async function autoCompressImage(
 ): Promise<File> {
   // Check if file needs compression
   if (!needsCompression(file, options.maxSizeKB)) {
-    console.log(
-      `Image size OK: ${(file.size / 1024).toFixed(1)}KB, no compression needed`
-    );
     return file;
   }
 

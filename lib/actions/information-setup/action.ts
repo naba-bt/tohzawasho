@@ -47,8 +47,6 @@ export async function setupBusinessAction(prevState: any, formData: FormData) {
     // 2. Save the business data to your database
     // 3. Create any necessary relations
 
-    console.log("Business setup data:", setupData);
-
     // Return success and redirect to the dashboard
     return {
       success: true,

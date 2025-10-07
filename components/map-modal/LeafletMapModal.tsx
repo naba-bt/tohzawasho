@@ -69,8 +69,6 @@ export default function LeafletMapModal({
     if (!isOpen || !mapRef.current) return;
 
     try {
-      console.log("Initializing map...");
-
       // Make sure we have Leaflet CSS
       const linkElement = document.createElement("link");
       linkElement.rel = "stylesheet";
@@ -81,8 +79,6 @@ export default function LeafletMapModal({
         zoomControl: true,
         attributionControl: true,
       }).setView([currentPosition.lat, currentPosition.lng], 15);
-
-      console.log("Map created:", newMap);
 
       // Add OpenStreetMap tile layer
       L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -155,7 +151,7 @@ export default function LeafletMapModal({
             reverseGeocode(pos.lat, pos.lng);
           },
           () => {
-            console.log("Error: The Geolocation service failed.");
+            // Geolocation service failed
           }
         );
       }
@@ -164,12 +160,10 @@ export default function LeafletMapModal({
       // This is important for proper map rendering in modals
       setTimeout(() => {
         newMap.invalidateSize();
-        console.log("Map size invalidated");
       }, 100);
 
       // Cleanup function
       return () => {
-        console.log("Removing map...");
         if (newMap) {
           newMap.remove();
         }

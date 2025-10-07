@@ -105,8 +105,6 @@ export function MenuItemCard({
     if (file) {
       const imageUrl = URL.createObjectURL(file);
       setSelectedImage(imageUrl);
-      // Here you would typically upload to your server and get back a URL
-      console.log("Image selected:", file);
     }
   };
 
@@ -115,7 +113,6 @@ export function MenuItemCard({
   };
 
   const onSubmit = (data: MenuItemFormValues) => {
-    console.log("Saving menu item:", data);
     // Save to database here
     setIsEditing(false);
     onOpenChange(false);

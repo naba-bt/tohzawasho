@@ -10,6 +10,7 @@ import {
 } from "@/lib/actions/profile/actions";
 import { getSidebarData } from "@/lib/actions/user/actions"; // NEW: Import getSidebarData
 import toast from "react-hot-toast";
+import { compressFileForUpload } from "@/lib/utils/file-compression";
 
 export default function ProfilePage() {
   const [formData, setFormData] = useState({
@@ -78,9 +79,31 @@ export default function ProfilePage() {
     try {
       setUploadingImages(true);
 
+      // Compress images before upload
+      let compressedCoverPhoto = null;
+      let compressedLogo = null;
+
+      try {
+        compressedCoverPhoto = formData.coverPhoto
+          ? await compressFileForUpload(formData.coverPhoto, "profile-image")
+          : null;
+
+        compressedLogo = formData.logo
+          ? await compressFileForUpload(formData.logo, "profile-image")
+          : null;
+      } catch (compressionError) {
+        toast.error(
+          compressionError instanceof Error
+            ? compressionError.message
+            : "Failed to compress image. Please use a smaller file."
+        );
+        setUploadingImages(false);
+        return;
+      }
+
       const updateData = {
-        coverPhoto: formData.coverPhoto,
-        logo: formData.logo,
+        coverPhoto: compressedCoverPhoto,
+        logo: compressedLogo,
       };
 
       const result = await updateProfileData(updateData);

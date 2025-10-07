@@ -1,7 +1,13 @@
-// lib/actions/menu/actions.ts (FIXED VERSION)
+// lib/actions/menu/actions.ts
 "use server";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  deleteFileFromSupabase,
+  generateUniqueFileName,
+  uploadFileToSupabase,
+  validateMenuItemImage,
+} from "@/lib/supabase/storage";
 import {
   CreateMenuCategoryDTO,
   CreateMenuItemDTO,
@@ -13,19 +19,25 @@ import {
   UpdateMenuCategoryDTO,
   UpdateMenuItemDTO,
 } from "@/lib/types/menu-management";
-import { Octokit } from "@octokit/rest";
 import { revalidatePath } from "next/cache";
 
-// GitHub configuration
-const GITHUB_REPO = process.env.GITHUB_REPO || "";
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN || "";
-const BRANCH = process.env.GITHUB_BRANCH || "main";
-
-// Parse repo owner and name from GITHUB_REPO (format: owner/repo)
-const [REPO_OWNER, REPO_NAME] = GITHUB_REPO.split("/");
-
-// Base path for images in the repository
-const BASE_PATH = "public/images";
+// Helper function to extract file path from Supabase Storage URL
+function extractFilePathFromUrl(url: string): string | null {
+  try {
+    // URL format: https://nvdgfznqtaqgdfeupdhz.supabase.co/storage/v1/object/public/bucket-name/path/to/file.jpg
+    const urlObj = new URL(url);
+    const pathParts = urlObj.pathname.split("/");
+    // Find the bucket name index (after 'public')
+    const publicIndex = pathParts.indexOf("public");
+    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
+    // Everything after bucket name is the file path
+    const filePath = pathParts.slice(publicIndex + 2).join("/");
+    return filePath || null;
+  } catch (error) {
+    console.error("Error extracting file path from URL:", error);
+    return null;
+  }
+}
 
 // Helper function to get business_id for the current user
 async function getCurrentUserBusinessId(): Promise<string | null> {
@@ -46,7 +58,7 @@ async function getCurrentUserBusinessId(): Promise<string | null> {
   return businessInfo?.id || null;
 }
 
-// FIXED: Direct GitHub upload in server action (no API route call)
+// Upload menu item image to Supabase Storage
 export async function uploadMenuItemImage(
   file: File
 ): Promise<{ success: boolean; url?: string; error?: string }> {
@@ -62,58 +74,35 @@ export async function uploadMenuItemImage(
       return { success: false, error: "User not authenticated" };
     }
 
-    // Validate GitHub configuration
-    if (!GITHUB_TOKEN || !GITHUB_REPO) {
-      console.error("Missing GitHub configuration");
-      return { success: false, error: "GitHub configuration missing" };
+    // Validate menu item image
+    const validation = validateMenuItemImage(file);
+    if (!validation.valid) {
+      return { success: false, error: validation.error };
     }
-
-    // Convert file to base64 for processing
-    const buffer = await file.arrayBuffer();
-    const base64 = Buffer.from(buffer).toString("base64");
 
     // Create a unique filename for menu items
-    const fileExt = file.name.split(".").pop() || "jpg";
-    const uniqueFileName = `menu-item-${user.id}-${Date.now()}.${fileExt}`;
+    const uniqueFileName = generateUniqueFileName(file.name, `menu-${user.id}`);
 
-    // Set up GitHub client
-    const octokit = new Octokit({
-      auth: GITHUB_TOKEN,
-    });
+    // Upload to Supabase Storage
+    const uploadResult = await uploadFileToSupabase(
+      file,
+      "menu-items", // bucket name
+      "", // no subfolder
+      uniqueFileName
+    );
 
-    // File path in the repository
-    const filePath = `${BASE_PATH}/menu-items/${uniqueFileName}`;
-
-    try {
-      // Upload file directly to GitHub (no API route call)
-      const response = await octokit.repos.createOrUpdateFileContents({
-        owner: REPO_OWNER,
-        repo: REPO_NAME,
-        path: filePath,
-        message: `Upload menu item image: ${uniqueFileName}`,
-        content: base64,
-        branch: BRANCH,
-      });
-
-      // Get the raw content URL
-      const rawContentUrl = `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${BRANCH}/${filePath}`;
-
-      console.log(
-        "✅ Successfully uploaded menu item image to GitHub:",
-        rawContentUrl
-      );
-
-      return {
-        success: true,
-        url: rawContentUrl,
-      };
-    } catch (githubError) {
-      console.error("GitHub API Error:", githubError);
+    if (!uploadResult.success) {
+      console.error("Supabase upload error:", uploadResult.error);
       return {
         success: false,
-        error: "Failed to upload to GitHub repository",
+        error: uploadResult.error || "Failed to upload image",
       };
     }
+
+    return {
+      success: true,
+      url: uploadResult.url,
+    };
   } catch (error) {
     console.error("Error uploading menu item image:", error);
     return {
@@ -289,12 +278,31 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
+    // Get all menu items in this category to delete their images
+    const { data: items } = await supabase
+      .from("menu_items")
+      .select("image_url")
+      .eq("category_id", categoryId);
+
+    // Delete the category (this will cascade delete items due to foreign key)
     const { error } = await supabase
       .from("menu_categories")
       .delete()
       .eq("id", categoryId);
 
     if (error) throw error;
+
+    // Delete images from storage after successful DB deletion
+    if (items && items.length > 0) {
+      for (const item of items) {
+        if (item.image_url) {
+          const filePath = extractFilePathFromUrl(item.image_url);
+          if (filePath) {
+            await deleteFileFromSupabase("menu-items", filePath);
+          }
+        }
+      }
+    }
 
     revalidatePath("/owner-dashboard/menu-setup");
     return { success: true };
@@ -415,6 +423,25 @@ export async function updateMenuItem(
   try {
     const supabase = await createSupabaseServerClient();
 
+    // If updating with a new image, delete the old one first
+    if (data.image_url) {
+      const { data: existingItem } = await supabase
+        .from("menu_items")
+        .select("image_url")
+        .eq("id", itemId)
+        .single();
+
+      if (
+        existingItem?.image_url &&
+        existingItem.image_url !== data.image_url
+      ) {
+        const oldFilePath = extractFilePathFromUrl(existingItem.image_url);
+        if (oldFilePath) {
+          await deleteFileFromSupabase("menu-items", oldFilePath);
+        }
+      }
+    }
+
     // Update the menu item
     const { data: item, error: itemError } = await supabase
       .from("menu_items")
@@ -501,12 +528,28 @@ export async function deleteMenuItem(itemId: string): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
+    // Get the item's image URL before deleting
+    const { data: item } = await supabase
+      .from("menu_items")
+      .select("image_url")
+      .eq("id", itemId)
+      .single();
+
+    // Delete the menu item from database
     const { error } = await supabase
       .from("menu_items")
       .delete()
       .eq("id", itemId);
 
     if (error) throw error;
+
+    // Delete image from storage after successful DB deletion
+    if (item?.image_url) {
+      const filePath = extractFilePathFromUrl(item.image_url);
+      if (filePath) {
+        await deleteFileFromSupabase("menu-items", filePath);
+      }
+    }
 
     revalidatePath("/owner-dashboard/menu-setup");
     return { success: true };

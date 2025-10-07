@@ -13,6 +13,7 @@ import {
 import type { SignupFormData } from "@/lib/validations/auth/signup";
 import { signupAction } from "@/lib/actions/auth/actions";
 import { useRouter } from "next/navigation";
+import { compressFileForUpload } from "@/lib/utils/file-compression";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -63,8 +64,22 @@ export default function SignupPage() {
         submitFormData.append("password", formData.password);
         submitFormData.append("confirmPassword", formData.confirmPassword);
 
+        // Compress license file if provided
         if (formData.licenseFile) {
-          submitFormData.append("licenseFile", formData.licenseFile);
+          try {
+            const compressedFile = await compressFileForUpload(
+              formData.licenseFile,
+              "business-license"
+            );
+            submitFormData.append("licenseFile", compressedFile);
+          } catch (compressionError) {
+            setError(
+              compressionError instanceof Error
+                ? compressionError.message
+                : "Failed to process license file. Please try a smaller file or convert to JPG/PNG."
+            );
+            return;
+          }
         }
 
         const result = await signupAction(submitFormData);

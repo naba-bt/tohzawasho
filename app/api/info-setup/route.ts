@@ -1,17 +1,10 @@
 // app/api/info-setup/route.ts
-import { Octokit } from "@octokit/rest";
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
 // Configuration
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN || "";
-const GITHUB_REPO = process.env.GITHUB_REPO || "";
-const GITHUB_BRANCH = process.env.GITHUB_BRANCH || "main";
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
-
-// Parse repo owner and name from GITHUB_REPO (format: owner/repo)
-const [REPO_OWNER, REPO_NAME] = GITHUB_REPO.split("/");
 
 // Day mapping for constraint compliance
 const dayMapping: Record<string, string> = {
@@ -64,13 +57,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Upload images to GitHub if provided
+    // Upload images to Supabase Storage if provided
     let logoUrl: string | undefined;
     let coverPhotoUrl: string | undefined;
 
     if (logo && logo.size > 0) {
       try {
-        logoUrl = await uploadToGitHub(logo, "logos", userId);
+        // Validate logo file
+        const validationError = validateImageFile(logo, "logo");
+        if (validationError) {
+          return NextResponse.json(
+            { success: false, error: validationError },
+            { status: 400 }
+          );
+        }
+        logoUrl = await uploadImageToSupabase(logo, "logos", userId);
       } catch (error) {
         console.error("Logo upload error:", error);
         return NextResponse.json(
@@ -82,7 +83,19 @@ export async function POST(request: NextRequest) {
 
     if (coverPhoto && coverPhoto.size > 0) {
       try {
-        coverPhotoUrl = await uploadToGitHub(coverPhoto, "covers", userId);
+        // Validate cover photo
+        const validationError = validateImageFile(coverPhoto, "cover photo");
+        if (validationError) {
+          return NextResponse.json(
+            { success: false, error: validationError },
+            { status: 400 }
+          );
+        }
+        coverPhotoUrl = await uploadImageToSupabase(
+          coverPhoto,
+          "covers",
+          userId
+        );
       } catch (error) {
         console.error("Cover photo upload error:", error);
         return NextResponse.json(
@@ -166,41 +179,62 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// Helper function to upload files to GitHub
-async function uploadToGitHub(
+// Helper function to validate image files
+function validateImageFile(file: File, fileType: string): string | null {
+  const MAX_SIZE = 5 * 1024 * 1024; // 5MB
+  const ALLOWED_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp"];
+
+  if (!ALLOWED_TYPES.includes(file.type)) {
+    return `Invalid ${fileType} format. Only JPG, PNG, and WebP are allowed.`;
+  }
+
+  if (file.size > MAX_SIZE) {
+    return `${fileType} size exceeds 5MB limit.`;
+  }
+
+  return null;
+}
+
+// Helper function to upload images to Supabase Storage
+async function uploadImageToSupabase(
   file: File,
   folder: string,
   userId: string
 ): Promise<string> {
   try {
-    // Convert file to base64
-    const buffer = await file.arrayBuffer();
-    const base64Content = Buffer.from(buffer).toString("base64");
-
     // Create unique filename
     const fileExt = file.name.split(".").pop() || "jpg";
-    const fileName = `${userId}-${Date.now()}.${fileExt}`;
-    const filePath = `public/images/${folder}/${fileName}`;
+    const fileName = `${userId}_${Date.now()}.${fileExt}`;
+    const filePath = `${folder}/${fileName}`;
 
-    // Set up GitHub client
-    const octokit = new Octokit({
-      auth: GITHUB_TOKEN,
-    });
+    // Determine bucket based on folder
+    const bucket = "business-images";
 
-    // Upload file to GitHub
-    const response = await octokit.repos.createOrUpdateFileContents({
-      owner: REPO_OWNER,
-      repo: REPO_NAME,
-      path: filePath,
-      message: `Upload ${folder} image: ${fileName}`,
-      content: base64Content,
-      branch: GITHUB_BRANCH,
-    });
+    // Convert file to buffer
+    const buffer = await file.arrayBuffer();
 
-    // Return raw URL to file
-    return `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${GITHUB_BRANCH}/${filePath}`;
+    // Upload to Supabase Storage
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .upload(filePath, buffer, {
+        contentType: file.type,
+        cacheControl: "3600",
+        upsert: false,
+      });
+
+    if (error) {
+      console.error(`Supabase upload error (${folder}):`, error);
+      throw new Error(`Failed to upload ${folder}`);
+    }
+
+    // Get public URL
+    const {
+      data: { publicUrl },
+    } = supabase.storage.from(bucket).getPublicUrl(data.path);
+
+    return publicUrl;
   } catch (error) {
-    console.error(`Error uploading to GitHub (${folder}):`, error);
+    console.error(`Error uploading to Supabase (${folder}):`, error);
     throw new Error(
       `Failed to upload ${folder === "logos" ? "logo" : "cover photo"}`
     );

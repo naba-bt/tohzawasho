@@ -199,7 +199,6 @@ export default function MenuReview({
     // Don't allow finishing if already loading
     if (isLoading) return;
 
-    console.log("Saving menu data:", selectedCategories);
     onFinish();
   };
 

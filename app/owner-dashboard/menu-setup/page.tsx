@@ -190,21 +190,12 @@ export default function MenuSetupPage() {
   };
 
   const handleSaveCategory = async (categoryId: string, newTitle: string) => {
-    console.log("💾 handleSaveCategory called:", { categoryId, newTitle });
-
     if (categoryId.startsWith("temp-")) {
-      console.log(
-        "🏷️ This is a temporary category, CategoryCard will handle database creation"
-      );
       // Remove the temporary category from local state - CategoryCard will refresh the page
       setManualCategories((categories) =>
         categories.filter((category) => category.id !== categoryId)
       );
     } else {
-      console.log(
-        "📝 Updating existing category in both local state and database"
-      );
-
       try {
         // First update the database
         const result = await updateMenuCategory(categoryId, {
@@ -212,8 +203,6 @@ export default function MenuSetupPage() {
         });
 
         if (result.success) {
-          console.log("✅ Category updated successfully in database");
-
           // Then update local state
           setManualCategories((categories) =>
             categories.map((category) =>
@@ -231,20 +220,12 @@ export default function MenuSetupPage() {
                 : category
             )
           );
-
-          // Optional: Show success message
-          console.log("✅ Category name updated successfully");
         } else {
-          console.error(
-            "❌ Failed to update category in database:",
-            result.error
-          );
           alert(
             "Failed to update category: " + (result.error || "Unknown error")
           );
         }
       } catch (error) {
-        console.error("❌ Error updating category:", error);
         alert("Error updating category. Please try again.");
       }
     }
@@ -365,8 +346,6 @@ export default function MenuSetupPage() {
       }>;
     }
   ) => {
-    console.log("➕ Adding new menu item to category:", categoryId, newItem);
-
     // Update completeMenuData by adding the new item to the correct category
     setCompleteMenuData((prevData) =>
       prevData.map((category) =>
@@ -397,8 +376,6 @@ export default function MenuSetupPage() {
       }>;
     }
   ) => {
-    console.log("📝 Updating menu item in category:", categoryId, updatedItem);
-
     // Update completeMenuData by replacing the updated item
     setCompleteMenuData((prevData) =>
       prevData.map((category) =>
@@ -415,8 +392,6 @@ export default function MenuSetupPage() {
   };
 
   const handleMenuItemDelete = (categoryId: string, itemId: string) => {
-    console.log("🗑️ Deleting menu item from category:", categoryId, itemId);
-
     // Update completeMenuData by removing the deleted item
     setCompleteMenuData((prevData) =>
       prevData.map((category) =>
@@ -435,8 +410,6 @@ export default function MenuSetupPage() {
     tempId: string,
     newCategory: { id: string; name: string }
   ) => {
-    console.log("➕ Creating new category:", tempId, newCategory);
-
     // Replace the temporary category with the real database category
     setManualCategories((categories) =>
       categories.map((category) =>
@@ -470,14 +443,11 @@ export default function MenuSetupPage() {
     );
   };
   const handleDeleteCategory = async (categoryId: string) => {
-    console.log("🗑️ Attempting to delete category:", categoryId);
-
     // Check if this is a temporary category (not yet saved to database)
     const isTemporaryCategory = categoryId.startsWith("temp-");
 
     if (isTemporaryCategory) {
       // For temporary categories, just remove from local state
-      console.log("🏷️ Removing temporary category from local state");
       setManualCategories((categories) =>
         categories.filter((category) => category.id !== categoryId)
       );
@@ -494,14 +464,10 @@ export default function MenuSetupPage() {
     }
 
     try {
-      console.log("🗑️ Deleting category from database:", categoryId);
-
       // Call the API to delete from database
       const result = await deleteMenuCategory(categoryId);
 
       if (result.success) {
-        console.log("✅ Category deleted successfully from database");
-
         // Remove from local state
         setManualCategories((categories) =>
           categories.filter((category) => category.id !== categoryId)
@@ -515,7 +481,6 @@ export default function MenuSetupPage() {
         // Optional: Show success message
         alert("Category deleted successfully!");
       } else {
-        console.error("❌ Failed to delete category:", result.error);
         alert(
           "Failed to delete category: " + (result.error || "Unknown error")
         );

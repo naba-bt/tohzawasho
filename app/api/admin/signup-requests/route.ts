@@ -4,7 +4,26 @@ import {
   createSupabaseServerClient,
   supabaseAdmin,
 } from "@/lib/supabase/server";
+import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { NextRequest, NextResponse } from "next/server";
+
+// Helper function to extract file path from Supabase Storage URL
+function extractFilePathFromUrl(url: string): string | null {
+  try {
+    // URL format: https://nvdgfznqtaqgdfeupdhz.supabase.co/storage/v1/object/public/bucket-name/path/to/file.jpg
+    const urlObj = new URL(url);
+    const pathParts = urlObj.pathname.split("/");
+    // Find the bucket name index (after 'public')
+    const publicIndex = pathParts.indexOf("public");
+    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
+    // Everything after bucket name is the file path
+    const filePath = pathParts.slice(publicIndex + 2).join("/");
+    return filePath || null;
+  } catch (error) {
+    console.error("Error extracting file path from URL:", error);
+    return null;
+  }
+}
 
 // Get pending signup requests
 export async function GET(request: NextRequest) {
@@ -165,6 +184,18 @@ export async function POST(request: NextRequest) {
           `🗑️ Deleting rejected user: ${signupRequest.email} (${signupRequest.business_name})`
         );
 
+        // Delete business license from storage if exists
+        if (signupRequest.business_license_url) {
+          const filePath = extractFilePathFromUrl(
+            signupRequest.business_license_url
+          );
+          if (filePath) {
+            console.log(`🗑️ Deleting business license: ${filePath}`);
+            await deleteFileFromSupabase("business-licenses", filePath);
+          }
+        }
+
+        // Delete user account
         const { error: deleteError } =
           await supabaseAdmin.auth.admin.deleteUser(signupRequest.user_id);
 
@@ -175,7 +206,7 @@ export async function POST(request: NextRequest) {
 
         userDeleted = true;
         console.log(
-          `✅ User ${signupRequest.email} deleted successfully. They can now re-register immediately.`
+          `✅ User ${signupRequest.email} and their files deleted successfully. They can now re-register immediately.`
         );
       } catch (deleteErr) {
         console.error("User deletion failed:", deleteErr);
