@@ -105,6 +105,7 @@ export default function ItemTemplateSelector({
 
   const handleItemToggle = async (
     categoryId: string,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     item: any,
     isTemplate: boolean = true
   ) => {
@@ -314,7 +315,7 @@ export default function ItemTemplateSelector({
             Choose items for each category and add custom ones if needed
           </p>
           <p className="text-sm text-blue-600 mt-1">
-            💡 Don't worry about perfection - you can edit, customize, and
+            💡 Don&apos;t worry about perfection - you can edit, customize, and
             modify all items on the next page!
           </p>
         </div>

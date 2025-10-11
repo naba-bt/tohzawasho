@@ -40,7 +40,7 @@ export default function LoginPage() {
     try {
       // Determine if input is email or phone
       const isEmail = formData.emailOrPhone.includes("@");
-      let email = formData.emailOrPhone;
+      const email = formData.emailOrPhone;
 
       // If it's a phone number, we need to find the associated email
       if (!isEmail) {
@@ -229,7 +229,7 @@ export default function LoginPage() {
           </Button>
 
           <p className="text-center mt-6 text-sm text-gray-600">
-            Don't have an account?{" "}
+            Don&apos;t have an account?{" "}
             <Link
               href="/signup"
               className="text-primary font-medium hover:underline"

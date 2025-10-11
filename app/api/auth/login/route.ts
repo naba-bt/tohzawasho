@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
     const supabase = await createSupabaseServerClient();
 
     // Try to login with email first
-    let email = emailOrPhone;
+    const email = emailOrPhone;
 
     // If input doesn't look like email, try to find user by phone
     if (!emailOrPhone.includes("@")) {
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
       await supabase.auth.signOut();
 
       let errorMessage: string;
-      let statusCode = 403;
+      const statusCode = 403;
 
       switch (profile.status) {
         case "pending":

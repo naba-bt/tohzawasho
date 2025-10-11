@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -11,14 +11,10 @@ import RejectionReasonModal from "@/components/rejection-reason-modal";
 import toast from "react-hot-toast";
 import {
   Eye,
-  Check,
-  X,
-  Clock,
   Mail,
   Phone,
   Calendar,
   Loader2,
-  AlertTriangle,
   CheckCircle,
   XCircle,
 } from "lucide-react";

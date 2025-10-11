@@ -2,10 +2,10 @@ import {
   createSupabaseServerClient,
   supabaseAdmin,
 } from "@/lib/supabase/server";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 // Get dashboard statistics
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const supabase = await createSupabaseServerClient();
 

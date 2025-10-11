@@ -12,7 +12,6 @@ import {
   Store,
   ClipboardCheck,
   TrendingUp,
-  Users,
   RefreshCw,
   ChevronRight,
 } from "lucide-react";
@@ -21,7 +20,9 @@ import { SuperAdminDashboardError } from "@/components/ui/dashboard-error";
 
 // Interface for dashboard data
 interface DashboardData {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   pendingRegistrations: any[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   approvedRestaurants: any[];
   statsData: {
     totalRestaurants: number;

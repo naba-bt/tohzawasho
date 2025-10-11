@@ -16,6 +16,7 @@ type LoginActionState = {
   };
   error?: string;
   redirectUrl?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   user?: any;
 };
 

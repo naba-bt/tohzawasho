@@ -10,10 +10,6 @@ import {
   DollarSign,
   Star,
   ImageOff,
-  ArrowRight,
-  Sparkles,
-  Zap,
-  Shield,
   ChevronDown,
 } from "lucide-react";
 
@@ -107,8 +103,8 @@ export default function AboutPage() {
             About Toh Zawa Sho
           </h1>
           <p className="text-xl text-gray-600 max-w-3xl mx-auto mb-8">
-            We're revolutionizing the restaurant industry by solving age-old
-            menu problems with modern digital solutions.
+            We&apos;re revolutionizing the restaurant industry by solving
+            age-old menu problems with modern digital solutions.
           </p>
           <div className="w-24 h-1 bg-[#CD8B65] mx-auto"></div>
         </div>
@@ -150,6 +146,7 @@ export default function AboutPage() {
             </div>
             <div className="relative h-[300px] md:h-[400px]">
               <div className="w-full h-full rounded-2xl overflow-hidden">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src="/our-mission.png"
                   alt="Our Mission - Digital Menu Revolution"
@@ -167,9 +164,9 @@ export default function AboutPage() {
               Problems We <span className="text-[#CD8B65]">Solve</span>
             </h2>
             <p className="text-lg md:text-xl text-gray-600 max-w-3xl mx-auto">
-              Traditional restaurant menus create multiple challenges. Here's
-              the problem, and how we solve it with our complete digital
-              solution:
+              Traditional restaurant menus create multiple challenges.
+              Here&apos;s the problem, and how we solve it with our complete
+              digital solution:
             </p>
           </div>
 

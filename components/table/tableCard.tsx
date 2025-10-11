@@ -22,7 +22,6 @@ import {
   createTable,
   updateTable,
   deleteTable,
-  generateTableQRCode,
   generateTableQRCodeWithTemplate,
 } from "@/lib/actions/table/actions";
 import {
@@ -318,6 +317,7 @@ export default function TableCard({
                 {/* Template Preview */}
                 {templateDataUrl ? (
                   <div className="flex items-center justify-center border rounded-lg bg-white p-4">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={templateDataUrl}
                       alt={`QR Code Card for Table ${table?.table_number}`}
@@ -328,6 +328,7 @@ export default function TableCard({
                 ) : (
                   // Fallback to basic QR if template failed
                   <div className="w-64 h-64 flex items-center justify-center border rounded-lg">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={qrCodeData.dataUrl}
                       alt={`QR Code for Table ${table?.table_number}`}

@@ -94,6 +94,7 @@ async function convertPdfToImage(file: File, type: string): Promise<File> {
         const pdfData = new Uint8Array(this.result as ArrayBuffer);
 
         // Load PDF.js library dynamically
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const pdfjsLib = (window as any).pdfjsLib;
         if (!pdfjsLib) {
           // If pdf.js not loaded, reject with helpful error

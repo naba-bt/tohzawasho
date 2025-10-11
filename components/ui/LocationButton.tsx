@@ -22,10 +22,6 @@ export default function LocationInput({
   error,
 }: LocationInputProps) {
   const [isMapOpen, setIsMapOpen] = useState(false);
-  const [coordinates, setCoordinates] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
 
   // Simulate an input change event to update parent state
   const handleLocationSelect = (location: {
@@ -33,9 +29,6 @@ export default function LocationInput({
     lat: number;
     lng: number;
   }) => {
-    // Store coordinates for future use (optional)
-    setCoordinates({ lat: location.lat, lng: location.lng });
-
     // Create a synthetic event to pass to onChange
     const syntheticEvent = {
       target: {

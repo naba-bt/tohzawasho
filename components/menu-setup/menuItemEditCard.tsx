@@ -14,7 +14,10 @@ export default function MenuItemEditCard() {
     <Card className="p-4 m-4 w-[90%] md:w-5/6  space-y-4 mx-auto">
       <div className="flex justify-center items-center gap-2 ">
         <div className="h-12 w-12 border-[1px] border-dashed border-[#A3A2A2] rounded-md flex justify-center items-center">
-          <Image className="w-6 h-6 text-[#A3A2A2] text-sm" />
+          <Image
+            className="w-6 h-6 text-[#A3A2A2] text-sm"
+            aria-label="Upload image"
+          />
           <input type="file" hidden />
         </div>
         <FloatingLabelInput

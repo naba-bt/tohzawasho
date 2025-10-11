@@ -11,7 +11,7 @@ import {
   CATEGORY_TEMPLATES,
   type CategoryTemplate,
 } from "@/lib/data/menu-templates";
-import { Plus, Loader2 } from "lucide-react";
+import { Plus } from "lucide-react";
 import * as React from "react";
 import {
   checkMenuSetupStatus,
@@ -21,7 +21,6 @@ import {
   updateMenuCategory,
 } from "@/lib/actions/menu/actions";
 import { MenuSetupData } from "@/lib/types/menu-management";
-import { useRouter } from "next/navigation";
 import { MenuSetupLoading } from "@/components/ui/dashboard-loading";
 import { MenuSetupError } from "@/components/ui/dashboard-error";
 
@@ -40,7 +39,6 @@ interface SelectedCategory {
 }
 
 export default function MenuSetupPage() {
-  const router = useRouter();
   const [currentStep, setCurrentStep] = React.useState<
     "template" | "items" | "review" | "manage"
   >("template");
@@ -225,7 +223,7 @@ export default function MenuSetupPage() {
             "Failed to update category: " + (result.error || "Unknown error")
           );
         }
-      } catch (error) {
+      } catch {
         alert("Error updating category. Please try again.");
       }
     }

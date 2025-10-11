@@ -154,7 +154,7 @@ export default function MenuItemModal({
                   </p>
                 </div>
                 <div className="space-y-2">
-                  {item.sizes.map((size, index) => {
+                  {item.sizes.map((size) => {
                     const sizePrice =
                       item.price[size.toLowerCase()] ||
                       item.price[Object.keys(item.price)[0]];

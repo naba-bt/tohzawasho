@@ -185,7 +185,8 @@ export default function PasswordCard() {
       <div className="mb-6">
         <h3 className="text-lg font-semibold text-gray-900 mb-2">Password</h3>
         <p className="text-sm text-gray-600">
-          Change your password here. Make sure it's at least 8 characters long.
+          Change your password here. Make sure it&apos;s at least 8 characters
+          long.
         </p>
       </div>
 

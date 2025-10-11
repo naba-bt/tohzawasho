@@ -3,69 +3,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/shadcn-button";
-import {
-  ArrowRight,
-  CheckCircle,
-  Edit3,
-  QrCode,
-  Smartphone,
-  Upload,
-  BarChart3,
-  Users,
-} from "lucide-react";
+import { ArrowRight, Edit3, QrCode, Smartphone, Users } from "lucide-react";
 
 export default function RestaurantsPage() {
-  const features = [
-    {
-      icon: Edit3,
-      title: "Complete Menu Control",
-      description:
-        "Create, edit, and organize your entire menu with our intuitive dashboard. Add categories, items, prices, and descriptions with ease.",
-      benefits: [
-        "Drag & drop organization",
-        "Bulk operations",
-        "Category management",
-        "Real-time preview",
-      ],
-    },
-    {
-      icon: Upload,
-      title: "Rich Media Support",
-      description:
-        "Upload high-quality images for your dishes and provide detailed descriptions to entice customers.",
-      benefits: [
-        "Image optimization",
-        "Multiple formats supported",
-        "Ingredient lists",
-        "Dietary information",
-      ],
-    },
-    {
-      icon: QrCode,
-      title: "Dynamic QR Codes",
-      description:
-        "Generate beautiful, printable QR codes for each table. Changes to your menu automatically reflect - no reprinting needed!",
-      benefits: [
-        "Professional designs",
-        "Table-specific codes",
-        "Automatic updates",
-        "Print-ready formats",
-      ],
-    },
-    {
-      icon: BarChart3,
-      title: "Digital First Approach",
-      description:
-        "No more paper waste, reprinting costs, or unprofessional menu patches. Your menu is always current and professional.",
-      benefits: [
-        "Zero printing costs",
-        "Instant updates",
-        "Professional appearance",
-        "Eco-friendly solution",
-      ],
-    },
-  ];
-
   const howItWorks = [
     {
       step: "1",

@@ -6,8 +6,7 @@ import TableCard from "@/components/table/tableCard";
 import { useEffect, useState, useCallback } from "react";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
-import toast from "react-hot-toast";
-import { Loader2, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { TablesLoading } from "@/components/ui/dashboard-loading";
 import { TablesError } from "@/components/ui/dashboard-error";
 

@@ -51,15 +51,22 @@ export default function ImageUploader({
 
   // Cleanup object URLs on unmount
   useEffect(() => {
+    const coverUrlToRevoke = locallyCreatedUrls.current.cover
+      ? coverPreviewUrl
+      : null;
+    const logoUrlToRevoke = locallyCreatedUrls.current.logo
+      ? logoPreviewUrl
+      : null;
+
     return () => {
-      if (coverPreviewUrl && locallyCreatedUrls.current.cover) {
-        URL.revokeObjectURL(coverPreviewUrl);
+      if (coverUrlToRevoke) {
+        URL.revokeObjectURL(coverUrlToRevoke);
       }
-      if (logoPreviewUrl && locallyCreatedUrls.current.logo) {
-        URL.revokeObjectURL(logoPreviewUrl);
+      if (logoUrlToRevoke) {
+        URL.revokeObjectURL(logoUrlToRevoke);
       }
     };
-  }, []);
+  }, [coverPreviewUrl, logoPreviewUrl]);
 
   const handleCoverPhotoChange = async (
     e: React.ChangeEvent<HTMLInputElement>
@@ -149,17 +156,6 @@ export default function ImageUploader({
     locallyCreatedUrls.current.cover = false;
     if (coverPhotoInputRef.current) {
       coverPhotoInputRef.current.value = "";
-    }
-  };
-
-  const removeLogo = () => {
-    if (logoPreviewUrl && locallyCreatedUrls.current.logo) {
-      URL.revokeObjectURL(logoPreviewUrl);
-    }
-    setLogoPreviewUrl(null);
-    locallyCreatedUrls.current.logo = false;
-    if (logoInputRef.current) {
-      logoInputRef.current.value = "";
     }
   };
 

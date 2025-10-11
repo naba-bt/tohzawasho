@@ -22,7 +22,6 @@ import {
   MapPin,
   Calendar,
   Filter,
-  RefreshCw,
   Utensils,
   Coffee,
   ChefHat,
@@ -51,16 +50,6 @@ interface Restaurant {
   logo?: string | null;
   description?: string | null;
   coverPhoto?: string | null;
-}
-
-interface RestaurantsResponse {
-  restaurants: Restaurant[];
-  stats: {
-    total: number;
-    active: number;
-    inactive: number;
-    suspended: number;
-  };
 }
 
 export default function RestaurantsPage() {

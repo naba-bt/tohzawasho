@@ -1,6 +1,5 @@
 // components/customer-menu/MenuItemCard.tsx - FIXED with proper image handling
 import { Card } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import Image from "next/image";
 import { MenuItem } from "@/lib/types/menu";
 import { useState } from "react";

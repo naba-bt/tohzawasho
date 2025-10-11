@@ -38,6 +38,7 @@ export default function LeafletMapModal({
   useEffect(() => {
     try {
       // Fix for Leaflet default marker icons
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const L2 = L as any; // Use any type to bypass TypeScript checking
 
       if (L2.Icon.Default.imagePath === undefined) {
@@ -177,7 +178,7 @@ export default function LeafletMapModal({
         }`
       );
     }
-  }, [isOpen]);
+  }, [isOpen, currentPosition.lat, currentPosition.lng]);
 
   // Function to reverse geocode using Nominatim (OpenStreetMap's service)
   const reverseGeocode = async (lat: number, lng: number) => {

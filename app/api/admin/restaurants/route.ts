@@ -5,7 +5,7 @@ import {
 import { NextRequest, NextResponse } from "next/server";
 
 // Get all restaurants for super admin
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const supabase = await createSupabaseServerClient();
 
@@ -65,7 +65,6 @@ export async function GET(request: NextRequest) {
     }
 
     // Get user emails from auth.users table
-    const userIds = restaurants?.map((r) => r.id) || [];
     const { data: authUsers, error: authError } =
       await supabaseAdmin.auth.admin.listUsers();
 

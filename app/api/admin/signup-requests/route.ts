@@ -26,7 +26,7 @@ function extractFilePathFromUrl(url: string): string | null {
 }
 
 // Get pending signup requests
-export async function GET(request: NextRequest) {
+export async function GET() {
   try {
     const supabase = await createSupabaseServerClient();
 

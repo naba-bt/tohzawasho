@@ -2,6 +2,7 @@
 
 import { businessSetupSchema } from "../../validations/information-setup/setup";
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function setupBusinessAction(prevState: any, formData: FormData) {
   try {
     // Extract basic form data

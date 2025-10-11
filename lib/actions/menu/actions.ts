@@ -712,6 +712,7 @@ export async function getCompleteMenu(): Promise<{
         ...category,
         items: (category.menu_items || [])
           .sort((a: MenuItem, b: MenuItem) => a.display_order - b.display_order)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           .map((item: any) => ({
             ...item,
             sizes: (item.menu_item_sizes || []).sort(

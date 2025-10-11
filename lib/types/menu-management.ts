@@ -151,6 +151,7 @@ export interface SelectedCategory {
   template: {
     id: string;
     name: string;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     icon: any;
     description: string;
     items: Array<{

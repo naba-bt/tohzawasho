@@ -2,13 +2,7 @@
 "use client";
 
 import type * as React from "react";
-import {
-  Shield,
-  Building2,
-  UserCheck,
-  BarChart3,
-  Settings,
-} from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3 } from "lucide-react";
 
 import { SuperAdminNavMain } from "./super-admin-nav-main";
 import {

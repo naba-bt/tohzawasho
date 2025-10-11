@@ -14,6 +14,7 @@ interface UserProfile {
 }
 
 interface AuthContextType {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   user: any | null;
   profile: UserProfile | null;
   loading: boolean;
@@ -34,6 +35,7 @@ const AuthContext = createContext<AuthContextType>({
 
 // Auth provider component
 export function AuthProvider({ children }: { children: React.ReactNode }) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [user, setUser] = useState<any | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);

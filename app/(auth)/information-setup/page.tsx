@@ -26,7 +26,7 @@ const businessTypeOptions = [
 
 export default function InformationSetupPage() {
   const router = useRouter();
-  const [user, setUser] = useState<any>(null);
+  const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -272,6 +272,9 @@ export default function InformationSetupPage() {
 
       // Create form data for submission
       const submitFormData = new FormData();
+      if (!user) {
+        throw new Error("User not authenticated");
+      }
       submitFormData.append("userId", user.id);
       submitFormData.append("businessType", formData.businessType);
       submitFormData.append("location", formData.location);

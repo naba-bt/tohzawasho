@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/shadcn-button";
-import { X, Trash2 } from "lucide-react";
+import { X } from "lucide-react";
 
 interface RejectionReasonModalProps {
   isOpen: boolean;

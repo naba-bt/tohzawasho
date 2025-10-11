@@ -79,7 +79,6 @@ export function MenuItemCard({
   children,
 }: MenuItemCardProps) {
   const [selectedImage, setSelectedImage] = React.useState<string | null>(null);
-  const [isEditing, setIsEditing] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const form = useForm<MenuItemFormValues>({
@@ -112,9 +111,8 @@ export function MenuItemCard({
     fileInputRef.current?.click();
   };
 
-  const onSubmit = (data: MenuItemFormValues) => {
+  const onSubmit = () => {
     // Save to database here
-    setIsEditing(false);
     onOpenChange(false);
   };
 
@@ -130,13 +128,11 @@ export function MenuItemCard({
   };
 
   const handleEdit = () => {
-    setIsEditing(true);
     onOpenChange(true);
   };
 
   const handleCancel = () => {
     form.reset();
-    setIsEditing(false);
     if (!title) {
       // If this is a new item that was never saved, delete it
       onDelete?.(id);

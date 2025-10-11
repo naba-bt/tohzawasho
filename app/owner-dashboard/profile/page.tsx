@@ -2,7 +2,7 @@
 
 import AccountInfo from "./_components/accountInfo";
 import ImageUploader from "@/components/ui/ImageUploader";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 // import PasswordCard from "./_components/passwordCard"; // Commented out for future use
 import {
   getProfileData,
@@ -71,7 +71,7 @@ export default function ProfilePage() {
     }));
   };
 
-  const handleImageUpload = async () => {
+  const handleImageUpload = useCallback(async () => {
     if (!formData.coverPhoto && !formData.logo) {
       return;
     }
@@ -134,14 +134,14 @@ export default function ProfilePage() {
     } finally {
       setUploadingImages(false);
     }
-  };
+  }, [formData.coverPhoto, formData.logo]);
 
   // Auto-upload when files are selected
   useEffect(() => {
     if (formData.coverPhoto || formData.logo) {
       handleImageUpload();
     }
-  }, [formData.coverPhoto, formData.logo]);
+  }, [formData.coverPhoto, formData.logo, handleImageUpload]);
 
   return (
     <div className="min-h-screen bg-gray-50 lg:bg-white">

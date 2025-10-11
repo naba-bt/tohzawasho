@@ -11,10 +11,8 @@ import {
   ChevronUp,
   Plus,
   Trash2,
-  Save,
   X,
   Upload,
-  ImageIcon,
   Loader2,
 } from "lucide-react";
 import { Button } from "../ui/shadcn-button";
@@ -640,7 +638,7 @@ export default function CategoryCard({
           } else {
             alert("Failed to create category");
           }
-        } catch (error) {
+        } catch {
           alert("Error creating category");
         } finally {
           setIsCreatingCategory(false);

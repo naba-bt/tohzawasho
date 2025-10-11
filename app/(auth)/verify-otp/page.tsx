@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import FormContainer from "@/components/auth/FormContainer";
 import { Button } from "@/components/ui/shadcn-button";
@@ -9,7 +9,7 @@ import Link from "next/link";
 import Image from "next/image";
 import toast from "react-hot-toast";
 
-export default function VerifyOTPPage() {
+function VerifyOTPForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const contact = searchParams.get("contact") || "";
@@ -314,5 +314,13 @@ export default function VerifyOTPPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function VerifyOTPPage() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <VerifyOTPForm />
+    </Suspense>
   );
 }

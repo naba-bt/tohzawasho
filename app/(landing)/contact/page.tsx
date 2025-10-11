@@ -70,7 +70,7 @@ export default function ContactPage() {
           </h1>
           <p className="text-xl text-gray-600 max-w-3xl mx-auto mb-8 leading-relaxed">
             Have questions about our digital menu system? Want to see a demo?
-            We're here to help you modernize your restaurant.
+            We&apos;re here to help you modernize your restaurant.
           </p>
           <div className="w-24 h-1 bg-[#CD8B65] mx-auto"></div>
         </div>
@@ -197,9 +197,9 @@ export default function ContactPage() {
             Still Have Questions?
           </h2>
           <p className="text-xl opacity-90 leading-relaxed">
-            We're here to help you transform your restaurant with our digital
-            menu solution. Get in touch with our team for personalized support,
-            demos, or any questions about getting started.
+            We&apos;re here to help you transform your restaurant with our
+            digital menu solution. Get in touch with our team for personalized
+            support, demos, or any questions about getting started.
           </p>
         </div>
       </div>

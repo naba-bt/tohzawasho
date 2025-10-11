@@ -15,7 +15,9 @@ interface SecondStepSignupProps {
   handleBack: () => void;
   handleSubmit: () => void;
   direction: number;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   slideVariants: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   slideTransition: any;
 }
 

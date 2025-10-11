@@ -240,7 +240,7 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
     }
 
     // Update business information
-    const businessUpdateData: any = {};
+    const businessUpdateData: Record<string, string> = {};
     if (data.businessType) businessUpdateData.business_type = data.businessType;
     if (data.location) businessUpdateData.location = data.location;
     if (data.description !== undefined)

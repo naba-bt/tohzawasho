@@ -79,6 +79,7 @@ export default function RegistrationDetailModal({
                     <h4 className="text-sm font-medium mb-2 text-muted-foreground">
                       Cover Photo
                     </h4>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={registration.coverPhoto}
                       alt="Cover"
@@ -91,6 +92,7 @@ export default function RegistrationDetailModal({
                     <h4 className="text-sm font-medium mb-2 text-muted-foreground">
                       Logo
                     </h4>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={registration.logo}
                       alt="Logo"

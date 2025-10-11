@@ -16,7 +16,9 @@ interface FirstStepSignupProps {
   handleChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   handleNext: () => void;
   direction: number;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   slideVariants: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   slideTransition: any;
 }
 

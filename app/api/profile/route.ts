@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 // Helper function to get business_id for the current user
 async function getCurrentUserBusinessId(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   userId: string
 ): Promise<string | null> {
@@ -226,7 +227,7 @@ export async function PUT(request: NextRequest) {
     }
 
     // Update business information
-    const businessUpdateData: any = {};
+    const businessUpdateData: Record<string, string> = {};
     if (businessType) businessUpdateData.business_type = businessType;
     if (location) businessUpdateData.location = location;
     if (description !== undefined) businessUpdateData.description = description;

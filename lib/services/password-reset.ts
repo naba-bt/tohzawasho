@@ -147,7 +147,7 @@ export class PasswordResetService {
         .eq("user_id", userId);
 
       // Create new token
-      const { data, error } = await supabaseAdmin
+      const { error } = await supabaseAdmin
         .from("password_reset_tokens")
         .insert({
           user_id: userId,
@@ -389,7 +389,7 @@ export class PasswordResetService {
         expiresAt,
         used: tokenData.used,
       };
-    } catch (error) {
+    } catch {
       return { valid: false };
     }
   }

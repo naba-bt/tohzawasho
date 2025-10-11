@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as z from "zod";
 import FormContainer from "@/components/auth/FormContainer";
@@ -43,7 +43,7 @@ const resetPasswordSchema = z
     path: ["confirmPassword"],
   });
 
-export default function ResetPasswordPage() {
+function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const resetToken = searchParams.get("token") || "";
@@ -78,7 +78,7 @@ export default function ResetPasswordPage() {
       resetPasswordSchema.parse(formData);
     } catch (error) {
       if (error instanceof z.ZodError) {
-        const newErrors: any = {};
+        const newErrors: Record<string, string> = {};
         const passwordErrors: string[] = [];
 
         error.errors.forEach((err) => {
@@ -230,5 +230,13 @@ export default function ResetPasswordPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function ResetPasswordPage() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <ResetPasswordForm />
+    </Suspense>
   );
 }

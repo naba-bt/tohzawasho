@@ -7,11 +7,12 @@ import { NextRequest, NextResponse } from "next/server";
 
 export async function PUT(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const { id } = await params;
     const data = await request.json();
-    const result = await updateMenuCategory(params.id, data);
+    const result = await updateMenuCategory(id, data);
 
     if (!result.success) {
       return NextResponse.json(
@@ -35,10 +36,11 @@ export async function PUT(
 
 export async function DELETE(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const result = await deleteMenuCategory(params.id);
+    const { id } = await params;
+    const result = await deleteMenuCategory(id);
 
     if (!result.success) {
       return NextResponse.json(

@@ -24,12 +24,7 @@ export default function EmployeePage() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [showNewEmployee, setShowNewEmployee] = useState(false);
 
-  const {
-    handleSubmit,
-    register,
-    formState: { errors },
-    reset,
-  } = useForm<EmployeeFormData>({
+  const { reset } = useForm<EmployeeFormData>({
     resolver: zodResolver(employeeSchema),
   });
 
