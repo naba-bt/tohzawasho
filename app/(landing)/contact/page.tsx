@@ -10,20 +10,22 @@ export default function ContactPage() {
     {
       icon: Mail,
       title: "Email Us",
-      content: "hello@tohzawasho.com",
+      content: "info@naba-tech.com",
       description: "Get a response within 24 hours",
     },
     {
       icon: Phone,
       title: "Call Us",
-      content: "+1 (555) 123-4567",
-      description: "Mon-Fri, 9 AM - 6 PM EST",
+      content: "+975 17991226",
+      description: "Mon-Fri 9AM - 6PM",
     },
     {
       icon: MapPin,
       title: "Visit Us",
-      content: "123 Tech Street, Digital City, DC 12345",
+      content:
+        "Innovate Bhutan, FJCJ+6GF Nazhoen Pelri, YDF Complex, Genyén Lam SW, Thimphu",
       description: "Schedule an appointment",
+      link: "https://www.google.com/maps/place/Innovate+Bhutan/@27.4705606,89.6287317,17z/data=!3m1!4b1!4m6!3m5!1s0x39e1958c05b92fab:0xc7f58bfe4ccb463f!8m2!3d27.4705559!4d89.6313066!16s%2Fg%2F11np202j3v?entry=ttu&g_ep=EgoyMDI1MTAxNC4wIKXMDSoASAFQAw%3D%3D",
     },
   ];
 
@@ -52,11 +54,6 @@ export default function ContactPage() {
       question: "Is there a limit to how many menu items I can add?",
       answer:
         "No limits! Add as many categories and items as you need. Our system is designed to handle everything from small cafes to large restaurants with extensive menus.",
-    },
-    {
-      question: "Can I customize the appearance of my digital menu?",
-      answer:
-        "Yes! You can upload high-quality images for each dish, write detailed descriptions, mark vegetarian items, and organize everything into categories that make sense for your restaurant.",
     },
   ];
 
@@ -96,9 +93,20 @@ export default function ContactPage() {
                     <p className="text-gray-600 text-sm mb-3">
                       {info.description}
                     </p>
-                    <p className="text-[#CD8B65] font-medium text-sm">
-                      {info.content}
-                    </p>
+                    {info.link ? (
+                      <a
+                        href={info.link}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#CD8B65] font-medium text-sm hover:underline cursor-pointer"
+                      >
+                        {info.content}
+                      </a>
+                    ) : (
+                      <p className="text-[#CD8B65] font-medium text-sm">
+                        {info.content}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
