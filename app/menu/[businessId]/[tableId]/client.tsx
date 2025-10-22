@@ -29,7 +29,7 @@ export default function CustomerMenuClient({
   const [showScrollHint, setShowScrollHint] = useState(true);
   const categoryScrollRef = useRef<HTMLDivElement>(null);
 
-  // Hide scroll hint when user scrolls the category section
+  // Hide scroll hint when user scrolls the category section (persists until scroll)
   useEffect(() => {
     const categoryScroll = categoryScrollRef.current;
     if (!categoryScroll) return;
