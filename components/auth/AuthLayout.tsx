@@ -1,5 +1,8 @@
 import Image from "next/image";
+import Link from "next/link";
 import { ReactNode } from "react";
+import { Button } from "@/components/ui/shadcn-button";
+import { Home } from "lucide-react";
 
 interface AuthLayoutProps {
   children: ReactNode;
@@ -8,6 +11,16 @@ interface AuthLayoutProps {
 export default function AuthLayout({ children }: AuthLayoutProps) {
   return (
     <div className="min-h-screen w-full relative flex flex-col lg:flex-row">
+      {/* Home Button - Top Left */}
+      <div className="absolute top-4 left-4 z-10">
+        <Button variant="default" size="sm" asChild>
+          <Link href="/" className="flex items-center gap-2">
+            <Home className="h-4 w-4" />
+            <span className="hidden sm:inline">Home</span>
+          </Link>
+        </Button>
+      </div>
+
       {/* Background/Image Section */}
       <div className="h-[40vh] w-full relative lg:h-screen lg:w-1/2 xl:w-3/5">
         <Image

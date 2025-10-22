@@ -18,7 +18,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    emailOrPhone: "",
+    email: "",
     password: "",
   });
 
@@ -38,47 +38,23 @@ export default function LoginPage() {
     const loadingToast = toast.loading("Signing you in...");
 
     try {
-      // Determine if input is email or phone
-      const isEmail = formData.emailOrPhone.includes("@");
-      const email = formData.emailOrPhone;
-
-      // If it's a phone number, we need to find the associated email
-      if (!isEmail) {
-        const { data: profile } = await supabase
-          .from("user_profiles")
-          .select("id")
-          .eq("phone_number", formData.emailOrPhone)
-          .single();
-
-        if (!profile) {
-          toast.dismiss(loadingToast);
-          toast.error("No account found with this phone number");
-          setError("No account found with this phone number");
-          setLoading(false);
-          return;
-        }
-
-        // For phone login, we'd need to get the email from a server-side admin call
-        // For now, ask users to use email
-        toast.dismiss(loadingToast);
-        toast.error("Please login with your email address");
-        setError("Please login with your email address");
-        setLoading(false);
-        return;
-      }
-
       // Sign in with Supabase Auth (client-side)
       const { data, error: authError } = await supabase.auth.signInWithPassword(
         {
-          email,
+          email: formData.email,
           password: formData.password,
         }
       );
 
       if (authError) {
         toast.dismiss(loadingToast);
-        toast.error(authError.message || "Invalid credentials");
-        setError(authError.message);
+        const errorMessage = authError.message.includes(
+          "Invalid login credentials"
+        )
+          ? "Invalid email address or password"
+          : authError.message;
+        toast.error(errorMessage);
+        setError(errorMessage);
         setLoading(false);
         return;
       }
@@ -177,15 +153,15 @@ export default function LoginPage() {
       >
         <form onSubmit={handleSubmit}>
           <InputField
-            type="text"
-            placeholder="Email or Phone Number"
-            label="Email or Phone Number"
-            name="emailOrPhone"
-            value={formData.emailOrPhone}
+            type="email"
+            placeholder="Enter your email address"
+            label="Email Address"
+            name="email"
+            value={formData.email}
             onChange={handleChange}
             error={
-              error && formData.emailOrPhone === ""
-                ? "This field is required"
+              error && formData.email === ""
+                ? "Email address is required"
                 : undefined
             }
           />
