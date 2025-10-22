@@ -26,7 +26,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import Image from "next/image";
 import {
   updateMenuCategory,
@@ -85,7 +91,7 @@ interface MenuItemFormProps {
   onSave: (itemData: {
     name: string;
     description: string;
-    is_vegetarian: boolean;
+    is_vegetarian: boolean | null;
     has_multiple_sizes: boolean;
     sizes: Array<{ size_name: string; price: number }>;
     image_url: string;
@@ -103,12 +109,13 @@ function MenuItemForm({
   isLoading = false,
 }: MenuItemFormProps) {
   const isEditMode = !!editItem;
+  const formRef = React.useRef<HTMLDivElement>(null);
 
   // Initialize form with existing data if editing
   const [name, setName] = useState(editItem?.name || "");
   const [description, setDescription] = useState(editItem?.description || "");
-  const [isVegetarian, setIsVegetarian] = useState(
-    editItem?.is_vegetarian ?? false // Handle null with nullish coalescing
+  const [isVegetarian, setIsVegetarian] = useState<boolean | null>(
+    editItem?.is_vegetarian !== undefined ? editItem.is_vegetarian : null
   );
   const [hasMultipleSizes, setHasMultipleSizes] = useState(
     editItem?.has_multiple_sizes || false
@@ -137,12 +144,26 @@ function MenuItemForm({
   );
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
+  // Scroll to form when it opens
+  React.useEffect(() => {
+    if (isOpen && formRef.current) {
+      setTimeout(() => {
+        formRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }, 100);
+    }
+  }, [isOpen]);
+
   // Reset form when editItem changes
   React.useEffect(() => {
     if (editItem) {
       setName(editItem.name);
       setDescription(editItem.description || "");
-      setIsVegetarian(editItem.is_vegetarian ?? false); // Handle null with nullish coalescing
+      setIsVegetarian(
+        editItem.is_vegetarian !== undefined ? editItem.is_vegetarian : null
+      );
       setHasMultipleSizes(editItem.has_multiple_sizes);
       setSinglePrice(
         !editItem.has_multiple_sizes
@@ -281,7 +302,7 @@ function MenuItemForm({
   if (!isOpen) return null;
 
   return (
-    <Card className="border bg-background">
+    <Card ref={formRef} className="border-2 border-primary/50 bg-background">
       <CardContent className="p-4 space-y-4">
         <div className="flex items-center justify-between">
           <h4 className="font-medium">
@@ -356,16 +377,34 @@ function MenuItemForm({
         </div>
 
         {/* Vegetarian Option */}
-        <div className="flex items-center space-x-2">
-          <Checkbox
-            id="vegetarian"
-            checked={isVegetarian}
-            onCheckedChange={(checked) => setIsVegetarian(checked as boolean)}
+        <div>
+          <label className="text-sm font-medium">Dietary Preference</label>
+          <Select
+            value={
+              isVegetarian === null ? "none" : isVegetarian ? "veg" : "non-veg"
+            }
+            onValueChange={(value) => {
+              if (value === "none") setIsVegetarian(null);
+              else if (value === "veg") setIsVegetarian(true);
+              else setIsVegetarian(false);
+            }}
             disabled={isLoading || isSaving || isUploadingImage}
-          />
-          <label htmlFor="vegetarian" className="text-sm font-medium">
-            Vegetarian Item
-          </label>
+          >
+            <SelectTrigger className="cursor-pointer">
+              <SelectValue placeholder="Select dietary preference" />
+            </SelectTrigger>
+            <SelectContent className="bg-white">
+              <SelectItem value="none" className="cursor-pointer">
+                No preference
+              </SelectItem>
+              <SelectItem value="veg" className="cursor-pointer">
+                Vegetarian
+              </SelectItem>
+              <SelectItem value="non-veg" className="cursor-pointer">
+                Non-Vegetarian
+              </SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         {/* Pricing Type */}
@@ -516,7 +555,7 @@ export default function CategoryCard({
   const handleSaveNewItem = async (itemData: {
     name: string;
     description: string;
-    is_vegetarian: boolean;
+    is_vegetarian: boolean | null;
     has_multiple_sizes: boolean;
     sizes: Array<{ size_name: string; price: number }>;
     image_url: string;
@@ -557,7 +596,7 @@ export default function CategoryCard({
   const handleSaveEditItem = async (itemData: {
     name: string;
     description: string;
-    is_vegetarian: boolean;
+    is_vegetarian: boolean | null;
     has_multiple_sizes: boolean;
     sizes: Array<{ size_name: string; price: number }>;
     image_url: string;
@@ -753,16 +792,9 @@ export default function CategoryCard({
               <span className="text-lg font-medium">=</span>
             </div>
             <div className="flex-1">
-              <div className="flex items-center gap-2">
-                <span className="text-base font-medium">
-                  {title || "Untitled Category"}
-                </span>
-                {getTotalItemCount() > 0 && (
-                  <Badge variant="secondary" className="text-xs">
-                    {getTotalItemCount()} items
-                  </Badge>
-                )}
-              </div>
+              <span className="text-base font-medium">
+                {title || "Untitled Category"}
+              </span>
               {!isOpen && existingItems.length > 0 && (
                 <p className="text-sm text-muted-foreground">
                   {existingItems
@@ -777,6 +809,11 @@ export default function CategoryCard({
           </div>
 
           <div className="flex items-center gap-2">
+            {getTotalItemCount() > 0 && (
+              <Badge variant="secondary" className="text-xs">
+                {getTotalItemCount()} items
+              </Badge>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="icon" className="h-8 w-8">
@@ -805,7 +842,15 @@ export default function CategoryCard({
               variant="ghost"
               size="icon"
               className="h-8 w-8"
-              onClick={() => onOpenChange(!isOpen)}
+              onClick={() => {
+                const newOpenState = !isOpen;
+                onOpenChange(newOpenState);
+                // Close edit forms when collapsing the category
+                if (!newOpenState) {
+                  setEditingItem(null);
+                  setShowNewItemForm(false);
+                }
+              }}
             >
               {isOpen ? (
                 <ChevronUp className="h-4 w-4" />
@@ -821,88 +866,107 @@ export default function CategoryCard({
         <CardContent className="px-4 pb-4 space-y-3">
           {/* Existing Items */}
           {existingItems.map((item) => (
-            <Card key={item.id} className="border">
-              <CardContent className="p-3">
-                <div className="flex items-center gap-3">
-                  {/* Item Image */}
-                  <div className="relative w-12 h-12 rounded-md overflow-hidden flex-shrink-0">
-                    <Image
-                      src={item.image_url || "/default-food-img.png"}
-                      alt={item.name}
-                      fill
-                      className="object-cover"
-                    />
-                  </div>
+            <React.Fragment key={item.id}>
+              <Card className="border">
+                <CardContent className="p-3">
+                  <div className="flex items-center gap-3">
+                    {/* Item Image */}
+                    <div className="relative w-12 h-12 rounded-md overflow-hidden flex-shrink-0">
+                      <Image
+                        src={item.image_url || "/default-food-img.png"}
+                        alt={item.name}
+                        fill
+                        className="object-cover"
+                      />
+                    </div>
 
-                  {/* Item Details */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
+                    {/* Item Details */}
+                    <div className="flex-1 min-w-0">
                       <h4 className="text-sm font-medium truncate">
                         {item.name}
                       </h4>
-                      {item.is_vegetarian === true && ( // Explicitly check for true
-                        <Badge variant="outline" className="text-xs">
-                          Veg
-                        </Badge>
+                      {item.description && (
+                        <p className="text-xs text-muted-foreground truncate">
+                          {item.description}
+                        </p>
                       )}
-                    </div>
-                    {item.description && (
-                      <p className="text-xs text-muted-foreground truncate">
-                        {item.description}
-                      </p>
-                    )}
-                    <div className="text-sm font-medium text-primary">
-                      {formatItemPrice(item)}
-                    </div>
-                    {item.has_multiple_sizes && item.sizes && (
-                      <div className="text-xs text-muted-foreground">
-                        {item.sizes
-                          .map((s) => `${s.size_name}: Nu.${s.price}`)
-                          .join(", ")}
+                      <div className="text-sm font-medium text-primary">
+                        {formatItemPrice(item)}
                       </div>
-                    )}
-                  </div>
-
-                  {/* Action Buttons */}
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => setEditingItem(item)}
-                      disabled={isDeletingItem === item.id}
-                    >
-                      <Edit className="h-3 w-3" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => handleDeleteExistingItem(item.id)}
-                      className="text-red-600 hover:text-red-700"
-                      disabled={isDeletingItem === item.id}
-                    >
-                      {isDeletingItem === item.id ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Trash2 className="h-3 w-3" />
+                      {item.has_multiple_sizes && item.sizes && (
+                        <div className="text-xs text-muted-foreground">
+                          {item.sizes
+                            .map((s) => `${s.size_name}: Nu.${s.price}`)
+                            .join(", ")}
+                        </div>
                       )}
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                    </div>
 
-          {/* Edit Item Form */}
-          {editingItem && (
-            <MenuItemForm
-              isOpen={!!editingItem}
-              onToggle={(isOpen) => !isOpen && setEditingItem(null)}
-              onDelete={() => setEditingItem(null)}
-              onSave={handleSaveEditItem}
-              editItem={editingItem}
-              isLoading={isUpdatingItem}
-            />
-          )}
+                    {/* Action Buttons */}
+                    <div className="flex items-center gap-1 flex-shrink-0">
+                      {item.is_vegetarian !== null && (
+                        <div
+                          className="px-3 py-2"
+                          title={
+                            item.is_vegetarian ? "Vegetarian" : "Non-Vegetarian"
+                          }
+                        >
+                          <div
+                            className={`w-4 h-4 rounded-sm border-2 flex items-center justify-center bg-white ${
+                              item.is_vegetarian
+                                ? "border-green-600"
+                                : "border-red-600"
+                            }`}
+                          >
+                            <div
+                              className={`w-2 h-2 rounded-full ${
+                                item.is_vegetarian
+                                  ? "bg-green-600"
+                                  : "bg-red-600"
+                              }`}
+                            />
+                          </div>
+                        </div>
+                      )}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setEditingItem(item)}
+                        disabled={isDeletingItem === item.id}
+                      >
+                        <Edit className="h-3 w-3" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleDeleteExistingItem(item.id)}
+                        className="text-red-600 hover:text-red-700"
+                        disabled={isDeletingItem === item.id}
+                      >
+                        {isDeletingItem === item.id ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3 w-3" />
+                        )}
+                      </Button>
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+
+              {/* Edit Item Form - shown right below the item being edited */}
+              {editingItem?.id === item.id && (
+                <MenuItemForm
+                  isOpen={!!editingItem}
+                  onToggle={(isOpen) => !isOpen && setEditingItem(null)}
+                  onDelete={() => setEditingItem(null)}
+                  onSave={handleSaveEditItem}
+                  editItem={editingItem}
+                  isLoading={isUpdatingItem}
+                />
+              )}
+            </React.Fragment>
+          ))}
 
           {/* New Item Form */}
           {showNewItemForm && (

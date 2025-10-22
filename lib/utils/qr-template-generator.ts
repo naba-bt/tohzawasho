@@ -106,7 +106,7 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
         ctx.fillStyle = "#475569";
         ctx.font = "18px Arial, sans-serif";
         ctx.fillText(
-          "1. Open your phone's Camera app",
+          "1. Open your phone's Camera app or QR code scanner app",
           width / 2,
           instructionsY + 35
         );
@@ -137,7 +137,7 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
         // Contact information
         ctx.font = "14px Arial, sans-serif";
         ctx.fillText(
-          "Contact us: 77270180 | nabatech.co@gmail.com",
+          "Contact us: 17991226 | info@naba-tech.com",
           width / 2,
           footerY + 45
         );

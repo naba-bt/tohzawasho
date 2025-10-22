@@ -1,7 +1,7 @@
 // app/menu/[businessId]/[tableId]/client.tsx
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Search, ChevronRight } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import MenuItemCard from "@/components/customer-menu/MenuItemCard";
@@ -27,14 +27,22 @@ export default function CustomerMenuClient({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [showScrollHint, setShowScrollHint] = useState(true);
+  const categoryScrollRef = useRef<HTMLDivElement>(null);
 
-  // Hide scroll hint after 8 seconds
+  // Hide scroll hint when user scrolls the category section
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowScrollHint(false);
-    }, 8000);
+    const categoryScroll = categoryScrollRef.current;
+    if (!categoryScroll) return;
 
-    return () => clearTimeout(timer);
+    const handleScroll = () => {
+      setShowScrollHint(false);
+    };
+
+    categoryScroll.addEventListener("scroll", handleScroll);
+
+    return () => {
+      categoryScroll.removeEventListener("scroll", handleScroll);
+    };
   }, []);
 
   // Filter menu items based on search and category
@@ -104,8 +112,14 @@ export default function CustomerMenuClient({
         </div>
 
         {/* Scroll Hint */}
-        {showScrollHint && categories.length > 3 && (
-          <div className="px-4 pb-2 transition-all duration-500 ease-in-out">
+        {categories.length > 3 && (
+          <div
+            className={`px-4 pb-4 transition-all duration-700 ease-in-out ${
+              showScrollHint
+                ? "opacity-100 max-h-20"
+                : "opacity-0 max-h-0 pb-0 overflow-hidden"
+            }`}
+          >
             <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-blue-800 text-sm px-4 py-3 rounded-lg flex items-center justify-center gap-2 shadow-sm animate-pulse">
               <span className="font-medium">
                 💡 Swipe left/right below to see more categories
@@ -116,7 +130,7 @@ export default function CustomerMenuClient({
         )}
 
         {/* Category Filters - Horizontally Scrollable */}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" ref={categoryScrollRef}>
           <div className="flex gap-2 px-4 pb-4 min-w-max">
             {categories.map((category) => (
               <button

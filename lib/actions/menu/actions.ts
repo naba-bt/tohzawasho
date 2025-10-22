@@ -24,6 +24,11 @@ import { revalidatePath } from "next/cache";
 // Helper function to extract file path from Supabase Storage URL
 function extractFilePathFromUrl(url: string): string | null {
   try {
+    // Skip local/default images (they don't exist in Supabase Storage)
+    if (!url || url.startsWith("/") || !url.startsWith("http")) {
+      return null;
+    }
+
     // URL format: https://nvdgfznqtaqgdfeupdhz.supabase.co/storage/v1/object/public/bucket-name/path/to/file.jpg
     const urlObj = new URL(url);
     const pathParts = urlObj.pathname.split("/");
