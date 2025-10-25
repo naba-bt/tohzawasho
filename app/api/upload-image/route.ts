@@ -1,22 +1,10 @@
-// app/api/upload-image/route.ts (Updated to support menu-items)
+// app/api/upload-image/route.ts
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { Octokit } from "@octokit/rest";
 import { NextRequest, NextResponse } from "next/server";
-
-// Configuration for GitHub repository
-const GITHUB_REPO = process.env.GITHUB_REPO || "";
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN || "";
-const BRANCH = process.env.GITHUB_BRANCH || "main";
-
-// Parse repo owner and name from GITHUB_REPO (format: owner/repo)
-const [REPO_OWNER, REPO_NAME] = GITHUB_REPO.split("/");
-
-// Base path for images in the repository
-const BASE_PATH = "public/images";
 
 export async function POST(request: NextRequest) {
   try {
-    // UPDATED: Use new server client
+    // Get authenticated user
     const supabase = await createSupabaseServerClient();
     const {
       data: { user },
@@ -26,60 +14,140 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // Parse request body
-    const body = await request.json();
-    const { fileName, folder, base64Content, contentType } = body;
+    // Parse form data (supports both FormData and JSON)
+    const contentType = request.headers.get("content-type") || "";
+    let folder: string;
+    let file: File | null = null;
 
-    if (!fileName || !folder || !base64Content || !contentType) {
-      return NextResponse.json(
-        { error: "Missing required fields" },
-        { status: 400 }
+    if (contentType.includes("application/json")) {
+      // JSON approach (used by menu items)
+      const body = await request.json();
+      const {
+        fileName,
+        folderName,
+        base64Content,
+        contentType: fileType,
+      } = body;
+
+      if (!fileName || !folderName || !base64Content || !fileType) {
+        return NextResponse.json(
+          { error: "Missing required fields" },
+          { status: 400 }
+        );
+      }
+
+      folder = folderName;
+
+      // Validate folder
+      const validFolders = ["logos", "covers", "menu-items"];
+      if (!validFolders.includes(folder)) {
+        return NextResponse.json(
+          {
+            error: `Invalid folder. Must be one of: ${validFolders.join(", ")}`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // Convert base64 to buffer
+      const binaryString = Buffer.from(base64Content, "base64").toString(
+        "binary"
       );
-    }
+      const bytes = new Uint8Array(binaryString.length);
+      for (let i = 0; i < binaryString.length; i++) {
+        bytes[i] = binaryString.charCodeAt(i);
+      }
 
-    // Validate folder - Updated to include menu-items
-    const validFolders = ["logos", "covers", "menu-items"];
-    if (!validFolders.includes(folder)) {
-      return NextResponse.json(
-        { error: `Invalid folder. Must be one of: ${validFolders.join(", ")}` },
-        { status: 400 }
-      );
-    }
+      // Upload to Supabase Storage
+      const bucket = "business-images";
+      const filePath = `${folder}/${fileName}`;
 
-    // Set up GitHub client
-    const octokit = new Octokit({
-      auth: GITHUB_TOKEN,
-    });
+      const { data, error } = await supabase.storage
+        .from(bucket)
+        .upload(filePath, bytes, {
+          contentType: fileType,
+          cacheControl: "3600",
+          upsert: false,
+        });
 
-    // File path in the repository
-    const filePath = `${BASE_PATH}/${folder}/${fileName}`;
+      if (error) {
+        console.error("Supabase upload error:", error);
+        return NextResponse.json(
+          { error: "Failed to upload image" },
+          { status: 500 }
+        );
+      }
 
-    try {
-      // Upload file to GitHub
-      const response = await octokit.repos.createOrUpdateFileContents({
-        owner: REPO_OWNER,
-        repo: REPO_NAME,
-        path: filePath,
-        message: `Upload ${folder} image: ${fileName}`,
-        content: base64Content,
-        branch: BRANCH,
-      });
-
-      // Get the raw content URL
-      const rawContentUrl = `https://raw.githubusercontent.com/${REPO_OWNER}/${REPO_NAME}/${BRANCH}/${filePath}`;
+      // Get public URL
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from(bucket).getPublicUrl(data.path);
 
       return NextResponse.json({
         success: true,
-        url: rawContentUrl,
-        sha: response.data.content?.sha,
+        url: publicUrl,
       });
-    } catch (githubError) {
-      console.error("GitHub API Error:", githubError);
-      throw new Error("Failed to upload to GitHub repository");
+    } else {
+      // FormData approach
+      const formData = await request.formData();
+      file = formData.get("file") as File;
+      folder = (formData.get("folder") as string) || "menu-items";
+
+      if (!file) {
+        return NextResponse.json(
+          { error: "No file provided" },
+          { status: 400 }
+        );
+      }
+
+      // Validate folder
+      const validFolders = ["logos", "covers", "menu-items"];
+      if (!validFolders.includes(folder)) {
+        return NextResponse.json(
+          {
+            error: `Invalid folder. Must be one of: ${validFolders.join(", ")}`,
+          },
+          { status: 400 }
+        );
+      }
+
+      // Convert file to buffer
+      const buffer = await file.arrayBuffer();
+
+      // Upload to Supabase Storage
+      const bucket = "business-images";
+      const fileExt = file.name.split(".").pop() || "jpg";
+      const fileName = `${user.id}_${Date.now()}.${fileExt}`;
+      const filePath = `${folder}/${fileName}`;
+
+      const { data, error } = await supabase.storage
+        .from(bucket)
+        .upload(filePath, buffer, {
+          contentType: file.type,
+          cacheControl: "3600",
+          upsert: false,
+        });
+
+      if (error) {
+        console.error("Supabase upload error:", error);
+        return NextResponse.json(
+          { error: "Failed to upload image" },
+          { status: 500 }
+        );
+      }
+
+      // Get public URL
+      const {
+        data: { publicUrl },
+      } = supabase.storage.from(bucket).getPublicUrl(data.path);
+
+      return NextResponse.json({
+        success: true,
+        url: publicUrl,
+      });
     }
   } catch (error) {
-    console.error("Error uploading to GitHub:", error);
-
+    console.error("Error uploading image:", error);
     return NextResponse.json(
       {
         error:

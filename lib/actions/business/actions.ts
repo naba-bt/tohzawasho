@@ -75,44 +75,48 @@ export async function saveBusinessInfoAction(
   }
 }
 
-// Function to upload image to GitHub repository
+// Function to upload image directly to Supabase Storage
 export async function uploadBusinessImage(
   userId: string,
   file: File,
   folder: "logos" | "covers"
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
-    // Convert file to base64 for processing
+    const supabase = await createSupabaseServerClient();
+
+    // Create unique filename
+    const fileExt = file.name.split(".").pop() || "jpg";
+    const fileName = `${userId}_${Date.now()}.${fileExt}`;
+    const filePath = `${folder}/${fileName}`;
+
+    // Determine bucket
+    const bucket = "business-images";
+
+    // Convert file to buffer
     const buffer = await file.arrayBuffer();
-    const base64 = Buffer.from(buffer).toString("base64");
 
-    // Create a unique filename
-    const fileExt = file.name.split(".").pop();
-    const uniqueFileName = `${userId}-${Date.now()}.${fileExt}`;
-
-    // Make API call to upload the image
-    const response = await fetch("/api/upload-image", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        fileName: uniqueFileName,
-        folder,
-        base64Content: base64,
+    // Upload to Supabase Storage
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .upload(filePath, buffer, {
         contentType: file.type,
-      }),
-    });
+        cacheControl: "3600",
+        upsert: false,
+      });
 
-    if (!response.ok) {
-      const error = await response.json();
-      throw new Error(error.error || "Failed to upload image");
+    if (error) {
+      console.error(`Supabase upload error (${folder}):`, error);
+      throw new Error(`Failed to upload ${folder}`);
     }
 
-    const result = await response.json();
+    // Get public URL
+    const {
+      data: { publicUrl },
+    } = supabase.storage.from(bucket).getPublicUrl(data.path);
+
     return {
       success: true,
-      url: result.url,
+      url: publicUrl,
     };
   } catch (error) {
     console.error(`Error uploading ${folder} image:`, error);
