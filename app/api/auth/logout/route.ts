@@ -7,12 +7,12 @@ export async function POST() {
     // Create server client
     const supabase = await createSupabaseServerClient();
 
-    // Server-side logout - this is much more reliable
+    // Server-side logout - sign out from Supabase
     const { error } = await supabase.auth.signOut();
 
     if (error) {
       console.error("Server logout error:", error);
-      // Even if server logout fails, we still want to clear client session
+      // Continue even if there's an error - we still want to clear cookies
     }
 
     // Create response that will clear cookies
@@ -21,25 +21,33 @@ export async function POST() {
       message: "Logged out successfully",
     });
 
-    // Clear auth cookies manually as backup
-    response.cookies.delete("sb-auth-token");
-    response.cookies.delete("sb-refresh-token");
-
-    // Clear all possible Supabase cookie variations
+    // Clear all possible auth-related cookies
     const cookieNames = [
       "sb-auth-token",
       "sb-refresh-token",
       "supabase-auth-token",
       "supabase.auth.token",
+      "sb-localhost-auth-token",
+      "sb-localhost-refresh-token",
     ];
 
+    // Delete cookies by setting them to empty with expiration in the past
     cookieNames.forEach((name) => {
       response.cookies.set(name, "", {
-        expires: new Date(0),
+        maxAge: 0,
         path: "/",
-        domain: undefined,
+        secure: true,
+        sameSite: "lax",
       });
     });
+
+    // Also set cache-control headers to prevent caching
+    response.headers.set(
+      "Cache-Control",
+      "no-cache, no-store, must-revalidate"
+    );
+    response.headers.set("Pragma", "no-cache");
+    response.headers.set("Expires", "0");
 
     return response;
   } catch (error) {
@@ -51,6 +59,32 @@ export async function POST() {
       success: true,
       message: "Logged out successfully",
     });
+
+    // Still attempt to clear cookies
+    const cookieNames = [
+      "sb-auth-token",
+      "sb-refresh-token",
+      "supabase-auth-token",
+      "supabase.auth.token",
+      "sb-localhost-auth-token",
+      "sb-localhost-refresh-token",
+    ];
+
+    cookieNames.forEach((name) => {
+      response.cookies.set(name, "", {
+        maxAge: 0,
+        path: "/",
+        secure: true,
+        sameSite: "lax",
+      });
+    });
+
+    response.headers.set(
+      "Cache-Control",
+      "no-cache, no-store, must-revalidate"
+    );
+    response.headers.set("Pragma", "no-cache");
+    response.headers.set("Expires", "0");
 
     return response;
   }

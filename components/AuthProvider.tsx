@@ -123,7 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe();
   }, [router, supabase]);
 
-  // Clean server-side logout
+  // Clean server-side logout with hard refresh
   const signOut = async () => {
     try {
       // Call server-side logout API
@@ -145,15 +145,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setProfile(null);
       setError(null);
 
-      // The server has already cleared cookies, now redirect
-      router.push("/login");
+      // Clear localStorage/sessionStorage as backup
+      localStorage.clear();
+      sessionStorage.clear();
+
+      // Do a hard refresh to /login to clear all caches and prevent back button access
+      window.location.href = "/login";
     } catch (err) {
       console.error("Sign out error:", err);
 
-      // Even if server logout fails, clear local state and redirect
+      // Even if server logout fails, clear local state and do hard redirect
       setUser(null);
       setProfile(null);
-      router.push("/login");
+
+      // Clear localStorage/sessionStorage as backup
+      localStorage.clear();
+      sessionStorage.clear();
+
+      // Do a hard refresh to /login
+      window.location.href = "/login";
 
       throw err; // Re-throw so UI can handle error
     }
