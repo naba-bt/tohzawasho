@@ -212,44 +212,27 @@ export default function TableCard({
             value={tableNumber}
             onChange={(e) => setTableNumber(e.target.value)}
           />
-          <div className="flex justify-between items-center gap-2 w-full">
+          <div className="flex justify-end items-center gap-2 w-full">
             <Button
-              variant="ghost"
-              className="text-primary underline"
-              onClick={handleGenerateQR}
-              disabled={isPending || !table || isGeneratingQR}
+              variant="outline"
+              className="border-primary text-primary w-20"
+              onClick={handleCancel}
+              disabled={isPending}
             >
-              {isGeneratingQR ? (
-                <>
-                  <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                  Generating...
-                </>
+              Cancel
+            </Button>
+            <Button
+              variant="default"
+              className="bg-primary text-white w-20"
+              onClick={handleSave}
+              disabled={isPending}
+            >
+              {isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                "Generate QR"
+                "Save"
               )}
             </Button>
-            <div className="space-x-2">
-              <Button
-                variant="outline"
-                className="border-primary text-primary w-20"
-                onClick={handleCancel}
-                disabled={isPending}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="default"
-                className="bg-primary text-white w-20"
-                onClick={handleSave}
-                disabled={isPending}
-              >
-                {isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  "Save"
-                )}
-              </Button>
-            </div>
           </div>
         </div>
       </Card>
@@ -290,7 +273,7 @@ export default function TableCard({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8"
+                className="h-8 w-8 text-red-600 hover:text-red-700"
                 onClick={handleDelete}
                 disabled={isPending}
               >

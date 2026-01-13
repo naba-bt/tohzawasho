@@ -1,4 +1,7 @@
 import NavLink from "./nav-link";
+import { useAuth } from "@/components/AuthProvider";
+import { useRouter } from "next/navigation";
+import { useState, useEffect } from "react";
 
 interface NavLinksProps {
   orientation?: "horizontal" | "vertical";
@@ -11,6 +14,21 @@ export default function NavLinks({
   className = "",
   onLinkClick,
 }: NavLinksProps) {
+  const { user, loading } = useAuth();
+  const router = useRouter();
+  const [isClient, setIsClient] = useState(false);
+
+  useEffect(() => {
+    setIsClient(true);
+  }, []);
+
+  const handleBusinessOwnersClick = () => {
+    if (user && isClient) {
+      onLinkClick?.();
+      router.push("/owner-dashboard/menu-setup");
+    }
+  };
+
   return (
     <nav
       className={`flex ${
@@ -33,13 +51,18 @@ export default function NavLinks({
         Contact
       </NavLink>
 
-      <NavLink
-        href="/login"
-        className={orientation === "horizontal" ? "ml-2" : ""}
-        onClick={onLinkClick}
-      >
-        Business Owners
-      </NavLink>
+      {user ? (
+        <button
+          onClick={handleBusinessOwnersClick}
+          className="ml-2 text-base font-medium bg-primary text-white px-4 py-2 rounded-md hover:shadow-md hover:translate-y-[-2px] transition-all duration-200 ease-in-out"
+        >
+          {loading ? "Loading..." : "Dashboard"}
+        </button>
+      ) : (
+        <NavLink href="/login" onClick={onLinkClick} className="ml-2">
+          Business Owners
+        </NavLink>
+      )}
     </nav>
   );
 }

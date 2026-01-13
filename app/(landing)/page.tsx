@@ -4,8 +4,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/shadcn-button";
 import { CheckCircle } from "lucide-react";
+import { useAuth } from "@/components/AuthProvider";
 
 export default function LandingPage() {
+  const { user, loading } = useAuth();
   // Key features for the right column
   const keyFeatures = [
     {
@@ -101,17 +103,19 @@ export default function LandingPage() {
           </div>
         </div>
 
-        {/* Join Us button - centered below everything */}
-        <div className="w-full flex justify-center items-center mt-5 md:mt-18 mb-8 sm:mb-0">
-          <Link
-            href="/signup"
-            className="w-full max-w-[90%] sm:max-w-[70%] md:max-w-[50%] lg:max-w-[30%] xl:max-w-[15%]"
-          >
-            <Button className="w-full text-base" size="lg">
-              Join Us!
-            </Button>
-          </Link>
-        </div>
+        {/* Join Us button - centered below everything - hidden if logged in */}
+        {!user && !loading && (
+          <div className="w-full flex justify-center items-center mt-5 md:mt-18 mb-8 sm:mb-0">
+            <Link
+              href="/signup"
+              className="w-full max-w-[90%] sm:max-w-[70%] md:max-w-[50%] lg:max-w-[30%] xl:max-w-[15%]"
+            >
+              <Button className="w-full text-base" size="lg">
+                Join Us!
+              </Button>
+            </Link>
+          </div>
+        )}
       </div>
     </main>
   );
