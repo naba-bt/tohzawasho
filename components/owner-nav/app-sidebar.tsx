@@ -37,6 +37,7 @@ export async function AppSidebar({
     email: "user@example.com",
     initials: "YB",
     role: "restaurant-owner",
+    username: undefined as string | undefined,
   };
 
   const sidebarData = sidebarResult.success

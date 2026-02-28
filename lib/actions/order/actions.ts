@@ -73,19 +73,22 @@ export async function searchMenuItems(query: string): Promise<{
 
     if (error) throw error;
 
-    const results: MenuSearchResult[] = (data || []).map((item: any) => ({
-      id: item.id,
-      name: item.name,
-      description: item.description ?? undefined,
-      image_url: item.image_url ?? undefined,
-      is_vegetarian: item.is_vegetarian,
-      has_multiple_sizes: item.has_multiple_sizes,
+    const results: MenuSearchResult[] = (data || []).map((item) => ({
+      id: item.id as string,
+      name: item.name as string,
+      description: (item.description as string | null) ?? undefined,
+      image_url: (item.image_url as string | null) ?? undefined,
+      is_vegetarian: item.is_vegetarian as boolean,
+      has_multiple_sizes: item.has_multiple_sizes as boolean,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       category_name: (item.menu_categories as any)?.name ?? "",
-      sizes: (item.menu_item_sizes || [])
-        .sort((a: any, b: any) => a.display_order - b.display_order)
-        .map((s: any) => ({
-          id: s.id,
-          size_name: s.size_name,
+      sizes: ((item.menu_item_sizes as Array<Record<string, unknown>>) || [])
+        .sort(
+          (a, b) => (a.display_order as number) - (b.display_order as number),
+        )
+        .map((s) => ({
+          id: s.id as string,
+          size_name: s.size_name as string,
           price: Number(s.price),
         })),
     }));
@@ -148,6 +151,38 @@ export async function getTablesWithOrderStatus(): Promise<{
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to fetch tables",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Get a single order by ID
+// ---------------------------------------------------------------------------
+
+export async function getOrder(orderId: string): Promise<{
+  success: boolean;
+  order?: Order;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { data: order, error } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("id", orderId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (error) throw error;
+    return { success: true, order: order as Order };
+  } catch (error) {
+    console.error("Error fetching order:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to fetch order",
     };
   }
 }
@@ -409,6 +444,7 @@ export async function completePayment(orderId: string): Promise<{
 // ---------------------------------------------------------------------------
 
 async function buildOrderItems(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   items: Array<{ menu_item_id: string; size_id: string; quantity: number }>,
 ): Promise<{ success: boolean; items?: OrderItemDetail[]; error?: string }> {
@@ -432,7 +468,9 @@ async function buildOrderItems(
     result.push({
       menu_item_id: item.menu_item_id,
       size_id: item.size_id,
-      item_name: (sizeData.menu_items as any)?.name ?? "Unknown",
+      item_name:
+        ((sizeData.menu_items as Record<string, unknown>)?.name as string) ??
+        "Unknown",
       size_name: sizeData.size_name,
       unit_price: unitPrice,
       quantity: item.quantity,
