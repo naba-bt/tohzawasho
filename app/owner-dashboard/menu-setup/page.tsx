@@ -23,6 +23,7 @@ import {
 import { MenuSetupData } from "@/lib/types/menu-management";
 import { MenuSetupLoading } from "@/components/ui/dashboard-loading";
 import { MenuSetupError } from "@/components/ui/dashboard-error";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 // Consistent interface definition matching all components
 interface SelectedCategory {
@@ -50,6 +51,11 @@ export default function MenuSetupPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [isSaving, setIsSaving] = React.useState(false);
   const [isMenuAlreadySetup, setIsMenuAlreadySetup] = React.useState(false);
+  const [pendingDeleteCategoryId, setPendingDeleteCategoryId] = React.useState<
+    string | null
+  >(null);
+  const [showQuickSetupConfirm, setShowQuickSetupConfirm] =
+    React.useState(false);
 
   // For manual category management
   const [manualCategories, setManualCategories] = React.useState<
@@ -120,7 +126,7 @@ export default function MenuSetupPage() {
                 title: category.name,
                 isOpen: false,
                 isEditing: false,
-              })
+              }),
             );
             // console.log("🏷️ Converted categories:", convertedCategories);
             setManualCategories(convertedCategories);
@@ -159,7 +165,7 @@ export default function MenuSetupPage() {
       (template) => ({
         template,
         selectedItems: [], // Will be filled in next step
-      })
+      }),
     );
     setSelectedCategories(newSelectedCategories);
     navigateToStep("items");
@@ -167,23 +173,23 @@ export default function MenuSetupPage() {
 
   const handleItemSelection = (
     categoryId: string,
-    items: SelectedCategory["selectedItems"]
+    items: SelectedCategory["selectedItems"],
   ) => {
     setSelectedCategories((prev) =>
       prev.map((cat) =>
-        cat.template.id === categoryId ? { ...cat, selectedItems: items } : cat
-      )
+        cat.template.id === categoryId ? { ...cat, selectedItems: items } : cat,
+      ),
     );
   };
 
   const handleUpdateCategory = (
     categoryId: string,
-    updatedCategory: SelectedCategory
+    updatedCategory: SelectedCategory,
   ) => {
     setSelectedCategories((prev) =>
       prev.map((cat) =>
-        cat.template.id === categoryId ? updatedCategory : cat
-      )
+        cat.template.id === categoryId ? updatedCategory : cat,
+      ),
     );
   };
 
@@ -191,7 +197,7 @@ export default function MenuSetupPage() {
     if (categoryId.startsWith("temp-")) {
       // Remove the temporary category from local state - CategoryCard will refresh the page
       setManualCategories((categories) =>
-        categories.filter((category) => category.id !== categoryId)
+        categories.filter((category) => category.id !== categoryId),
       );
     } else {
       try {
@@ -206,8 +212,8 @@ export default function MenuSetupPage() {
             categories.map((category) =>
               category.id === categoryId
                 ? { ...category, title: newTitle, isEditing: false }
-                : category
-            )
+                : category,
+            ),
           );
 
           // Also update the complete menu data
@@ -215,12 +221,12 @@ export default function MenuSetupPage() {
             menuData.map((category) =>
               category.id === categoryId
                 ? { ...category, name: newTitle }
-                : category
-            )
+                : category,
+            ),
           );
         } else {
           alert(
-            "Failed to update category: " + (result.error || "Unknown error")
+            "Failed to update category: " + (result.error || "Unknown error"),
           );
         }
       } catch {
@@ -342,7 +348,7 @@ export default function MenuSetupPage() {
         size_name: string;
         price: number;
       }>;
-    }
+    },
   ) => {
     // Update completeMenuData by adding the new item to the correct category
     setCompleteMenuData((prevData) =>
@@ -352,8 +358,8 @@ export default function MenuSetupPage() {
               ...category,
               items: [...category.items, newItem],
             }
-          : category
-      )
+          : category,
+      ),
     );
   };
 
@@ -372,7 +378,7 @@ export default function MenuSetupPage() {
         size_name: string;
         price: number;
       }>;
-    }
+    },
   ) => {
     // Update completeMenuData by replacing the updated item
     setCompleteMenuData((prevData) =>
@@ -381,11 +387,11 @@ export default function MenuSetupPage() {
           ? {
               ...category,
               items: category.items.map((item) =>
-                item.id === updatedItem.id ? updatedItem : item
+                item.id === updatedItem.id ? updatedItem : item,
               ),
             }
-          : category
-      )
+          : category,
+      ),
     );
   };
 
@@ -398,15 +404,15 @@ export default function MenuSetupPage() {
               ...category,
               items: category.items.filter((item) => item.id !== itemId),
             }
-          : category
-      )
+          : category,
+      ),
     );
   };
 
   // Handler for new category creation
   const handleCategoryCreate = (
     tempId: string,
-    newCategory: { id: string; name: string }
+    newCategory: { id: string; name: string },
   ) => {
     // Replace the temporary category with the real database category
     setManualCategories((categories) =>
@@ -418,8 +424,8 @@ export default function MenuSetupPage() {
               isOpen: false,
               isEditing: false,
             }
-          : category
-      )
+          : category,
+      ),
     );
 
     // Add the new category to completeMenuData with empty items array
@@ -436,8 +442,8 @@ export default function MenuSetupPage() {
   const handleCategoryOpenChange = (categoryId: string, isOpen: boolean) => {
     setManualCategories((categories) =>
       categories.map((category) =>
-        category.id === categoryId ? { ...category, isOpen } : category
-      )
+        category.id === categoryId ? { ...category, isOpen } : category,
+      ),
     );
   };
   const handleDeleteCategory = async (categoryId: string) => {
@@ -447,40 +453,33 @@ export default function MenuSetupPage() {
     if (isTemporaryCategory) {
       // For temporary categories, just remove from local state
       setManualCategories((categories) =>
-        categories.filter((category) => category.id !== categoryId)
+        categories.filter((category) => category.id !== categoryId),
       );
       return;
     }
 
-    // For real database categories, confirm deletion
-    const confirmDelete = window.confirm(
-      "Are you sure you want to delete this category? This will also delete all items in this category. This action cannot be undone."
-    );
+    // For real database categories, show confirm dialog
+    setPendingDeleteCategoryId(categoryId);
+  };
 
-    if (!confirmDelete) {
-      return;
-    }
+  const handleConfirmDeleteCategory = async () => {
+    if (!pendingDeleteCategoryId) return;
+    const categoryId = pendingDeleteCategoryId;
+    setPendingDeleteCategoryId(null);
 
     try {
-      // Call the API to delete from database
       const result = await deleteMenuCategory(categoryId);
 
       if (result.success) {
-        // Remove from local state
         setManualCategories((categories) =>
-          categories.filter((category) => category.id !== categoryId)
+          categories.filter((category) => category.id !== categoryId),
         );
-
-        // Also remove from complete menu data
         setCompleteMenuData((menuData) =>
-          menuData.filter((category) => category.id !== categoryId)
+          menuData.filter((category) => category.id !== categoryId),
         );
-
-        // Optional: Show success message
-        alert("Category deleted successfully!");
       } else {
         alert(
-          "Failed to delete category: " + (result.error || "Unknown error")
+          "Failed to delete category: " + (result.error || "Unknown error"),
         );
       }
     } catch (error) {
@@ -491,12 +490,13 @@ export default function MenuSetupPage() {
 
   const startQuickSetup = () => {
     if (isMenuAlreadySetup) {
-      const confirmResetup = window.confirm(
-        "You already have a menu setup. Starting quick setup will help you add more categories. Continue?"
-      );
-      if (!confirmResetup) return;
+      setShowQuickSetupConfirm(true);
+      return;
     }
+    doStartQuickSetup();
+  };
 
+  const doStartQuickSetup = () => {
     setIsQuickSetup(true);
     navigateToStep("template");
     setSelectedCategories([]);
@@ -527,64 +527,86 @@ export default function MenuSetupPage() {
   if (!isQuickSetup) {
     // Manual category management view
     return (
-      <div className="p-6 space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-2xl font-bold">Menu Management</h1>
-            <p className="text-muted-foreground">
-              Manage your menu categories and items
-            </p>
+      <>
+        <ConfirmDialog
+          open={!!pendingDeleteCategoryId}
+          title="Delete category?"
+          description="This will also delete all items in this category. This action cannot be undone."
+          confirmLabel="Delete"
+          destructive
+          onConfirm={handleConfirmDeleteCategory}
+          onCancel={() => setPendingDeleteCategoryId(null)}
+        />
+        <ConfirmDialog
+          open={showQuickSetupConfirm}
+          title="Start Quick Setup?"
+          description="You already have a menu setup. Starting quick setup will help you add more categories."
+          confirmLabel="Continue"
+          onConfirm={() => {
+            setShowQuickSetupConfirm(false);
+            doStartQuickSetup();
+          }}
+          onCancel={() => setShowQuickSetupConfirm(false)}
+        />
+        <div className="p-6 space-y-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-2xl font-bold">Menu Management</h1>
+              <p className="text-muted-foreground">
+                Manage your menu categories and items
+              </p>
+            </div>
+
+            {/* Only show template button if menu is NOT already setup */}
+            {!isMenuAlreadySetup && (
+              <Button onClick={startQuickSetup} variant="outline">
+                <Plus className="h-4 w-4 mr-2" />
+                Quick Setup
+              </Button>
+            )}
           </div>
 
-          {/* Only show template button if menu is NOT already setup */}
-          {!isMenuAlreadySetup && (
-            <Button onClick={startQuickSetup} variant="outline">
+          <div className="space-y-4">
+            {manualCategories.map((category) => {
+              // Find the corresponding menu data for this category
+              const menuData = completeMenuData.find(
+                (menuCat) => menuCat.id === category.id,
+              );
+              const existingItems = menuData?.items || [];
+
+              return (
+                <CategoryCard
+                  key={category.id}
+                  id={category.id}
+                  title={category.title}
+                  isOpen={category.isOpen}
+                  isEditing={category.isEditing}
+                  existingItems={existingItems}
+                  onOpenChange={(isOpen) =>
+                    handleCategoryOpenChange(category.id, isOpen)
+                  }
+                  onDelete={() => handleDeleteCategory(category.id)}
+                  onSave={handleSaveCategory}
+                  onCategoryCreate={handleCategoryCreate}
+                  onMenuItemAdd={handleMenuItemAdd}
+                  onMenuItemUpdate={handleMenuItemUpdate}
+                  onMenuItemDelete={handleMenuItemDelete}
+                />
+              );
+            })}
+
+            {/* Add Custom Category Button - Always available */}
+            <Button
+              variant="outline"
+              className="w-full border-primary text-primary"
+              onClick={handleAddManualCategory}
+            >
               <Plus className="h-4 w-4 mr-2" />
-              Quick Setup
+              Add Custom Category
             </Button>
-          )}
+          </div>
         </div>
-
-        <div className="space-y-4">
-          {manualCategories.map((category) => {
-            // Find the corresponding menu data for this category
-            const menuData = completeMenuData.find(
-              (menuCat) => menuCat.id === category.id
-            );
-            const existingItems = menuData?.items || [];
-
-            return (
-              <CategoryCard
-                key={category.id}
-                id={category.id}
-                title={category.title}
-                isOpen={category.isOpen}
-                isEditing={category.isEditing}
-                existingItems={existingItems}
-                onOpenChange={(isOpen) =>
-                  handleCategoryOpenChange(category.id, isOpen)
-                }
-                onDelete={() => handleDeleteCategory(category.id)}
-                onSave={handleSaveCategory}
-                onCategoryCreate={handleCategoryCreate}
-                onMenuItemAdd={handleMenuItemAdd}
-                onMenuItemUpdate={handleMenuItemUpdate}
-                onMenuItemDelete={handleMenuItemDelete}
-              />
-            );
-          })}
-
-          {/* Add Custom Category Button - Always available */}
-          <Button
-            variant="outline"
-            className="w-full border-primary text-primary"
-            onClick={handleAddManualCategory}
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            Add Custom Category
-          </Button>
-        </div>
-      </div>
+      </>
     );
   }
 

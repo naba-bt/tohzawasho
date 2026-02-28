@@ -11,6 +11,11 @@ import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
 import toast from "react-hot-toast";
 
+/** Convert a staff username to the internal auth email. */
+function usernameToEmail(username: string): string {
+  return `${username.toLowerCase()}@tzs.internal`;
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const supabase = createSupabaseClient();
@@ -18,15 +23,12 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
-    email: "",
+    identifier: "", // email OR username
     password: "",
   });
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
+    setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -34,27 +36,27 @@ export default function LoginPage() {
     setLoading(true);
     setError(null);
 
-    // Show loading toast
     const loadingToast = toast.loading("Signing you in...");
 
     try {
-      // Sign in with Supabase Auth (client-side)
+      const raw = formData.identifier.trim();
+      // If no "@" it\'s a username â€” convert to internal email
+      const email = raw.includes("@") ? raw : usernameToEmail(raw);
+
       const { data, error: authError } = await supabase.auth.signInWithPassword(
         {
-          email: formData.email,
+          email,
           password: formData.password,
-        }
+        },
       );
 
       if (authError) {
         toast.dismiss(loadingToast);
-        const errorMessage = authError.message.includes(
-          "Invalid login credentials"
-        )
-          ? "Invalid email address or password"
+        const msg = authError.message.includes("Invalid login credentials")
+          ? "Invalid username / email or password"
           : authError.message;
-        toast.error(errorMessage);
-        setError(errorMessage);
+        toast.error(msg);
+        setError(msg);
         setLoading(false);
         return;
       }
@@ -67,7 +69,7 @@ export default function LoginPage() {
         return;
       }
 
-      // Get user profile to check status and determine redirect
+      // Fetch profile
       const { data: profile, error: profileError } = await supabase
         .from("user_profiles")
         .select("*")
@@ -83,59 +85,46 @@ export default function LoginPage() {
         return;
       }
 
-      // Check if user is approved with specific status handling
       if (profile.status !== "approved") {
         await supabase.auth.signOut();
         toast.dismiss(loadingToast);
-
         let errorMessage: string;
-
         switch (profile.status) {
           case "pending":
             errorMessage =
               "Your account is pending approval. Please wait for admin approval.";
             break;
           case "rejected":
-            // Check if this is a suspended restaurant or actually rejected signup
-            if (profile.role === "restaurant-owner") {
-              errorMessage =
-                "Your restaurant account has been suspended. Please contact support for assistance.";
-            } else {
-              errorMessage =
-                "Your account application has been rejected. Please contact support for more information.";
-            }
+            errorMessage =
+              profile.role === "restaurant-owner"
+                ? "Your restaurant account has been suspended. Please contact support."
+                : "Your account application has been rejected. Please contact support.";
             break;
           default:
             errorMessage =
               "Your account status is invalid. Please contact support.";
-            break;
         }
-
         toast.error(errorMessage);
         setError(errorMessage);
         setLoading(false);
         return;
       }
 
-      // Success! Show success toast
       toast.dismiss(loadingToast);
       toast.success("Welcome back! Redirecting...");
 
-      // Determine redirect based on role and first login
       let redirectUrl = "/";
-
       if (profile.first_login) {
         redirectUrl = "/information-setup";
       } else if (profile.role === "super-admin") {
         redirectUrl = "/super-admin-dashboard/dashboard";
       } else if (profile.role === "restaurant-owner") {
         redirectUrl = "/owner-dashboard/menu-setup";
+      } else if (profile.role === "waiter" || profile.role === "kitchen") {
+        redirectUrl = "/owner-dashboard/order";
       }
 
-      // Small delay to show success message, then redirect
-      setTimeout(() => {
-        router.push(redirectUrl);
-      }, 1000);
+      setTimeout(() => router.push(redirectUrl), 1000);
     } catch (err) {
       console.error("Login error:", err);
       toast.dismiss(loadingToast);
@@ -153,15 +142,15 @@ export default function LoginPage() {
       >
         <form onSubmit={handleSubmit}>
           <InputField
-            type="email"
-            placeholder="Enter your email address"
-            label="Email Address"
-            name="email"
-            value={formData.email}
+            type="text"
+            placeholder="Email address or username"
+            label="Email or Username"
+            name="identifier"
+            value={formData.identifier}
             onChange={handleChange}
             error={
-              error && formData.email === ""
-                ? "Email address is required"
+              error && formData.identifier === ""
+                ? "This field is required"
                 : undefined
             }
           />

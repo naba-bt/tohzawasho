@@ -1,7 +1,13 @@
 // Replace the entire components/owner-nav/nav-main.tsx file
 "use client";
 
-import { Utensils, LayoutGrid, type LucideIcon } from "lucide-react";
+import {
+  Utensils,
+  LayoutGrid,
+  ClipboardList,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 
@@ -17,6 +23,8 @@ import {
 const iconMap: Record<string, LucideIcon> = {
   Utensils,
   LayoutGrid,
+  ClipboardList,
+  Users,
 };
 
 export function NavMain({

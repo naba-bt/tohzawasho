@@ -8,9 +8,10 @@ import { useRouter } from "next/navigation";
 interface UserProfile {
   id: string;
   business_name: string;
-  role: "super-admin" | "restaurant-owner";
+  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen";
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
+  employer_business_id?: string;
 }
 
 interface AuthContextType {

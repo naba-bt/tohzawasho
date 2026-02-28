@@ -1,4 +1,3 @@
-// Replace the entire components/owner-nav/app-sidebar.tsx file
 import { UtensilsCrossed } from "lucide-react";
 
 import {
@@ -10,26 +9,24 @@ import {
 } from "@/components/ui/sidebar";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
+import { StaffLogoutButton } from "./staff-logout-button";
 import { getSidebarData } from "@/lib/actions/user/actions";
 
-// Navigation items with string icon identifiers instead of components
-const navItems = [
-  {
-    title: "Menu Setup",
-    url: "menu-setup",
-    icon: "Utensils" as const,
-  },
-  {
-    title: "Tables",
-    url: "tables",
-    icon: "LayoutGrid" as const,
-  },
+// All possible nav items
+const ownerNavItems = [
+  { title: "Menu Setup", url: "menu-setup", icon: "Utensils" as const },
+  { title: "Tables", url: "tables", icon: "LayoutGrid" as const },
+  { title: "Take Orders", url: "order", icon: "ClipboardList" as const },
+  { title: "Staff", url: "employee", icon: "Users" as const },
+];
+
+const staffNavItems = [
+  { title: "Take Orders", url: "order", icon: "ClipboardList" as const },
 ];
 
 export async function AppSidebar({
   ...props
 }: React.ComponentProps<typeof Sidebar>) {
-  // Fetch dynamic data
   const sidebarResult = await getSidebarData();
 
   // Fallback data for error cases
@@ -39,19 +36,22 @@ export async function AppSidebar({
     logoUrl: undefined,
     email: "user@example.com",
     initials: "YB",
+    role: "restaurant-owner",
   };
 
   const sidebarData = sidebarResult.success
     ? sidebarResult.data!
     : fallbackData;
 
-  // Format business type for display
-  const formatBusinessType = (type: string): string => {
-    return type
+  const isStaff =
+    sidebarData.role === "waiter" || sidebarData.role === "kitchen";
+  const navItems = isStaff ? staffNavItems : ownerNavItems;
+
+  const formatBusinessType = (type: string): string =>
+    type
       .split(/[-_]/)
-      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(" ");
-  };
 
   return (
     <Sidebar className="bg-background" collapsible="icon" {...props}>
@@ -80,16 +80,23 @@ export async function AppSidebar({
         <NavMain items={navItems} />
       </SidebarContent>
 
-      {/* Footer Section - User Info */}
+      {/* Footer Section */}
       <SidebarFooter>
-        <NavUser
-          user={{
-            name: sidebarData.businessName,
-            email: sidebarData.email,
-            avatar: sidebarData.logoUrl || `/placeholder-avatar.jpg`, // Use dynamic logo with fallback
-            initials: sidebarData.initials,
-          }}
-        />
+        {isStaff ? (
+          <StaffLogoutButton
+            username={sidebarData.username}
+            role={sidebarData.role}
+          />
+        ) : (
+          <NavUser
+            user={{
+              name: sidebarData.businessName,
+              email: sidebarData.email,
+              avatar: sidebarData.logoUrl || `/placeholder-avatar.jpg`,
+              initials: sidebarData.initials,
+            }}
+          />
+        )}
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

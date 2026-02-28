@@ -1,132 +1,110 @@
 "use client";
 
-import React, { useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
-import FloatingLabelInput from "@/components/floating-label-input";
+import React, { useState, useTransition } from "react";
+import { Trash2, User } from "lucide-react";
 import { Button } from "../ui/shadcn-button";
 import { Card } from "../ui/card";
-import { Edit, Trash2 } from "lucide-react";
+import { Badge } from "../ui/badge";
+import { Waiter } from "@/lib/types/employee";
+import { deleteWaiter } from "@/lib/actions/employee/actions";
+import toast from "react-hot-toast";
 
-const employeeSchema = z.object({
-  name: z.string().min(1, "Name is required"),
-  email: z.string().email("Invalid email address").min(1, "Email is required"),
-});
+const ROLE_LABELS: Record<string, string> = {
+  waiter: "Waiter",
+  kitchen: "Kitchen",
+};
 
-type EmployeeFormData = z.infer<typeof employeeSchema>;
+const ROLE_BADGE_VARIANT: Record<string, "default" | "secondary" | "outline"> =
+  {
+    waiter: "default",
+    kitchen: "secondary",
+  };
 
+// â”€â”€ Existing staff display card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 interface EmployeeCardProps {
-  id?: string;
-  name?: string;
-  email?: string;
-  isNew?: boolean;
-  onDelete?: (id: string) => void;
-  onSave?: (id: string | undefined, data: EmployeeFormData) => void;
+  waiter: Waiter;
+  onDeleted: (id: string) => void;
 }
 
-export default function EmployeeCard({
-  id,
-  name = "",
-  email = "",
-  isNew = false,
-  onDelete,
-  onSave,
-}: EmployeeCardProps) {
-  const [isEditing, setIsEditing] = useState(isNew);
+export default function EmployeeCard({ waiter, onDeleted }: EmployeeCardProps) {
+  const [isPending, startTransition] = useTransition();
+  const [showConfirm, setShowConfirm] = useState(false);
 
-  const {
-    register,
-    handleSubmit,
-    formState: { errors },
-    reset,
-  } = useForm<EmployeeFormData>({
-    resolver: zodResolver(employeeSchema),
-    defaultValues: {
-      name,
-      email,
-    },
-  });
-
-  const onSubmit = (data: EmployeeFormData) => {
-    onSave?.(id, data);
-    setIsEditing(false);
+  const handleDelete = () => {
+    startTransition(async () => {
+      const result = await deleteWaiter(waiter.id);
+      if (result.success) {
+        toast.success("Employee removed");
+        onDeleted(waiter.id);
+      } else {
+        toast.error(result.error ?? "Failed to remove employee");
+      }
+      setShowConfirm(false);
+    });
   };
-
-  const handleCancel = () => {
-    reset({ name, email });
-    setIsEditing(false);
-  };
-
-  if (isEditing || isNew) {
-    return (
-      <Card className="w-full bg-background shadow-sm">
-        <form onSubmit={handleSubmit(onSubmit)} className="p-4 space-y-4">
-          <div className="flex flex-col gap-4">
-            <FloatingLabelInput
-              label="Name"
-              error={errors.name?.message}
-              {...register("name")}
-            />
-            <FloatingLabelInput
-              label="Email"
-              type="email"
-              error={errors.email?.message}
-              {...register("email")}
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="border-primary text-primary w-20"
-              onClick={handleCancel}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="default"
-              className="bg-primary text-white w-20"
-            >
-              Invite
-            </Button>
-          </div>
-        </form>
-      </Card>
-    );
-  }
 
   return (
-    <Card className="w-full bg-background shadow-sm">
-      <div className="p-4 flex justify-between items-start">
-        <div className="space-y-1">
-          <h3 className="font-semibold">{name}</h3>
-          <p className="text-xs text-muted-foreground">{email}</p>
-        </div>
-        <div className="flex gap-2">
+    <>
+      <Card className="w-full bg-background shadow-sm">
+        <div className="p-4 flex items-center gap-3">
+          <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center shrink-0">
+            <User className="h-5 w-5 text-muted-foreground" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2">
+              <p className="font-semibold text-sm">{waiter.username}</p>
+              <Badge
+                variant={ROLE_BADGE_VARIANT[waiter.role] ?? "outline"}
+                className="text-xs"
+              >
+                {ROLE_LABELS[waiter.role] ?? waiter.role}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Login: {waiter.username}
+            </p>
+          </div>
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
-            onClick={() => setIsEditing(true)}
+            className="h-8 w-8 text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
+            onClick={() => setShowConfirm(true)}
+            disabled={isPending}
           >
-            <Edit className="h-4 w-4" />
-            <span className="sr-only">Edit</span>
+            <Trash2 className="h-4 w-4" />
+            <span className="sr-only">Remove</span>
           </Button>
-          {onDelete && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => onDelete(id!)}
-            >
-              <Trash2 className="h-4 w-4" />
-              <span className="sr-only">Delete</span>
-            </Button>
-          )}
         </div>
-      </div>
-    </Card>
+      </Card>
+
+      {showConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-background rounded-xl shadow-xl p-6 max-w-sm w-full mx-4">
+            <h3 className="font-semibold text-base mb-2">Remove employee?</h3>
+            <p className="text-sm text-muted-foreground mb-4">
+              <span className="font-medium">@{waiter.username}</span> will lose
+              access to the app.
+            </p>
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setShowConfirm(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                className="flex-1"
+                onClick={handleDelete}
+                disabled={isPending}
+              >
+                {isPending ? "Removing..." : "Remove"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

@@ -1,19 +1,14 @@
 // lib/types/order.ts
 
-// Order item during active order (with full details)
+// Snapshotted order item — all display data captured at order time
 export interface OrderItemDetail {
   menu_item_id: string;
   size_id: string;
-  unit_price: number;
+  item_name: string; // snapshot
+  size_name: string; // snapshot
+  unit_price: number; // snapshot
   quantity: number;
   subtotal: number;
-  modifiers?: string[];
-}
-
-// Order item after payment (minimal data for revenue reporting)
-export interface OrderItemMinimal {
-  menu_item_id: string;
-  quantity: number;
 }
 
 // Order structure
@@ -21,12 +16,28 @@ export interface Order {
   id: string;
   business_id: string;
   table_id: string;
-  items: OrderItemDetail[] | OrderItemMinimal[];
-  tax?: number;
+  items: OrderItemDetail[];
+  special_note?: string;
+  subtotal: number;
+  gst_rate: number;
+  service_charge_rate: number;
   total: number;
   payment_status: "pending" | "completed";
+  paid_at?: string;
   created_at: string;
   updated_at: string;
+}
+
+// Table with its active (pending) order if any
+export interface TableWithOrder {
+  id: string;
+  business_id: string;
+  table_number: string;
+  is_active: boolean;
+  qr_code_url?: string;
+  created_at: string;
+  updated_at: string;
+  active_order?: Order | null;
 }
 
 // DTOs for API requests
@@ -36,9 +47,10 @@ export interface CreateOrderDTO {
     menu_item_id: string;
     size_id: string;
     quantity: number;
-    modifiers?: string[];
   }>;
-  tax?: number;
+  special_note?: string;
+  gst_rate?: number;
+  service_charge_rate?: number;
 }
 
 export interface UpdateOrderDTO {
@@ -46,11 +58,24 @@ export interface UpdateOrderDTO {
     menu_item_id: string;
     size_id: string;
     quantity: number;
-    modifiers?: string[];
   }>;
-  tax?: number;
+  special_note?: string;
+  gst_rate?: number;
+  service_charge_rate?: number;
 }
 
-export interface CompletePaymentDTO {
-  order_id: string;
+// Menu item search result (for the order search bar)
+export interface MenuSearchResult {
+  id: string;
+  name: string;
+  description?: string;
+  image_url?: string;
+  is_vegetarian: boolean | null;
+  has_multiple_sizes: boolean;
+  category_name: string;
+  sizes: Array<{
+    id: string;
+    size_name: string;
+    price: number;
+  }>;
 }

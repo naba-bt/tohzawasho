@@ -1,0 +1,169 @@
+"use client";
+
+import { useState } from "react";
+import { ChevronDown, Circle, Plus } from "lucide-react";
+import { Button } from "@/components/ui/shadcn-button";
+import { Badge } from "@/components/ui/badge";
+import OrderSummary from "./OrderSummary";
+import { Order, TableWithOrder } from "@/lib/types/order";
+import { cn } from "@/lib/utils";
+
+interface TableGridViewProps {
+  tables: TableWithOrder[];
+  onAddOrder: (tableId: string, tableNumber: string) => void;
+  onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
+  onTablePaid: () => void;
+}
+
+export default function TableGridView({
+  tables,
+  onAddOrder,
+  onEditOrder,
+  onTablePaid,
+}: TableGridViewProps) {
+  const [openTable, setOpenTable] = useState<string | undefined>(undefined);
+
+  const toggle = (id: string) =>
+    setOpenTable((prev) => (prev === id ? undefined : id));
+
+  if (tables.length === 0) {
+    return (
+      <div className="text-center py-16 text-muted-foreground">
+        <p className="text-sm">No tables found.</p>
+        <p className="text-xs mt-1">Add tables in the Tables section first.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
+      {tables.map((table) => {
+        const hasOrder = !!table.active_order;
+        const isOpen = openTable === table.id;
+        const itemCount = table.active_order?.items.length ?? 0;
+
+        return (
+          <div
+            key={table.id}
+            className={cn(
+              "border rounded-xl overflow-hidden transition-all duration-200 bg-background",
+              hasOrder ? "border-primary/40 shadow-sm" : "border-border/60",
+              isOpen && "shadow-lg",
+            )}
+          >
+            {/* Card header — clickable toggle (only interactive when occupied) */}
+            <button
+              className={cn(
+                "w-full px-4 py-4 flex items-center gap-3 text-left transition-colors",
+                hasOrder
+                  ? "hover:bg-muted/40 cursor-pointer"
+                  : "cursor-default",
+              )}
+              onClick={() => hasOrder && toggle(table.id)}
+            >
+              {/* Status dot */}
+              <Circle
+                className={cn(
+                  "h-3 w-3 shrink-0",
+                  hasOrder
+                    ? "fill-green-500 text-green-500"
+                    : "fill-muted-foreground/40 text-muted-foreground/40",
+                )}
+              />
+
+              {/* Table name */}
+              <span className="font-bold text-base flex-1 leading-tight">
+                Table {table.table_number}
+              </span>
+
+              {/* Status badge */}
+              {hasOrder ? (
+                <Badge
+                  variant="secondary"
+                  className="bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-xs px-2 py-0.5 shrink-0"
+                >
+                  Occupied
+                </Badge>
+              ) : (
+                <span className="text-xs text-muted-foreground shrink-0">
+                  Empty
+                </span>
+              )}
+
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 text-muted-foreground transition-transform duration-200 shrink-0 ml-1",
+                  !hasOrder && "invisible",
+                  isOpen && "rotate-180",
+                )}
+              />
+            </button>
+
+            {/* Collapsed summary for occupied tables */}
+            {!isOpen && hasOrder && (
+              <div className="px-4 pb-4 flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">
+                  {itemCount} item{itemCount !== 1 ? "s" : ""}
+                </span>
+                <span className="text-sm font-semibold tabular-nums">
+                  Nu. {table.active_order!.total.toFixed(2)}
+                </span>
+              </div>
+            )}
+
+            {/* Collapsed actions for empty tables */}
+            {!isOpen && !hasOrder && (
+              <div className="px-4 pb-4">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAddOrder(table.id, table.table_number);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1.5" />
+                  Add Order
+                </Button>
+              </div>
+            )}
+
+            {/* Expandable content */}
+            {isOpen && (
+              <div className="px-4 pb-5 border-t bg-muted/10">
+                {hasOrder ? (
+                  <OrderSummary
+                    order={table.active_order!}
+                    onEdit={() =>
+                      onEditOrder(
+                        table.id,
+                        table.table_number,
+                        table.active_order!,
+                      )
+                    }
+                    onPaid={onTablePaid}
+                  />
+                ) : (
+                  <div className="flex gap-3 pt-4">
+                    <Button
+                      variant="outline"
+                      className="flex-1 border-primary text-primary hover:bg-primary/5"
+                      onClick={() => onAddOrder(table.id, table.table_number)}
+                    >
+                      <Plus className="h-4 w-4 mr-1.5" />
+                      Add Order
+                    </Button>
+                    <Button variant="outline" className="flex-1" disabled>
+                      Paid
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

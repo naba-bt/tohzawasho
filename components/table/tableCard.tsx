@@ -29,6 +29,7 @@ import {
   QRTemplateData,
 } from "@/lib/utils/qr-template-generator";
 import FloatingLabelInput from "@/components/floating-label-input";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import toast from "react-hot-toast";
 
 interface TableCardProps {
@@ -54,6 +55,7 @@ export default function TableCard({
   const [templateDataUrl, setTemplateDataUrl] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
   const [isGeneratingQR, setIsGeneratingQR] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const handleSave = () => {
     if (!tableNumber.trim()) {
@@ -78,7 +80,7 @@ export default function TableCard({
 
         if (result?.success) {
           toast.success(
-            isNew ? "Table created successfully" : "Table updated successfully"
+            isNew ? "Table created successfully" : "Table updated successfully",
           );
           setIsEditing(false);
           onUpdate?.();
@@ -102,14 +104,12 @@ export default function TableCard({
 
   const handleDelete = () => {
     if (!table) return;
+    setShowDeleteConfirm(true);
+  };
 
-    // Show confirmation dialog
-    const confirmed = confirm(
-      `Are you sure you want to delete Table ${table.table_number}? This action cannot be undone.`
-    );
-
-    if (!confirmed) return;
-
+  const handleConfirmDelete = () => {
+    if (!table) return;
+    setShowDeleteConfirm(false);
     startTransition(async () => {
       try {
         const result = await deleteTable(table.id);
@@ -288,6 +288,17 @@ export default function TableCard({
           </div>
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title={`Delete Table ${table?.table_number}?`}
+        description="This action cannot be undone."
+        confirmLabel="Delete"
+        destructive
+        isPending={isPending}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
 
       <Dialog open={showQR} onOpenChange={setShowQR}>
         <DialogContent className="sm:max-w-md">

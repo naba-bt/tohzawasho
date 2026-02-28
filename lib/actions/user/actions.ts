@@ -10,7 +10,9 @@ export interface SidebarData {
     businessType: string;
     logoUrl?: string;
     email: string;
-    initials: string; // For fallback avatar
+    initials: string;
+    role: string;
+    username?: string; // set for staff accounts
   };
   error?: string;
 }
@@ -26,63 +28,95 @@ export async function getSidebarData(): Promise<SidebarData> {
     } = await supabase.auth.getUser();
 
     if (userError || !user) {
-      return {
-        success: false,
-        error: "User not authenticated",
-      };
+      return { success: false, error: "User not authenticated" };
     }
 
-    // Get user profile (business_name)
+    // Generate initials helper
+    const generateInitials = (name: string): string => {
+      const words = name.trim().split(" ");
+      if (words.length === 1) return words[0].substring(0, 2).toUpperCase();
+      return words
+        .slice(0, 2)
+        .map((w) => w.charAt(0))
+        .join("")
+        .toUpperCase();
+    };
+
+    // Get user profile — include role, username, employer_business_id for staff
     const { data: profile, error: profileError } = await supabase
       .from("user_profiles")
-      .select("business_name")
+      .select("business_name, role, username, employer_business_id")
       .eq("id", user.id)
       .single();
 
-    if (profileError) {
-      console.error("Profile fetch error:", profileError);
+    if (profileError || !profile) {
+      return { success: false, error: "Failed to fetch user profile" };
+    }
+
+    const isStaff = profile.role === "waiter" || profile.role === "kitchen";
+
+    // ── Staff path ──────────────────────────────────────────────────────────
+    if (isStaff) {
+      if (!profile.employer_business_id) {
+        return { success: false, error: "No employer linked to this account" };
+      }
+
+      // Get employer's business_information row
+      const { data: employerBiz, error: bizError } = await supabase
+        .from("business_information")
+        .select("business_type, logo_url, user_id")
+        .eq("id", profile.employer_business_id)
+        .single();
+
+      if (bizError || !employerBiz) {
+        return { success: false, error: "Failed to fetch employer business" };
+      }
+
+      // Get employer's business name from their user_profiles row
+      const { data: employerProfile, error: ownerError } = await supabase
+        .from("user_profiles")
+        .select("business_name")
+        .eq("id", employerBiz.user_id)
+        .single();
+
+      if (ownerError || !employerProfile) {
+        return { success: false, error: "Failed to fetch employer name" };
+      }
+
       return {
-        success: false,
-        error: "Failed to fetch user profile",
+        success: true,
+        data: {
+          businessName: employerProfile.business_name,
+          businessType: employerBiz.business_type,
+          logoUrl: employerBiz.logo_url ?? undefined,
+          email: "",
+          initials: generateInitials(employerProfile.business_name),
+          role: profile.role,
+          username: profile.username ?? undefined,
+        },
       };
     }
 
-    // Get business information (business_type, logo_url)
+    // ── Owner path ───────────────────────────────────────────────────────────
     const { data: businessInfo, error: businessError } = await supabase
       .from("business_information")
       .select("business_type, logo_url")
       .eq("user_id", user.id)
       .single();
 
-    if (businessError) {
-      console.error("Business info fetch error:", businessError);
-      return {
-        success: false,
-        error: "Failed to fetch business information",
-      };
+    if (businessError || !businessInfo) {
+      return { success: false, error: "Failed to fetch business information" };
     }
-
-    // Generate initials from business name
-    const generateInitials = (name: string): string => {
-      const words = name.trim().split(" ");
-      if (words.length === 1) {
-        return words[0].substring(0, 2).toUpperCase();
-      }
-      return words
-        .slice(0, 2)
-        .map((word) => word.charAt(0))
-        .join("")
-        .toUpperCase();
-    };
 
     return {
       success: true,
       data: {
         businessName: profile.business_name,
         businessType: businessInfo.business_type,
-        logoUrl: businessInfo.logo_url,
+        logoUrl: businessInfo.logo_url ?? undefined,
         email: user.email || "",
         initials: generateInitials(profile.business_name),
+        role: profile.role,
       },
     };
   } catch (error) {

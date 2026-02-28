@@ -1,95 +1,194 @@
-// lib/actions/order/actions.ts
+﻿// lib/actions/order/actions.ts
 "use server";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   CreateOrderDTO,
+  MenuSearchResult,
   Order,
   OrderItemDetail,
-  OrderItemMinimal,
+  TableWithOrder,
   UpdateOrderDTO,
 } from "@/lib/types/order";
 import { revalidatePath } from "next/cache";
 
-// Helper function to get business_id for the current user
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Returns the business_id for the current user (owner OR waiter). */
 async function getCurrentUserBusinessId(): Promise<string | null> {
   const supabase = await createSupabaseServerClient();
-
   const {
     data: { user },
   } = await supabase.auth.getUser();
-
   if (!user) return null;
 
+  // Try owner first
   const { data: businessInfo } = await supabase
     .from("business_information")
     .select("id")
     .eq("user_id", user.id)
     .single();
+  if (businessInfo?.id) return businessInfo.id;
 
-  return businessInfo?.id || null;
+  // Fallback: waiter
+  const { data: profile } = await supabase
+    .from("user_profiles")
+    .select("employer_business_id")
+    .eq("id", user.id)
+    .single();
+  return profile?.employer_business_id || null;
 }
 
-// Helper function to calculate order details
-async function calculateOrderDetails(
-  items: Array<{
-    menu_item_id: string;
-    size_id: string;
-    quantity: number;
-    modifiers?: string[];
-  }>,
-): Promise<{
+// ---------------------------------------------------------------------------
+// Search menu items
+// ---------------------------------------------------------------------------
+
+export async function searchMenuItems(query: string): Promise<{
   success: boolean;
-  orderItems?: OrderItemDetail[];
+  results?: MenuSearchResult[];
   error?: string;
 }> {
   try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+    if (!query.trim()) return { success: true, results: [] };
+
     const supabase = await createSupabaseServerClient();
-    const orderItems: OrderItemDetail[] = [];
+    const { data, error } = await supabase
+      .from("menu_items")
+      .select(
+        `
+        id, name, description, image_url, is_vegetarian, has_multiple_sizes,
+        menu_categories!inner(id, name, business_id),
+        menu_item_sizes(id, size_name, price, display_order)
+      `,
+      )
+      .eq("menu_categories.business_id", businessId)
+      .eq("is_available", true)
+      .ilike("name", `%${query}%`)
+      .order("name", { ascending: true })
+      .limit(20);
 
-    for (const item of items) {
-      // Fetch the price from menu_item_sizes
-      const { data: sizeData, error: sizeError } = await supabase
-        .from("menu_item_sizes")
-        .select("price")
-        .eq("id", item.size_id)
-        .eq("item_id", item.menu_item_id)
-        .single();
+    if (error) throw error;
 
-      if (sizeError || !sizeData) {
-        return {
-          success: false,
-          error: `Invalid size for menu item ${item.menu_item_id}`,
-        };
-      }
+    const results: MenuSearchResult[] = (data || []).map((item: any) => ({
+      id: item.id,
+      name: item.name,
+      description: item.description ?? undefined,
+      image_url: item.image_url ?? undefined,
+      is_vegetarian: item.is_vegetarian,
+      has_multiple_sizes: item.has_multiple_sizes,
+      category_name: (item.menu_categories as any)?.name ?? "",
+      sizes: (item.menu_item_sizes || [])
+        .sort((a: any, b: any) => a.display_order - b.display_order)
+        .map((s: any) => ({
+          id: s.id,
+          size_name: s.size_name,
+          price: Number(s.price),
+        })),
+    }));
 
-      const unitPrice = Number(sizeData.price);
-      const subtotal = unitPrice * item.quantity;
-
-      orderItems.push({
-        menu_item_id: item.menu_item_id,
-        size_id: item.size_id,
-        unit_price: unitPrice,
-        quantity: item.quantity,
-        subtotal: subtotal,
-        modifiers: item.modifiers || [],
-      });
-    }
-
-    return { success: true, orderItems };
+    return { success: true, results };
   } catch (error) {
-    console.error("Error calculating order details:", error);
+    console.error("Error searching menu items:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Failed to calculate order details",
+      error: error instanceof Error ? error.message : "Search failed",
     };
   }
 }
 
+// ---------------------------------------------------------------------------
+// Get all tables with active order status
+// ---------------------------------------------------------------------------
+
+export async function getTablesWithOrderStatus(): Promise<{
+  success: boolean;
+  tables?: TableWithOrder[];
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { data: tables, error: tablesError } = await supabase
+      .from("restaurant_tables")
+      .select("*")
+      .eq("business_id", businessId)
+      .eq("is_active", true)
+      .order("table_number", { ascending: true });
+
+    if (tablesError) throw tablesError;
+
+    const tableIds = (tables || []).map((t) => t.id);
+    let activeOrders: Order[] = [];
+
+    if (tableIds.length > 0) {
+      const { data: orders, error: ordersError } = await supabase
+        .from("orders")
+        .select("*")
+        .eq("business_id", businessId)
+        .eq("payment_status", "pending")
+        .in("table_id", tableIds);
+      if (ordersError) throw ordersError;
+      activeOrders = (orders || []) as Order[];
+    }
+
+    const tablesWithOrders: TableWithOrder[] = (tables || []).map((table) => ({
+      ...table,
+      active_order: activeOrders.find((o) => o.table_id === table.id) ?? null,
+    }));
+
+    return { success: true, tables: tablesWithOrders };
+  } catch (error) {
+    console.error("Error fetching tables with order status:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to fetch tables",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Get active order for a specific table
+// ---------------------------------------------------------------------------
+
+export async function getActiveOrderForTable(tableId: string): Promise<{
+  success: boolean;
+  order?: Order | null;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { data: order, error } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("business_id", businessId)
+      .eq("table_id", tableId)
+      .eq("payment_status", "pending")
+      .maybeSingle();
+
+    if (error) throw error;
+    return { success: true, order: order as Order | null };
+  } catch (error) {
+    console.error("Error fetching active order for table:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to fetch order",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Create a new order
+// ---------------------------------------------------------------------------
+
 export async function createOrder(data: CreateOrderDTO): Promise<{
   success: boolean;
   order?: Order;
@@ -97,50 +196,55 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
 }> {
   try {
     const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    if (!businessId) return { success: false, error: "Business not found" };
 
     const supabase = await createSupabaseServerClient();
 
-    // Verify table belongs to this business
     const { data: tableData, error: tableError } = await supabase
       .from("restaurant_tables")
       .select("id")
       .eq("id", data.table_id)
       .eq("business_id", businessId)
       .single();
-
-    if (tableError || !tableData) {
+    if (tableError || !tableData)
       return { success: false, error: "Invalid table" };
-    }
 
-    // Calculate order items with prices
-    const calculationResult = await calculateOrderDetails(data.items);
-    if (!calculationResult.success || !calculationResult.orderItems) {
+    const { data: existingOrder } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("table_id", data.table_id)
+      .eq("payment_status", "pending")
+      .maybeSingle();
+    if (existingOrder) {
       return {
         success: false,
-        error: calculationResult.error || "Failed to calculate order",
+        error: "This table already has an active order. Use edit instead.",
       };
     }
 
-    // Calculate total
-    const itemsTotal = calculationResult.orderItems.reduce(
-      (sum, item) => sum + item.subtotal,
-      0,
-    );
-    const tax = data.tax || 0;
-    const total = itemsTotal + tax;
+    const built = await buildOrderItems(supabase, data.items);
+    if (!built.success || !built.items)
+      return { success: false, error: built.error };
 
-    // Create order
+    const subtotal = built.items.reduce((sum, i) => sum + i.subtotal, 0);
+    const gstRate = data.gst_rate ?? 0;
+    const serviceChargeRate = data.service_charge_rate ?? 0;
+    const total =
+      subtotal +
+      subtotal * (gstRate / 100) +
+      subtotal * (serviceChargeRate / 100);
+
     const { data: order, error: orderError } = await supabase
       .from("orders")
       .insert({
         business_id: businessId,
         table_id: data.table_id,
-        items: calculationResult.orderItems,
-        tax: tax,
-        total: total,
+        items: built.items,
+        special_note: data.special_note || null,
+        subtotal,
+        gst_rate: gstRate,
+        service_charge_rate: serviceChargeRate,
+        total,
         payment_status: "pending",
       })
       .select()
@@ -149,7 +253,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (orderError) throw orderError;
 
     revalidatePath("/owner-dashboard/order");
-    return { success: true, order };
+    return { success: true, order: order as Order };
   } catch (error) {
     console.error("Error creating order:", error);
     return {
@@ -159,24 +263,19 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
   }
 }
 
-// Update an existing order (only if payment_status is pending)
+// ---------------------------------------------------------------------------
+// Update an existing pending order (edit flow)
+// ---------------------------------------------------------------------------
+
 export async function updateOrder(
   orderId: string,
   data: UpdateOrderDTO,
-): Promise<{
-  success: boolean;
-  order?: Order;
-  error?: string;
-}> {
+): Promise<{ success: boolean; order?: Order; error?: string }> {
   try {
     const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    if (!businessId) return { success: false, error: "Business not found" };
 
     const supabase = await createSupabaseServerClient();
-
-    // Check if order exists and belongs to this business
     const { data: existingOrder, error: fetchError } = await supabase
       .from("orders")
       .select("*")
@@ -184,168 +283,41 @@ export async function updateOrder(
       .eq("business_id", businessId)
       .single();
 
-    if (fetchError || !existingOrder) {
+    if (fetchError || !existingOrder)
       return { success: false, error: "Order not found" };
-    }
-
-    // Only allow updates if payment is pending
     if (existingOrder.payment_status !== "pending") {
-      return {
-        success: false,
-        error: "Cannot update order after payment completion",
-      };
+      return { success: false, error: "Cannot update a completed order" };
     }
 
-    // If items are being updated, recalculate everything
+    let items = existingOrder.items as OrderItemDetail[];
     if (data.items) {
-      const calculationResult = await calculateOrderDetails(data.items);
-      if (!calculationResult.success || !calculationResult.orderItems) {
-        return {
-          success: false,
-          error: calculationResult.error || "Failed to calculate order",
-        };
-      }
-
-      const itemsTotal = calculationResult.orderItems.reduce(
-        (sum, item) => sum + item.subtotal,
-        0,
-      );
-      const tax = data.tax !== undefined ? data.tax : existingOrder.tax;
-      const total = itemsTotal + tax;
-
-      const { data: updatedOrder, error: updateError } = await supabase
-        .from("orders")
-        .update({
-          items: calculationResult.orderItems,
-          tax: tax,
-          total: total,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", orderId)
-        .select()
-        .single();
-
-      if (updateError) throw updateError;
-
-      revalidatePath("/owner-dashboard/order");
-      return { success: true, order: updatedOrder };
+      const built = await buildOrderItems(supabase, data.items);
+      if (!built.success || !built.items)
+        return { success: false, error: built.error };
+      items = built.items;
     }
 
-    // If only tax is being updated
-    if (data.tax !== undefined) {
-      const itemsTotal = (existingOrder.items as OrderItemDetail[]).reduce(
-        (sum, item) => sum + item.subtotal,
-        0,
-      );
-      const total = itemsTotal + data.tax;
+    const subtotal = items.reduce((sum, i) => sum + i.subtotal, 0);
+    const gstRate = data.gst_rate ?? existingOrder.gst_rate ?? 0;
+    const serviceChargeRate =
+      data.service_charge_rate ?? existingOrder.service_charge_rate ?? 0;
+    const total =
+      subtotal +
+      subtotal * (gstRate / 100) +
+      subtotal * (serviceChargeRate / 100);
 
-      const { data: updatedOrder, error: updateError } = await supabase
-        .from("orders")
-        .update({
-          tax: data.tax,
-          total: total,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", orderId)
-        .select()
-        .single();
-
-      if (updateError) throw updateError;
-
-      revalidatePath("/owner-dashboard/order");
-      return { success: true, order: updatedOrder };
-    }
-
-    return { success: true, order: existingOrder };
-  } catch (error) {
-    console.error("Error updating order:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to update order",
-    };
-  }
-}
-
-// Get order by ID
-export async function getOrder(orderId: string): Promise<{
-  success: boolean;
-  order?: Order;
-  error?: string;
-}> {
-  try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
-
-    const supabase = await createSupabaseServerClient();
-
-    const { data: order, error: fetchError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !order) {
-      return { success: false, error: "Order not found" };
-    }
-
-    return { success: true, order };
-  } catch (error) {
-    console.error("Error fetching order:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch order",
-    };
-  }
-}
-
-// Complete payment and archive order details
-export async function completePayment(orderId: string): Promise<{
-  success: boolean;
-  order?: Order;
-  error?: string;
-}> {
-  try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
-
-    const supabase = await createSupabaseServerClient();
-
-    // Get the order
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !existingOrder) {
-      return { success: false, error: "Order not found" };
-    }
-
-    // Check if already completed
-    if (existingOrder.payment_status === "completed") {
-      return { success: false, error: "Payment already completed" };
-    }
-
-    // Convert detailed items to minimal format
-    const minimalItems: OrderItemMinimal[] = (
-      existingOrder.items as OrderItemDetail[]
-    ).map((item) => ({
-      menu_item_id: item.menu_item_id,
-      quantity: item.quantity,
-    }));
-
-    // Update order: mark as completed and replace items with minimal data
-    const { data: completedOrder, error: updateError } = await supabase
+    const { data: updatedOrder, error: updateError } = await supabase
       .from("orders")
       .update({
-        items: minimalItems,
-        payment_status: "completed",
+        items,
+        special_note:
+          data.special_note !== undefined
+            ? data.special_note
+            : existingOrder.special_note,
+        subtotal,
+        gst_rate: gstRate,
+        service_charge_rate: serviceChargeRate,
+        total,
         updated_at: new Date().toISOString(),
       })
       .eq("id", orderId)
@@ -355,7 +327,73 @@ export async function completePayment(orderId: string): Promise<{
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
-    return { success: true, order: completedOrder };
+    return { success: true, order: updatedOrder as Order };
+  } catch (error) {
+    console.error("Error updating order:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to update order",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Update only tax rates (owner adjusts GST / service charge in summary view)
+// ---------------------------------------------------------------------------
+
+export async function updateOrderTaxRates(
+  orderId: string,
+  gstRate: number,
+  serviceChargeRate: number,
+): Promise<{ success: boolean; order?: Order; error?: string }> {
+  return updateOrder(orderId, {
+    gst_rate: gstRate,
+    service_charge_rate: serviceChargeRate,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Complete payment
+// ---------------------------------------------------------------------------
+
+export async function completePayment(orderId: string): Promise<{
+  success: boolean;
+  order?: Order;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { data: existingOrder, error: fetchError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("id", orderId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (fetchError || !existingOrder)
+      return { success: false, error: "Order not found" };
+    if (existingOrder.payment_status === "completed") {
+      return { success: false, error: "Payment already completed" };
+    }
+
+    const { data: completedOrder, error: updateError } = await supabase
+      .from("orders")
+      .update({
+        payment_status: "completed",
+        paid_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", orderId)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+
+    revalidatePath("/owner-dashboard/order");
+    return { success: true, order: completedOrder as Order };
   } catch (error) {
     console.error("Error completing payment:", error);
     return {
@@ -364,4 +402,42 @@ export async function completePayment(orderId: string): Promise<{
         error instanceof Error ? error.message : "Failed to complete payment",
     };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Internal: snapshot helper
+// ---------------------------------------------------------------------------
+
+async function buildOrderItems(
+  supabase: any,
+  items: Array<{ menu_item_id: string; size_id: string; quantity: number }>,
+): Promise<{ success: boolean; items?: OrderItemDetail[]; error?: string }> {
+  const result: OrderItemDetail[] = [];
+  for (const item of items) {
+    const { data: sizeData, error: sizeError } = await supabase
+      .from("menu_item_sizes")
+      .select("id, size_name, price, menu_items(id, name)")
+      .eq("id", item.size_id)
+      .eq("item_id", item.menu_item_id)
+      .single();
+
+    if (sizeError || !sizeData) {
+      return {
+        success: false,
+        error: `Could not find size for item ${item.menu_item_id}`,
+      };
+    }
+
+    const unitPrice = Number(sizeData.price);
+    result.push({
+      menu_item_id: item.menu_item_id,
+      size_id: item.size_id,
+      item_name: (sizeData.menu_items as any)?.name ?? "Unknown",
+      size_name: sizeData.size_name,
+      unit_price: unitPrice,
+      quantity: item.quantity,
+      subtotal: unitPrice * item.quantity,
+    });
+  }
+  return { success: true, items: result };
 }

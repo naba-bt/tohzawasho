@@ -41,14 +41,14 @@ export async function middleware(request: NextRequest) {
         },
         setAll(cookiesToSet) {
           cookiesToSet.forEach(({ name, value, options }) =>
-            request.cookies.set(name, value)
+            request.cookies.set(name, value),
           );
           cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options)
+            response.cookies.set(name, value, options),
           );
         },
       },
-    }
+    },
   );
 
   // Get the pathname from the URL
@@ -124,14 +124,18 @@ export async function middleware(request: NextRequest) {
   }
 
   // If user is not approved, sign them out and redirect to login
+  // (Waiters are always approved so this effectively only blocks pending/rejected owners)
   if (profile?.status !== "approved" && !path.startsWith("/api/")) {
     const redirectUrl = new URL("/login", request.url);
     return NextResponse.redirect(redirectUrl);
   }
 
-  // Check if first login and trying to access any page other than information-setup
+  // If first login and trying to access any page other than information-setup
+  // Waiters skip this — they never have first_login=true
   if (
     profile?.first_login &&
+    profile?.role !== "waiter" &&
+    profile?.role !== "kitchen" &&
     path !== "/information-setup" &&
     !path.startsWith("/api/")
   ) {
@@ -147,7 +151,12 @@ export async function middleware(request: NextRequest) {
   ) {
     if (profile?.role === "restaurant-owner") {
       return NextResponse.redirect(
-        new URL("/owner-dashboard/menu-setup", request.url)
+        new URL("/owner-dashboard/menu-setup", request.url),
+      );
+    }
+    if (profile?.role === "waiter" || profile?.role === "kitchen") {
+      return NextResponse.redirect(
+        new URL("/owner-dashboard/order", request.url),
       );
     }
     return NextResponse.redirect(new URL("/login", request.url));
@@ -157,14 +166,28 @@ export async function middleware(request: NextRequest) {
   if (
     restaurantOwnerRoutes.some((route) => path.startsWith(route)) &&
     profile?.role !== "restaurant-owner" &&
+    profile?.role !== "waiter" &&
+    profile?.role !== "kitchen" &&
     !path.startsWith("/api/")
   ) {
     if (profile?.role === "super-admin") {
       return NextResponse.redirect(
-        new URL("/super-admin-dashboard/dashboard", request.url)
+        new URL("/super-admin-dashboard/dashboard", request.url),
       );
     }
     return NextResponse.redirect(new URL("/login", request.url));
+  }
+
+  // Waiters/kitchen can ONLY access the order page — redirect everything else to it
+  if (
+    (profile?.role === "waiter" || profile?.role === "kitchen") &&
+    restaurantOwnerRoutes.some((route) => path.startsWith(route)) &&
+    !path.startsWith("/owner-dashboard/order") &&
+    !path.startsWith("/api/")
+  ) {
+    return NextResponse.redirect(
+      new URL("/owner-dashboard/order", request.url),
+    );
   }
 
   // User can access the requested page

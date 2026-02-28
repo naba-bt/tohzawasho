@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import {
   Select,
   SelectContent,
@@ -72,13 +73,13 @@ interface CategoryCardProps {
   // New callback for category creation
   onCategoryCreate?: (
     tempId: string,
-    newCategory: { id: string; name: string }
+    newCategory: { id: string; name: string },
   ) => void;
   // New callbacks for menu item operations
   onMenuItemAdd?: (categoryId: string, newItem: DatabaseMenuItem) => void;
   onMenuItemUpdate?: (
     categoryId: string,
-    updatedItem: DatabaseMenuItem
+    updatedItem: DatabaseMenuItem,
   ) => void;
   onMenuItemDelete?: (categoryId: string, itemId: string) => void;
 }
@@ -115,15 +116,15 @@ function MenuItemForm({
   const [name, setName] = useState(editItem?.name || "");
   const [description, setDescription] = useState(editItem?.description || "");
   const [isVegetarian, setIsVegetarian] = useState<boolean | null>(
-    editItem?.is_vegetarian !== undefined ? editItem.is_vegetarian : null
+    editItem?.is_vegetarian !== undefined ? editItem.is_vegetarian : null,
   );
   const [hasMultipleSizes, setHasMultipleSizes] = useState(
-    editItem?.has_multiple_sizes || false
+    editItem?.has_multiple_sizes || false,
   );
   const [singlePrice, setSinglePrice] = useState(
     editItem && !editItem.has_multiple_sizes
       ? editItem.sizes?.[0]?.price.toString() || ""
-      : ""
+      : "",
   );
   const [sizes, setSizes] = useState<
     Array<{ size_name: string; price: string }>
@@ -133,14 +134,14 @@ function MenuItemForm({
           size_name: s.size_name,
           price: s.price.toString(),
         }))
-      : [{ size_name: "", price: "" }]
+      : [{ size_name: "", price: "" }],
   );
   const [isSaving, setIsSaving] = useState(false);
 
   // Image handling
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string>(
-    editItem?.image_url || "/default-food-img.png"
+    editItem?.image_url || "/default-food-img.png",
   );
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
@@ -162,13 +163,13 @@ function MenuItemForm({
       setName(editItem.name);
       setDescription(editItem.description || "");
       setIsVegetarian(
-        editItem.is_vegetarian !== undefined ? editItem.is_vegetarian : null
+        editItem.is_vegetarian !== undefined ? editItem.is_vegetarian : null,
       );
       setHasMultipleSizes(editItem.has_multiple_sizes);
       setSinglePrice(
         !editItem.has_multiple_sizes
           ? editItem.sizes?.[0]?.price.toString() || ""
-          : ""
+          : "",
       );
       setSizes(
         editItem.has_multiple_sizes && editItem.sizes
@@ -176,7 +177,7 @@ function MenuItemForm({
               size_name: s.size_name,
               price: s.price.toString(),
             }))
-          : [{ size_name: "", price: "" }]
+          : [{ size_name: "", price: "" }],
       );
       setImagePreviewUrl(editItem.image_url || "/default-food-img.png");
     }
@@ -201,10 +202,12 @@ function MenuItemForm({
   const updateSize = (
     index: number,
     field: "size_name" | "price",
-    value: string
+    value: string,
   ) => {
     setSizes(
-      sizes.map((size, i) => (i === index ? { ...size, [field]: value } : size))
+      sizes.map((size, i) =>
+        i === index ? { ...size, [field]: value } : size,
+      ),
     );
   };
 
@@ -223,7 +226,7 @@ function MenuItemForm({
 
     if (hasMultipleSizes) {
       const validSizes = sizes.filter(
-        (size) => size.size_name.trim() && size.price.trim()
+        (size) => size.size_name.trim() && size.price.trim(),
       );
       if (validSizes.length === 0) {
         alert("Please add at least one valid size");
@@ -252,14 +255,14 @@ function MenuItemForm({
         setIsUploadingImage(true);
         const uploadResult = await uploadImageWithCompression(
           selectedImageFile,
-          uploadMenuItemImage
+          uploadMenuItemImage,
         );
         if (uploadResult.success && uploadResult.url) {
           finalImageUrl = uploadResult.url;
         } else {
           console.error("Image upload failed:", uploadResult.error);
           alert(
-            "Image upload failed, but item will be saved with current image"
+            "Image upload failed, but item will be saved with current image",
           );
         }
         setIsUploadingImage(false);
@@ -504,12 +507,12 @@ function MenuItemForm({
             {isUploadingImage
               ? "Uploading..."
               : isLoading || isSaving
-              ? isEditMode
-                ? "Updating..."
-                : "Saving..."
-              : isEditMode
-              ? "Update Item"
-              : "Save Item"}
+                ? isEditMode
+                  ? "Updating..."
+                  : "Saving..."
+                : isEditMode
+                  ? "Update Item"
+                  : "Save Item"}
           </Button>
         </div>
       </CardContent>
@@ -539,7 +542,10 @@ export default function CategoryCard({
   // Loading states for menu item operations
   const [isCreatingItem, setIsCreatingItem] = useState(false);
   const [isUpdatingItem, setIsUpdatingItem] = useState(false);
-  const [isDeletingItem, setIsDeletingItem] = useState<string | null>(null); // Store the ID of item being deleted
+  const [isDeletingItem, setIsDeletingItem] = useState<string | null>(null);
+  const [pendingDeleteItemId, setPendingDeleteItemId] = useState<string | null>(
+    null,
+  );
 
   // Loading state for category creation
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
@@ -635,25 +641,29 @@ export default function CategoryCard({
     }
   };
 
-  const handleDeleteExistingItem = async (itemId: string) => {
-    if (window.confirm("Are you sure you want to delete this item?")) {
-      try {
-        setIsDeletingItem(itemId);
-        const result = await deleteMenuItem(itemId);
-        if (result.success) {
-          // Use callback to update parent state instead of page refresh
-          if (onMenuItemDelete) {
-            onMenuItemDelete(id, itemId);
-          }
-        } else {
-          alert("Failed to delete menu item");
+  const handleDeleteExistingItem = (itemId: string) => {
+    setPendingDeleteItemId(itemId);
+  };
+
+  const handleConfirmDeleteItem = async () => {
+    if (!pendingDeleteItemId) return;
+    const itemId = pendingDeleteItemId;
+    setPendingDeleteItemId(null);
+    try {
+      setIsDeletingItem(itemId);
+      const result = await deleteMenuItem(itemId);
+      if (result.success) {
+        if (onMenuItemDelete) {
+          onMenuItemDelete(id, itemId);
         }
-      } catch (error) {
-        console.error("Error deleting menu item:", error);
-        alert("Error deleting menu item");
-      } finally {
-        setIsDeletingItem(null);
+      } else {
+        alert("Failed to delete menu item");
       }
+    } catch (error) {
+      console.error("Error deleting menu item:", error);
+      alert("Error deleting menu item");
+    } finally {
+      setIsDeletingItem(null);
     }
   };
 
@@ -784,229 +794,243 @@ export default function CategoryCard({
   }
 
   return (
-    <Card className="border bg-background shadow-sm hover:shadow-md transition-shadow">
-      <CardHeader className="p-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-3 flex-1">
-            <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 text-primary">
-              <span className="text-lg font-medium">=</span>
+    <>
+      <Card className="border bg-background shadow-sm hover:shadow-md transition-shadow">
+        <CardHeader className="p-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3 flex-1">
+              <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 text-primary">
+                <span className="text-lg font-medium">=</span>
+              </div>
+              <div className="flex-1">
+                <span className="text-base font-medium">
+                  {title || "Untitled Category"}
+                </span>
+                {!isOpen && existingItems.length > 0 && (
+                  <p className="text-sm text-muted-foreground">
+                    {existingItems
+                      .slice(0, 2)
+                      .map((item) => item.name)
+                      .join(", ")}
+                    {existingItems.length > 2 &&
+                      ` +${existingItems.length - 2} more`}
+                  </p>
+                )}
+              </div>
             </div>
-            <div className="flex-1">
-              <span className="text-base font-medium">
-                {title || "Untitled Category"}
-              </span>
-              {!isOpen && existingItems.length > 0 && (
-                <p className="text-sm text-muted-foreground">
-                  {existingItems
-                    .slice(0, 2)
-                    .map((item) => item.name)
-                    .join(", ")}
-                  {existingItems.length > 2 &&
-                    ` +${existingItems.length - 2} more`}
-                </p>
+
+            <div className="flex items-center gap-2">
+              {getTotalItemCount() > 0 && (
+                <Badge variant="secondary" className="text-xs">
+                  {getTotalItemCount()} items
+                </Badge>
               )}
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="h-8 w-8">
+                    <MoreVertical className="h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem
+                    onClick={() => setIsEditingLocal(true)}
+                    className="cursor-pointer"
+                  >
+                    <Edit className="mr-2 h-4 w-4" />
+                    Edit Category
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => onDelete?.(id)}
+                    className="cursor-pointer text-red-600 hover:text-red-700"
+                  >
+                    <Trash2 className="mr-2 h-4 w-4" />
+                    Delete Category
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                onClick={() => {
+                  const newOpenState = !isOpen;
+                  onOpenChange(newOpenState);
+                  // Close edit forms when collapsing the category
+                  if (!newOpenState) {
+                    setEditingItem(null);
+                    setShowNewItemForm(false);
+                  }
+                }}
+              >
+                {isOpen ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </Button>
             </div>
           </div>
+        </CardHeader>
 
-          <div className="flex items-center gap-2">
-            {getTotalItemCount() > 0 && (
-              <Badge variant="secondary" className="text-xs">
-                {getTotalItemCount()} items
-              </Badge>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8">
-                  <MoreVertical className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem
-                  onClick={() => setIsEditingLocal(true)}
-                  className="cursor-pointer"
-                >
-                  <Edit className="mr-2 h-4 w-4" />
-                  Edit Category
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => onDelete?.(id)}
-                  className="cursor-pointer text-red-600 hover:text-red-700"
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete Category
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => {
-                const newOpenState = !isOpen;
-                onOpenChange(newOpenState);
-                // Close edit forms when collapsing the category
-                if (!newOpenState) {
-                  setEditingItem(null);
-                  setShowNewItemForm(false);
-                }
-              }}
-            >
-              {isOpen ? (
-                <ChevronUp className="h-4 w-4" />
-              ) : (
-                <ChevronDown className="h-4 w-4" />
-              )}
-            </Button>
-          </div>
-        </div>
-      </CardHeader>
-
-      {isOpen && (
-        <CardContent className="px-4 pb-4 space-y-3">
-          {/* Existing Items */}
-          {existingItems.map((item) => (
-            <React.Fragment key={item.id}>
-              <Card className="border">
-                <CardContent className="p-3">
-                  <div className="flex items-center gap-3">
-                    {/* Item Image */}
-                    <div className="relative w-12 h-12 rounded-md overflow-hidden flex-shrink-0">
-                      <Image
-                        src={item.image_url || "/default-food-img.png"}
-                        alt={item.name}
-                        fill
-                        className="object-cover"
-                      />
-                    </div>
-
-                    {/* Item Details */}
-                    <div className="flex-1 min-w-0">
-                      <h4 className="text-sm font-medium truncate">
-                        {item.name}
-                      </h4>
-                      {item.description && (
-                        <p className="text-xs text-muted-foreground truncate">
-                          {item.description}
-                        </p>
-                      )}
-                      <div className="text-sm font-medium text-primary">
-                        {formatItemPrice(item)}
+        {isOpen && (
+          <CardContent className="px-4 pb-4 space-y-3">
+            {/* Existing Items */}
+            {existingItems.map((item) => (
+              <React.Fragment key={item.id}>
+                <Card className="border">
+                  <CardContent className="p-3">
+                    <div className="flex items-center gap-3">
+                      {/* Item Image */}
+                      <div className="relative w-12 h-12 rounded-md overflow-hidden flex-shrink-0">
+                        <Image
+                          src={item.image_url || "/default-food-img.png"}
+                          alt={item.name}
+                          fill
+                          className="object-cover"
+                        />
                       </div>
-                      {item.has_multiple_sizes && item.sizes && (
-                        <div className="text-xs text-muted-foreground">
-                          {item.sizes
-                            .map((s) => `${s.size_name}: Nu.${s.price}`)
-                            .join(", ")}
-                        </div>
-                      )}
-                    </div>
 
-                    {/* Action Buttons */}
-                    <div className="flex items-center gap-1 flex-shrink-0">
-                      {item.is_vegetarian !== null && (
-                        <div
-                          className="px-3 py-2"
-                          title={
-                            item.is_vegetarian ? "Vegetarian" : "Non-Vegetarian"
-                          }
-                        >
+                      {/* Item Details */}
+                      <div className="flex-1 min-w-0">
+                        <h4 className="text-sm font-medium truncate">
+                          {item.name}
+                        </h4>
+                        {item.description && (
+                          <p className="text-xs text-muted-foreground truncate">
+                            {item.description}
+                          </p>
+                        )}
+                        <div className="text-sm font-medium text-primary">
+                          {formatItemPrice(item)}
+                        </div>
+                        {item.has_multiple_sizes && item.sizes && (
+                          <div className="text-xs text-muted-foreground">
+                            {item.sizes
+                              .map((s) => `${s.size_name}: Nu.${s.price}`)
+                              .join(", ")}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Action Buttons */}
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        {item.is_vegetarian !== null && (
                           <div
-                            className={`w-4 h-4 rounded-sm border-2 flex items-center justify-center bg-white ${
+                            className="px-3 py-2"
+                            title={
                               item.is_vegetarian
-                                ? "border-green-600"
-                                : "border-red-600"
-                            }`}
+                                ? "Vegetarian"
+                                : "Non-Vegetarian"
+                            }
                           >
                             <div
-                              className={`w-2 h-2 rounded-full ${
+                              className={`w-4 h-4 rounded-sm border-2 flex items-center justify-center bg-white ${
                                 item.is_vegetarian
-                                  ? "bg-green-600"
-                                  : "bg-red-600"
+                                  ? "border-green-600"
+                                  : "border-red-600"
                               }`}
-                            />
+                            >
+                              <div
+                                className={`w-2 h-2 rounded-full ${
+                                  item.is_vegetarian
+                                    ? "bg-green-600"
+                                    : "bg-red-600"
+                                }`}
+                              />
+                            </div>
                           </div>
-                        </div>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setEditingItem(item)}
-                        disabled={isDeletingItem === item.id}
-                      >
-                        <Edit className="h-3 w-3" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleDeleteExistingItem(item.id)}
-                        className="text-red-600 hover:text-red-700"
-                        disabled={isDeletingItem === item.id}
-                      >
-                        {isDeletingItem === item.id ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-3 w-3" />
                         )}
-                      </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setEditingItem(item)}
+                          disabled={isDeletingItem === item.id}
+                        >
+                          <Edit className="h-3 w-3" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleDeleteExistingItem(item.id)}
+                          className="text-red-600 hover:text-red-700"
+                          disabled={isDeletingItem === item.id}
+                        >
+                          {isDeletingItem === item.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                </CardContent>
-              </Card>
+                  </CardContent>
+                </Card>
 
-              {/* Edit Item Form - shown right below the item being edited */}
-              {editingItem?.id === item.id && (
-                <MenuItemForm
-                  isOpen={!!editingItem}
-                  onToggle={(isOpen) => !isOpen && setEditingItem(null)}
-                  onDelete={() => setEditingItem(null)}
-                  onSave={handleSaveEditItem}
-                  editItem={editingItem}
-                  isLoading={isUpdatingItem}
-                />
-              )}
-            </React.Fragment>
-          ))}
+                {/* Edit Item Form - shown right below the item being edited */}
+                {editingItem?.id === item.id && (
+                  <MenuItemForm
+                    isOpen={!!editingItem}
+                    onToggle={(isOpen) => !isOpen && setEditingItem(null)}
+                    onDelete={() => setEditingItem(null)}
+                    onSave={handleSaveEditItem}
+                    editItem={editingItem}
+                    isLoading={isUpdatingItem}
+                  />
+                )}
+              </React.Fragment>
+            ))}
 
-          {/* New Item Form */}
-          {showNewItemForm && (
-            <MenuItemForm
-              isOpen={showNewItemForm}
-              onToggle={setShowNewItemForm}
-              onDelete={() => setShowNewItemForm(false)}
-              onSave={handleSaveNewItem}
-              isLoading={isCreatingItem}
-            />
-          )}
+            {/* New Item Form */}
+            {showNewItemForm && (
+              <MenuItemForm
+                isOpen={showNewItemForm}
+                onToggle={setShowNewItemForm}
+                onDelete={() => setShowNewItemForm(false)}
+                onSave={handleSaveNewItem}
+                isLoading={isCreatingItem}
+              />
+            )}
 
-          {/* Add Item Button */}
-          <Button
-            variant="outline"
-            className="w-full border-dashed border-primary text-primary hover:bg-primary/5"
-            onClick={() => setShowNewItemForm(true)}
-            disabled={
-              showNewItemForm ||
-              !!editingItem ||
-              isCreatingItem ||
-              isUpdatingItem ||
-              !!isDeletingItem
-            }
-          >
-            <Plus className="h-4 w-4 mr-2" />
-            Add Item to {title}
-          </Button>
+            {/* Add Item Button */}
+            <Button
+              variant="outline"
+              className="w-full border-dashed border-primary text-primary hover:bg-primary/5"
+              onClick={() => setShowNewItemForm(true)}
+              disabled={
+                showNewItemForm ||
+                !!editingItem ||
+                isCreatingItem ||
+                isUpdatingItem ||
+                !!isDeletingItem
+              }
+            >
+              <Plus className="h-4 w-4 mr-2" />
+              Add Item to {title}
+            </Button>
 
-          {/* Empty State */}
-          {existingItems.length === 0 && !showNewItemForm && !editingItem && (
-            <div className="text-center py-6 text-muted-foreground">
-              <p className="text-sm">No items in this category yet</p>
-              <p className="text-xs mt-1">
-                Click the button above to add your first item
-              </p>
-            </div>
-          )}
-        </CardContent>
-      )}
-    </Card>
+            {/* Empty State */}
+            {existingItems.length === 0 && !showNewItemForm && !editingItem && (
+              <div className="text-center py-6 text-muted-foreground">
+                <p className="text-sm">No items in this category yet</p>
+                <p className="text-xs mt-1">
+                  Click the button above to add your first item
+                </p>
+              </div>
+            )}
+          </CardContent>
+        )}
+      </Card>
+      <ConfirmDialog
+        open={!!pendingDeleteItemId}
+        title="Delete menu item?"
+        description="This item will be permanently removed from this category."
+        confirmLabel="Delete"
+        destructive
+        isPending={!!isDeletingItem}
+        onConfirm={handleConfirmDeleteItem}
+        onCancel={() => setPendingDeleteItemId(null)}
+      />
+    </>
   );
 }
