@@ -1,0 +1,137 @@
+-- WARNING: This schema is for context only and is not meant to be run.
+-- Table order and constraints may not be valid for execution.
+
+CREATE TABLE public.business_hours (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  business_id uuid NOT NULL,
+  day_of_week text NOT NULL CHECK (day_of_week = ANY (ARRAY['monday'::text, 'tuesday'::text, 'wednesday'::text, 'thursday'::text, 'friday'::text, 'saturday'::text, 'sunday'::text])),
+  opening_time time without time zone NOT NULL,
+  closing_time time without time zone NOT NULL,
+  is_closed boolean DEFAULT false,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT business_hours_pkey PRIMARY KEY (id),
+  CONSTRAINT business_hours_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
+);
+CREATE TABLE public.business_information (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  business_type text NOT NULL,
+  location text NOT NULL,
+  logo_url text,
+  cover_photo_url text,
+  description text,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT business_information_pkey PRIMARY KEY (id),
+  CONSTRAINT business_information_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id),
+  CONSTRAINT fk_user_profiles FOREIGN KEY (user_id) REFERENCES public.user_profiles(id)
+);
+CREATE TABLE public.menu_categories (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  business_id uuid NOT NULL,
+  name text NOT NULL,
+  description text,
+  display_order integer NOT NULL DEFAULT 0,
+  is_active boolean DEFAULT true,
+  template_id text,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT menu_categories_pkey PRIMARY KEY (id),
+  CONSTRAINT menu_categories_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
+);
+CREATE TABLE public.menu_item_sizes (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  item_id uuid NOT NULL,
+  size_name text NOT NULL,
+  price numeric NOT NULL,
+  display_order integer NOT NULL DEFAULT 0,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT menu_item_sizes_pkey PRIMARY KEY (id),
+  CONSTRAINT menu_item_sizes_item_id_fkey FOREIGN KEY (item_id) REFERENCES public.menu_items(id)
+);
+CREATE TABLE public.menu_items (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  category_id uuid NOT NULL,
+  name text NOT NULL,
+  description text,
+  image_url text,
+  is_available boolean DEFAULT true,
+  is_vegetarian boolean,
+  display_order integer NOT NULL DEFAULT 0,
+  template_item_id text,
+  is_custom boolean DEFAULT false,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  has_multiple_sizes boolean DEFAULT false,
+  CONSTRAINT menu_items_pkey PRIMARY KEY (id),
+  CONSTRAINT menu_items_category_id_fkey FOREIGN KEY (category_id) REFERENCES public.menu_categories(id)
+);
+CREATE TABLE public.menu_setup_status (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  business_id uuid NOT NULL UNIQUE,
+  is_setup_complete boolean DEFAULT false,
+  setup_completed_at timestamp with time zone,
+  total_categories integer DEFAULT 0,
+  total_items integer DEFAULT 0,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT menu_setup_status_pkey PRIMARY KEY (id),
+  CONSTRAINT menu_setup_status_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
+);
+CREATE TABLE public.password_reset_tokens (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL,
+  email text NOT NULL,
+  token text NOT NULL UNIQUE,
+  otp_code text NOT NULL,
+  expires_at timestamp with time zone NOT NULL DEFAULT (now() + '00:05:00'::interval),
+  used boolean DEFAULT false,
+  attempts integer DEFAULT 0,
+  max_attempts integer DEFAULT 3,
+  created_at timestamp with time zone DEFAULT now(),
+  updated_at timestamp with time zone DEFAULT now(),
+  CONSTRAINT password_reset_tokens_pkey PRIMARY KEY (id),
+  CONSTRAINT password_reset_tokens_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id)
+);
+CREATE TABLE public.restaurant_tables (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  business_id uuid NOT NULL,
+  table_number text NOT NULL,
+  is_active boolean DEFAULT true,
+  qr_code_url text,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT restaurant_tables_pkey PRIMARY KEY (id),
+  CONSTRAINT restaurant_tables_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
+);
+CREATE TABLE public.signup_requests (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  user_id uuid,
+  business_name text NOT NULL,
+  email text NOT NULL,
+  phone_number text NOT NULL,
+  business_license_url text,
+  status text NOT NULL DEFAULT 'pending'::text CHECK (status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])),
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  reviewed_at timestamp with time zone,
+  reviewed_by uuid,
+  CONSTRAINT signup_requests_pkey PRIMARY KEY (id),
+  CONSTRAINT signup_requests_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id),
+  CONSTRAINT signup_requests_reviewed_by_fkey FOREIGN KEY (reviewed_by) REFERENCES auth.users(id)
+);
+CREATE TABLE public.user_profiles (
+  id uuid NOT NULL,
+  business_name text NOT NULL,
+  phone_number text NOT NULL,
+  business_license_url text,
+  role text NOT NULL CHECK (role = ANY (ARRAY['super-admin'::text, 'restaurant-owner'::text])),
+  status text NOT NULL DEFAULT 'pending'::text CHECK (status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])),
+  first_login boolean NOT NULL DEFAULT true,
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT user_profiles_pkey PRIMARY KEY (id),
+  CONSTRAINT user_profiles_id_fkey FOREIGN KEY (id) REFERENCES auth.users(id)
+);
