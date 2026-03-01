@@ -7,9 +7,10 @@ import TableGridView from "@/components/order/TableGridView";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
 import { getTaxSettings } from "@/lib/actions/settings/actions";
-import { Order, TableWithOrder } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
 import { OrderLoading } from "@/components/ui/dashboard-loading";
 import { OrderError } from "@/components/ui/dashboard-error";
+import { useAuth } from "@/components/AuthProvider";
 
 type ActivePanel = {
   mode: "add";
@@ -19,6 +20,11 @@ type ActivePanel = {
 } | null;
 
 export default function OrderPage() {
+  const { profile } = useAuth();
+  // Derive a safe role — kitchen/waiter/owner. Defaults to owner if profile not
+  // yet loaded (brief flash is fine; buttons are protected by role check anyway).
+  const role: OrderRole =
+    (profile?.role as OrderRole | undefined) ?? "restaurant-owner";
   const [tables, setTables] = useState<TableWithOrder[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -69,15 +75,8 @@ export default function OrderPage() {
   if (isLoading) return <OrderLoading />;
   if (error) return <OrderError message={error} onRetry={fetchData} />;
 
-  // Occupied tables first (ascending), then empty tables (ascending)
-  const sortedTables = [...tables].sort((a, b) => {
-    const aOccupied = !!a.active_order;
-    const bOccupied = !!b.active_order;
-    if (aOccupied !== bOccupied) return aOccupied ? -1 : 1;
-    const aNum = parseInt(a.table_number, 10) || 0;
-    const bNum = parseInt(b.table_number, 10) || 0;
-    return aNum - bNum;
-  });
+  // Already sorted by the server action (occupied by created_at asc, empty by table_number)
+  const sortedTables = tables;
 
   return (
     <div className="p-6 space-y-6">
@@ -113,7 +112,7 @@ export default function OrderPage() {
 
       {/* Content */}
       <div className={activePanel ? "max-w-2xl mx-auto" : ""}>
-        {activePanel ? (
+        {activePanel && role !== "kitchen" ? (
           <AddOrderPanel
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
@@ -129,6 +128,7 @@ export default function OrderPage() {
             <div className="md:hidden max-w-2xl">
               <TableAccordionList
                 tables={sortedTables}
+                role={role}
                 onAddOrder={(tableId, tableNumber) =>
                   setActivePanel({ mode: "add", tableId, tableNumber })
                 }
@@ -148,6 +148,7 @@ export default function OrderPage() {
             <div className="hidden md:block">
               <TableGridView
                 tables={sortedTables}
+                role={role}
                 onAddOrder={(tableId, tableNumber) =>
                   setActivePanel({ mode: "add", tableId, tableNumber })
                 }

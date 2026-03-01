@@ -11,11 +11,12 @@ import {
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
-import { Order, TableWithOrder } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
+  role: OrderRole;
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
@@ -23,6 +24,7 @@ interface TableAccordionListProps {
 
 export default function TableAccordionList({
   tables,
+  role,
   onAddOrder,
   onEditOrder,
   onTablePaid,
@@ -88,6 +90,7 @@ export default function TableAccordionList({
                 /* ── Order summary view ── */
                 <OrderSummary
                   order={table.active_order!}
+                  role={role}
                   onEdit={() =>
                     onEditOrder(
                       table.id,
@@ -98,19 +101,22 @@ export default function TableAccordionList({
                   onPaid={onTablePaid}
                 />
               ) : (
-                /* ── Empty table: Add / Paid buttons ── */
+                /* ── Empty table: show Add Order only for non-kitchen ── */
                 <div className="flex gap-3 pt-1">
-                  <Button
-                    variant="outline"
-                    className="flex-1 border-primary text-primary"
-                    onClick={() => onAddOrder(table.id, table.table_number)}
-                  >
-                    <Plus className="h-4 w-4 mr-1.5" />
-                    Add Order
-                  </Button>
-                  <Button variant="outline" className="flex-1" disabled>
-                    Paid
-                  </Button>
+                  {role !== "kitchen" ? (
+                    <Button
+                      variant="outline"
+                      className="w-full border-primary text-primary"
+                      onClick={() => onAddOrder(table.id, table.table_number)}
+                    >
+                      <Plus className="h-4 w-4 mr-1.5" />
+                      Add Order
+                    </Button>
+                  ) : (
+                    <p className="text-sm text-muted-foreground text-center w-full py-1">
+                      Table is empty
+                    </p>
+                  )}
                 </div>
               )}
             </AccordionContent>

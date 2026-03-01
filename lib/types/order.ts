@@ -84,6 +84,9 @@ export interface MenuSearchResult {
   }>;
 }
 
+// Role scope for the order page — derived from UserProfile.role
+export type OrderRole = "restaurant-owner" | "waiter" | "kitchen";
+
 // DTO for updating item status
 export interface UpdateItemStatusDTO {
   order_id: string;

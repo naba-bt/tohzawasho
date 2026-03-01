@@ -149,6 +149,24 @@ export async function getTablesWithOrderStatus(): Promise<{
       active_order: activeOrders.find((o) => o.table_id === table.id) ?? null,
     }));
 
+    // Sort: occupied tables first (oldest order first), then empty tables by table_number
+    tablesWithOrders.sort((a, b) => {
+      const aOrder = a.active_order;
+      const bOrder = b.active_order;
+      if (aOrder && bOrder) {
+        return (
+          new Date(aOrder.created_at).getTime() -
+          new Date(bOrder.created_at).getTime()
+        );
+      }
+      if (aOrder) return -1;
+      if (bOrder) return 1;
+      return (
+        Number(a.table_number) - Number(b.table_number) ||
+        String(a.table_number).localeCompare(String(b.table_number))
+      );
+    });
+
     return { success: true, tables: tablesWithOrders };
   } catch (error) {
     console.error("Error fetching tables with order status:", error);

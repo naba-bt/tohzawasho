@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 import { ChevronsUpDown, LogOut, User } from "lucide-react";
@@ -13,13 +13,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
 import toast from "react-hot-toast";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Button } from "@/components/ui/shadcn-button";
 
 interface StaffLogoutButtonProps {
   username?: string;
@@ -37,9 +44,13 @@ export function StaffLogoutButton({ username, role }: StaffLogoutButtonProps) {
     ? username.substring(0, 2).toUpperCase()
     : roleLabel.substring(0, 2).toUpperCase();
 
+  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
-  const handleLogout = () => setShowLogoutConfirm(true);
+  const handleLogout = () => {
+    setDropdownOpen(false);
+    setShowLogoutConfirm(true);
+  };
 
   const doLogout = async () => {
     setShowLogoutConfirm(false);
@@ -58,18 +69,40 @@ export function StaffLogoutButton({ username, role }: StaffLogoutButtonProps) {
 
   return (
     <>
-      <ConfirmDialog
-        open={showLogoutConfirm}
-        title="Log out?"
-        description="You will be signed out of your account."
-        confirmLabel="Log out"
-        destructive
-        onConfirm={doLogout}
-        onCancel={() => setShowLogoutConfirm(false)}
-      />
+      <Dialog open={showLogoutConfirm} onOpenChange={setShowLogoutConfirm}>
+        <DialogContent className="max-w-sm rounded-xl p-6" hideClose>
+          <DialogHeader className="mb-1">
+            <DialogTitle className="text-base font-semibold">
+              Log out?
+            </DialogTitle>
+            <DialogDescription className="text-sm text-muted-foreground">
+              You will be signed out of your account.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex gap-3 mt-4">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => setShowLogoutConfirm(false)}
+              disabled={isLoggingOut}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              className="flex-1 bg-red-600 hover:bg-red-700 text-white border-0"
+              onClick={doLogout}
+              disabled={isLoggingOut}
+            >
+              {isLoggingOut ? "Logging out..." : "Log out"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <SidebarMenu>
         <SidebarMenuItem>
-          <DropdownMenu>
+          <DropdownMenu open={dropdownOpen} onOpenChange={setDropdownOpen}>
             <DropdownMenuTrigger asChild>
               <SidebarMenuButton
                 size="lg"
@@ -114,6 +147,7 @@ export function StaffLogoutButton({ username, role }: StaffLogoutButtonProps) {
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem
+                onSelect={(e) => e.preventDefault()}
                 onClick={handleLogout}
                 disabled={isLoggingOut}
                 className="text-red-600 focus:text-red-600 focus:bg-red-50 cursor-pointer hover:bg-red-50 transition-colors"

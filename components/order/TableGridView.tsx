@@ -5,11 +5,12 @@ import { ChevronDown, Circle, Plus } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
-import { Order, TableWithOrder } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 
 interface TableGridViewProps {
   tables: TableWithOrder[];
+  role: OrderRole;
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
@@ -17,6 +18,7 @@ interface TableGridViewProps {
 
 export default function TableGridView({
   tables,
+  role,
   onAddOrder,
   onEditOrder,
   onTablePaid,
@@ -36,7 +38,7 @@ export default function TableGridView({
   }
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 items-start">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
       {tables.map((table) => {
         const hasOrder = !!table.active_order;
         const isOpen = openTable === table.id;
@@ -105,27 +107,35 @@ export default function TableGridView({
                 <span className="text-xs text-muted-foreground">
                   {itemCount} item{itemCount !== 1 ? "s" : ""}
                 </span>
-                <span className="text-sm font-semibold tabular-nums">
-                  Nu. {table.active_order!.total.toFixed(2)}
-                </span>
+                {role !== "kitchen" && (
+                  <span className="text-sm font-semibold tabular-nums">
+                    Nu. {table.active_order!.total.toFixed(2)}
+                  </span>
+                )}
               </div>
             )}
 
             {/* Collapsed actions for empty tables */}
             {!isOpen && !hasOrder && (
               <div className="px-4 pb-4">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onAddOrder(table.id, table.table_number);
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5 mr-1.5" />
-                  Add Order
-                </Button>
+                {role !== "kitchen" ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onAddOrder(table.id, table.table_number);
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1.5" />
+                    Add Order
+                  </Button>
+                ) : (
+                  <p className="text-xs text-muted-foreground text-center py-0.5">
+                    Table is empty
+                  </p>
+                )}
               </div>
             )}
 
@@ -135,6 +145,7 @@ export default function TableGridView({
                 {hasOrder ? (
                   <OrderSummary
                     order={table.active_order!}
+                    role={role}
                     onEdit={() =>
                       onEditOrder(
                         table.id,
