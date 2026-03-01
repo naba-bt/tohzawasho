@@ -8,6 +8,7 @@ import {
   Order,
   OrderItemDetail,
   TableWithOrder,
+  UpdateItemStatusDTO,
   UpdateOrderDTO,
 } from "@/lib/types/order";
 import { revalidatePath } from "next/cache";
@@ -440,6 +441,78 @@ export async function completePayment(orderId: string): Promise<{
 }
 
 // ---------------------------------------------------------------------------
+// Update item status (pending → preparing → served)
+// ---------------------------------------------------------------------------
+
+export async function updateItemStatus(
+  data: UpdateItemStatusDTO,
+): Promise<{ success: boolean; order?: Order; error?: string }> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+
+    // Fetch the order
+    const { data: existingOrder, error: fetchError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("id", data.order_id)
+      .eq("business_id", businessId)
+      .single();
+
+    if (fetchError || !existingOrder)
+      return { success: false, error: "Order not found" };
+
+    // Only allow status updates on pending orders
+    if (existingOrder.payment_status !== "pending") {
+      return {
+        success: false,
+        error: "Cannot update item status on a completed order",
+      };
+    }
+
+    // Find and update the specific item
+    const items = existingOrder.items as OrderItemDetail[];
+    const itemIndex = items.findIndex(
+      (item) =>
+        item.menu_item_id === data.menu_item_id &&
+        item.size_id === data.size_id,
+    );
+
+    if (itemIndex === -1) {
+      return { success: false, error: "Item not found in order" };
+    }
+
+    // Update the status
+    items[itemIndex].status = data.status;
+
+    // Save back to database
+    const { data: updatedOrder, error: updateError } = await supabase
+      .from("orders")
+      .update({
+        items,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", data.order_id)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+
+    revalidatePath("/owner-dashboard/order");
+    return { success: true, order: updatedOrder as Order };
+  } catch (error) {
+    console.error("Error updating item status:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to update item status",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Internal: snapshot helper
 // ---------------------------------------------------------------------------
 
@@ -475,6 +548,7 @@ async function buildOrderItems(
       unit_price: unitPrice,
       quantity: item.quantity,
       subtotal: unitPrice * item.quantity,
+      status: "pending", // Initial status
     });
   }
   return { success: true, items: result };

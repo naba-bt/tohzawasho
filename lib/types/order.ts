@@ -1,5 +1,8 @@
 // lib/types/order.ts
 
+// Item status in the preparation workflow
+export type ItemStatus = "pending" | "preparing" | "served";
+
 // Snapshotted order item — all display data captured at order time
 export interface OrderItemDetail {
   menu_item_id: string;
@@ -9,6 +12,7 @@ export interface OrderItemDetail {
   unit_price: number; // snapshot
   quantity: number;
   subtotal: number;
+  status: ItemStatus; // tracks preparation state
 }
 
 // Order structure
@@ -78,4 +82,12 @@ export interface MenuSearchResult {
     size_name: string;
     price: number;
   }>;
+}
+
+// DTO for updating item status
+export interface UpdateItemStatusDTO {
+  order_id: string;
+  menu_item_id: string;
+  size_id: string;
+  status: ItemStatus;
 }
