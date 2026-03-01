@@ -1,9 +1,16 @@
 // app/menu/[businessId]/[tableId]/client.tsx
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { Search, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { Search, UtensilsCrossed, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import MenuItemCard from "@/components/customer-menu/MenuItemCard";
 import MenuItemModal from "@/components/customer-menu/MenuItemModal";
 import { MenuItem } from "@/lib/types/menu";
@@ -23,37 +30,29 @@ export default function CustomerMenuClient({
 
   const [searchTerm, setSearchTerm] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
+  const [vegFilter, setVegFilter] = useState<"all" | "veg" | "non-veg">("all");
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
-  const [showScrollHint, setShowScrollHint] = useState(true);
-  const categoryScrollRef = useRef<HTMLDivElement>(null);
 
-  // Hide scroll hint when user scrolls the category section (persists until scroll)
-  useEffect(() => {
-    const categoryScroll = categoryScrollRef.current;
-    if (!categoryScroll) return;
+  // When searching, bypass category and veg filters — search all items
+  const isSearching = searchTerm.trim().length > 0;
 
-    const handleScroll = () => {
-      setShowScrollHint(false);
-    };
-
-    categoryScroll.addEventListener("scroll", handleScroll);
-
-    return () => {
-      categoryScroll.removeEventListener("scroll", handleScroll);
-    };
-  }, []);
-
-  // Filter menu items based on search and category
-  const filteredItems = menuItems.filter((item) => {
-    const matchesSearch =
-      item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.description.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory =
-      activeCategory === "all" || item.category === activeCategory;
-    return matchesSearch && matchesCategory;
-  });
+  const filteredItems = isSearching
+    ? menuItems.filter(
+        (item) =>
+          item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          item.description.toLowerCase().includes(searchTerm.toLowerCase()),
+      )
+    : menuItems.filter((item) => {
+        const matchesCategory =
+          activeCategory === "all" || item.category === activeCategory;
+        const matchesVeg =
+          vegFilter === "all" ||
+          (vegFilter === "veg" && item.isVeg) ||
+          (vegFilter === "non-veg" && !item.isVeg);
+        return matchesCategory && matchesVeg;
+      });
 
   const handleItemClick = (item: MenuItem) => {
     setSelectedItem(item);
@@ -70,17 +69,19 @@ export default function CustomerMenuClient({
       {/* Header - Redesigned */}
       <div className="bg-white shadow-sm sticky top-0 z-40">
         <div className="px-4 py-5">
-          {/* Top section with circular table number and welcome message */}
+          {/* Top section with business logo and welcome message */}
           <div className="flex items-center gap-4 mb-4">
-            <div className="flex items-center justify-center w-16 h-16 bg-primary rounded-full shadow-lg">
-              <div className="text-center">
-                <div className="text-xs font-medium text-white opacity-90">
-                  TABLE
-                </div>
-                <div className="text-lg font-bold text-white">
-                  {menuData.table.table_number}
-                </div>
-              </div>
+            <div className="flex items-center justify-center w-16 h-16 rounded-full shadow-lg overflow-hidden bg-primary/10 shrink-0">
+              {menuData.restaurant.logo_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={menuData.restaurant.logo_url}
+                  alt={menuData.restaurant.business_name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <UtensilsCrossed className="h-7 w-7 text-primary" />
+              )}
             </div>
             <div className="flex-1">
               <h1 className="text-xl font-bold text-gray-900">
@@ -106,47 +107,69 @@ export default function CustomerMenuClient({
               onChange={(e) => setSearchTerm(e.target.value)}
               onFocus={() => setIsSearchFocused(true)}
               onBlur={() => setIsSearchFocused(false)}
-              className="pl-10 bg-gray-50 border border-gray-300 rounded-full h-11 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              className="pl-10 pr-10 bg-gray-50 border border-gray-300 rounded-full h-11 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary"
             />
+            {searchTerm && (
+              <button
+                onClick={() => setSearchTerm("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Scroll Hint */}
-        {categories.length > 3 && (
-          <div
-            className={`px-4 pb-4 transition-all duration-700 ease-in-out ${
-              showScrollHint
-                ? "opacity-100 max-h-20"
-                : "opacity-0 max-h-0 pb-0 overflow-hidden"
-            }`}
-          >
-            <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200 text-blue-800 text-sm px-4 py-3 rounded-lg flex items-center justify-center gap-2 shadow-sm animate-pulse">
-              <span className="font-medium">
-                💡 Swipe left/right below to see more categories
-              </span>
-              <ChevronRight className="h-4 w-4" />
+        {/* Category + Veg Filter Row — hidden while searching */}
+        {!isSearching && (
+          <div className="flex items-center gap-2 px-4 pb-4">
+            {/* Category Dropdown */}
+            <div className="flex-1 min-w-0">
+              <Select value={activeCategory} onValueChange={setActiveCategory}>
+                <SelectTrigger className="w-full h-10 rounded-full border border-primary text-primary bg-white focus:ring-2 focus:ring-primary/20 text-sm font-medium">
+                  <SelectValue placeholder="All Categories" />
+                </SelectTrigger>
+                <SelectContent className="bg-white max-h-64 overflow-y-auto">
+                  {categories.map((category) => (
+                    <SelectItem key={category.id} value={category.id}>
+                      {category.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Veg / Non-Veg Toggle Pills */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={() =>
+                  setVegFilter(vegFilter === "veg" ? "all" : "veg")
+                }
+                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border transition-all cursor-pointer ${
+                  vegFilter === "veg"
+                    ? "bg-green-500 border-green-500 text-white shadow-sm"
+                    : "bg-white border-gray-200 text-gray-600 hover:border-green-400 hover:text-green-600"
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full bg-current opacity-90" />
+                Veg
+              </button>
+              <button
+                onClick={() =>
+                  setVegFilter(vegFilter === "non-veg" ? "all" : "non-veg")
+                }
+                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border transition-all cursor-pointer ${
+                  vegFilter === "non-veg"
+                    ? "bg-red-500 border-red-500 text-white shadow-sm"
+                    : "bg-white border-gray-200 text-gray-600 hover:border-red-400 hover:text-red-500"
+                }`}
+              >
+                <span className="h-2 w-2 rounded-full bg-current opacity-90" />
+                Non-veg
+              </button>
             </div>
           </div>
         )}
-
-        {/* Category Filters - Horizontally Scrollable */}
-        <div className="overflow-x-auto" ref={categoryScrollRef}>
-          <div className="flex gap-2 px-4 pb-4 min-w-max">
-            {categories.map((category) => (
-              <button
-                key={category.id}
-                className={`whitespace-nowrap cursor-pointer px-4 py-2 rounded-full transition-colors border border-primary text-sm font-medium ${
-                  activeCategory === category.id
-                    ? "bg-primary text-white"
-                    : "bg-transparent text-primary hover:bg-primary/5"
-                }`}
-                onClick={() => setActiveCategory(category.id)}
-              >
-                {category.name}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
       {/* Menu Items Grid */}

@@ -16,13 +16,12 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
     greeting: "Kuzu! Toh kae chi ya?",
   };
 
-  // Create categories array (including "ALL" category)
+  // Create categories array — "All Categories" pinned first, rest alphabetical
   const categories: MenuCategory[] = [
-    { id: "all", name: "ALL", active: true },
-    ...menuData.menu.categories.map((cat) => ({
-      id: cat.id,
-      name: cat.name,
-    })),
+    { id: "all", name: "All Categories", active: true },
+    ...menuData.menu.categories
+      .map((cat) => ({ id: cat.id, name: cat.name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
   ];
 
   // Transform menu items to match your existing interface
@@ -59,6 +58,9 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
       menuItems.push(transformedItem);
     });
   });
+
+  // Sort all menu items alphabetically by name
+  menuItems.sort((a, b) => a.name.localeCompare(b.name));
 
   return {
     restaurant,

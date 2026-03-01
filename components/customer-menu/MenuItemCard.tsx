@@ -116,7 +116,7 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
                   From Nu. {minPrice}
                 </span>
                 <span className="text-xs text-gray-500">
-                  {item.sizes.length} sizes available
+                  {item.sizes.length} options available
                 </span>
               </div>
             ) : (

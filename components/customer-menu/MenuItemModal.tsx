@@ -147,10 +147,10 @@ export default function MenuItemModal({
               <div className="space-y-3">
                 <div className="text-center">
                   <h3 className="text-base font-semibold text-gray-800 mb-1">
-                    Available Sizes
+                    Available Options
                   </h3>
                   <p className="text-xs text-gray-500">
-                    Select your preferred size
+                    Select your preferred option
                   </p>
                 </div>
                 <div className="space-y-2">
