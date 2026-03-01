@@ -70,11 +70,37 @@ export default function OrderSummary({
       </div>
 
       {/* Special note */}
-      {order.special_note && (
-        <p className="text-xs text-muted-foreground mb-4 italic border-l-2 border-muted pl-2">
-          {order.special_note}
-        </p>
-      )}
+      {order.special_note &&
+        (() => {
+          const notes = order.special_note
+            .split(/[,\n]+/)
+            .map((n) => n.trim())
+            .filter(Boolean);
+          return (
+            <div className="mb-4 flex gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-900/20">
+              <span className="mt-0.5 text-amber-500 shrink-0">
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
+              </span>
+              <ul className="text-sm font-medium text-amber-800 dark:text-amber-300 leading-snug space-y-0.5 list-none">
+                {notes.map((note, i) => (
+                  <li key={i}>• {note}</li>
+                ))}
+              </ul>
+            </div>
+          );
+        })()}
 
       {/* Totals breakdown */}
       <div className="border-t pt-4 space-y-2.5 mb-5">

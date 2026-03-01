@@ -115,7 +115,7 @@ export function OrderLoading() {
   return (
     <DashboardLoading
       showHeader={true}
-      headerTitle="Take Orders"
+      headerTitle="Order Management"
       headerSubtitle="Select a table to place or manage an order"
       message="Loading tables..."
       size="md"

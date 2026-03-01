@@ -115,14 +115,6 @@ export default function AddOrderPanel({
     setCartItems((prev) => prev.filter((c) => c.size_id !== sizeId));
   };
 
-  const subtotal = cartItems.reduce(
-    (sum, c) => sum + c.unit_price * c.quantity,
-    0,
-  );
-  const gstAmount = subtotal * (defaultGstRate / 100);
-  const serviceChargeAmount = subtotal * (defaultServiceChargeRate / 100);
-  const total = subtotal + gstAmount + serviceChargeAmount;
-
   const handlePlaceOrder = () => {
     if (cartItems.length === 0) {
       toast.error("Please add at least one item");
@@ -178,14 +170,12 @@ export default function AddOrderPanel({
         >
           <ArrowLeft className="h-5 w-5" />
         </button>
-        <div>
-          <h2 className="font-semibold text-base leading-none">
-            {existingOrder ? "Edit Order" : "Add Order"}
-          </h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Table {tableNumber}
-          </p>
-        </div>
+        <h2 className="font-semibold text-base leading-none flex-1">
+          {existingOrder ? "Edit Order" : "Add Order"}
+        </h2>
+        <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">
+          Table {tableNumber}
+        </span>
       </div>
 
       {/* Search bar */}
@@ -228,8 +218,12 @@ export default function AddOrderPanel({
             onChange={(e) => setSpecialNote(e.target.value)}
             placeholder="e.g. Less spicy, extra sauce, no onions..."
             rows={3}
-            className="w-full rounded-lg border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
+            className="w-full rounded-lg border bg-background px-3 py-2 text-base sm:text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
           />
+          <p className="text-xs text-muted-foreground mt-1">
+            Separate multiple notes with a comma — e.g.{" "}
+            <span className="italic">Less spicy, no onions</span>
+          </p>
         </div>
       </div>
 
@@ -255,18 +249,41 @@ export default function AddOrderPanel({
             <h3 className="font-semibold text-base mb-2">
               {existingOrder ? "Update order?" : "Place order?"}
             </h3>
-            <p className="text-sm text-muted-foreground mb-1">
+            <p className="text-sm text-muted-foreground mb-4">
               <span className="font-medium">{cartItems.length} item(s)</span>{" "}
               for Table {tableNumber}
             </p>
-            <p className="text-sm font-semibold mb-4">
-              Total: Nu. {total.toFixed(2)}
-            </p>
-            {specialNote && (
-              <p className="text-xs text-muted-foreground mb-4 italic">
-                Note: {specialNote}
-              </p>
-            )}
+            {specialNote &&
+              (() => {
+                const notes = specialNote
+                  .split(/[,\n]+/)
+                  .map((n) => n.trim())
+                  .filter(Boolean);
+                return (
+                  <div className="mb-4 flex gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-900/20">
+                    <span className="mt-0.5 text-amber-500 shrink-0">
+                      <svg
+                        xmlns="http://www.w3.org/2000/svg"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                      </svg>
+                    </span>
+                    <ul className="text-xs font-medium text-amber-800 dark:text-amber-300 leading-snug space-y-0.5 list-none">
+                      {notes.map((note, i) => (
+                        <li key={i}>• {note}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
             <div className="flex gap-3">
               <Button
                 variant="outline"

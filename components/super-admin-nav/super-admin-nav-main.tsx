@@ -11,6 +11,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 
 export function SuperAdminNavMain({
@@ -28,6 +29,7 @@ export function SuperAdminNavMain({
   }[];
 }) {
   const pathname = usePathname();
+  const { isMobile, setOpenMobile } = useSidebar();
 
   const isActiveLink = (url: string) => {
     return pathname === url || pathname.startsWith(url);
@@ -38,7 +40,13 @@ export function SuperAdminNavMain({
       <SidebarGroupLabel>Super Admin Panel</SidebarGroupLabel>
       <SidebarMenu>
         {items.map((item) => (
-          <Link key={item.title} href={item.url}>
+          <Link
+            key={item.title}
+            href={item.url}
+            onClick={() => {
+              if (isMobile) setOpenMobile(false);
+            }}
+          >
             <SidebarMenuItem>
               <SidebarMenuButton
                 tooltip={item.title}

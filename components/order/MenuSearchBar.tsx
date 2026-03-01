@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Search, Loader2, Leaf } from "lucide-react";
+import { Search, Loader2, Utensils, GlassWater } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { searchMenuItems } from "@/lib/actions/order/actions";
 import { MenuSearchResult } from "@/lib/types/order";
@@ -19,30 +19,40 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Debounced search
+  const runSearch = (q: string) => {
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    setIsLoading(true);
+    setIsOpen(true);
+    debounceRef.current = setTimeout(
+      async () => {
+        const res = await searchMenuItems(q);
+        if (res.success && res.results) setResults(res.results);
+        setIsLoading(false);
+      },
+      q.trim() ? 300 : 0,
+    );
+  };
+
+  // Debounced search on query change
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
-    if (!query.trim()) {
-      setResults([]);
-      setIsOpen(false);
-      return;
-    }
+    if (!isOpen) return; // don't search if dropdown is closed
 
-    debounceRef.current = setTimeout(async () => {
-      setIsLoading(true);
-      const res = await searchMenuItems(query);
-      if (res.success && res.results) {
-        setResults(res.results);
-        setIsOpen(true);
-      }
-      setIsLoading(false);
-    }, 300);
+    setIsLoading(true);
+    debounceRef.current = setTimeout(
+      async () => {
+        const res = await searchMenuItems(query);
+        if (res.success && res.results) setResults(res.results);
+        setIsLoading(false);
+      },
+      query.trim() ? 300 : 0,
+    );
 
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [query]);
+  }, [query, isOpen]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -65,28 +75,53 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
     setIsOpen(false);
   };
 
+  const handleFocus = () => {
+    if (!isOpen) runSearch(query);
+  };
+
+  const DietIcon = ({ isVegetarian }: { isVegetarian: boolean | null }) => {
+    if (isVegetarian === null) {
+      return (
+        <GlassWater className="h-3.5 w-3.5 text-sky-500 shrink-0 mt-0.5" />
+      );
+    }
+    return (
+      <Utensils
+        className={cn(
+          "h-3.5 w-3.5 shrink-0 mt-0.5",
+          isVegetarian ? "text-green-600" : "text-red-500",
+        )}
+      />
+    );
+  };
+
   return (
     <div ref={containerRef} className="relative w-full">
       <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
         <Input
           placeholder="Search menu..."
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          className="pl-9 pr-9"
+          onFocus={handleFocus}
+          className="pl-9"
           autoComplete="off"
         />
-        {isLoading && (
-          <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
-        )}
       </div>
 
       {/* Dropdown */}
       {isOpen && (
         <div className="absolute top-full left-0 right-0 z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border bg-background shadow-lg">
-          {results.length === 0 ? (
+          {isLoading ? (
+            <div className="flex items-center justify-center gap-2 px-4 py-4 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>Searching...</span>
+            </div>
+          ) : results.length === 0 ? (
             <p className="px-4 py-3 text-sm text-muted-foreground">
-              No items found for &ldquo;{query}&rdquo;
+              {query.trim()
+                ? `No items found for \u201c${query}\u201d`
+                : "No menu items available"}
             </p>
           ) : (
             results.map((item) => (
@@ -97,21 +132,11 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
                   "border-b last:border-0",
                 )}
                 onMouseDown={(e) => {
-                  e.preventDefault(); // prevent input blur before select
+                  e.preventDefault();
                   handleSelect(item);
                 }}
               >
-                {/* Veg/Non-veg indicator */}
-                {item.is_vegetarian !== null && (
-                  <span
-                    className={cn(
-                      "mt-0.5 shrink-0",
-                      item.is_vegetarian ? "text-green-600" : "text-red-500",
-                    )}
-                  >
-                    <Leaf className="h-3.5 w-3.5" />
-                  </span>
-                )}
+                <DietIcon isVegetarian={item.is_vegetarian} />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium truncate">{item.name}</p>
                   <p className="text-xs text-muted-foreground">

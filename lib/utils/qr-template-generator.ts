@@ -5,6 +5,7 @@ export interface QRTemplateData {
   tableNumber: string;
   qrCodeDataUrl: string;
   menuUrl: string;
+  logoUrl?: string;
 }
 
 export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
@@ -19,9 +20,9 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
         return;
       }
 
-      // Set canvas dimensions (A6 size ratio - good for printing)
+      // Set canvas dimensions
       const width = 600;
-      const height = 850;
+      const height = 780;
       canvas.width = width;
       canvas.height = height;
 
@@ -32,12 +33,11 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, width, height);
 
-      // Header section with restaurant name
+      // Restaurant name
       ctx.fillStyle = "#1e293b";
       ctx.font = "600 40px Arial, sans-serif";
       ctx.textAlign = "center";
 
-      // Restaurant name with word wrapping and fallback
       const restaurantText = data.restaurantName || "RESTAURANT";
       const maxWidth = width - 60;
       const words = restaurantText.split(" ");
@@ -46,8 +46,7 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
 
       for (let n = 0; n < words.length; n++) {
         const testLine = line + words[n] + " ";
-        const metrics = ctx.measureText(testLine);
-        const testWidth = metrics.width;
+        const testWidth = ctx.measureText(testLine).width;
 
         if (testWidth > maxWidth && n > 0) {
           ctx.fillText(line, width / 2, y);
@@ -59,20 +58,15 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
       }
       ctx.fillText(line, width / 2, y);
 
-      // Table number section
-      const tableY = y + 80;
-      ctx.fillStyle = "#475569";
-      ctx.font = "bold 28px Arial, sans-serif";
-      ctx.fillText("TABLE", width / 2, tableY);
-
-      // Large table number
+      // Table number (no "TABLE" header label)
+      const tableY = y + 100;
       ctx.fillStyle = "#C78853";
-      ctx.font = "bold 56px Arial, sans-serif";
-      ctx.fillText(data.tableNumber, width / 2, tableY + 80);
+      ctx.font = "bold 52px Arial, sans-serif";
+      ctx.fillText(data.tableNumber, width / 2, tableY);
 
       // QR Code section
-      const qrY = tableY + 120;
-      const qrSize = 280;
+      const qrY = tableY + 50;
+      const qrSize = 300;
       const qrX = (width - qrSize) / 2;
 
       // QR Code background with shadow effect
@@ -80,11 +74,8 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
       ctx.shadowBlur = 10;
       ctx.shadowOffsetX = 0;
       ctx.shadowOffsetY = 4;
-
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(qrX - 10, qrY - 10, qrSize + 20, qrSize + 20);
-
-      // Reset shadow
       ctx.shadowColor = "transparent";
       ctx.shadowBlur = 0;
       ctx.shadowOffsetX = 0;
@@ -95,59 +86,84 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
       qrImage.onload = () => {
         ctx.drawImage(qrImage, qrX, qrY, qrSize, qrSize);
 
-        // Instructions text
-        const instructionsY = qrY + qrSize + 60;
-        ctx.fillStyle = "#1e293b";
-        ctx.font = "bold 22px Arial, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("How to scan:", width / 2, instructionsY);
+        const drawRest = () => {
+          // Instructions text
+          const instructionsY = qrY + qrSize + 50;
+          ctx.fillStyle = "#1e293b";
+          ctx.font = "bold 22px Arial, sans-serif";
+          ctx.textAlign = "center";
+          ctx.fillText("How to scan:", width / 2, instructionsY);
 
-        // Step-by-step instructions
-        ctx.fillStyle = "#475569";
-        ctx.font = "18px Arial, sans-serif";
-        ctx.fillText(
-          "1. Open your phone's Camera app or QR code scanner app",
-          width / 2,
-          instructionsY + 35
-        );
-        ctx.fillText(
-          "2. Point camera at QR code",
-          width / 2,
-          instructionsY + 60
-        );
-        ctx.fillText(
-          "3. Tap the link that appears",
-          width / 2,
-          instructionsY + 85
-        );
+          ctx.fillStyle = "#475569";
+          ctx.font = "18px Arial, sans-serif";
+          ctx.fillText(
+            "1. Open your phone's Camera app or QR code scanner app",
+            width / 2,
+            instructionsY + 35,
+          );
+          ctx.fillText(
+            "2. Point camera at QR code",
+            width / 2,
+            instructionsY + 60,
+          );
+          ctx.fillText(
+            "3. Tap the link that appears",
+            width / 2,
+            instructionsY + 85,
+          );
 
-        // Footer section
-        const footerY = height - 100;
+          // Footer section
+          const footerY = height - 80;
+          ctx.fillStyle = "#C78853";
+          ctx.font = "italic 16px Arial, sans-serif";
+          ctx.fillText("Toh zawa sho", width / 2, footerY);
 
-        // "Toh zawa sho" text
-        ctx.fillStyle = "#C78853";
-        ctx.font = "italic 16px Arial, sans-serif";
-        ctx.fillText("Toh zawa sho", width / 2, footerY);
+          ctx.fillStyle = "#64748b";
+          ctx.font = "14px Arial, sans-serif";
+          ctx.fillText("Powered by NabaTech", width / 2, footerY + 25);
+          ctx.fillText(
+            "Contact us: 17991226 | info@naba-tech.com",
+            width / 2,
+            footerY + 45,
+          );
 
-        // "Powered by NabaTech" text
-        ctx.fillStyle = "#64748b";
-        ctx.font = "14px Arial, sans-serif";
-        ctx.fillText("Powered by NabaTech", width / 2, footerY + 25);
+          drawDecorationCorners(ctx, width, height);
+          resolve(canvas.toDataURL("image/png", 1.0));
+        };
 
-        // Contact information
-        ctx.font = "14px Arial, sans-serif";
-        ctx.fillText(
-          "Contact us: 17991226 | info@naba-tech.com",
-          width / 2,
-          footerY + 45
-        );
-
-        // Add decorative elements
-        drawDecorationCorners(ctx, width, height);
-
-        // Convert to data URL and resolve
-        const dataUrl = canvas.toDataURL("image/png", 1.0);
-        resolve(dataUrl);
+        // Draw logo centered on QR code if available
+        if (data.logoUrl) {
+          const logoSize = 70;
+          const centerX = qrX + qrSize / 2;
+          const centerY = qrY + qrSize / 2;
+          const logoImg = new Image();
+          logoImg.crossOrigin = "anonymous";
+          logoImg.onload = () => {
+            // White circle background behind logo
+            ctx.fillStyle = "#ffffff";
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, logoSize / 2 + 6, 0, Math.PI * 2);
+            ctx.fill();
+            // Clip to circle and draw logo
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, logoSize / 2, 0, Math.PI * 2);
+            ctx.clip();
+            ctx.drawImage(
+              logoImg,
+              centerX - logoSize / 2,
+              centerY - logoSize / 2,
+              logoSize,
+              logoSize,
+            );
+            ctx.restore();
+            drawRest();
+          };
+          logoImg.onerror = () => drawRest();
+          logoImg.src = data.logoUrl;
+        } else {
+          drawRest();
+        }
       };
 
       qrImage.onerror = () => {
@@ -164,7 +180,7 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
 function drawDecorationCorners(
   ctx: CanvasRenderingContext2D,
   width: number,
-  height: number
+  height: number,
 ) {
   const cornerSize = 35;
   const cornerThickness = 5;

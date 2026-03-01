@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { UserPlus } from "lucide-react";
+import { Plus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -107,8 +107,8 @@ export function AddRoleButton({ onCreated }: AddRoleButtonProps) {
       }}
     >
       <DialogTrigger asChild>
-        <Button size="sm">
-          <UserPlus className="h-4 w-4" />
+        <Button variant="outline" className="border-primary text-primary">
+          <Plus className="h-4 w-4 mr-2" />
           Add Staff
         </Button>
       </DialogTrigger>

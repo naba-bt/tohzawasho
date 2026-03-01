@@ -16,12 +16,12 @@ import { getSidebarData } from "@/lib/actions/user/actions";
 const ownerNavItems = [
   { title: "Menu Setup", url: "menu-setup", icon: "Utensils" as const },
   { title: "Tables", url: "tables", icon: "LayoutGrid" as const },
-  { title: "Take Orders", url: "order", icon: "ClipboardList" as const },
+  { title: "Orders", url: "order", icon: "ClipboardList" as const },
   { title: "Staff", url: "employee", icon: "Users" as const },
 ];
 
 const staffNavItems = [
-  { title: "Take Orders", url: "order", icon: "ClipboardList" as const },
+  { title: "Orders", url: "order", icon: "ClipboardList" as const },
 ];
 
 export async function AppSidebar({
@@ -59,9 +59,18 @@ export async function AppSidebar({
       {/* Header Section - Business Info */}
       <SidebarHeader>
         <div className="flex items-center gap-3 px-2 py-2 group-data-[collapsible=icon]:justify-center">
-          {/* Business Logo/Icon - Always static */}
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary text-primary-foreground p-2">
-            <UtensilsCrossed className="h-6 w-6" />
+          {/* Business Logo */}
+          <div className="flex h-12 w-12 items-center justify-center rounded-lg overflow-hidden shrink-0 bg-primary/10">
+            {sidebarData.logoUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={sidebarData.logoUrl}
+                alt={sidebarData.businessName}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <UtensilsCrossed className="h-6 w-6 text-primary" />
+            )}
           </div>
 
           {/* Business Name and Type */}
@@ -93,7 +102,7 @@ export async function AppSidebar({
             user={{
               name: sidebarData.businessName,
               email: sidebarData.email,
-              avatar: sidebarData.logoUrl || `/placeholder-avatar.jpg`,
+              avatar: "",
               initials: sidebarData.initials,
             }}
           />

@@ -54,10 +54,9 @@ export async function searchMenuItems(query: string): Promise<{
   try {
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
-    if (!query.trim()) return { success: true, results: [] };
 
     const supabase = await createSupabaseServerClient();
-    const { data, error } = await supabase
+    let queryBuilder = supabase
       .from("menu_items")
       .select(
         `
@@ -68,10 +67,14 @@ export async function searchMenuItems(query: string): Promise<{
       )
       .eq("menu_categories.business_id", businessId)
       .eq("is_available", true)
-      .ilike("name", `%${query}%`)
       .order("name", { ascending: true })
       .limit(20);
 
+    if (query.trim()) {
+      queryBuilder = queryBuilder.ilike("name", `%${query}%`);
+    }
+
+    const { data, error } = await queryBuilder;
     if (error) throw error;
 
     const results: MenuSearchResult[] = (data || []).map((item) => ({

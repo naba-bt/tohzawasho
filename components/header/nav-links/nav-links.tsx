@@ -1,7 +1,6 @@
 import NavLink from "./nav-link";
 import { useAuth } from "@/components/AuthProvider";
-import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
+import Link from "next/link";
 
 interface NavLinksProps {
   orientation?: "horizontal" | "vertical";
@@ -15,19 +14,6 @@ export default function NavLinks({
   onLinkClick,
 }: NavLinksProps) {
   const { user, loading } = useAuth();
-  const router = useRouter();
-  const [isClient, setIsClient] = useState(false);
-
-  useEffect(() => {
-    setIsClient(true);
-  }, []);
-
-  const handleBusinessOwnersClick = () => {
-    if (user && isClient) {
-      onLinkClick?.();
-      router.push("/owner-dashboard/menu-setup");
-    }
-  };
 
   return (
     <nav
@@ -51,13 +37,18 @@ export default function NavLinks({
         Contact
       </NavLink>
 
-      {user ? (
-        <button
-          onClick={handleBusinessOwnersClick}
+      {loading && !user ? (
+        // Skeleton while auth state is being determined — prevents accidental
+        // "Business Owners" click before we know the user is logged in
+        <div className="ml-2 h-9 w-28 rounded-md bg-gray-200 animate-pulse" />
+      ) : user ? (
+        <Link
+          href="/owner-dashboard/menu-setup"
+          onClick={onLinkClick}
           className="ml-2 text-base font-medium bg-primary text-white px-4 py-2 rounded-md hover:shadow-md hover:translate-y-[-2px] transition-all duration-200 ease-in-out"
         >
-          {loading ? "Loading..." : "Dashboard"}
-        </button>
+          Dashboard
+        </Link>
       ) : (
         <NavLink href="/login" onClick={onLinkClick} className="ml-2">
           Business Owners

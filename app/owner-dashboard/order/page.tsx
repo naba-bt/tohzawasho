@@ -84,10 +84,14 @@ export default function OrderPage() {
       {/* Persistent page header — same position/size as loading state */}
       <div className="flex items-start justify-between">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Take Orders</h1>
+          <div className="flex items-center gap-3">
+            <h1 className="text-3xl font-bold tracking-tight">
+              Order Management
+            </h1>
+          </div>
           <p className="text-muted-foreground">
             {activePanel
-              ? `Table ${activePanel.tableNumber}`
+              ? "Adding order"
               : `${tables.filter((t) => t.active_order).length} of ${
                   tables.length
                 } table${tables.length !== 1 ? "s" : ""} occupied`}
@@ -108,7 +112,7 @@ export default function OrderPage() {
       </div>
 
       {/* Content */}
-      <div className={activePanel ? "max-w-2xl" : ""}>
+      <div className={activePanel ? "max-w-2xl mx-auto" : ""}>
         {activePanel ? (
           <AddOrderPanel
             tableId={activePanel.tableId}

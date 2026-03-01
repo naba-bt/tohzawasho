@@ -3,7 +3,7 @@
 
 import { Button } from "@/components/ui/shadcn-button";
 import TableCard from "@/components/table/tableCard";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
 import { Plus } from "lucide-react";
@@ -15,6 +15,7 @@ export default function TablesPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showNewTable, setShowNewTable] = useState(false);
+  const newTableRef = useRef<HTMLDivElement>(null);
 
   const fetchTables = useCallback(async () => {
     try {
@@ -40,6 +41,15 @@ export default function TablesPage() {
   const handleAddTable = () => {
     setShowNewTable(true);
   };
+
+  useEffect(() => {
+    if (showNewTable && newTableRef.current) {
+      newTableRef.current.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [showNewTable]);
 
   const handleDeleteTable = (id: string) => {
     setTables((prevTables) => prevTables.filter((table) => table.id !== id));
@@ -90,7 +100,11 @@ export default function TablesPage() {
           />
         ))}
 
-        {showNewTable && <TableCard isNew onUpdate={handleTableUpdate} />}
+        {showNewTable && (
+          <div ref={newTableRef}>
+            <TableCard isNew onUpdate={handleTableUpdate} />
+          </div>
+        )}
 
         {!isLoading && tables.length === 0 && !showNewTable && (
           <div className="text-center py-12">

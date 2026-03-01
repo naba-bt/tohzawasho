@@ -19,6 +19,7 @@ export interface QRCodeTemplateResult {
   templateDataUrl?: string;
   menuUrl?: string;
   restaurantName?: string;
+  logoUrl?: string;
   error?: string;
 }
 
@@ -71,7 +72,7 @@ export async function getTables(): Promise<TableResponse> {
 
 // Create a new table
 export async function createTable(
-  tableData: CreateTableDTO
+  tableData: CreateTableDTO,
 ): Promise<TableResponse> {
   try {
     const businessId = await getCurrentUserBusinessId();
@@ -118,7 +119,7 @@ export async function createTable(
 // Update a table
 export async function updateTable(
   tableId: string,
-  updates: UpdateTableDTO
+  updates: UpdateTableDTO,
 ): Promise<TableResponse> {
   try {
     const businessId = await getCurrentUserBusinessId();
@@ -197,7 +198,7 @@ export async function deleteTable(tableId: string): Promise<{
 
 // Generate QR code for a table - ORIGINAL VERSION (kept for backward compatibility)
 export async function generateTableQRCode(
-  tableId: string
+  tableId: string,
 ): Promise<QRCodeGenerationResult> {
   try {
     const businessId = await getCurrentUserBusinessId();
@@ -216,7 +217,7 @@ export async function generateTableQRCode(
           id,
           business_name
         )
-      `
+      `,
       )
       .eq("id", tableId)
       .eq("business_id", businessId)
@@ -269,7 +270,7 @@ export async function generateTableQRCode(
 
 // NEW: Generate QR code with restaurant template data
 export async function generateTableQRCodeWithTemplate(
-  tableId: string
+  tableId: string,
 ): Promise<QRCodeTemplateResult> {
   try {
     const businessId = await getCurrentUserBusinessId();
@@ -294,7 +295,7 @@ export async function generateTableQRCodeWithTemplate(
     // Get restaurant information and business name by following the reference chain
     const { data: businessData, error: businessError } = await supabase
       .from("business_information")
-      .select("user_id")
+      .select("user_id, logo_url")
       .eq("id", businessId)
       .single();
 
@@ -318,7 +319,7 @@ export async function generateTableQRCodeWithTemplate(
     const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
     const menuUrl = `${baseUrl}/menu/${businessId}/${tableId}`;
 
-    // Generate QR code
+    // Generate QR code with high error correction to support logo overlay
     const qrCodeDataUrl = await QRCode.toDataURL(menuUrl, {
       width: 400,
       margin: 2,
@@ -326,7 +327,7 @@ export async function generateTableQRCodeWithTemplate(
         dark: "#000000",
         light: "#FFFFFF",
       },
-      errorCorrectionLevel: "M",
+      errorCorrectionLevel: "H",
     });
 
     // Store QR code URL in database
@@ -346,6 +347,7 @@ export async function generateTableQRCodeWithTemplate(
       qrCodeDataUrl,
       menuUrl,
       restaurantName: userData.business_name || "Restaurant",
+      logoUrl: businessData.logo_url || undefined,
     };
   } catch (error) {
     console.error("Error generating QR code with template:", error);
@@ -360,7 +362,7 @@ export async function generateTableQRCodeWithTemplate(
 // PUBLIC: Get menu data for customers scanning QR codes - FIXED ORDERING
 export async function getPublicMenuData(
   businessId: string,
-  tableId: string
+  tableId: string,
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
   try {
     const supabase = await createSupabaseServerClient();
@@ -377,7 +379,7 @@ export async function getPublicMenuData(
         description,
         logo_url,
         cover_photo_url
-      `
+      `,
       )
       .eq("id", businessId)
       .single();
@@ -422,7 +424,7 @@ export async function getPublicMenuData(
         name,
         description,
         display_order
-      `
+      `,
       )
       .eq("business_id", businessId)
       .eq("is_active", true)
@@ -443,12 +445,12 @@ export async function getPublicMenuData(
         is_available,
         is_vegetarian,
         display_order
-      `
+      `,
       )
       .eq("is_available", true)
       .in(
         "category_id",
-        (categories || []).map((cat) => cat.id)
+        (categories || []).map((cat) => cat.id),
       )
       .order("display_order", { ascending: true });
 
@@ -464,11 +466,11 @@ export async function getPublicMenuData(
         size_name,
         price,
         display_order
-      `
+      `,
       )
       .in(
         "item_id",
-        (menuItems || []).map((item) => item.id)
+        (menuItems || []).map((item) => item.id),
       )
       .order("display_order", { ascending: true });
 

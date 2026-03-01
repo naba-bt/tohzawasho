@@ -150,6 +150,7 @@ export default function TableCard({
           tableNumber: table.table_number,
           qrCodeDataUrl: result.qrCodeDataUrl,
           menuUrl: result.menuUrl,
+          logoUrl: result.logoUrl,
         };
 
         // console.log("Template data being passed:", templateData);

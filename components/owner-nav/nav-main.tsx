@@ -17,6 +17,7 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 
 // Icon mapping for string identifiers
@@ -42,6 +43,7 @@ export function NavMain({
   }[];
 }) {
   const pathname = usePathname();
+  const { isMobile, setOpenMobile } = useSidebar();
 
   const isActiveLink = (url: string) => {
     return pathname.split("/")[2] === url;
@@ -71,7 +73,13 @@ export function NavMain({
           const IconComponent = getIconComponent(item.icon);
 
           return (
-            <Link key={item.title} href={item.url}>
+            <Link
+              key={item.title}
+              href={item.url}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+              }}
+            >
               <SidebarMenuItem>
                 <SidebarMenuButton
                   tooltip={item.title}

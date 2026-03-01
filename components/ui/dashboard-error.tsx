@@ -195,7 +195,7 @@ export function EmployeeError({
     <DashboardError
       showHeader={true}
       headerTitle="Employee Management"
-      headerSubtitle="Manage your restaurant staff"
+      headerSubtitle="Manage your business staff"
       title="Failed to load employees"
       message={message}
       onRetry={onRetry}

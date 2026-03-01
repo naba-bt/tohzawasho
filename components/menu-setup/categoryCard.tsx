@@ -798,7 +798,17 @@ export default function CategoryCard({
       <Card className="border bg-background shadow-sm hover:shadow-md transition-shadow">
         <CardHeader className="p-4">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3 flex-1">
+            <div
+              className="flex items-center gap-3 flex-1 cursor-pointer"
+              onClick={() => {
+                const newOpenState = !isOpen;
+                onOpenChange(newOpenState);
+                if (!newOpenState) {
+                  setEditingItem(null);
+                  setShowNewItemForm(false);
+                }
+              }}
+            >
               <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 text-primary">
                 <span className="text-lg font-medium">=</span>
               </div>

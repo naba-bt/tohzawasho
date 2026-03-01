@@ -18,9 +18,10 @@ const ROLE_LABELS: Record<string, string> = {
 };
 
 const ROLE_BADGE_CLASS: Record<string, string> = {
-  waiter: "bg-primary/10 text-primary border-primary/20",
+  waiter:
+    "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-900/30 dark:text-sky-400 dark:border-sky-800",
   kitchen:
-    "bg-orange-100 text-orange-700 border-orange-200 dark:bg-orange-900/30 dark:text-orange-400 dark:border-orange-800",
+    "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800",
 };
 
 function formatDate(dateStr: string) {
@@ -80,20 +81,27 @@ export default function EmployeePage() {
   return (
     <div className="p-6 space-y-6">
       {/* Page header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Staff</h1>
-          <p className="text-muted-foreground mt-1">
-            {waiters.length} account{waiters.length !== 1 ? "s" : ""}
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-3xl font-bold tracking-tight">
+            Employee Management
+          </h1>
+          <p className="text-muted-foreground">Manage your business staff</p>
         </div>
-        <AddRoleButton onCreated={fetchWaiters} />
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="inline-flex items-center gap-1.5 h-9 rounded-md bg-green-50 border border-green-200 px-3 text-sm font-medium text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-400">
+            <span className="h-2 w-2 rounded-full bg-green-500 shrink-0" />
+            <Users className="h-3.5 w-3.5" />
+            {waiters.length} {waiters.length !== 1 ? "accounts" : "account"}
+          </div>
+          <AddRoleButton onCreated={fetchWaiters} />
+        </div>
       </div>
 
       {/* Table */}
       {waiters.length > 0 ? (
-        <div className="rounded-xl border overflow-hidden shadow-sm max-w-4xl">
-          <table className="w-full text-sm">
+        <div className="rounded-xl border shadow-sm w-full overflow-x-auto">
+          <table className="w-full min-w-[560px] text-sm">
             <thead>
               <tr className="border-b bg-muted/50">
                 <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[45%]">
@@ -102,7 +110,7 @@ export default function EmployeePage() {
                 <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[25%]">
                   Role
                 </th>
-                <th className="text-left font-semibold text-muted-foreground px-6 py-4 hidden sm:table-cell w-[20%]">
+                <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[20%]">
                   Added
                 </th>
                 <th className="text-right font-semibold text-muted-foreground px-6 py-4 w-[10%]">
@@ -123,7 +131,7 @@ export default function EmployeePage() {
                           {waiter.username.slice(0, 2)}
                         </span>
                       </div>
-                      <span className="font-medium">@{waiter.username}</span>
+                      <span className="font-medium">{waiter.username}</span>
                     </div>
                   </td>
                   <td className="px-6 py-4">
@@ -134,7 +142,7 @@ export default function EmployeePage() {
                       {ROLE_LABELS[waiter.role] ?? waiter.role}
                     </Badge>
                   </td>
-                  <td className="px-6 py-4 text-muted-foreground hidden sm:table-cell">
+                  <td className="px-6 py-4 text-muted-foreground">
                     {formatDate(waiter.created_at)}
                   </td>
                   <td className="px-6 py-4 text-right">
@@ -155,7 +163,7 @@ export default function EmployeePage() {
           </table>
         </div>
       ) : (
-        <div className="text-center py-20 rounded-xl border border-dashed max-w-4xl">
+        <div className="text-center py-20 rounded-xl border border-dashed w-full">
           <Users className="h-10 w-10 mx-auto mb-3 text-muted-foreground/40" />
           <h3 className="font-semibold mb-1">No staff accounts yet</h3>
           <p className="text-sm text-muted-foreground mb-4">
@@ -171,7 +179,7 @@ export default function EmployeePage() {
         title="Remove staff account?"
         description={
           confirmingWaiter
-            ? `@${confirmingWaiter.username} will immediately lose access to the app.`
+            ? `${confirmingWaiter.username} will immediately lose access to the app.`
             : undefined
         }
         confirmLabel={isPending ? "Removing..." : "Remove"}
