@@ -506,7 +506,15 @@ export async function updateItemStatus(
     }
 
     // Update the status
+    const now = new Date().toISOString();
     items[itemIndex].status = data.status;
+
+    // Track timestamps for status changes
+    if (data.status === "preparing") {
+      items[itemIndex].preparing_started_at = now;
+    } else if (data.status === "served") {
+      items[itemIndex].served_at = now;
+    }
 
     // Save back to database
     const { data: updatedOrder, error: updateError } = await supabase

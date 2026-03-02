@@ -13,6 +13,8 @@ export interface OrderItemDetail {
   quantity: number;
   subtotal: number;
   status: ItemStatus; // tracks preparation state
+  preparing_started_at?: string; // timestamp when status changed to "preparing"
+  served_at?: string; // timestamp when status changed to "served"
 }
 
 // Order structure
@@ -94,39 +96,52 @@ export interface UpdateItemStatusDTO {
   status: ItemStatus;
 }
 
-// Supported payment banks (alphabetical) — Cash is always first
-export const BANK_OPTIONS = [
-  "Cash",
-  "BDBL ePay",
-  "BNB MyPay",
-  "BNB mPay",
-  "DK Bank",
-  "DrukPay",
-  "eTeeru",
-  "goBOB",
-  "mBOB",
-  "tPay",
-] as const;
-
-export type BankName = (typeof BANK_OPTIONS)[number];
-
-// DTO for recording a payment
-export interface RecordPaymentDTO {
-  order_id: string;
-  phone_number: string;
-  journal_number?: string; // not required for Cash payments
-  bank_name: BankName;
+// Analytics types
+export interface RevenueAnalytics {
+  total_revenue: number;
+  total_orders: number;
+  average_order_value: number;
+  total_tax_collected: number;
+  total_service_charge_collected: number;
+  revenue_breakdown: {
+    subtotal: number;
+    gst: number;
+    service_charge: number;
+  };
+  daily_revenue?: Array<{
+    date: string;
+    revenue: number;
+    orders: number;
+  }>;
 }
 
-// Payment record returned from DB
-export interface Payment {
-  id: string;
-  order_id: string;
-  business_id: string;
-  phone_number: string;
-  journal_number?: string | null; // null for Cash payments
-  bank_name: BankName;
-  created_at: string;
-  // joined from orders via getPaymentHistory
-  order?: { total: number };
+export interface MenuItemAnalytics {
+  menu_item_id: string;
+  item_name: string;
+  total_quantity_sold: number;
+  total_revenue: number;
+  order_count: number;
+  average_price: number;
+}
+
+export interface PeakHoursAnalytics {
+  hour: number; // 0-23
+  order_count: number;
+  revenue: number;
+}
+
+export interface ItemCombinationAnalytics {
+  item1_id: string;
+  item1_name: string;
+  item2_id: string;
+  item2_name: string;
+  combination_count: number; // How many times ordered together
+  percentage: number; // Percentage of orders containing both items
+  total_revenue: number; // Revenue from orders containing both items
+}
+
+export interface AnalyticsTimeRange {
+  start_date?: string;
+  end_date?: string;
+  period?: "today" | "this_week" | "this_month";
 }

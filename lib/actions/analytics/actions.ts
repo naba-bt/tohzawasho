@@ -1,0 +1,496 @@
+// lib/actions/analytics/actions.ts
+"use server";
+
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  AnalyticsTimeRange,
+  ItemCombinationAnalytics,
+  MenuItemAnalytics,
+  Order,
+  OrderItemDetail,
+  PeakHoursAnalytics,
+  RevenueAnalytics,
+} from "@/lib/types/order";
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/** Returns the business_id for the current user (owner OR waiter). */
+async function getCurrentUserBusinessId(): Promise<string | null> {
+  const supabase = await createSupabaseServerClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return null;
+
+  // Try owner first
+  const { data: businessInfo } = await supabase
+    .from("business_information")
+    .select("id")
+    .eq("user_id", user.id)
+    .single();
+  if (businessInfo?.id) return businessInfo.id;
+
+  // Fallback: waiter
+  const { data: profile } = await supabase
+    .from("user_profiles")
+    .select("employer_business_id")
+    .eq("id", user.id)
+    .single();
+  return profile?.employer_business_id || null;
+}
+
+/** Parse time range to get start and end dates */
+function getDateRange(timeRange: AnalyticsTimeRange): {
+  startDate: Date;
+  endDate: Date;
+} {
+  const now = new Date();
+  let startDate: Date;
+  let endDate = new Date(now);
+
+  if (timeRange.start_date && timeRange.end_date) {
+    // Custom date range
+    startDate = new Date(timeRange.start_date);
+    endDate = new Date(timeRange.end_date);
+  } else if (timeRange.period === "today") {
+    startDate = new Date(now);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (timeRange.period === "this_week") {
+    startDate = new Date(now);
+    const dayOfWeek = startDate.getDay();
+    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // Monday as first day
+    startDate.setDate(startDate.getDate() - diff);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (timeRange.period === "this_month") {
+    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else {
+    // Default to today
+    startDate = new Date(now);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  }
+
+  return { startDate, endDate };
+}
+
+// ---------------------------------------------------------------------------
+// Revenue Analytics
+// ---------------------------------------------------------------------------
+
+export async function getRevenueAnalytics(
+  timeRange: AnalyticsTimeRange,
+): Promise<{
+  success: boolean;
+  analytics?: RevenueAnalytics;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { startDate, endDate } = getDateRange(timeRange);
+
+    // Fetch completed orders in the date range
+    const { data: orders, error: ordersError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("business_id", businessId)
+      .eq("payment_status", "completed")
+      .gte("paid_at", startDate.toISOString())
+      .lte("paid_at", endDate.toISOString());
+
+    if (ordersError) throw ordersError;
+
+    const ordersList = (orders || []) as Order[];
+
+    if (ordersList.length === 0) {
+      return {
+        success: true,
+        analytics: {
+          total_revenue: 0,
+          total_orders: 0,
+          average_order_value: 0,
+          total_tax_collected: 0,
+          total_service_charge_collected: 0,
+          revenue_breakdown: {
+            subtotal: 0,
+            gst: 0,
+            service_charge: 0,
+          },
+        },
+      };
+    }
+
+    // Calculate totals
+    let totalRevenue = 0;
+    let totalSubtotal = 0;
+    let totalGst = 0;
+    let totalServiceCharge = 0;
+
+    const dailyRevenueMap = new Map<
+      string,
+      { revenue: number; orders: number }
+    >();
+
+    ordersList.forEach((order) => {
+      const revenue = Number(order.total);
+      const subtotal = Number(order.subtotal);
+      const gstRate = Number(order.gst_rate || 0);
+      const serviceChargeRate = Number(order.service_charge_rate || 0);
+
+      const gst = subtotal * (gstRate / 100);
+      const serviceCharge = subtotal * (serviceChargeRate / 100);
+
+      totalRevenue += revenue;
+      totalSubtotal += subtotal;
+      totalGst += gst;
+      totalServiceCharge += serviceCharge;
+
+      // Group by date for daily revenue
+      if (order.paid_at) {
+        const date = new Date(order.paid_at).toISOString().split("T")[0];
+        const existing = dailyRevenueMap.get(date) || { revenue: 0, orders: 0 };
+        dailyRevenueMap.set(date, {
+          revenue: existing.revenue + revenue,
+          orders: existing.orders + 1,
+        });
+      }
+    });
+
+    const dailyRevenue = Array.from(dailyRevenueMap.entries())
+      .map(([date, data]) => ({
+        date,
+        revenue: data.revenue,
+        orders: data.orders,
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const analytics: RevenueAnalytics = {
+      total_revenue: totalRevenue,
+      total_orders: ordersList.length,
+      average_order_value: totalRevenue / ordersList.length,
+      total_tax_collected: totalGst,
+      total_service_charge_collected: totalServiceCharge,
+      revenue_breakdown: {
+        subtotal: totalSubtotal,
+        gst: totalGst,
+        service_charge: totalServiceCharge,
+      },
+      daily_revenue: dailyRevenue,
+    };
+
+    return { success: true, analytics };
+  } catch (error) {
+    console.error("Error fetching revenue analytics:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to fetch revenue analytics",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Menu Item Analytics (Best & Worst Sellers)
+// ---------------------------------------------------------------------------
+
+export async function getMenuItemAnalytics(
+  timeRange: AnalyticsTimeRange,
+  limit?: number,
+): Promise<{
+  success: boolean;
+  best_sellers?: MenuItemAnalytics[];
+  worst_sellers?: MenuItemAnalytics[];
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { startDate, endDate } = getDateRange(timeRange);
+
+    // Fetch completed orders in the date range
+    const { data: orders, error: ordersError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("business_id", businessId)
+      .eq("payment_status", "completed")
+      .gte("paid_at", startDate.toISOString())
+      .lte("paid_at", endDate.toISOString());
+
+    if (ordersError) throw ordersError;
+
+    const ordersList = (orders || []) as Order[];
+
+    // Aggregate item data
+    const itemMap = new Map<
+      string,
+      {
+        item_name: string;
+        total_quantity: number;
+        total_revenue: number;
+        order_count: number;
+        total_price_sum: number;
+      }
+    >();
+
+    ordersList.forEach((order) => {
+      const items = order.items as OrderItemDetail[];
+      items.forEach((item) => {
+        const key = item.menu_item_id;
+        const existing = itemMap.get(key) || {
+          item_name: item.item_name,
+          total_quantity: 0,
+          total_revenue: 0,
+          order_count: 0,
+          total_price_sum: 0,
+        };
+
+        itemMap.set(key, {
+          item_name: item.item_name,
+          total_quantity: existing.total_quantity + item.quantity,
+          total_revenue: existing.total_revenue + item.subtotal,
+          order_count: existing.order_count + 1,
+          total_price_sum: existing.total_price_sum + item.subtotal,
+        });
+      });
+    });
+
+    // Convert to array and calculate averages
+    const analytics: MenuItemAnalytics[] = Array.from(itemMap.entries()).map(
+      ([menu_item_id, data]) => ({
+        menu_item_id,
+        item_name: data.item_name,
+        total_quantity_sold: data.total_quantity,
+        total_revenue: data.total_revenue,
+        order_count: data.order_count,
+        average_price: data.total_revenue / data.total_quantity,
+      }),
+    );
+
+    // Sort by quantity sold
+    const sortedByQuantity = [...analytics].sort(
+      (a, b) => b.total_quantity_sold - a.total_quantity_sold,
+    );
+
+    const limitValue = limit || 10;
+    const bestSellers = sortedByQuantity.slice(0, limitValue);
+    const worstSellers = sortedByQuantity.slice(-limitValue).reverse();
+
+    return {
+      success: true,
+      best_sellers: bestSellers,
+      worst_sellers: worstSellers,
+    };
+  } catch (error) {
+    console.error("Error fetching menu item analytics:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to fetch menu item analytics",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Peak Hours Analytics
+// ---------------------------------------------------------------------------
+
+export async function getPeakHoursAnalytics(
+  timeRange: AnalyticsTimeRange,
+): Promise<{
+  success: boolean;
+  analytics?: PeakHoursAnalytics[];
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { startDate, endDate } = getDateRange(timeRange);
+
+    // Fetch completed orders in the date range
+    const { data: orders, error: ordersError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("business_id", businessId)
+      .eq("payment_status", "completed")
+      .gte("paid_at", startDate.toISOString())
+      .lte("paid_at", endDate.toISOString());
+
+    if (ordersError) throw ordersError;
+
+    const ordersList = (orders || []) as Order[];
+
+    // Group by hour
+    const hourlyMap = new Map<
+      number,
+      { order_count: number; revenue: number }
+    >();
+
+    ordersList.forEach((order) => {
+      if (order.paid_at) {
+        const hour = new Date(order.paid_at).getHours();
+        const existing = hourlyMap.get(hour) || { order_count: 0, revenue: 0 };
+        hourlyMap.set(hour, {
+          order_count: existing.order_count + 1,
+          revenue: existing.revenue + Number(order.total),
+        });
+      }
+    });
+
+    // Convert to array and sort by hour
+    const analytics: PeakHoursAnalytics[] = Array.from(hourlyMap.entries())
+      .map(([hour, data]) => ({
+        hour,
+        order_count: data.order_count,
+        revenue: data.revenue,
+      }))
+      .sort((a, b) => a.hour - b.hour);
+
+    return { success: true, analytics };
+  } catch (error) {
+    console.error("Error fetching peak hours analytics:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to fetch peak hours analytics",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Item Combinations Analytics (Items frequently ordered together)
+// ---------------------------------------------------------------------------
+
+export async function getItemCombinations(
+  timeRange: AnalyticsTimeRange,
+  limit?: number,
+): Promise<{
+  success: boolean;
+  combinations?: ItemCombinationAnalytics[];
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { startDate, endDate } = getDateRange(timeRange);
+
+    // Fetch completed orders in the date range
+    const { data: orders, error: ordersError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("business_id", businessId)
+      .eq("payment_status", "completed")
+      .gte("paid_at", startDate.toISOString())
+      .lte("paid_at", endDate.toISOString());
+
+    if (ordersError) throw ordersError;
+
+    const ordersList = (orders || []) as Order[];
+
+    if (ordersList.length === 0) {
+      return { success: true, combinations: [] };
+    }
+
+    // Create a map to track item combinations
+    // Key: "item1_id:item2_id" (sorted to avoid duplicates)
+    const combinationMap = new Map<
+      string,
+      {
+        item1_id: string;
+        item1_name: string;
+        item2_id: string;
+        item2_name: string;
+        count: number;
+        revenue: number;
+      }
+    >();
+
+    // Analyze each order for item combinations
+    ordersList.forEach((order) => {
+      const items = order.items as OrderItemDetail[];
+
+      // For each pair of items in the order
+      for (let i = 0; i < items.length; i++) {
+        for (let j = i + 1; j < items.length; j++) {
+          const item1 = items[i];
+          const item2 = items[j];
+
+          // Create a consistent key (alphabetically sorted by ID)
+          const [first, second] =
+            item1.menu_item_id < item2.menu_item_id
+              ? [item1, item2]
+              : [item2, item1];
+
+          const key = `${first.menu_item_id}:${second.menu_item_id}`;
+
+          const existing = combinationMap.get(key) || {
+            item1_id: first.menu_item_id,
+            item1_name: first.item_name,
+            item2_id: second.menu_item_id,
+            item2_name: second.item_name,
+            count: 0,
+            revenue: 0,
+          };
+
+          combinationMap.set(key, {
+            ...existing,
+            count: existing.count + 1,
+            revenue: existing.revenue + Number(order.total),
+          });
+        }
+      }
+    });
+
+    // Convert to array and calculate percentages
+    const combinations: ItemCombinationAnalytics[] = Array.from(
+      combinationMap.entries(),
+    ).map(([_, data]) => ({
+      item1_id: data.item1_id,
+      item1_name: data.item1_name,
+      item2_id: data.item2_id,
+      item2_name: data.item2_name,
+      combination_count: data.count,
+      percentage: (data.count / ordersList.length) * 100,
+      total_revenue: data.revenue,
+    }));
+
+    // Sort by combination count (most frequent first)
+    const sortedCombinations = combinations.sort(
+      (a, b) => b.combination_count - a.combination_count,
+    );
+
+    // Apply limit
+    const limitValue = limit || 10;
+    const result = sortedCombinations.slice(0, limitValue);
+
+    return { success: true, combinations: result };
+  } catch (error) {
+    console.error("Error fetching item combinations analytics:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to fetch item combinations analytics",
+    };
+  }
+}
