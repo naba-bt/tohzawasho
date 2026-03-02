@@ -96,6 +96,43 @@ export interface UpdateItemStatusDTO {
   status: ItemStatus;
 }
 
+// Supported payment banks (alphabetical) — Cash is always first
+export const BANK_OPTIONS = [
+  "Cash",
+  "BDBL ePay",
+  "BNB MyPay",
+  "BNB mPay",
+  "DK Bank",
+  "DrukPay",
+  "eTeeru",
+  "goBOB",
+  "mBOB",
+  "tPay",
+] as const;
+
+export type BankName = (typeof BANK_OPTIONS)[number];
+
+// DTO for recording a payment
+export interface RecordPaymentDTO {
+  order_id: string;
+  phone_number: string;
+  journal_number?: string; // not required for Cash payments
+  bank_name: BankName;
+}
+
+// Payment record returned from DB
+export interface Payment {
+  id: string;
+  order_id: string;
+  business_id: string;
+  phone_number: string;
+  journal_number?: string | null; // null for Cash payments
+  bank_name: BankName;
+  created_at: string;
+  // joined from orders via getPaymentHistory
+  order?: { total: number };
+}
+
 // Analytics types
 export interface RevenueAnalytics {
   total_revenue: number;
