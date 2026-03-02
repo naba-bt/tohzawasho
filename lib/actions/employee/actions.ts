@@ -6,6 +6,7 @@ import {
   supabaseAdmin,
 } from "@/lib/supabase/server";
 import { CreateWaiterDTO, Waiter, WaiterResponse } from "@/lib/types/employee";
+import { createClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 
 /** Convert a staff username to its internal Supabase auth email. */
@@ -219,6 +220,150 @@ export async function deleteWaiter(
       success: false,
       error:
         error instanceof Error ? error.message : "Failed to delete employee",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Verify the owner's own password using a session-less anon client
+// ---------------------------------------------------------------------------
+async function verifyOwnerPassword(
+  ownerEmail: string,
+  ownerPassword: string,
+): Promise<boolean> {
+  const anonClient = createClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+  );
+  const { error } = await anonClient.auth.signInWithPassword({
+    email: ownerEmail,
+    password: ownerPassword,
+  });
+  return !error;
+}
+
+// ---------------------------------------------------------------------------
+// Update a staff member's username (owner must confirm their password)
+// ---------------------------------------------------------------------------
+export async function updateWaiterUsername(
+  waiterId: string,
+  newUsername: string,
+  ownerPassword: string,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user?.email) return { success: false, error: "Not authenticated" };
+
+    const valid = await verifyOwnerPassword(user.email, ownerPassword);
+    if (!valid) return { success: false, error: "Incorrect password" };
+
+    const { businessId, error: authError } = await getOwnerBusinessId();
+    if (!businessId)
+      return { success: false, error: authError ?? "Business not found" };
+
+    const normalized = newUsername.toLowerCase().trim();
+    if (!/^[a-z0-9_]{3,30}$/.test(normalized)) {
+      return {
+        success: false,
+        error:
+          "Username must be 3–30 characters and contain only letters, numbers, or underscores",
+      };
+    }
+
+    // Ensure uniqueness (excluding the current employee)
+    const { data: existing } = await supabaseAdmin
+      .from("user_profiles")
+      .select("id")
+      .eq("username", normalized)
+      .neq("id", waiterId)
+      .maybeSingle();
+
+    if (existing) return { success: false, error: "Username already taken" };
+
+    // Update the auth email (employees log in via <username>@tzs.internal)
+    const { error: authUpdateError } =
+      await supabaseAdmin.auth.admin.updateUserById(waiterId, {
+        email: usernameToEmail(normalized),
+      });
+    if (authUpdateError) throw authUpdateError;
+
+    // Update the profile row
+    const { error: profileError } = await supabaseAdmin
+      .from("user_profiles")
+      .update({
+        username: normalized,
+        business_name: normalized,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", waiterId)
+      .eq("employer_business_id", businessId);
+    if (profileError) throw profileError;
+
+    revalidatePath("/owner-dashboard/employee");
+    return { success: true };
+  } catch (error) {
+    console.error("Error updating username:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to update username",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Reset a staff member's password (owner must confirm their password)
+// ---------------------------------------------------------------------------
+export async function updateWaiterPassword(
+  waiterId: string,
+  newPassword: string,
+  ownerPassword: string,
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user?.email) return { success: false, error: "Not authenticated" };
+
+    const valid = await verifyOwnerPassword(user.email, ownerPassword);
+    if (!valid) return { success: false, error: "Incorrect password" };
+
+    const { businessId, error: authError } = await getOwnerBusinessId();
+    if (!businessId)
+      return { success: false, error: authError ?? "Business not found" };
+
+    // Confirm the employee belongs to this business
+    const { data: profile } = await supabaseAdmin
+      .from("user_profiles")
+      .select("id")
+      .eq("id", waiterId)
+      .eq("employer_business_id", businessId)
+      .maybeSingle();
+    if (!profile) return { success: false, error: "Employee not found" };
+
+    if (newPassword.length < 6)
+      return {
+        success: false,
+        error: "Password must be at least 6 characters",
+      };
+
+    const { error: updateError } =
+      await supabaseAdmin.auth.admin.updateUserById(waiterId, {
+        password: newPassword,
+      });
+    if (updateError) throw updateError;
+
+    return { success: true };
+  } catch (error) {
+    console.error("Error resetting password:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to reset password",
     };
   }
 }

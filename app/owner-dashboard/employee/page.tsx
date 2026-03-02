@@ -1,9 +1,10 @@
 ﻿"use client";
 
 import { useCallback, useEffect, useState, useTransition } from "react";
-import { Users, Trash2 } from "lucide-react";
+import { Users, Trash2, Pencil } from "lucide-react";
 import { Waiter } from "@/lib/types/employee";
 import { getWaiters, deleteWaiter } from "@/lib/actions/employee/actions";
+import EditEmployeeModal from "@/components/employee/EditEmployeeModal";
 import { EmployeeLoading } from "@/components/ui/dashboard-loading";
 import { EmployeeError } from "@/components/ui/dashboard-error";
 import { AddRoleButton } from "@/components/owner-nav/AddRoleButton";
@@ -37,6 +38,7 @@ export default function EmployeePage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [editingWaiter, setEditingWaiter] = useState<Waiter | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const fetchWaiters = useCallback(async () => {
@@ -113,7 +115,7 @@ export default function EmployeePage() {
                 <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[20%]">
                   Added
                 </th>
-                <th className="text-right font-semibold text-muted-foreground px-6 py-4 w-[10%]">
+                <th className="text-right font-semibold text-muted-foreground px-6 py-4 w-[15%]">
                   Actions
                 </th>
               </tr>
@@ -146,16 +148,28 @@ export default function EmployeePage() {
                     {formatDate(waiter.created_at)}
                   </td>
                   <td className="px-6 py-4 text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                      onClick={() => setConfirmId(waiter.id)}
-                      disabled={isPending}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                      <span className="sr-only">Remove</span>
-                    </Button>
+                    <div className="flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted"
+                        onClick={() => setEditingWaiter(waiter)}
+                        disabled={isPending}
+                      >
+                        <Pencil className="h-4 w-4" />
+                        <span className="sr-only">Edit</span>
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => setConfirmId(waiter.id)}
+                        disabled={isPending}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        <span className="sr-only">Remove</span>
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -172,6 +186,20 @@ export default function EmployeePage() {
           <AddRoleButton onCreated={fetchWaiters} />
         </div>
       )}
+
+      {/* Edit employee modal */}
+      <EditEmployeeModal
+        waiter={editingWaiter}
+        open={!!editingWaiter}
+        onClose={() => setEditingWaiter(null)}
+        onUpdated={({ id, username }) =>
+          setWaiters((prev) =>
+            prev.map((w) =>
+              w.id === id ? { ...w, ...(username ? { username } : {}) } : w,
+            ),
+          )
+        }
+      />
 
       {/* Delete confirmation dialog */}
       <ConfirmDialog
