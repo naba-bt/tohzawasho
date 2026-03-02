@@ -6,6 +6,8 @@ export interface QRTemplateData {
   qrCodeDataUrl: string;
   menuUrl: string;
   logoUrl?: string;
+  gstRate?: number;
+  serviceChargeRate?: number;
 }
 
 export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
@@ -59,13 +61,13 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
       ctx.fillText(line, width / 2, y);
 
       // Table number (no "TABLE" header label)
-      const tableY = y + 100;
+      const tableY = y + 60;
       ctx.fillStyle = "#C78853";
       ctx.font = "bold 52px Arial, sans-serif";
       ctx.fillText(data.tableNumber, width / 2, tableY);
 
       // QR Code section
-      const qrY = tableY + 50;
+      const qrY = tableY + 30;
       const qrSize = 300;
       const qrX = (width - qrSize) / 2;
 
@@ -112,11 +114,25 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
             instructionsY + 85,
           );
 
+          // Dynamic GST / service charge note
+          const hasGST = (data.gstRate ?? 0) > 0;
+          const hasSC = (data.serviceChargeRate ?? 0) > 0;
+          if (hasGST || hasSC) {
+            const noteParts: string[] = [];
+            if (hasGST) noteParts.push(`GST of ${data.gstRate}%`);
+            if (hasSC)
+              noteParts.push(`service charge of ${data.serviceChargeRate}%`);
+            const noteText = `*Note: A ${noteParts.join(" and ")} is applicable.`;
+            ctx.fillStyle = "#64748b";
+            ctx.font = "italic 15px Arial, sans-serif";
+            ctx.fillText(noteText, width / 2, instructionsY + 120);
+          }
+
           // Footer section
           const footerY = height - 80;
           ctx.fillStyle = "#C78853";
-          ctx.font = "italic 16px Arial, sans-serif";
-          ctx.fillText("Toh zawa sho", width / 2, footerY);
+          ctx.font = "20px Arial, sans-serif";
+          ctx.fillText("Toh Zawa Sho", width / 2, footerY);
 
           ctx.fillStyle = "#64748b";
           ctx.font = "14px Arial, sans-serif";
@@ -144,17 +160,23 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
             ctx.beginPath();
             ctx.arc(centerX, centerY, logoSize / 2 + 6, 0, Math.PI * 2);
             ctx.fill();
-            // Clip to circle and draw logo
+            // Clip to circle and draw logo with correct aspect ratio (object-fit: cover)
             ctx.save();
             ctx.beginPath();
             ctx.arc(centerX, centerY, logoSize / 2, 0, Math.PI * 2);
             ctx.clip();
+            const scale = Math.max(
+              logoSize / logoImg.naturalWidth,
+              logoSize / logoImg.naturalHeight,
+            );
+            const drawW = logoImg.naturalWidth * scale;
+            const drawH = logoImg.naturalHeight * scale;
             ctx.drawImage(
               logoImg,
-              centerX - logoSize / 2,
-              centerY - logoSize / 2,
-              logoSize,
-              logoSize,
+              centerX - drawW / 2,
+              centerY - drawH / 2,
+              drawW,
+              drawH,
             );
             ctx.restore();
             drawRest();

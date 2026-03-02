@@ -20,6 +20,8 @@ export interface QRCodeTemplateResult {
   menuUrl?: string;
   restaurantName?: string;
   logoUrl?: string;
+  gstRate?: number;
+  serviceChargeRate?: number;
   error?: string;
 }
 
@@ -295,7 +297,7 @@ export async function generateTableQRCodeWithTemplate(
     // Get restaurant information and business name by following the reference chain
     const { data: businessData, error: businessError } = await supabase
       .from("business_information")
-      .select("user_id, logo_url")
+      .select("user_id, logo_url, gst_rate, service_charge_rate")
       .eq("id", businessId)
       .single();
 
@@ -348,6 +350,8 @@ export async function generateTableQRCodeWithTemplate(
       menuUrl,
       restaurantName: userData.business_name || "Restaurant",
       logoUrl: businessData.logo_url || undefined,
+      gstRate: businessData.gst_rate ?? 0,
+      serviceChargeRate: businessData.service_charge_rate ?? 0,
     };
   } catch (error) {
     console.error("Error generating QR code with template:", error);

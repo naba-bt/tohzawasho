@@ -84,10 +84,10 @@ export default function CustomerMenuClient({
               )}
             </div>
             <div className="flex-1">
-              <h1 className="text-xl font-bold text-gray-900">
+              <h1 className="text-base font-bold text-gray-900">
                 Kuzu! Welcome to
               </h1>
-              <p className="text-lg font-semibold text-primary">
+              <p className="text-2xl font-semibold text-primary">
                 {restaurant.name}
               </p>
             </div>
