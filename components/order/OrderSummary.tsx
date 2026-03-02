@@ -1,12 +1,11 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState } from "react";
 import { Edit, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole } from "@/lib/types/order";
-import { completePayment } from "@/lib/actions/order/actions";
 import ItemStatusDropdown from "./ItemStatusDropdown";
-import toast from "react-hot-toast";
+import PaymentDialog from "./PaymentDialog";
 
 interface OrderSummaryProps {
   order: Order;
@@ -21,7 +20,7 @@ export default function OrderSummary({
   onEdit,
   onPaid,
 }: OrderSummaryProps) {
-  const [isPayPending, startPayTransition] = useTransition();
+  const [isPayPending] = useState(false);
   const [showPayConfirm, setShowPayConfirm] = useState(false);
 
   const gstRate = order.gst_rate ?? 0;
@@ -30,19 +29,6 @@ export default function OrderSummary({
   const gstAmount = subtotal * (gstRate / 100);
   const serviceChargeAmount = subtotal * (serviceChargeRate / 100);
   const total = subtotal + gstAmount + serviceChargeAmount;
-
-  const handleConfirmPaid = () => {
-    setShowPayConfirm(false);
-    startPayTransition(async () => {
-      const result = await completePayment(order.id);
-      if (result.success) {
-        toast.success("Payment completed!");
-        onPaid();
-      } else {
-        toast.error(result.error ?? "Failed to complete payment");
-      }
-    });
-  };
 
   const isKitchen = role === "kitchen";
   const isOwner = role === "restaurant-owner";
@@ -203,33 +189,17 @@ export default function OrderSummary({
         </div>
       )}
 
-      {/* Payment confirmation dialog - owner only */}
+      {/* Payment dialog — owner only */}
       {showPayConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-background rounded-xl shadow-xl p-6 max-w-sm w-full mx-4">
-            <h3 className="font-semibold text-base mb-2">Confirm payment</h3>
-            <p className="text-sm text-muted-foreground mb-1">
-              Mark this order as paid?
-            </p>
-            <p className="text-xl font-bold mb-4">Nu. {total.toFixed(2)}</p>
-            <div className="flex gap-3">
-              <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => setShowPayConfirm(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                className="flex-1 bg-green-600 hover:bg-green-700 text-white"
-                onClick={handleConfirmPaid}
-                disabled={isPayPending}
-              >
-                Confirm
-              </Button>
-            </div>
-          </div>
-        </div>
+        <PaymentDialog
+          orderId={order.id}
+          totalAmount={total}
+          onClose={() => setShowPayConfirm(false)}
+          onSuccess={() => {
+            setShowPayConfirm(false);
+            onPaid();
+          }}
+        />
       )}
     </div>
   );

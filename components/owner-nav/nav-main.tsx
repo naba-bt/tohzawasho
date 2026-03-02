@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   ClipboardList,
   Users,
+  Receipt,
   type LucideIcon,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
@@ -26,6 +27,7 @@ const iconMap: Record<string, LucideIcon> = {
   LayoutGrid,
   ClipboardList,
   Users,
+  Receipt,
 };
 
 export function NavMain({

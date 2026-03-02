@@ -151,10 +151,32 @@ CREATE TABLE public.orders (
   service_charge_rate numeric NOT NULL DEFAULT 0,
   total numeric NOT NULL,
   payment_status text NOT NULL DEFAULT 'pending'::text CHECK (payment_status = ANY (ARRAY['pending'::text, 'completed'::text])),
-  paid_at timestamp with time zone,
   created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   CONSTRAINT orders_pkey PRIMARY KEY (id),
   CONSTRAINT orders_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id),
   CONSTRAINT orders_table_id_fkey FOREIGN KEY (table_id) REFERENCES public.restaurant_tables(id)
+);
+CREATE TABLE public.payments (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  order_id uuid NOT NULL,
+  business_id uuid NOT NULL,
+  phone_number text NOT NULL,
+  journal_number text, -- null for Cash payments
+  bank_name text NOT NULL CHECK (bank_name = ANY (ARRAY[
+    'Cash'::text,
+    'BDBL ePay'::text,
+    'BNB MyPay'::text,
+    'BNB mPay'::text,
+    'DK Bank'::text,
+    'DrukPay'::text,
+    'eTeeru'::text,
+    'goBOB'::text,
+    'mBOB'::text,
+    'tPay'::text
+  ])),
+  created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  CONSTRAINT payments_pkey PRIMARY KEY (id),
+  CONSTRAINT payments_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.orders(id),
+  CONSTRAINT payments_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
 );

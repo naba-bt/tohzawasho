@@ -18,7 +18,7 @@ import { revalidatePath } from "next/cache";
 // ---------------------------------------------------------------------------
 
 /** Returns the business_id for the current user (owner OR waiter). */
-async function getCurrentUserBusinessId(): Promise<string | null> {
+export async function getCurrentUserBusinessId(): Promise<string | null> {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },

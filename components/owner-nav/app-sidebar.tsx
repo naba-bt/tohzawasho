@@ -17,6 +17,7 @@ const ownerNavItems = [
   { title: "Menu Setup", url: "menu-setup", icon: "Utensils" as const },
   { title: "Tables", url: "tables", icon: "LayoutGrid" as const },
   { title: "Orders", url: "order", icon: "ClipboardList" as const },
+  { title: "Transactions", url: "transactions", icon: "Receipt" as const },
   { title: "Staff", url: "employee", icon: "Users" as const },
 ];
 
