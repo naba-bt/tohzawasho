@@ -114,11 +114,14 @@ export default function DashboardPage() {
   };
 
   const formatCurrency = (amount: number) => {
-    return "Nu. " + new Intl.NumberFormat("en-IN", {
-      style: "decimal",
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(amount);
+    return (
+      "Nu. " +
+      new Intl.NumberFormat("en-IN", {
+        style: "decimal",
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(amount)
+    );
   };
 
   const formatHour12 = (hour: number) => {
@@ -165,7 +168,10 @@ export default function DashboardPage() {
 
         {/* Period Selector */}
         <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
-          <Tabs value={period} onValueChange={(v) => setPeriod(v as TimePeriod)}>
+          <Tabs
+            value={period}
+            onValueChange={(v) => setPeriod(v as TimePeriod)}
+          >
             <TabsList>
               <TabsTrigger value="today">Last 7 Days</TabsTrigger>
               <TabsTrigger value="this_week">Last 7 Weeks</TabsTrigger>
@@ -204,7 +210,8 @@ export default function DashboardPage() {
         <div className="flex items-center justify-center min-h-[400px]">
           <div className="text-center">
             <p className="text-muted-foreground">
-              Please select start and end dates, then click Apply to view analytics.
+              Please select start and end dates, then click Apply to view
+              analytics.
             </p>
           </div>
         </div>
@@ -338,9 +345,10 @@ export default function DashboardPage() {
                 {revenueData.daily_revenue.map((item, index) => {
                   const maxRevenue = Math.max(
                     ...revenueData.daily_revenue!.map((d) => d.revenue),
-                    1 // Prevent division by zero
+                    1, // Prevent division by zero
                   );
-                  const heightPercent = maxRevenue > 0 ? (item.revenue / maxRevenue) * 100 : 0;
+                  const heightPercent =
+                    maxRevenue > 0 ? (item.revenue / maxRevenue) * 100 : 0;
 
                   return (
                     <div
@@ -358,7 +366,7 @@ export default function DashboardPage() {
                             {item.orders} orders
                           </div>
                         </div>
-                        
+
                         {/* Vertical Bar */}
                         <div
                           className="w-full bg-primary rounded-t-md transition-all duration-500 ease-out hover:bg-primary/80 cursor-pointer min-h-[2px]"
@@ -392,7 +400,12 @@ export default function DashboardPage() {
               <div className="flex items-center justify-between text-xs text-muted-foreground border-t pt-2">
                 <span>Revenue (Nu.)</span>
                 <span className="font-medium">
-                  Max: {formatCurrency(Math.max(...revenueData.daily_revenue.map((d) => d.revenue)))}
+                  Max:{" "}
+                  {formatCurrency(
+                    Math.max(
+                      ...revenueData.daily_revenue.map((d) => d.revenue),
+                    ),
+                  )}
                 </span>
               </div>
             </div>
@@ -479,7 +492,8 @@ export default function DashboardPage() {
                       <div key={hourData.hour} className="space-y-1">
                         <div className="flex items-center justify-between text-sm">
                           <span className="font-medium">
-                            {formatHour12(hourData.hour)} - {formatHour12(hourData.hour + 1)}
+                            {formatHour12(hourData.hour)} -{" "}
+                            {formatHour12(hourData.hour + 1)}
                           </span>
                           <span className="text-muted-foreground">
                             {hourData.order_count} orders
