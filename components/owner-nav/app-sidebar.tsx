@@ -7,13 +7,14 @@ import {
   SidebarHeader,
   SidebarRail,
 } from "@/components/ui/sidebar";
+import { getSidebarData } from "@/lib/actions/user/actions";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { StaffLogoutButton } from "./staff-logout-button";
-import { getSidebarData } from "@/lib/actions/user/actions";
 
 // All possible nav items
 const ownerNavItems = [
+  { title: "Dashboard", url: "dashboard", icon: "BarChart3" as const },
   { title: "Menu Setup", url: "menu-setup", icon: "Utensils" as const },
   { title: "Tables", url: "tables", icon: "LayoutGrid" as const },
   { title: "Orders", url: "order", icon: "ClipboardList" as const },

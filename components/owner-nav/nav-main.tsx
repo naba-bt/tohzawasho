@@ -2,15 +2,16 @@
 "use client";
 
 import {
-  Utensils,
-  LayoutGrid,
+  BarChart3,
   ClipboardList,
-  Users,
+  LayoutGrid,
   Receipt,
+  Users,
+  Utensils,
   type LucideIcon,
 } from "lucide-react";
-import { usePathname } from "next/navigation";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 
 import {
   SidebarGroup,
@@ -23,6 +24,7 @@ import {
 
 // Icon mapping for string identifiers
 const iconMap: Record<string, LucideIcon> = {
+  BarChart3,
   Utensils,
   LayoutGrid,
   ClipboardList,

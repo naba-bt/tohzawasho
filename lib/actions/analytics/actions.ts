@@ -53,30 +53,112 @@ function getDateRange(timeRange: AnalyticsTimeRange): {
   if (timeRange.start_date && timeRange.end_date) {
     // Custom date range
     startDate = new Date(timeRange.start_date);
+    startDate.setHours(0, 0, 0, 0);
     endDate = new Date(timeRange.end_date);
+    endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "today") {
+    // Last 7 days including today
     startDate = new Date(now);
+    startDate.setDate(startDate.getDate() - 6);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "this_week") {
+    // Last 7 weeks
     startDate = new Date(now);
-    const dayOfWeek = startDate.getDay();
-    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // Monday as first day
-    startDate.setDate(startDate.getDate() - diff);
+    startDate.setDate(startDate.getDate() - 7 * 7); // 7 weeks back
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "this_month") {
-    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    // Last 12 months
+    startDate = new Date(now);
+    startDate.setMonth(startDate.getMonth() - 11);
+    startDate.setDate(1);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   } else {
-    // Default to today
+    // Default to last 7 days
     startDate = new Date(now);
+    startDate.setDate(startDate.getDate() - 6);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   }
 
   return { startDate, endDate };
+}
+
+/** Fill in missing dates with zero revenue */
+function fillDailyRevenue(
+  revenueMap: Map<string, { revenue: number; orders: number }>,
+  startDate: Date,
+  endDate: Date,
+): Array<{ date: string; revenue: number; orders: number }> {
+  const result: Array<{ date: string; revenue: number; orders: number }> = [];
+  const current = new Date(startDate);
+
+  while (current <= endDate) {
+    const dateKey = current.toISOString().split("T")[0];
+    const data = revenueMap.get(dateKey) || { revenue: 0, orders: 0 };
+    result.push({
+      date: dateKey,
+      revenue: data.revenue,
+      orders: data.orders,
+    });
+    current.setDate(current.getDate() + 1);
+  }
+
+  return result;
+}
+
+/** Fill in missing weeks with zero revenue */
+function fillWeeklyRevenue(
+  revenueMap: Map<string, { revenue: number; orders: number }>,
+  startDate: Date,
+  endDate: Date,
+): Array<{ date: string; revenue: number; orders: number }> {
+  const result: Array<{ date: string; revenue: number; orders: number }> = [];
+  const current = new Date(startDate);
+
+  // Get Monday of the start week
+  const dayOfWeek = current.getDay();
+  const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  current.setDate(current.getDate() - diff);
+
+  while (current <= endDate) {
+    const weekKey = current.toISOString().split("T")[0];
+    const data = revenueMap.get(weekKey) || { revenue: 0, orders: 0 };
+    result.push({
+      date: weekKey,
+      revenue: data.revenue,
+      orders: data.orders,
+    });
+    current.setDate(current.getDate() + 7); // Move to next week
+  }
+
+  return result;
+}
+
+/** Fill in missing months with zero revenue */
+function fillMonthlyRevenue(
+  revenueMap: Map<string, { revenue: number; orders: number }>,
+  startDate: Date,
+  endDate: Date,
+): Array<{ date: string; revenue: number; orders: number }> {
+  const result: Array<{ date: string; revenue: number; orders: number }> = [];
+  const current = new Date(startDate);
+  current.setDate(1); // First day of month
+
+  while (current <= endDate) {
+    const monthKey = current.toISOString().split("T")[0].substring(0, 7); // YYYY-MM
+    const data = revenueMap.get(monthKey) || { revenue: 0, orders: 0 };
+    result.push({
+      date: `${monthKey}-01`, // Store as first day of month
+      revenue: data.revenue,
+      orders: data.orders,
+    });
+    current.setMonth(current.getMonth() + 1);
+  }
+
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -97,18 +179,38 @@ export async function getRevenueAnalytics(
     const supabase = await createSupabaseServerClient();
     const { startDate, endDate } = getDateRange(timeRange);
 
-    // Fetch completed orders in the date range
+    // Fetch completed orders with payment timestamps from payments table
     const { data: orders, error: ordersError } = await supabase
       .from("orders")
-      .select("*")
+      .select(
+        `
+        *,
+        payments!inner(created_at)
+      `,
+      )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
-      .gte("paid_at", startDate.toISOString())
-      .lte("paid_at", endDate.toISOString());
+      .gte("payments.created_at", startDate.toISOString())
+      .lte("payments.created_at", endDate.toISOString());
 
     if (ordersError) throw ordersError;
 
     const ordersList = (orders || []) as Order[];
+
+    // Even if no orders, return filled time periods with zeros
+    let dailyRevenueForEmpty: Array<{
+      date: string;
+      revenue: number;
+      orders: number;
+    }> = [];
+
+    if (timeRange.period === "this_week") {
+      dailyRevenueForEmpty = fillWeeklyRevenue(new Map(), startDate, endDate);
+    } else if (timeRange.period === "this_month") {
+      dailyRevenueForEmpty = fillMonthlyRevenue(new Map(), startDate, endDate);
+    } else {
+      dailyRevenueForEmpty = fillDailyRevenue(new Map(), startDate, endDate);
+    }
 
     if (ordersList.length === 0) {
       return {
@@ -124,6 +226,7 @@ export async function getRevenueAnalytics(
             gst: 0,
             service_charge: 0,
           },
+          daily_revenue: dailyRevenueForEmpty,
         },
       };
     }
@@ -134,10 +237,7 @@ export async function getRevenueAnalytics(
     let totalGst = 0;
     let totalServiceCharge = 0;
 
-    const dailyRevenueMap = new Map<
-      string,
-      { revenue: number; orders: number }
-    >();
+    const revenueMap = new Map<string, { revenue: number; orders: number }>();
 
     ordersList.forEach((order) => {
       const revenue = Number(order.total);
@@ -153,24 +253,60 @@ export async function getRevenueAnalytics(
       totalGst += gst;
       totalServiceCharge += serviceCharge;
 
-      // Group by date for daily revenue
-      if (order.paid_at) {
-        const date = new Date(order.paid_at).toISOString().split("T")[0];
-        const existing = dailyRevenueMap.get(date) || { revenue: 0, orders: 0 };
-        dailyRevenueMap.set(date, {
+      // Group revenue by time period using payment date
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const orderWithPayment = order as any;
+      let paymentDate = null;
+
+      // Handle both array and object response from Supabase join
+      if (
+        Array.isArray(orderWithPayment.payments) &&
+        orderWithPayment.payments.length > 0
+      ) {
+        paymentDate = orderWithPayment.payments[0].created_at;
+      } else if (orderWithPayment.payments?.created_at) {
+        paymentDate = orderWithPayment.payments.created_at;
+      }
+
+      if (paymentDate) {
+        const paymentDateTime = new Date(paymentDate);
+        let key: string;
+
+        // Determine grouping based on period
+        if (timeRange.period === "this_week") {
+          // Group by week (Monday of the week)
+          const dayOfWeek = paymentDateTime.getDay();
+          const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+          const monday = new Date(paymentDateTime);
+          monday.setDate(monday.getDate() - diff);
+          key = monday.toISOString().split("T")[0];
+        } else if (timeRange.period === "this_month") {
+          // Group by month (YYYY-MM)
+          key = paymentDateTime.toISOString().substring(0, 7);
+        } else {
+          // Daily grouping (default for "today" and custom)
+          key = paymentDateTime.toISOString().split("T")[0];
+        }
+
+        const existing = revenueMap.get(key) || { revenue: 0, orders: 0 };
+        revenueMap.set(key, {
           revenue: existing.revenue + revenue,
           orders: existing.orders + 1,
         });
       }
     });
 
-    const dailyRevenue = Array.from(dailyRevenueMap.entries())
-      .map(([date, data]) => ({
-        date,
-        revenue: data.revenue,
-        orders: data.orders,
-      }))
-      .sort((a, b) => a.date.localeCompare(b.date));
+    // Fill in missing periods with zero revenue
+    let dailyRevenue: Array<{ date: string; revenue: number; orders: number }>;
+
+    if (timeRange.period === "this_week") {
+      dailyRevenue = fillWeeklyRevenue(revenueMap, startDate, endDate);
+    } else if (timeRange.period === "this_month") {
+      dailyRevenue = fillMonthlyRevenue(revenueMap, startDate, endDate);
+    } else {
+      // Daily for "today" and custom ranges
+      dailyRevenue = fillDailyRevenue(revenueMap, startDate, endDate);
+    }
 
     const analytics: RevenueAnalytics = {
       total_revenue: totalRevenue,
@@ -219,14 +355,19 @@ export async function getMenuItemAnalytics(
     const supabase = await createSupabaseServerClient();
     const { startDate, endDate } = getDateRange(timeRange);
 
-    // Fetch completed orders in the date range
+    // Fetch completed orders with payment timestamps from payments table
     const { data: orders, error: ordersError } = await supabase
       .from("orders")
-      .select("*")
+      .select(
+        `
+        *,
+        payments!inner(created_at)
+      `,
+      )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
-      .gte("paid_at", startDate.toISOString())
-      .lte("paid_at", endDate.toISOString());
+      .gte("payments.created_at", startDate.toISOString())
+      .lte("payments.created_at", endDate.toISOString());
 
     if (ordersError) throw ordersError;
 
@@ -322,28 +463,27 @@ export async function getPeakHoursAnalytics(
     const supabase = await createSupabaseServerClient();
     const { startDate, endDate } = getDateRange(timeRange);
 
-    // Fetch completed orders in the date range
+    // Fetch orders by creation time (when orders were placed)
     const { data: orders, error: ordersError } = await supabase
       .from("orders")
       .select("*")
       .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("paid_at", startDate.toISOString())
-      .lte("paid_at", endDate.toISOString());
+      .gte("created_at", startDate.toISOString())
+      .lte("created_at", endDate.toISOString());
 
     if (ordersError) throw ordersError;
 
     const ordersList = (orders || []) as Order[];
 
-    // Group by hour
+    // Group by hour (based on when order was created)
     const hourlyMap = new Map<
       number,
       { order_count: number; revenue: number }
     >();
 
     ordersList.forEach((order) => {
-      if (order.paid_at) {
-        const hour = new Date(order.paid_at).getHours();
+      if (order.created_at) {
+        const hour = new Date(order.created_at).getHours();
         const existing = hourlyMap.get(hour) || { order_count: 0, revenue: 0 };
         hourlyMap.set(hour, {
           order_count: existing.order_count + 1,
@@ -393,14 +533,19 @@ export async function getItemCombinations(
     const supabase = await createSupabaseServerClient();
     const { startDate, endDate } = getDateRange(timeRange);
 
-    // Fetch completed orders in the date range
+    // Fetch completed orders with payment timestamps from payments table
     const { data: orders, error: ordersError } = await supabase
       .from("orders")
-      .select("*")
+      .select(
+        `
+        *,
+        payments!inner(created_at)
+      `,
+      )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
-      .gte("paid_at", startDate.toISOString())
-      .lte("paid_at", endDate.toISOString());
+      .gte("payments.created_at", startDate.toISOString())
+      .lte("payments.created_at", endDate.toISOString());
 
     if (ordersError) throw ordersError;
 

@@ -440,7 +440,6 @@ export async function completePayment(orderId: string): Promise<{
       .from("orders")
       .update({
         payment_status: "completed",
-        paid_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
       .eq("id", orderId)
