@@ -208,89 +208,89 @@ export default function TableCard({
 
   if (isEditing) {
     return (
-      <Card className="rounded-xl p-4 shadow-md w-full">
-        <div className="flex flex-col gap-4">
-          <FloatingLabelInput
-            label="Table Number"
-            value={tableNumber}
-            onChange={(e) => setTableNumber(e.target.value)}
-          />
-          <div className="flex justify-end items-center gap-2 w-full">
-            <Button
-              variant="outline"
-              className="border-primary text-primary w-20"
-              onClick={handleCancel}
-              disabled={isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="default"
-              className="bg-primary text-white w-20"
-              onClick={handleSave}
-              disabled={isPending}
-            >
-              {isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                "Save"
-              )}
-            </Button>
-          </div>
-        </div>
-      </Card>
-    );
-  }
-
-  return (
-    <>
-      <Card className="rounded-xl p-4 shadow-md w-full">
-        <div className="flex justify-between items-center w-full">
-          <p className="text-lg">Table {tableNumber}</p>
-          <div className="flex items-center">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={handleGenerateQR}
-              disabled={isGeneratingQR}
-            >
-              {isGeneratingQR ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <QrCodeIcon className="h-4 w-4" />
-              )}
-              <span className="sr-only">Generate QR</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8"
-              onClick={() => setIsEditing(true)}
-              disabled={isPending}
-            >
-              <Edit className="h-4 w-4" />
-              <span className="sr-only">Edit</span>
-            </Button>
-            {onDelete && (
+      <div className={isNew ? undefined : "col-span-full"}>
+        <Card className="rounded-xl p-4 shadow-md w-full">
+          <div className="flex flex-col gap-4">
+            <FloatingLabelInput
+              label="Table Number"
+              value={tableNumber}
+              onChange={(e) => setTableNumber(e.target.value)}
+            />
+            <div className="flex justify-end items-center gap-2 w-full">
               <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 text-red-600 hover:text-red-700"
-                onClick={handleDelete}
+                variant="outline"
+                className="border-primary text-primary w-20"
+                onClick={handleCancel}
+                disabled={isPending}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="default"
+                className="bg-primary text-white w-20"
+                onClick={handleSave}
                 disabled={isPending}
               >
                 {isPending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Trash2 className="h-4 w-4" />
+                  "Save"
                 )}
-                <span className="sr-only">Delete</span>
               </Button>
-            )}
+            </div>
           </div>
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="border rounded-xl overflow-hidden bg-background border-border/60 shadow-sm transition-all duration-200 hover:shadow-md">
+        {/* Card body */}
+        <div className="px-4 py-5 flex flex-col items-center gap-1.5">
+          <span className="font-bold text-base text-center leading-tight">
+            Table {tableNumber}
+          </span>
         </div>
-      </Card>
+        {/* Action row */}
+        <div className="flex">
+          <button
+            className="flex-1 flex flex-col items-center gap-0.5 h-12 justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
+            onClick={handleGenerateQR}
+            disabled={isGeneratingQR}
+          >
+            {isGeneratingQR ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <QrCodeIcon className="h-3.5 w-3.5" />
+            )}
+            <span className="text-[10px]">QR Code</span>
+          </button>
+          <button
+            className="flex-1 flex flex-col items-center gap-0.5 h-12 justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
+            onClick={() => setIsEditing(true)}
+            disabled={isPending}
+          >
+            <Edit className="h-3.5 w-3.5" />
+            <span className="text-[10px]">Edit</span>
+          </button>
+          {onDelete && (
+            <button
+              className="flex-1 flex flex-col items-center gap-0.5 h-12 justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-50"
+              onClick={handleDelete}
+              disabled={isPending}
+            >
+              {isPending ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+              <span className="text-[10px]">Delete</span>
+            </button>
+          )}
+        </div>
+      </div>
 
       <ConfirmDialog
         open={showDeleteConfirm}

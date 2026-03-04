@@ -19,27 +19,15 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const runSearch = (q: string) => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    setIsLoading(true);
-    setIsOpen(true);
-    debounceRef.current = setTimeout(
-      async () => {
-        const res = await searchMenuItems(q);
-        if (res.success && res.results) setResults(res.results);
-        setIsLoading(false);
-      },
-      q.trim() ? 300 : 0,
-    );
-  };
-
-  // Debounced search on query change
+  // Single debounced search — fires whenever query changes while dropdown is open.
+  // isOpen is included so that opening the dropdown (focus / first keystroke after
+  // a selection) immediately triggers a fetch for the current query value.
   useEffect(() => {
+    if (!isOpen) return;
+
     if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    if (!isOpen) return; // don't search if dropdown is closed
-
     setIsLoading(true);
+
     debounceRef.current = setTimeout(
       async () => {
         const res = await searchMenuItems(query);
@@ -76,7 +64,7 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
   };
 
   const handleFocus = () => {
-    if (!isOpen) runSearch(query);
+    setIsOpen(true);
   };
 
   const DietIcon = ({ isVegetarian }: { isVegetarian: boolean | null }) => {
@@ -102,7 +90,10 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
         <Input
           placeholder="Search menu..."
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIsOpen(true); // re-open after a selection so next keystroke always searches
+          }}
           onFocus={handleFocus}
           className="pl-9"
           autoComplete="off"

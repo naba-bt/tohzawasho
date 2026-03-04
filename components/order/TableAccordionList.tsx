@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Circle, Plus } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Circle, Plus, X } from "lucide-react";
 import {
   Accordion,
   AccordionContent,
@@ -11,12 +11,18 @@ import {
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
+import { OrderNotification } from "./OrderNotificationBanner";
 import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
   role: OrderRole;
+  unreadCounts?: Record<string, number>;
+  tableNotifications?: Record<string, OrderNotification[]>;
+  onTableOpen?: (tableId: string) => void;
+  onDismissTableNotification?: (tableId: string, notifId: string) => void;
+  onClearTableNotifications?: (tableId: string) => void;
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
@@ -25,11 +31,23 @@ interface TableAccordionListProps {
 export default function TableAccordionList({
   tables,
   role,
+  unreadCounts = {},
+  tableNotifications = {},
+  onTableOpen,
+  onDismissTableNotification,
+  onClearTableNotifications,
   onAddOrder,
   onEditOrder,
   onTablePaid,
 }: TableAccordionListProps) {
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
+
+  // Auto-collapse a table that just had its order cleared (e.g. after payment)
+  useEffect(() => {
+    if (!openTable) return;
+    const t = tables.find((t) => t.id === openTable);
+    if (t && !t.active_order) setOpenTable(undefined);
+  }, [tables, openTable]);
 
   if (tables.length === 0) {
     return (
@@ -45,11 +63,16 @@ export default function TableAccordionList({
       type="single"
       collapsible
       value={openTable}
-      onValueChange={setOpenTable}
+      onValueChange={(value) => {
+        setOpenTable(value);
+        // value is the new open item id, or "" when collapsed
+        if (value) onTableOpen?.(value);
+      }}
       className="space-y-3"
     >
       {tables.map((table) => {
         const hasOrder = !!table.active_order;
+        const unread = unreadCounts[table.id] ?? 0;
 
         return (
           <AccordionItem
@@ -82,10 +105,54 @@ export default function TableAccordionList({
                     Occupied
                   </Badge>
                 )}
+                {/* Unread badge */}
+                {unread > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
+                    {unread > 9 ? "9+" : unread}
+                  </span>
+                )}
               </div>
             </AccordionTrigger>
 
             <AccordionContent>
+              {/* Missed notification history — visible until manually dismissed */}
+              {(tableNotifications[table.id] ?? []).length > 0 && (
+                <div className="space-y-1.5 mb-3">
+                  {(tableNotifications[table.id] ?? []).map((n) => (
+                    <div
+                      key={n.id}
+                      className={cn(
+                        "flex items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium border",
+                        n.variant === "info"
+                          ? "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-300"
+                          : n.variant === "success"
+                            ? "bg-green-50 border-green-200 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300"
+                            : "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300",
+                      )}
+                    >
+                      <span>{n.message}</span>
+                      <button
+                        onClick={() =>
+                          onDismissTableNotification?.(table.id, n.id)
+                        }
+                        className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
+                        aria-label="Dismiss"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  {(tableNotifications[table.id] ?? []).length > 1 && (
+                    <button
+                      className="text-xs text-muted-foreground hover:text-foreground transition-colors ml-auto block"
+                      onClick={() => onClearTableNotifications?.(table.id)}
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+              )}
+
               {hasOrder ? (
                 /* ── Order summary view ── */
                 <OrderSummary

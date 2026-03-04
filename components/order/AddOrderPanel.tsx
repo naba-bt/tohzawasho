@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, useRef, useEffect } from "react";
 import { ArrowLeft, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import MenuSearchBar from "./MenuSearchBar";
@@ -18,6 +18,8 @@ interface AddOrderPanelProps {
   defaultServiceChargeRate: number;
   onBack: () => void;
   onOrderPlaced: () => void;
+  /** Called instead of onOrderPlaced when saving an EDIT (no fetchData — realtime UPDATE handles state). */
+  onOrderUpdated?: (tableId: string) => void;
 }
 
 export default function AddOrderPanel({
@@ -28,6 +30,7 @@ export default function AddOrderPanel({
   defaultServiceChargeRate,
   onBack,
   onOrderPlaced,
+  onOrderUpdated,
 }: AddOrderPanelProps) {
   // Initialise cart from existing order in edit mode
   const [cartItems, setCartItems] = useState<CartItem[]>(
@@ -50,6 +53,18 @@ export default function AddOrderPanel({
   );
   const [isPending, startTransition] = useTransition();
   const [showConfirm, setShowConfirm] = useState(false);
+
+  // Scroll to the most recently added/incremented item
+  const [lastAddedSizeId, setLastAddedSizeId] = useState<string | null>(null);
+  const cartScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!lastAddedSizeId || !cartScrollRef.current) return;
+    const el = cartScrollRef.current.querySelector(
+      `[data-size-id="${lastAddedSizeId}"]`,
+    );
+    el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [lastAddedSizeId, cartItems]);
 
   // Called when an item is selected from the search bar
   const handleSearchSelect = (item: MenuSearchResult) => {
@@ -99,6 +114,7 @@ export default function AddOrderPanel({
         },
       ];
     });
+    setLastAddedSizeId(sizeId);
   };
 
   const handleQuantityChange = (sizeId: string, delta: number) => {
@@ -152,7 +168,11 @@ export default function AddOrderPanel({
 
       if (result.success) {
         toast.success(existingOrder ? "Order updated!" : "Order placed!");
-        onOrderPlaced();
+        if (existingOrder && onOrderUpdated) {
+          onOrderUpdated(tableId);
+        } else {
+          onOrderPlaced();
+        }
       } else {
         toast.error(result.error ?? "Failed to place order");
       }
@@ -184,20 +204,21 @@ export default function AddOrderPanel({
       </div>
 
       {/* Added items */}
-      <div className="flex-1 overflow-y-auto min-h-0">
+      <div ref={cartScrollRef} className="flex-1 overflow-y-auto min-h-0">
         {cartItems.length > 0 ? (
           <div className="border rounded-lg p-3 mb-4">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
               Added items
             </p>
             {cartItems.map((item, idx) => (
-              <OrderItemRow
-                key={item.size_id}
-                index={idx + 1}
-                item={item}
-                onQuantityChange={handleQuantityChange}
-                onDelete={handleDelete}
-              />
+              <div key={item.size_id} data-size-id={item.size_id}>
+                <OrderItemRow
+                  index={idx + 1}
+                  item={item}
+                  onQuantityChange={handleQuantityChange}
+                  onDelete={handleDelete}
+                />
+              </div>
             ))}
           </div>
         ) : (

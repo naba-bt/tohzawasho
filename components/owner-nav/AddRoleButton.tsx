@@ -107,7 +107,7 @@ export function AddRoleButton({ onCreated }: AddRoleButtonProps) {
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="outline" className="border-primary text-primary">
+        <Button variant="default">
           <Plus className="h-4 w-4 mr-2" />
           Add Staff
         </Button>

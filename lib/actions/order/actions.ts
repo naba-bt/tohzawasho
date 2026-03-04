@@ -351,7 +351,18 @@ export async function updateOrder(
       const built = await buildOrderItems(supabase, data.items);
       if (!built.success || !built.items)
         return { success: false, error: built.error };
-      items = built.items;
+
+      // Preserve the kitchen/waiter progress for items that already existed.
+      // Only brand-new items (not matched by menu_item_id + size_id) stay "pending".
+      const oldItems = existingOrder.items as OrderItemDetail[];
+      items = built.items.map((newItem) => {
+        const prev = oldItems.find(
+          (o) =>
+            o.menu_item_id === newItem.menu_item_id &&
+            o.size_id === newItem.size_id,
+        );
+        return prev ? { ...newItem, status: prev.status } : newItem;
+      });
     }
 
     const subtotal = items.reduce((sum, i) => sum + i.subtotal, 0);
@@ -492,7 +503,23 @@ export async function updateItemStatus(
       };
     }
 
-    // Find and update the specific item
+    // Resolve the current user's role for permission enforcement
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    const { data: userProfile } = user
+      ? await supabase
+          .from("user_profiles")
+          .select("role")
+          .eq("id", user.id)
+          .single()
+      : { data: null };
+    const userRole = (userProfile?.role ?? "restaurant-owner") as
+      | "restaurant-owner"
+      | "waiter"
+      | "kitchen";
+
+    // Find the item first so we can check its current status
     const items = existingOrder.items as OrderItemDetail[];
     const itemIndex = items.findIndex(
       (item) =>
@@ -503,6 +530,34 @@ export async function updateItemStatus(
     if (itemIndex === -1) {
       return { success: false, error: "Item not found in order" };
     }
+
+    const currentStatus = items[itemIndex].status;
+
+    // ── Role enforcement ─────────────────────────────────────────────────────
+    if (userRole === "kitchen") {
+      // Kitchen can only advance items to preparing or ready
+      if (!["preparing", "ready"].includes(data.status)) {
+        return {
+          success: false,
+          error: "Kitchen staff can only set items to preparing or ready",
+        };
+      }
+    } else if (userRole === "waiter") {
+      // Waiters can only mark an item as served, and only once it is ready
+      if (data.status !== "served") {
+        return {
+          success: false,
+          error: "Waiters can only mark items as served",
+        };
+      }
+      if (currentStatus !== "ready") {
+        return {
+          success: false,
+          error: "Item must be marked ready by the kitchen before serving",
+        };
+      }
+    }
+    // Owner: no restrictions
 
     // Update the status
     const now = new Date().toISOString();

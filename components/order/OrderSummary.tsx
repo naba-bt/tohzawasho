@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Edit, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
-import { Order, OrderRole } from "@/lib/types/order";
+import { Order, OrderRole, ItemStatus } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
+import { cn } from "@/lib/utils";
 
 interface OrderSummaryProps {
   order: Order;
@@ -20,7 +21,6 @@ export default function OrderSummary({
   onEdit,
   onPaid,
 }: OrderSummaryProps) {
-  const [isPayPending] = useState(false);
   const [showPayConfirm, setShowPayConfirm] = useState(false);
 
   const gstRate = order.gst_rate ?? 0;
@@ -30,8 +30,37 @@ export default function OrderSummary({
   const serviceChargeAmount = subtotal * (serviceChargeRate / 100);
   const total = subtotal + gstAmount + serviceChargeAmount;
 
-  const isKitchen = role === "kitchen";
   const isOwner = role === "restaurant-owner";
+  const allServed = order.items.every((i) => i.status === "served");
+  const unservedCount = order.items.filter((i) => i.status !== "served").length;
+
+  // Sort items so the most actionable ones appear first for each role.
+  // Kitchen: pending → preparing → ready → served (unfinished work first).
+  // Waiter: ready items float to the top (need to be picked up ASAP).
+  // Owner: unchanged.
+  const STATUS_KITCHEN_ORDER: Record<ItemStatus, number> = {
+    pending: 0,
+    preparing: 1,
+    ready: 2,
+    served: 3,
+  };
+  const sortedItems = useMemo(() => {
+    if (role === "kitchen") {
+      return [...order.items].sort(
+        (a, b) =>
+          STATUS_KITCHEN_ORDER[a.status] - STATUS_KITCHEN_ORDER[b.status],
+      );
+    }
+    if (role === "waiter") {
+      return [...order.items].sort((a, b) => {
+        const aScore = a.status === "ready" ? 0 : 1;
+        const bScore = b.status === "ready" ? 0 : 1;
+        return aScore - bScore;
+      });
+    }
+    return order.items;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [order.items, role]);
 
   return (
     <div className="pt-4">
@@ -41,10 +70,16 @@ export default function OrderSummary({
 
       {/* Items */}
       <div className="space-y-3 mb-4">
-        {order.items.map((item, idx) => (
+        {sortedItems.map((item, idx) => (
           <div
             key={`${item.menu_item_id}-${item.size_id}-${idx}`}
-            className="flex flex-col gap-1 text-sm"
+            className={cn(
+              "flex flex-col gap-1 text-sm rounded-md transition-colors",
+              // Highlight "ready" rows for waiter — jumps out visually when scanning
+              role === "waiter" && item.status === "ready"
+                ? "bg-blue-50 dark:bg-blue-900/20 -mx-2 px-2 py-1"
+                : "",
+            )}
           >
             {/* Row 1: name + (status dropdown for owner/kitchen) */}
             <div className="flex items-center justify-between gap-3">
@@ -61,25 +96,17 @@ export default function OrderSummary({
                 )}
               </span>
 
-              {/* Inline layout for waiter: price on same row */}
-              {!isOwner && !isKitchen && (
-                <span className="font-medium tabular-nums shrink-0">
-                  Nu. {(item.unit_price * item.quantity).toFixed(2)}
-                </span>
-              )}
-
-              {/* Status dropdown for owner and kitchen */}
-              {(isOwner || isKitchen) && (
-                <ItemStatusDropdown
-                  orderId={order.id}
-                  menuItemId={item.menu_item_id}
-                  sizeId={item.size_id}
-                  initialStatus={item.status}
-                />
-              )}
+              {/* Status dropdown — all roles see it, but options are gated by role */}
+              <ItemStatusDropdown
+                orderId={order.id}
+                menuItemId={item.menu_item_id}
+                sizeId={item.size_id}
+                initialStatus={item.status}
+                role={role}
+              />
             </div>
 
-            {/* Row 2: price below item name (owner only) */}
+            {/* Row 2: price below item name — owner only */}
             {isOwner && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
                 = Nu. {(item.unit_price * item.quantity).toFixed(2)}
@@ -122,8 +149,8 @@ export default function OrderSummary({
           );
         })()}
 
-      {/* Totals - hidden for kitchen */}
-      {!isKitchen && (
+      {/* Totals — owner only */}
+      {isOwner && (
         <div className="border-t pt-4 space-y-2.5 mb-5">
           <div className="flex justify-between text-sm">
             <span className="text-muted-foreground">Subtotal</span>
@@ -160,33 +187,37 @@ export default function OrderSummary({
         </div>
       )}
 
-      {/* Actions - kitchen sees nothing, waiter sees Edit only, owner sees Edit + Paid */}
-      {!isKitchen && (
-        <div className="flex gap-3">
-          <Button
-            variant="outline"
-            className={
-              isOwner
-                ? "flex-1 border-primary text-primary"
-                : "w-full border-primary text-primary"
-            }
-            onClick={onEdit}
-          >
-            <Edit className="h-4 w-4 mr-1.5" />
-            Edit
-          </Button>
-
-          {isOwner && (
+      {/* Actions — owner and waiter can edit order; only owner can mark paid */}
+      {(isOwner || role === "waiter") && (
+        <>
+          <div className="flex gap-3">
             <Button
-              className="flex-1 bg-green-600 hover:bg-green-700 text-white"
-              onClick={() => setShowPayConfirm(true)}
-              disabled={isPayPending}
+              variant="outline"
+              className="flex-1 border-primary text-primary"
+              onClick={onEdit}
             >
-              <CheckCircle className="h-4 w-4 mr-1.5" />
-              {isPayPending ? "Processing..." : "Paid"}
+              <Edit className="h-4 w-4 mr-1.5" />
+              Edit
             </Button>
+
+            {isOwner && (
+              <Button
+                className="flex-1 bg-green-600 hover:bg-green-700 text-white disabled:opacity-50"
+                onClick={() => setShowPayConfirm(true)}
+                disabled={!allServed}
+              >
+                <CheckCircle className="h-4 w-4 mr-1.5" />
+                {"Paid"}
+              </Button>
+            )}
+          </div>
+          {isOwner && !allServed && (
+            <p className="text-xs text-muted-foreground mt-2 text-center">
+              {unservedCount} item{unservedCount !== 1 ? "s" : ""} not yet
+              served
+            </p>
           )}
-        </div>
+        </>
       )}
 
       {/* Payment dialog — owner only */}

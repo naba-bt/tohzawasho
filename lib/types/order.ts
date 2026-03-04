@@ -1,7 +1,7 @@
 // lib/types/order.ts
 
 // Item status in the preparation workflow
-export type ItemStatus = "pending" | "preparing" | "served";
+export type ItemStatus = "pending" | "preparing" | "ready" | "served";
 
 // Snapshotted order item — all display data captured at order time
 export interface OrderItemDetail {

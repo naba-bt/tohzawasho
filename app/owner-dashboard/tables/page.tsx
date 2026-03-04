@@ -79,8 +79,7 @@ export default function TablesPage() {
           </p>
         </div>
         <Button
-          variant="outline"
-          className="border-primary text-primary"
+          variant="default"
           onClick={handleAddTable}
           disabled={showNewTable}
         >
@@ -89,8 +88,8 @@ export default function TablesPage() {
         </Button>
       </div>
 
-      {/* Tables List */}
-      <div className="space-y-4">
+      {/* Tables Grid */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
         {tables.map((table) => (
           <TableCard
             key={table.id}
@@ -99,38 +98,34 @@ export default function TablesPage() {
             onUpdate={handleTableUpdate}
           />
         ))}
-
-        {showNewTable && (
-          <div ref={newTableRef}>
-            <TableCard isNew onUpdate={handleTableUpdate} />
-          </div>
-        )}
-
-        {!isLoading && tables.length === 0 && !showNewTable && (
-          <div className="text-center py-12">
-            <div className="max-w-md mx-auto">
-              <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
-                <Plus className="h-8 w-8 text-muted-foreground" />
-              </div>
-              <h3 className="text-lg font-semibold mb-2">
-                No tables created yet
-              </h3>
-              <p className="text-muted-foreground mb-4">
-                Start by creating your first table to generate QR codes for your
-                restaurant.
-              </p>
-              <Button
-                variant="outline"
-                className="border-primary text-primary"
-                onClick={handleAddTable}
-              >
-                <Plus className="h-4 w-4 mr-2" />
-                Create First Table
-              </Button>
-            </div>
-          </div>
-        )}
       </div>
+
+      {showNewTable && (
+        <div ref={newTableRef}>
+          <TableCard isNew onUpdate={handleTableUpdate} />
+        </div>
+      )}
+
+      {!isLoading && tables.length === 0 && !showNewTable && (
+        <div className="text-center py-12">
+          <div className="max-w-md mx-auto">
+            <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
+              <Plus className="h-8 w-8 text-muted-foreground" />
+            </div>
+            <h3 className="text-lg font-semibold mb-2">
+              No tables created yet
+            </h3>
+            <p className="text-muted-foreground mb-4">
+              Start by creating your first table to generate QR codes for your
+              restaurant.
+            </p>
+            <Button variant="default" onClick={handleAddTable}>
+              <Plus className="h-4 w-4 mr-2" />
+              Create First Table
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Instructions */}
       {tables.length > 0 && (
