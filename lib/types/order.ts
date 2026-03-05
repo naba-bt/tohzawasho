@@ -182,5 +182,5 @@ export interface ItemCombinationAnalytics {
 export interface AnalyticsTimeRange {
   start_date?: string;
   end_date?: string;
-  period?: "today" | "this_week" | "this_month";
+  period?: "daily" | "weekly" | "monthly" | "yearly" | "custom";
 }

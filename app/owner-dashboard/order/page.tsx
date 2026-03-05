@@ -1,23 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import TableAccordionList from "@/components/order/TableAccordionList";
-import TableGridView from "@/components/order/TableGridView";
+import { useAuth } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
+import TableAccordionList from "@/components/order/TableAccordionList";
+import TableGridView from "@/components/order/TableGridView";
+import { OrderError } from "@/components/ui/dashboard-error";
+import { OrderLoading } from "@/components/ui/dashboard-loading";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
 import { getTaxSettings } from "@/lib/actions/settings/actions";
-import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
-import { OrderLoading } from "@/components/ui/dashboard-loading";
-import { OrderError } from "@/components/ui/dashboard-error";
-import { useAuth } from "@/components/AuthProvider";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
+import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
 import {
-  primeAudioContext,
-  playNewOrderSound,
   playItemReadySound,
+  playNewOrderSound,
   playPaymentSound,
+  primeAudioContext,
 } from "@/lib/utils/notification-sound";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 // Mirrors the sort applied by getTablesWithOrderStatus on the server so that
 // realtime updates keep the list in the correct order without a full refetch.
@@ -155,7 +155,8 @@ export default function OrderPage() {
       // All roles get notified about new orders.
       // Clear stale notifications from any previous order at this table first.
       setTableNotifications((prev) => {
-        const { [newOrder.table_id]: _, ...rest } = prev;
+        const { [newOrder.table_id]: _removed, ...rest } = prev;
+        void _removed; // Intentionally unused
         return rest;
       });
       pushNotification({
@@ -387,7 +388,8 @@ export default function OrderPage() {
       setTableNotifications((prev) => {
         const list = (prev[tableId] ?? []).filter((n) => n.id !== notifId);
         if (list.length === 0) {
-          const { [tableId]: _, ...rest } = prev;
+          const { [tableId]: _removed, ...rest } = prev;
+          void _removed; // Intentionally unused
           return rest;
         }
         return { ...prev, [tableId]: list };
@@ -398,7 +400,8 @@ export default function OrderPage() {
 
   const clearTableNotifications = useCallback((tableId: string) => {
     setTableNotifications((prev) => {
-      const { [tableId]: _, ...rest } = prev;
+      const { [tableId]: _removed, ...rest } = prev;
+      void _removed; // Intentionally unused
       return rest;
     });
   }, []);

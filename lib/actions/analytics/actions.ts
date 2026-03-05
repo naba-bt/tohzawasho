@@ -740,7 +740,7 @@ export async function getItemCombinations(
     // Convert to array and calculate percentages
     const combinations: ItemCombinationAnalytics[] = Array.from(
       combinationMap.entries(),
-    ).map(([_, data]) => ({
+    ).map(([, data]) => ({
       item1_id: data.item1_id,
       item1_name: data.item1_name,
       item2_id: data.item2_id,

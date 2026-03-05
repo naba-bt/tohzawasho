@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { X, Info, CheckCircle2, Bell } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  playNewOrderSound,
   playItemReadySound,
+  playNewOrderSound,
   playPaymentSound,
 } from "@/lib/utils/notification-sound";
+import { Bell, CheckCircle2, Info, X } from "lucide-react";
+import { useEffect, useRef } from "react";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -98,10 +98,10 @@ export default function OrderNotificationBanner({
 
   // Clear all timers on unmount
   useEffect(() => {
+    const timers = timerRefs.current;
     return () => {
-      timerRefs.current.forEach(clearTimeout);
+      timers.forEach(clearTimeout);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   if (notifications.length === 0) return null;
