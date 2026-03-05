@@ -1,14 +1,14 @@
 // app/(auth)/login/page.tsx
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { createSupabaseClient } from "@/lib/supabase/client";
-import Link from "next/link";
 import AuthLayout from "@/components/auth/AuthLayout";
 import FormContainer from "@/components/auth/FormContainer";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
+import { createSupabaseClient } from "@/lib/supabase/client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
 import toast from "react-hot-toast";
 
 /** Convert a staff username to the internal auth email. */
@@ -119,7 +119,7 @@ export default function LoginPage() {
       } else if (profile.role === "super-admin") {
         redirectUrl = "/super-admin-dashboard/dashboard";
       } else if (profile.role === "restaurant-owner") {
-        redirectUrl = "/owner-dashboard/menu-setup";
+        redirectUrl = "/owner-dashboard/dashboard";
       } else if (profile.role === "waiter" || profile.role === "kitchen") {
         redirectUrl = "/owner-dashboard/order";
       }

@@ -1,9 +1,9 @@
 "use client";
 
+import { Loader2 } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuth } from "./AuthProvider";
-import { useRouter, usePathname } from "next/navigation";
-import { Loader2 } from "lucide-react";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -49,7 +49,7 @@ export default function ProtectedRoute({
         if (profile.role === "super-admin") {
           router.push("/super-admin-dashboard/dashboard");
         } else if (profile.role === "restaurant-owner") {
-          router.push("/owner-dashboard/menu-setup");
+          router.push("/owner-dashboard/dashboard");
         } else {
           router.push("/login");
         }

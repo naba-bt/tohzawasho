@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           error:
-            "Either 'period' (today/this_week/this_month) or 'start_date' and 'end_date' are required",
+            "Either 'period' (daily/weekly/monthly/yearly) or 'start_date' and 'end_date' are required",
         },
         { status: 400 },
       );

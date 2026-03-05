@@ -151,7 +151,7 @@ export async function middleware(request: NextRequest) {
   ) {
     if (profile?.role === "restaurant-owner") {
       return NextResponse.redirect(
-        new URL("/owner-dashboard/menu-setup", request.url),
+        new URL("/owner-dashboard/dashboard", request.url),
       );
     }
     if (profile?.role === "waiter" || profile?.role === "kitchen") {

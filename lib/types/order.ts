@@ -150,6 +150,8 @@ export interface RevenueAnalytics {
     revenue: number;
     orders: number;
   }>;
+  current_period_revenue?: number;
+  current_period_orders?: number;
 }
 
 export interface MenuItemAnalytics {

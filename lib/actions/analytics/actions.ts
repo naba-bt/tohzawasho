@@ -56,29 +56,85 @@ function getDateRange(timeRange: AnalyticsTimeRange): {
     startDate.setHours(0, 0, 0, 0);
     endDate = new Date(timeRange.end_date);
     endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "today") {
-    // Last 7 days including today
+  } else if (timeRange.period === "daily") {
+    // Last 30 days including today
     startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 6);
+    startDate.setDate(startDate.getDate() - 29);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "this_week") {
-    // Last 7 weeks
+  } else if (timeRange.period === "weekly") {
+    // Last 12 weeks
     startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 7 * 7); // 7 weeks back
+    startDate.setDate(startDate.getDate() - 12 * 7); // 12 weeks back
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "this_month") {
+  } else if (timeRange.period === "monthly") {
     // Last 12 months
     startDate = new Date(now);
     startDate.setMonth(startDate.getMonth() - 11);
     startDate.setDate(1);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
-  } else {
-    // Default to last 7 days
+  } else if (timeRange.period === "yearly") {
+    // Last 5 years
     startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 6);
+    startDate.setFullYear(startDate.getFullYear() - 4);
+    startDate.setMonth(0);
+    startDate.setDate(1);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else {
+    // Default to last 30 days
+    startDate = new Date(now);
+    startDate.setDate(startDate.getDate() - 29);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  }
+
+  return { startDate, endDate };
+}
+
+/** Parse time range to get current period dates (for menu items analytics) */
+function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
+  startDate: Date;
+  endDate: Date;
+} {
+  const now = new Date();
+  let startDate: Date;
+  let endDate = new Date(now);
+
+  if (timeRange.start_date && timeRange.end_date) {
+    // Custom date range
+    startDate = new Date(timeRange.start_date);
+    startDate.setHours(0, 0, 0, 0);
+    endDate = new Date(timeRange.end_date);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (timeRange.period === "daily") {
+    // Today only
+    startDate = new Date(now);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (timeRange.period === "weekly") {
+    // This week (Monday to Sunday)
+    const dayOfWeek = now.getDay();
+    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // Calculate days since Monday
+    startDate = new Date(now);
+    startDate.setDate(now.getDate() - diff); // Go back to Monday
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (timeRange.period === "monthly") {
+    // This month (1st to last day)
+    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else if (timeRange.period === "yearly") {
+    // This year (Jan 1 to Dec 31)
+    startDate = new Date(now.getFullYear(), 0, 1);
+    startDate.setHours(0, 0, 0, 0);
+    endDate.setHours(23, 59, 59, 999);
+  } else {
+    // Default to today
+    startDate = new Date(now);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   }
@@ -161,6 +217,31 @@ function fillMonthlyRevenue(
   return result;
 }
 
+/** Fill in missing years with zero revenue */
+function fillYearlyRevenue(
+  revenueMap: Map<string, { revenue: number; orders: number }>,
+  startDate: Date,
+  endDate: Date,
+): Array<{ date: string; revenue: number; orders: number }> {
+  const result: Array<{ date: string; revenue: number; orders: number }> = [];
+  const current = new Date(startDate);
+  current.setMonth(0);
+  current.setDate(1); // First day of year
+
+  while (current <= endDate) {
+    const yearKey = current.getFullYear().toString();
+    const data = revenueMap.get(yearKey) || { revenue: 0, orders: 0 };
+    result.push({
+      date: `${yearKey}-01-01`, // Store as first day of year
+      revenue: data.revenue,
+      orders: data.orders,
+    });
+    current.setFullYear(current.getFullYear() + 1);
+  }
+
+  return result;
+}
+
 // ---------------------------------------------------------------------------
 // Revenue Analytics
 // ---------------------------------------------------------------------------
@@ -204,10 +285,12 @@ export async function getRevenueAnalytics(
       orders: number;
     }> = [];
 
-    if (timeRange.period === "this_week") {
+    if (timeRange.period === "weekly") {
       dailyRevenueForEmpty = fillWeeklyRevenue(new Map(), startDate, endDate);
-    } else if (timeRange.period === "this_month") {
+    } else if (timeRange.period === "monthly") {
       dailyRevenueForEmpty = fillMonthlyRevenue(new Map(), startDate, endDate);
+    } else if (timeRange.period === "yearly") {
+      dailyRevenueForEmpty = fillYearlyRevenue(new Map(), startDate, endDate);
     } else {
       dailyRevenueForEmpty = fillDailyRevenue(new Map(), startDate, endDate);
     }
@@ -227,6 +310,8 @@ export async function getRevenueAnalytics(
             service_charge: 0,
           },
           daily_revenue: dailyRevenueForEmpty,
+          current_period_revenue: 0,
+          current_period_orders: 0,
         },
       };
     }
@@ -273,18 +358,21 @@ export async function getRevenueAnalytics(
         let key: string;
 
         // Determine grouping based on period
-        if (timeRange.period === "this_week") {
+        if (timeRange.period === "weekly") {
           // Group by week (Monday of the week)
           const dayOfWeek = paymentDateTime.getDay();
           const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
           const monday = new Date(paymentDateTime);
           monday.setDate(monday.getDate() - diff);
           key = monday.toISOString().split("T")[0];
-        } else if (timeRange.period === "this_month") {
+        } else if (timeRange.period === "monthly") {
           // Group by month (YYYY-MM)
           key = paymentDateTime.toISOString().substring(0, 7);
+        } else if (timeRange.period === "yearly") {
+          // Group by year (YYYY)
+          key = paymentDateTime.getFullYear().toString();
         } else {
-          // Daily grouping (default for "today" and custom)
+          // Daily grouping (default for "daily" and custom)
           key = paymentDateTime.toISOString().split("T")[0];
         }
 
@@ -299,13 +387,55 @@ export async function getRevenueAnalytics(
     // Fill in missing periods with zero revenue
     let dailyRevenue: Array<{ date: string; revenue: number; orders: number }>;
 
-    if (timeRange.period === "this_week") {
+    if (timeRange.period === "weekly") {
       dailyRevenue = fillWeeklyRevenue(revenueMap, startDate, endDate);
-    } else if (timeRange.period === "this_month") {
+    } else if (timeRange.period === "monthly") {
       dailyRevenue = fillMonthlyRevenue(revenueMap, startDate, endDate);
+    } else if (timeRange.period === "yearly") {
+      dailyRevenue = fillYearlyRevenue(revenueMap, startDate, endDate);
     } else {
-      // Daily for "today" and custom ranges
+      // Daily for "daily" and custom ranges
       dailyRevenue = fillDailyRevenue(revenueMap, startDate, endDate);
+    }
+
+    // Calculate current period revenue (today/this week/this month/this year)
+    let currentPeriodRevenue = 0;
+    let currentPeriodOrders = 0;
+
+    // For custom date ranges, current period is the same as the selected range
+    if (timeRange.period && timeRange.period !== "custom") {
+      const { startDate: currentStart, endDate: currentEnd } =
+        getCurrentPeriodDateRange(timeRange);
+
+      ordersList.forEach((order) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const orderWithPayment = order as any;
+        let paymentDate = null;
+
+        if (
+          Array.isArray(orderWithPayment.payments) &&
+          orderWithPayment.payments.length > 0
+        ) {
+          paymentDate = orderWithPayment.payments[0].created_at;
+        } else if (orderWithPayment.payments?.created_at) {
+          paymentDate = orderWithPayment.payments.created_at;
+        }
+
+        if (paymentDate) {
+          const paymentDateTime = new Date(paymentDate);
+          if (
+            paymentDateTime >= currentStart &&
+            paymentDateTime <= currentEnd
+          ) {
+            currentPeriodRevenue += Number(order.total);
+            currentPeriodOrders += 1;
+          }
+        }
+      });
+    } else {
+      // For custom ranges, current period is the same as total
+      currentPeriodRevenue = totalRevenue;
+      currentPeriodOrders = ordersList.length;
     }
 
     const analytics: RevenueAnalytics = {
@@ -320,6 +450,8 @@ export async function getRevenueAnalytics(
         service_charge: totalServiceCharge,
       },
       daily_revenue: dailyRevenue,
+      current_period_revenue: currentPeriodRevenue,
+      current_period_orders: currentPeriodOrders,
     };
 
     return { success: true, analytics };
@@ -353,7 +485,7 @@ export async function getMenuItemAnalytics(
     if (!businessId) return { success: false, error: "Business not found" };
 
     const supabase = await createSupabaseServerClient();
-    const { startDate, endDate } = getDateRange(timeRange);
+    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
     // Fetch completed orders with payment timestamps from payments table
     const { data: orders, error: ordersError } = await supabase
@@ -461,7 +593,7 @@ export async function getPeakHoursAnalytics(
     if (!businessId) return { success: false, error: "Business not found" };
 
     const supabase = await createSupabaseServerClient();
-    const { startDate, endDate } = getDateRange(timeRange);
+    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
     // Fetch orders by creation time (when orders were placed)
     const { data: orders, error: ordersError } = await supabase
@@ -531,7 +663,7 @@ export async function getItemCombinations(
     if (!businessId) return { success: false, error: "Business not found" };
 
     const supabase = await createSupabaseServerClient();
-    const { startDate, endDate } = getDateRange(timeRange);
+    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
     // Fetch completed orders with payment timestamps from payments table
     const { data: orders, error: ordersError } = await supabase

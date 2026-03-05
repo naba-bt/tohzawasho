@@ -14,7 +14,7 @@ export async function saveBusinessInfoAction(
   userId: string,
   data: BusinessSetupData,
   logoUrl?: string,
-  coverPhotoUrl?: string
+  coverPhotoUrl?: string,
 ): Promise<SaveBusinessInfoResult> {
   try {
     // UPDATED: Use new server client
@@ -79,7 +79,7 @@ export async function saveBusinessInfoAction(
 export async function uploadBusinessImage(
   userId: string,
   file: File,
-  folder: "logos" | "covers"
+  folder: "logos" | "covers",
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
     const supabase = await createSupabaseServerClient();
@@ -132,7 +132,7 @@ export async function uploadBusinessImage(
 
 // Helper action to complete setup and redirect
 export async function completeBusinessSetupAction(
-  formData: FormData
+  formData: FormData,
 ): Promise<void> {
   "use server";
 
@@ -173,7 +173,7 @@ export async function completeBusinessSetupAction(
     const coverUploadResult = await uploadBusinessImage(
       user.id,
       coverPhoto,
-      "covers"
+      "covers",
     );
     if (coverUploadResult.success) {
       coverPhotoUrl = coverUploadResult.url;
@@ -196,13 +196,13 @@ export async function completeBusinessSetupAction(
     user.id,
     businessData,
     logoUrl,
-    coverPhotoUrl
+    coverPhotoUrl,
   );
 
   if (!result.success) {
     throw new Error(result.error || "Failed to save business information");
   }
 
-  // Redirect to menu setup page
-  redirect("/owner-dashboard/menu-setup");
+  // Redirect to dashboard page
+  redirect("/owner-dashboard/dashboard");
 }

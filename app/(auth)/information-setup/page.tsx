@@ -1,17 +1,17 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Button } from "@/components/ui/shadcn-button";
 import BackButton from "@/components/ui/BackButton";
 import ImageUploader from "@/components/ui/ImageUploader";
-import SelectField from "@/components/ui/SelectField";
+import InputField from "@/components/ui/InputField";
 import LocationInput from "@/components/ui/LocationButton";
 import OpeningDaysSelector from "@/components/ui/OpeningDaysSelector";
+import SelectField from "@/components/ui/SelectField";
+import { Button } from "@/components/ui/shadcn-button";
 import TimeSelector from "@/components/ui/TimeSelector";
-import { useRouter } from "next/navigation";
-import InputField from "@/components/ui/InputField";
 import { createSupabaseClient } from "@/lib/supabase/client";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 
 const businessTypeOptions = [
   { value: "restaurant", label: "Restaurant" },
@@ -86,7 +86,7 @@ export default function InformationSetupPage() {
           if (profile.role === "super-admin") {
             router.push("/super-admin-dashboard/dashboard");
           } else {
-            router.push("/owner-dashboard/menu-setup");
+            router.push("/owner-dashboard/dashboard");
           }
           return;
         }
@@ -140,7 +140,7 @@ export default function InformationSetupPage() {
   const handleChange = (
     e: React.ChangeEvent<
       HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-    >
+    >,
   ) => {
     const { name, value } = e.target;
     setFormData((prev) => ({
@@ -290,7 +290,7 @@ export default function InformationSetupPage() {
         if (formData.logo) {
           const compressedLogo = await compressFileForUpload(
             formData.logo,
-            "profile-image"
+            "profile-image",
           );
           submitFormData.append("logo", compressedLogo);
         }
@@ -298,7 +298,7 @@ export default function InformationSetupPage() {
         if (formData.coverPhoto) {
           const compressedCoverPhoto = await compressFileForUpload(
             formData.coverPhoto,
-            "profile-image"
+            "profile-image",
           );
           submitFormData.append("coverPhoto", compressedCoverPhoto);
         }
@@ -328,8 +328,8 @@ export default function InformationSetupPage() {
         return;
       }
 
-      // Redirect to the menu setup page
-      router.push("/owner-dashboard/menu-setup");
+      // Redirect to the dashboard page
+      router.push("/owner-dashboard/dashboard");
     } catch (err) {
       console.error("Setup submission error:", err);
       setError("Failed to save business information");
