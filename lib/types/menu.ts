@@ -6,7 +6,7 @@ export interface MenuItem {
   price: { [key: string]: number };
   sizes: string[];
   image: string;
-  isVeg: boolean;
+  isVeg: boolean | null;
   category: string;
 }
 
@@ -30,5 +30,5 @@ export interface CartItem {
   price: number;
   quantity: number;
   image: string;
-  isVeg: boolean;
+  isVeg: boolean | null;
 }

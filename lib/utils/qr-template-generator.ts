@@ -22,11 +22,15 @@ export function generateQRCodeTemplate(data: QRTemplateData): Promise<string> {
         return;
       }
 
-      // Set canvas dimensions
+      // Set canvas dimensions — render at 2× for crisp print/download quality
+      const SCALE = 2;
       const width = 600;
       const height = 780;
-      canvas.width = width;
-      canvas.height = height;
+      canvas.width = width * SCALE;
+      canvas.height = height * SCALE;
+      ctx.scale(SCALE, SCALE);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = "high";
 
       // Background with gradient
       const gradient = ctx.createLinearGradient(0, 0, 0, height);

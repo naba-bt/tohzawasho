@@ -1,7 +1,7 @@
 // app/menu/[businessId]/[tableId]/client.tsx
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Search, UtensilsCrossed, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
@@ -38,6 +38,16 @@ export default function CustomerMenuClient({
   // When searching, bypass category and veg filters — search all items
   const isSearching = searchTerm.trim().length > 0;
 
+  // Items in the active category (used to decide if veg/non-veg buttons should be enabled)
+  const categoryItems =
+    activeCategory === "all"
+      ? menuItems
+      : menuItems.filter((item) => item.category === activeCategory);
+  const hasVegItems = categoryItems.some((item) => item.isVeg === true);
+  const hasNonVegItems = categoryItems.some((item) => item.isVeg === false);
+  // Buttons are only useful when there are BOTH veg and non-veg items to filter between
+  const filtersEnabled = hasVegItems && hasNonVegItems;
+
   const filteredItems = isSearching
     ? menuItems.filter(
         (item) =>
@@ -47,10 +57,11 @@ export default function CustomerMenuClient({
     : menuItems.filter((item) => {
         const matchesCategory =
           activeCategory === "all" || item.category === activeCategory;
+        // null (no preference) items only show when no filter is active
         const matchesVeg =
           vegFilter === "all" ||
-          (vegFilter === "veg" && item.isVeg) ||
-          (vegFilter === "non-veg" && !item.isVeg);
+          (vegFilter === "veg" && item.isVeg === true) ||
+          (vegFilter === "non-veg" && item.isVeg === false);
         return matchesCategory && matchesVeg;
       });
 
@@ -59,9 +70,24 @@ export default function CustomerMenuClient({
     setIsModalOpen(true);
   };
 
+  const isFirstRender = useRef(true);
+
+  useEffect(() => {
+    if (isFirstRender.current) {
+      isFirstRender.current = false;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [activeCategory]);
+
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setSelectedItem(null);
+  };
+
+  const handleCategoryChange = (value: string) => {
+    setActiveCategory(value);
+    setVegFilter("all");
   };
 
   return (
@@ -125,7 +151,10 @@ export default function CustomerMenuClient({
           <div className="flex items-center gap-2 px-4 pb-4">
             {/* Category Dropdown */}
             <div className="flex-1 min-w-0">
-              <Select value={activeCategory} onValueChange={setActiveCategory}>
+              <Select
+                value={activeCategory}
+                onValueChange={handleCategoryChange}
+              >
                 <SelectTrigger className="w-full h-10 rounded-full border border-primary text-primary bg-white focus:ring-2 focus:ring-primary/20 text-sm font-medium">
                   <SelectValue placeholder="All Categories" />
                 </SelectTrigger>
@@ -145,10 +174,13 @@ export default function CustomerMenuClient({
                 onClick={() =>
                   setVegFilter(vegFilter === "veg" ? "all" : "veg")
                 }
-                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border transition-all cursor-pointer ${
-                  vegFilter === "veg"
-                    ? "bg-green-500 border-green-500 text-white shadow-sm"
-                    : "bg-white border-gray-200 text-gray-600 hover:border-green-400 hover:text-green-600"
+                disabled={!filtersEnabled}
+                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border focus:outline-none ${
+                  !filtersEnabled
+                    ? "bg-white border-gray-200 text-gray-400 opacity-50 cursor-not-allowed"
+                    : vegFilter === "veg"
+                      ? "bg-green-500 border-green-500 text-white shadow-sm cursor-pointer"
+                      : "bg-white border-gray-200 text-gray-600 cursor-pointer"
                 }`}
               >
                 <span className="h-2 w-2 rounded-full bg-current opacity-90" />
@@ -158,10 +190,13 @@ export default function CustomerMenuClient({
                 onClick={() =>
                   setVegFilter(vegFilter === "non-veg" ? "all" : "non-veg")
                 }
-                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border transition-all cursor-pointer ${
-                  vegFilter === "non-veg"
-                    ? "bg-red-500 border-red-500 text-white shadow-sm"
-                    : "bg-white border-gray-200 text-gray-600 hover:border-red-400 hover:text-red-500"
+                disabled={!filtersEnabled}
+                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border focus:outline-none ${
+                  !filtersEnabled
+                    ? "bg-white border-gray-200 text-gray-400 opacity-50 cursor-not-allowed"
+                    : vegFilter === "non-veg"
+                      ? "bg-red-500 border-red-500 text-white shadow-sm cursor-pointer"
+                      : "bg-white border-gray-200 text-gray-600 cursor-pointer"
                 }`}
               >
                 <span className="h-2 w-2 rounded-full bg-current opacity-90" />

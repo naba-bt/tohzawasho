@@ -70,7 +70,7 @@ export interface PublicMenuData {
         description?: string;
         image_url?: string;
         is_available: boolean;
-        is_vegetarian: boolean;
+        is_vegetarian: boolean | null;
         sizes: Array<{
           id: string;
           size_name: string;

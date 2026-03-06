@@ -323,7 +323,7 @@ export async function generateTableQRCodeWithTemplate(
 
     // Generate QR code with high error correction to support logo overlay
     const qrCodeDataUrl = await QRCode.toDataURL(menuUrl, {
-      width: 400,
+      width: 800,
       margin: 2,
       color: {
         dark: "#000000",
