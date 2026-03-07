@@ -168,7 +168,13 @@ export default function TransactionsTable({ payments }: Props) {
 
       {isFiltered && (
         <p className="text-sm text-muted-foreground">
-          Showing {filtered.length} of {payments.length} transactions
+          Showing {filtered.length} of {payments.length} transactions &middot;{" "}
+          <span className="font-medium text-foreground">
+            Nu.{" "}
+            {filtered
+              .reduce((sum, p) => sum + (p.order?.total ?? 0), 0)
+              .toFixed(2)}
+          </span>
         </p>
       )}
 
@@ -199,6 +205,9 @@ export default function TransactionsTable({ payments }: Props) {
                     <TableHead>Phone</TableHead>
                     <TableHead>Method</TableHead>
                     <TableHead>Journal No.</TableHead>
+                    <TableHead className="text-right w-px whitespace-nowrap">
+                      Amount
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -217,6 +226,13 @@ export default function TransactionsTable({ payments }: Props) {
                       </TableCell>
                       <TableCell className="font-mono text-xs text-muted-foreground">
                         {p.journal_number ?? (
+                          <span className="text-muted-foreground/50">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums whitespace-nowrap">
+                        {p.order?.total != null ? (
+                          <>Nu. {p.order.total.toFixed(2)}</>
+                        ) : (
                           <span className="text-muted-foreground/50">—</span>
                         )}
                       </TableCell>
