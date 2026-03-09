@@ -52,6 +52,7 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
         sizes,
         image: item.image_url || "/default-food-img.png",
         isVeg: item.is_vegetarian ?? null,
+        isAvailable: item.is_available ?? true,
         category: category.id,
       };
 

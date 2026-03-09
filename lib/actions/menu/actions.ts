@@ -65,7 +65,7 @@ async function getCurrentUserBusinessId(): Promise<string | null> {
 
 // Upload menu item image to Supabase Storage
 export async function uploadMenuItemImage(
-  file: File
+  file: File,
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
     const supabase = await createSupabaseServerClient();
@@ -93,7 +93,7 @@ export async function uploadMenuItemImage(
       file,
       "menu-items", // bucket name
       "", // no subfolder
-      uniqueFileName
+      uniqueFileName,
     );
 
     if (!uploadResult.success) {
@@ -242,7 +242,7 @@ export async function getMenuCategories(): Promise<{
 // Update menu category
 export async function updateMenuCategory(
   categoryId: string,
-  data: UpdateMenuCategoryDTO
+  data: UpdateMenuCategoryDTO,
 ): Promise<{
   success: boolean;
   category?: MenuCategory;
@@ -419,7 +419,7 @@ export async function getMenuItems(categoryId: string): Promise<{
 // Update menu item
 export async function updateMenuItem(
   itemId: string,
-  data: UpdateMenuItemDTO
+  data: UpdateMenuItemDTO,
 ): Promise<{
   success: boolean;
   item?: MenuItem & { sizes: MenuItemSize[] };
@@ -513,7 +513,6 @@ export async function updateMenuItem(
       sizes: sizes.sort((a, b) => a.display_order - b.display_order),
     };
 
-    revalidatePath("/owner-dashboard/menu-setup");
     return { success: true, item: completeItem };
   } catch (error) {
     console.error("Error updating menu item:", error);
@@ -634,12 +633,12 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
               });
 
             if (sizeError) throw sizeError;
-          }
+          },
         );
 
         await Promise.all(itemPromises);
         return category;
-      }
+      },
     );
 
     const categories = await Promise.all(categoryPromises);
@@ -647,7 +646,7 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
     // Update or create menu setup status
     const totalItems = setupData.categories.reduce(
       (sum, cat) => sum + cat.items.length,
-      0
+      0,
     );
 
     const { error: setupStatusError } = await supabase
@@ -703,7 +702,7 @@ export async function getCompleteMenu(): Promise<{
           *,
           menu_item_sizes (*)
         )
-      `
+      `,
       )
       .eq("business_id", businessId)
       .eq("is_active", true)
@@ -722,7 +721,7 @@ export async function getCompleteMenu(): Promise<{
             ...item,
             sizes: (item.menu_item_sizes || []).sort(
               (a: MenuItemSize, b: MenuItemSize) =>
-                a.display_order - b.display_order
+                a.display_order - b.display_order,
             ),
           })),
       })) || [];

@@ -13,6 +13,8 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
   const [imageError, setImageError] = useState(false);
   const [imageLoading, setImageLoading] = useState(true);
 
+  const isAvailable = item.isAvailable ?? true;
+
   // Get the lowest price for display
   const prices = Object.values(item.price);
   const minPrice = Math.min(...prices);
@@ -34,8 +36,12 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
 
   return (
     <Card
-      className="overflow-hidden cursor-pointer transition-transform hover:scale-[1.02] active:scale-[0.98] bg-white shadow-sm"
-      onClick={onClick}
+      className={`overflow-hidden transition-transform bg-white shadow-sm ${
+        isAvailable
+          ? "cursor-pointer hover:scale-[1.02] active:scale-[0.98]"
+          : "cursor-default opacity-60"
+      }`}
+      onClick={isAvailable ? onClick : undefined}
     >
       <div className="relative">
         {/* Food Image with improved fallback */}
@@ -99,6 +105,15 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
               </div>
             )}
           </div>
+
+          {/* Unavailable overlay */}
+          {!isAvailable && (
+            <div className="absolute inset-0 bg-black/40 flex items-center justify-center z-20">
+              <span className="bg-black/70 text-white text-[10px] font-semibold px-2 py-1 rounded-full tracking-wide">
+                Currently Unavailable
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Item Details */}
@@ -112,7 +127,9 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
           <div className="flex items-center justify-between">
             {item.sizes && item.sizes.length > 1 ? (
               <div className="flex flex-col">
-                <span className="font-bold text-primary text-sm">
+                <span
+                  className={`font-bold text-sm ${isAvailable ? "text-primary" : "text-gray-400"}`}
+                >
                   From Nu. {minPrice}
                 </span>
                 <span className="text-xs text-gray-500">
@@ -120,7 +137,9 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
                 </span>
               </div>
             ) : (
-              <span className="font-bold text-primary text-sm">
+              <span
+                className={`font-bold text-sm ${isAvailable ? "text-primary" : "text-gray-400"}`}
+              >
                 {priceDisplay}
               </span>
             )}

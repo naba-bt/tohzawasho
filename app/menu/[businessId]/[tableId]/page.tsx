@@ -3,6 +3,9 @@ import { getPublicMenuData } from "@/lib/actions/table/actions";
 import { notFound } from "next/navigation";
 import CustomerMenuClient from "./client";
 
+// Always fetch fresh data — never serve a cached version
+export const dynamic = "force-dynamic";
+
 interface PublicMenuPageProps {
   params: Promise<{
     businessId: string;

@@ -1,7 +1,10 @@
 // lib/actions/table/actions.ts - COMPLETE FILE WITH TEMPLATE SUPPORT
 "use server";
 
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import {
+  createSupabaseServerClient,
+  supabaseAdmin,
+} from "@/lib/supabase/server";
 import {
   CreateTableDTO,
   PublicMenuData,
@@ -369,7 +372,8 @@ export async function getPublicMenuData(
   tableId: string,
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
   try {
-    const supabase = await createSupabaseServerClient();
+    // Use admin client so RLS doesn't filter rows for unauthenticated visitors
+    const supabase = supabaseAdmin;
 
     // Get restaurant info
     const { data: businessData, error: businessError } = await supabase
@@ -451,7 +455,6 @@ export async function getPublicMenuData(
         display_order
       `,
       )
-      .eq("is_available", true)
       .in(
         "category_id",
         (categories || []).map((cat) => cat.id),

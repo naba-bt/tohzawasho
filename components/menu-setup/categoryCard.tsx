@@ -14,6 +14,8 @@ import {
   X,
   Upload,
   Loader2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { Button } from "../ui/shadcn-button";
 import { Input } from "../ui/input";
@@ -546,6 +548,9 @@ export default function CategoryCard({
   const [pendingDeleteItemId, setPendingDeleteItemId] = useState<string | null>(
     null,
   );
+  const [isTogglingAvailability, setIsTogglingAvailability] = useState<
+    string | null
+  >(null);
 
   // Loading state for category creation
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
@@ -638,6 +643,25 @@ export default function CategoryCard({
       alert("Error updating menu item");
     } finally {
       setIsUpdatingItem(false);
+    }
+  };
+
+  const handleToggleAvailability = async (item: DatabaseMenuItem) => {
+    try {
+      setIsTogglingAvailability(item.id);
+      const result = await updateMenuItem(item.id, {
+        is_available: !item.is_available,
+      });
+      if (result.success && result.item) {
+        onMenuItemUpdate?.(id, result.item);
+      } else {
+        alert("Failed to update availability");
+      }
+    } catch (error) {
+      console.error("Error toggling availability:", error);
+      alert("Error updating availability");
+    } finally {
+      setIsTogglingAvailability(null);
     }
   };
 
@@ -903,15 +927,24 @@ export default function CategoryCard({
 
                       {/* Item Details */}
                       <div className="flex-1 min-w-0">
-                        <h4 className="text-sm font-medium truncate">
-                          {item.name}
-                        </h4>
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-sm font-medium truncate">
+                            {item.name}
+                          </h4>
+                          {!item.is_available && (
+                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
+                              Unavailable
+                            </span>
+                          )}
+                        </div>
                         {item.description && (
                           <p className="text-xs text-muted-foreground truncate">
                             {item.description}
                           </p>
                         )}
-                        <div className="text-sm font-medium text-primary">
+                        <div
+                          className={`text-sm font-medium ${item.is_available ? "text-primary" : "text-muted-foreground"}`}
+                        >
                           {formatItemPrice(item)}
                         </div>
                         {item.has_multiple_sizes && item.sizes && (
@@ -951,11 +984,42 @@ export default function CategoryCard({
                             </div>
                           </div>
                         )}
+                        {/* Availability toggle */}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleToggleAvailability(item)}
+                          disabled={
+                            isTogglingAvailability === item.id ||
+                            isDeletingItem === item.id
+                          }
+                          title={
+                            item.is_available
+                              ? "Mark as unavailable"
+                              : "Mark as available"
+                          }
+                          className={
+                            item.is_available
+                              ? "text-green-600 hover:text-green-700 hover:bg-green-50"
+                              : "text-muted-foreground hover:text-foreground"
+                          }
+                        >
+                          {isTogglingAvailability === item.id ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : item.is_available ? (
+                            <Eye className="h-3 w-3" />
+                          ) : (
+                            <EyeOff className="h-3 w-3" />
+                          )}
+                        </Button>
                         <Button
                           variant="ghost"
                           size="sm"
                           onClick={() => setEditingItem(item)}
-                          disabled={isDeletingItem === item.id}
+                          disabled={
+                            isDeletingItem === item.id ||
+                            isTogglingAvailability === item.id
+                          }
                         >
                           <Edit className="h-3 w-3" />
                         </Button>
@@ -964,7 +1028,10 @@ export default function CategoryCard({
                           size="sm"
                           onClick={() => handleDeleteExistingItem(item.id)}
                           className="text-red-600 hover:text-red-700"
-                          disabled={isDeletingItem === item.id}
+                          disabled={
+                            isDeletingItem === item.id ||
+                            isTogglingAvailability === item.id
+                          }
                         >
                           {isDeletingItem === item.id ? (
                             <Loader2 className="h-3 w-3 animate-spin" />
@@ -1012,7 +1079,8 @@ export default function CategoryCard({
                 !!editingItem ||
                 isCreatingItem ||
                 isUpdatingItem ||
-                !!isDeletingItem
+                !!isDeletingItem ||
+                !!isTogglingAvailability
               }
             >
               <Plus className="h-4 w-4 mr-2" />

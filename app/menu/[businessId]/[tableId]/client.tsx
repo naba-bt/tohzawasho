@@ -66,6 +66,7 @@ export default function CustomerMenuClient({
       });
 
   const handleItemClick = (item: MenuItem) => {
+    if (!item.isAvailable) return;
     setSelectedItem(item);
     setIsModalOpen(true);
   };

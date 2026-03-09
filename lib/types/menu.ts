@@ -7,6 +7,7 @@ export interface MenuItem {
   sizes: string[];
   image: string;
   isVeg: boolean | null;
+  isAvailable: boolean;
   category: string;
 }
 
