@@ -5,7 +5,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
   try {
-    const timeRange: AnalyticsTimeRange = await request.json();
+    const body = await request.json();
+    const timeRange: AnalyticsTimeRange = body;
+
+    console.log("Revenue API received timeRange:", JSON.stringify(timeRange));
 
     // Validate time range
     if (!timeRange.period && (!timeRange.start_date || !timeRange.end_date)) {

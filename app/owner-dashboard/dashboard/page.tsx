@@ -62,14 +62,14 @@ export default function DashboardPage() {
     try {
       // Build request body based on period type
       const requestBody:
-        | { period: string }
+        | { period: string; include_current: boolean }
         | { start_date: string; end_date: string } =
         period === "custom" && customStartDate && customEndDate
           ? {
               start_date: customStartDate,
               end_date: customEndDate,
             }
-          : { period };
+          : { period, include_current: true };
 
       // Fetch all analytics in parallel
       const [revenue, menuItems, peakHours, combinations] = await Promise.all([
@@ -130,22 +130,46 @@ export default function DashboardPage() {
     return `${hour - 12} PM`;
   };
 
-  const getPeriodLabel = () => {
-    if (period === "custom" && customStartDate && customEndDate) {
-      return `${new Date(customStartDate).toLocaleDateString()} - ${new Date(customEndDate).toLocaleDateString()}`;
-    }
-    switch (period) {
-      case "daily":
-        return "Last 30 Days";
-      case "weekly":
-        return "Last 12 Weeks";
-      case "monthly":
-        return "Last 12 Months";
-      case "yearly":
-        return "Last 5 Years";
-      default:
-        return "Custom Range";
-    }
+  const getWeekRange = (dateString: string) => {
+    const date = new Date(dateString);
+    // Get the day of the week (0 = Sunday, 1 = Monday, etc.)
+    const dayOfWeek = date.getDay();
+    // Calculate start of week (Sunday)
+    const startOfWeek = new Date(date);
+    startOfWeek.setDate(date.getDate() - dayOfWeek);
+    // Calculate end of week (Saturday)
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(startOfWeek.getDate() + 6);
+
+    const startStr = startOfWeek.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+    const endStr = endOfWeek.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+
+    return `${startStr} - ${endStr}`;
+  };
+
+  const getMonthRange = (dateString: string) => {
+    const date = new Date(dateString);
+    // Get the first day of the month
+    const startOfMonth = new Date(date.getFullYear(), date.getMonth(), 1);
+    // Get the last day of the month
+    const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0);
+
+    const startStr = startOfMonth.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+    const endStr = endOfMonth.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+
+    return `${startStr} - ${endStr}`;
   };
 
   const getCurrentPeriodLabel = () => {
@@ -291,10 +315,10 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-xl sm:text-2xl font-bold">
-                  {formatCurrency(revenueData?.revenue_breakdown.gst || 0)}
+                  {formatCurrency(revenueData?.current_period_gst || 0)}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {getPeriodLabel()}
+                  {getCurrentPeriodLabel()}
                 </p>
               </CardContent>
             </Card>
@@ -309,11 +333,11 @@ export default function DashboardPage() {
               <CardContent>
                 <div className="text-xl sm:text-2xl font-bold">
                   {formatCurrency(
-                    revenueData?.revenue_breakdown.service_charge || 0,
+                    revenueData?.current_period_service_charge || 0,
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  {getPeriodLabel()}
+                  {getCurrentPeriodLabel()}
                 </p>
               </CardContent>
             </Card>
@@ -340,66 +364,71 @@ export default function DashboardPage() {
                 <div className="space-y-4">
                   {/* Chart */}
                   <div className="h-64 flex items-end justify-between gap-1 sm:gap-2 pt-16 overflow-x-auto">
-                    {revenueData.daily_revenue.map((item) => {
-                      const maxRevenue = Math.max(
-                        ...revenueData.daily_revenue!.map((d) => d.revenue),
-                        1, // Prevent division by zero
-                      );
-                      const heightPercent =
-                        maxRevenue > 0 ? (item.revenue / maxRevenue) * 100 : 0;
+                    {revenueData.daily_revenue &&
+                    revenueData.daily_revenue.length > 0
+                      ? [...revenueData.daily_revenue]
+                          .sort(
+                            (a, b) =>
+                              new Date(a.date).getTime() -
+                              new Date(b.date).getTime(),
+                          )
+                          .reverse()
+                          .map((item) => {
+                            const maxRevenue = Math.max(
+                              ...revenueData.daily_revenue!.map(
+                                (d) => d.revenue,
+                              ),
+                              1, // Prevent division by zero
+                            );
+                            const heightPercent =
+                              maxRevenue > 0
+                                ? (item.revenue / maxRevenue) * 100
+                                : 0;
 
-                      return (
-                        <div
-                          key={item.date}
-                          className="flex-1 flex flex-col items-center gap-1 group"
-                        >
-                          {/* Bar */}
-                          <div className="relative w-full min-w-[30px] sm:min-w-0 flex flex-col items-center justify-end h-48">
-                            {/* Tooltip on hover */}
-                            <div className="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-popover text-popover-foreground px-3 py-2 rounded-md shadow-lg z-10 whitespace-nowrap pointer-events-none">
-                              <div className="text-xs text-muted-foreground">
-                                {item.orders} orders
+                            return (
+                              <div
+                                key={item.date}
+                                className="flex-1 flex flex-col items-center gap-1 group"
+                              >
+                                {/* Bar */}
+                                <div className="relative w-full min-w-[30px] sm:min-w-0 flex flex-col items-center justify-end h-48">
+                                  {/* Tooltip on hover */}
+                                  <div className="absolute top-2 left-1/2 transform -translate-x-1/2 opacity-0 group-hover:opacity-100 transition-opacity bg-popover text-popover-foreground px-3 py-2 rounded-md shadow-lg z-20 whitespace-nowrap pointer-events-none text-center">
+                                    <div className="text-xs font-semibold mb-1">
+                                      {formatCurrency(item.revenue)}
+                                    </div>
+                                    <div className="text-xs text-muted-foreground">
+                                      {item.orders} order
+                                      {item.orders !== 1 ? "s" : ""}
+                                    </div>
+                                  </div>
+
+                                  {/* Vertical Bar */}
+                                  <div
+                                    className="w-full bg-primary rounded-t-md transition-all duration-500 ease-out hover:bg-primary/80 cursor-pointer min-h-[2px]"
+                                    style={{ height: `${heightPercent}%` }}
+                                  />
+                                </div>
+
+                                {/* X-axis Label */}
+                                <div className="text-[10px] sm:text-xs text-muted-foreground text-center w-full truncate">
+                                  {period === "yearly"
+                                    ? new Date(item.date).getFullYear()
+                                    : period === "monthly"
+                                      ? getMonthRange(item.date)
+                                      : period === "weekly"
+                                        ? getWeekRange(item.date)
+                                        : new Date(
+                                            item.date,
+                                          ).toLocaleDateString("en-US", {
+                                            month: "short",
+                                            day: "numeric",
+                                          })}
+                                </div>
                               </div>
-                            </div>
-
-                            {/* Vertical Bar */}
-                            <div
-                              className="w-full bg-primary rounded-t-md transition-all duration-500 ease-out hover:bg-primary/80 cursor-pointer min-h-[2px]"
-                              style={{ height: `${heightPercent}%` }}
-                            />
-                          </div>
-
-                          {/* X-axis Label */}
-                          <div className="text-[10px] sm:text-xs text-muted-foreground text-center w-full truncate">
-                            {period === "yearly"
-                              ? new Date(item.date).getFullYear()
-                              : period === "monthly"
-                                ? new Date(item.date).toLocaleDateString(
-                                    "en-US",
-                                    {
-                                      month: "short",
-                                      year: "2-digit",
-                                    },
-                                  )
-                                : period === "weekly"
-                                  ? new Date(item.date).toLocaleDateString(
-                                      "en-US",
-                                      {
-                                        month: "short",
-                                        day: "numeric",
-                                      },
-                                    )
-                                  : new Date(item.date).toLocaleDateString(
-                                      "en-US",
-                                      {
-                                        month: "short",
-                                        day: "numeric",
-                                      },
-                                    )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                            );
+                          })
+                      : null}
                   </div>
 
                   {/* Y-axis Label */}

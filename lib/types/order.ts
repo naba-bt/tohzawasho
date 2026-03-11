@@ -152,6 +152,8 @@ export interface RevenueAnalytics {
   }>;
   current_period_revenue?: number;
   current_period_orders?: number;
+  current_period_gst?: number;
+  current_period_service_charge?: number;
 }
 
 export interface MenuItemAnalytics {
@@ -183,4 +185,5 @@ export interface AnalyticsTimeRange {
   start_date?: string;
   end_date?: string;
   period?: "daily" | "weekly" | "monthly" | "yearly" | "custom";
+  include_current?: boolean;
 }

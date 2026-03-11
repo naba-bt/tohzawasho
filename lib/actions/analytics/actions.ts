@@ -86,6 +86,7 @@ function getDateRange(timeRange: AnalyticsTimeRange): {
   } else {
     // Default to last 30 days
     startDate = new Date(now);
+    startDate = new Date(now);
     startDate.setDate(startDate.getDate() - 29);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
@@ -150,9 +151,17 @@ function fillDailyRevenue(
 ): Array<{ date: string; revenue: number; orders: number }> {
   const result: Array<{ date: string; revenue: number; orders: number }> = [];
   const current = new Date(startDate);
+  current.setHours(0, 0, 0, 0);
 
-  while (current <= endDate) {
-    const dateKey = current.toISOString().split("T")[0];
+  const endDateNorm = new Date(endDate);
+  endDateNorm.setHours(23, 59, 59, 999);
+
+  while (current.getTime() <= endDateNorm.getTime()) {
+    // Use local date to avoid timezone issues
+    const year = current.getFullYear();
+    const month = String(current.getMonth() + 1).padStart(2, "0");
+    const day = String(current.getDate()).padStart(2, "0");
+    const dateKey = `${year}-${month}-${day}`;
     const data = revenueMap.get(dateKey) || { revenue: 0, orders: 0 };
     result.push({
       date: dateKey,
@@ -178,9 +187,17 @@ function fillWeeklyRevenue(
   const dayOfWeek = current.getDay();
   const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
   current.setDate(current.getDate() - diff);
+  current.setHours(0, 0, 0, 0);
 
-  while (current <= endDate) {
-    const weekKey = current.toISOString().split("T")[0];
+  const endDateNorm = new Date(endDate);
+  endDateNorm.setHours(0, 0, 0, 0);
+
+  while (current.getTime() <= endDateNorm.getTime()) {
+    // Use local date to avoid timezone issues
+    const year = current.getFullYear();
+    const month = String(current.getMonth() + 1).padStart(2, "0");
+    const day = String(current.getDate()).padStart(2, "0");
+    const weekKey = `${year}-${month}-${day}`;
     const data = revenueMap.get(weekKey) || { revenue: 0, orders: 0 };
     result.push({
       date: weekKey,
@@ -200,18 +217,45 @@ function fillMonthlyRevenue(
   endDate: Date,
 ): Array<{ date: string; revenue: number; orders: number }> {
   const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-  current.setDate(1); // First day of month
 
-  while (current <= endDate) {
-    const monthKey = current.toISOString().split("T")[0].substring(0, 7); // YYYY-MM
+  // Get first day of start month
+  const startYear = startDate.getFullYear();
+  const startMonth = startDate.getMonth();
+
+  // Get first day of end month (include the entire end month)
+  const endYear = endDate.getFullYear();
+  const endMonth = endDate.getMonth();
+
+  let currentYear = startYear;
+  let currentMonth = startMonth;
+
+  while (
+    currentYear < endYear ||
+    (currentYear === endYear && currentMonth <= endMonth)
+  ) {
+    const monthKey =
+      currentYear === startYear && currentMonth < 10
+        ? `${currentYear}-0${currentMonth + 1}`
+        : currentMonth < 10
+          ? `${currentYear}-0${currentMonth + 1}`
+          : `${currentYear}-${currentMonth + 1}`;
+
     const data = revenueMap.get(monthKey) || { revenue: 0, orders: 0 };
     result.push({
-      date: `${monthKey}-01`, // Store as first day of month
+      date:
+        currentMonth < 9
+          ? `${currentYear}-0${currentMonth + 1}-01`
+          : `${currentYear}-${currentMonth + 1}-01`,
       revenue: data.revenue,
       orders: data.orders,
     });
-    current.setMonth(current.getMonth() + 1);
+
+    // Move to next month
+    currentMonth++;
+    if (currentMonth > 11) {
+      currentMonth = 0;
+      currentYear++;
+    }
   }
 
   return result;
@@ -224,19 +268,18 @@ function fillYearlyRevenue(
   endDate: Date,
 ): Array<{ date: string; revenue: number; orders: number }> {
   const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-  current.setMonth(0);
-  current.setDate(1); // First day of year
+  let currentYear = startDate.getFullYear();
+  const endYear = endDate.getFullYear();
 
-  while (current <= endDate) {
-    const yearKey = current.getFullYear().toString();
+  while (currentYear <= endYear) {
+    const yearKey = currentYear.toString();
     const data = revenueMap.get(yearKey) || { revenue: 0, orders: 0 };
     result.push({
       date: `${yearKey}-01-01`, // Store as first day of year
       revenue: data.revenue,
       orders: data.orders,
     });
-    current.setFullYear(current.getFullYear() + 1);
+    currentYear++;
   }
 
   return result;
@@ -312,6 +355,8 @@ export async function getRevenueAnalytics(
           daily_revenue: dailyRevenueForEmpty,
           current_period_revenue: 0,
           current_period_orders: 0,
+          current_period_gst: 0,
+          current_period_service_charge: 0,
         },
       };
     }
@@ -357,23 +402,31 @@ export async function getRevenueAnalytics(
         const paymentDateTime = new Date(paymentDate);
         let key: string;
 
-        // Determine grouping based on period
         if (timeRange.period === "weekly") {
           // Group by week (Monday of the week)
           const dayOfWeek = paymentDateTime.getDay();
           const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
           const monday = new Date(paymentDateTime);
           monday.setDate(monday.getDate() - diff);
-          key = monday.toISOString().split("T")[0];
+          // Use local date to avoid timezone issues
+          const year = monday.getFullYear();
+          const month = String(monday.getMonth() + 1).padStart(2, "0");
+          const day = String(monday.getDate()).padStart(2, "0");
+          key = `${year}-${month}-${day}`;
         } else if (timeRange.period === "monthly") {
           // Group by month (YYYY-MM)
-          key = paymentDateTime.toISOString().substring(0, 7);
+          const year = paymentDateTime.getFullYear();
+          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
+          key = `${year}-${month}`;
         } else if (timeRange.period === "yearly") {
           // Group by year (YYYY)
           key = paymentDateTime.getFullYear().toString();
         } else {
           // Daily grouping (default for "daily" and custom)
-          key = paymentDateTime.toISOString().split("T")[0];
+          const year = paymentDateTime.getFullYear();
+          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
+          const day = String(paymentDateTime.getDate()).padStart(2, "0");
+          key = `${year}-${month}-${day}`;
         }
 
         const existing = revenueMap.get(key) || { revenue: 0, orders: 0 };
@@ -401,6 +454,8 @@ export async function getRevenueAnalytics(
     // Calculate current period revenue (today/this week/this month/this year)
     let currentPeriodRevenue = 0;
     let currentPeriodOrders = 0;
+    let currentPeriodGst = 0;
+    let currentPeriodServiceCharge = 0;
 
     // For custom date ranges, current period is the same as the selected range
     if (timeRange.period && timeRange.period !== "custom") {
@@ -427,8 +482,16 @@ export async function getRevenueAnalytics(
             paymentDateTime >= currentStart &&
             paymentDateTime <= currentEnd
           ) {
+            const subtotal = Number(order.subtotal);
+            const gstRate = Number(order.gst_rate || 0);
+            const serviceChargeRate = Number(order.service_charge_rate || 0);
+            const gst = subtotal * (gstRate / 100);
+            const serviceCharge = subtotal * (serviceChargeRate / 100);
+
             currentPeriodRevenue += Number(order.total);
             currentPeriodOrders += 1;
+            currentPeriodGst += gst;
+            currentPeriodServiceCharge += serviceCharge;
           }
         }
       });
@@ -436,6 +499,8 @@ export async function getRevenueAnalytics(
       // For custom ranges, current period is the same as total
       currentPeriodRevenue = totalRevenue;
       currentPeriodOrders = ordersList.length;
+      currentPeriodGst = totalGst;
+      currentPeriodServiceCharge = totalServiceCharge;
     }
 
     const analytics: RevenueAnalytics = {
@@ -452,6 +517,8 @@ export async function getRevenueAnalytics(
       daily_revenue: dailyRevenue,
       current_period_revenue: currentPeriodRevenue,
       current_period_orders: currentPeriodOrders,
+      current_period_gst: currentPeriodGst,
+      current_period_service_charge: currentPeriodServiceCharge,
     };
 
     return { success: true, analytics };
