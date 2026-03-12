@@ -1,10 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { ArrowUp, ArrowDown, Search, X, CalendarIcon } from "lucide-react";
-import { Payment, BANK_OPTIONS, BankName } from "@/lib/types/order";
 import { Input } from "@/components/ui/input";
-import { Button } from "@/components/ui/shadcn-button";
 import {
   Select,
   SelectContent,
@@ -12,6 +8,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Button } from "@/components/ui/shadcn-button";
 import {
   Table,
   TableBody,
@@ -20,8 +17,28 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { updatePayment } from "@/lib/actions/payment/actions";
+import { BANK_OPTIONS, BankName, Payment } from "@/lib/types/order";
+import {
+  ArrowDown,
+  ArrowUp,
+  CalendarIcon,
+  Check,
+  Pencil,
+  Search,
+  X,
+  XIcon,
+} from "lucide-react";
+import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
 
 type SortDir = "desc" | "asc";
+
+interface EditState {
+  phone_number: string;
+  journal_number: string;
+  bank_name: BankName;
+}
 
 function formatDate(iso: string) {
   return new Date(iso).toLocaleString("en-BT", {
@@ -45,12 +62,57 @@ interface Props {
 }
 
 export default function TransactionsTable({ payments }: Props) {
+  const router = useRouter();
   const [search, setSearch] = useState("");
   const [bankFilter, setBankFilter] = useState<BankName | "all">("all");
   const [dateFilter, setDateFilter] = useState("");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
   const [page, setPage] = useState(1);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editState, setEditState] = useState<EditState | null>(null);
+  const [saving, setSaving] = useState(false);
   const PAGE_SIZE = 10;
+
+  const handleEdit = (payment: Payment) => {
+    setEditingId(payment.id);
+    setEditState({
+      phone_number: payment.phone_number,
+      journal_number: payment.journal_number || "",
+      bank_name: payment.bank_name,
+    });
+  };
+
+  const handleCancel = () => {
+    setEditingId(null);
+    setEditState(null);
+  };
+
+  const handleSave = async (paymentId: string) => {
+    if (!editState) return;
+
+    setSaving(true);
+    try {
+      const result = await updatePayment(paymentId, {
+        phone_number: editState.phone_number,
+        journal_number:
+          editState.bank_name === "Cash" ? "" : editState.journal_number,
+        bank_name: editState.bank_name,
+      });
+
+      if (result.success) {
+        setEditingId(null);
+        setEditState(null);
+        router.refresh();
+      } else {
+        alert(result.error || "Failed to update payment");
+      }
+    } catch (error) {
+      console.error("Error updating payment:", error);
+      alert("Failed to update payment");
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     let list = payments;
@@ -208,36 +270,136 @@ export default function TransactionsTable({ payments }: Props) {
                     <TableHead className="text-right w-px whitespace-nowrap">
                       Amount
                     </TableHead>
+                    <TableHead className="w-px">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginated.map((p) => (
-                    <TableRow key={p.id}>
-                      <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
-                        {formatDate(p.created_at)}
-                      </TableCell>
-                      <TableCell className="font-medium whitespace-nowrap">
-                        {p.phone_number}
-                      </TableCell>
-                      <TableCell>
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary whitespace-nowrap">
-                          {p.bank_name}
-                        </span>
-                      </TableCell>
-                      <TableCell className="font-mono text-xs text-muted-foreground">
-                        {p.journal_number ?? (
-                          <span className="text-muted-foreground/50">—</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums whitespace-nowrap">
-                        {p.order?.total != null ? (
-                          <>Nu. {p.order.total.toFixed(2)}</>
-                        ) : (
-                          <span className="text-muted-foreground/50">—</span>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {paginated.map((p) => {
+                    const isEditing = editingId === p.id;
+
+                    return (
+                      <TableRow key={p.id}>
+                        <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
+                          {formatDate(p.created_at)}
+                        </TableCell>
+                        <TableCell className="font-medium whitespace-nowrap">
+                          {isEditing ? (
+                            <Input
+                              value={editState?.phone_number || ""}
+                              onChange={(e) =>
+                                setEditState((prev) => ({
+                                  ...prev!,
+                                  phone_number: e.target.value,
+                                }))
+                              }
+                              className="h-8 w-full min-w-[120px]"
+                              placeholder="Phone number"
+                            />
+                          ) : (
+                            p.phone_number
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          {isEditing ? (
+                            <Select
+                              value={editState?.bank_name || p.bank_name}
+                              onValueChange={(value) =>
+                                setEditState((prev) => ({
+                                  ...prev!,
+                                  bank_name: value as BankName,
+                                  // Clear journal number if Cash is selected
+                                  journal_number:
+                                    value === "Cash"
+                                      ? ""
+                                      : prev!.journal_number,
+                                }))
+                              }
+                            >
+                              <SelectTrigger className="h-8 w-full min-w-[120px]">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent className="bg-white">
+                                {BANK_OPTIONS.map((b) => (
+                                  <SelectItem key={b} value={b}>
+                                    {b}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary whitespace-nowrap">
+                              {p.bank_name}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {isEditing ? (
+                            editState?.bank_name === "Cash" ? (
+                              <span className="text-muted-foreground/50 text-xs">
+                                Not required
+                              </span>
+                            ) : (
+                              <Input
+                                value={editState?.journal_number || ""}
+                                onChange={(e) =>
+                                  setEditState((prev) => ({
+                                    ...prev!,
+                                    journal_number: e.target.value,
+                                  }))
+                                }
+                                className="h-8 w-full min-w-[120px] font-mono text-xs"
+                                placeholder="Journal number"
+                              />
+                            )
+                          ) : p.journal_number ? (
+                            p.journal_number
+                          ) : (
+                            <span className="text-muted-foreground/50">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums whitespace-nowrap">
+                          {p.order?.total != null ? (
+                            <>Nu. {p.order.total.toFixed(2)}</>
+                          ) : (
+                            <span className="text-muted-foreground/50">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {isEditing ? (
+                            <div className="flex items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => handleSave(p.id)}
+                                disabled={saving}
+                                className="h-7 w-7 p-0 text-green-600 hover:text-green-700 hover:bg-green-50"
+                              >
+                                <Check className="h-4 w-4" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={handleCancel}
+                                disabled={saving}
+                                className="h-7 w-7 p-0 text-red-600 hover:text-red-700 hover:bg-red-50"
+                              >
+                                <XIcon className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleEdit(p)}
+                              className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>

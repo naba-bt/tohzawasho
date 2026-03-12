@@ -72,6 +72,71 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 }
 
 // ---------------------------------------------------------------------------
+// Update payment details (phone number, journal number, payment method)
+// ---------------------------------------------------------------------------
+export async function updatePayment(
+  paymentId: string,
+  updates: {
+    phone_number?: string;
+    journal_number?: string;
+    bank_name?: string;
+  },
+): Promise<{
+  success: boolean;
+  payment?: Payment;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+
+    // Validate that the payment belongs to this business
+    const { data: existing, error: fetchError } = await supabase
+      .from("payments")
+      .select("id")
+      .eq("id", paymentId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (fetchError || !existing) {
+      return { success: false, error: "Payment not found" };
+    }
+
+    // Update the payment
+    const { data: payment, error: updateError } = await supabase
+      .from("payments")
+      .update({
+        ...(updates.phone_number !== undefined && {
+          phone_number: updates.phone_number,
+        }),
+        ...(updates.journal_number !== undefined && {
+          journal_number: updates.journal_number || null,
+        }),
+        ...(updates.bank_name !== undefined && {
+          bank_name: updates.bank_name,
+        }),
+      })
+      .eq("id", paymentId)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+
+    revalidatePath("/owner-dashboard/transactions");
+    return { success: true, payment: payment as Payment };
+  } catch (error) {
+    console.error("Error updating payment:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to update payment",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Get payment / transaction history for the current business
 // ---------------------------------------------------------------------------
 export async function getPaymentHistory(
