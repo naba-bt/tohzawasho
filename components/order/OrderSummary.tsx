@@ -224,6 +224,7 @@ export default function OrderSummary({
       {showPayConfirm && (
         <PaymentDialog
           orderId={order.id}
+          orderItems={order.items}
           totalAmount={total}
           onClose={() => setShowPayConfirm(false)}
           onSuccess={() => {

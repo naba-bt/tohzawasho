@@ -112,12 +112,48 @@ export const BANK_OPTIONS = [
 
 export type BankName = (typeof BANK_OPTIONS)[number];
 
+export type PaymentMode = "pay_all" | "split_bill";
+export type SplitStrategy = "none" | "equal" | "by_item" | "percentage";
+
+export interface ParticipantSelectedItem {
+  selection_id: string;
+  menu_item_id: string;
+  size_id: string;
+  item_name: string;
+  size_name: string;
+  unit_price: number;
+  quantity: number;
+  subtotal: number;
+}
+
+export interface RecordPaymentParticipantDTO {
+  participant_id: string;
+  person_index: number;
+  phone_number: string;
+  bank_name: BankName;
+  journal_number?: string; // not required for Cash payments
+  amount: number;
+  percentage?: number;
+  selected_items?: ParticipantSelectedItem[];
+}
+
 // DTO for recording a payment
 export interface RecordPaymentDTO {
   order_id: string;
+  payment_mode: PaymentMode;
+  split_strategy: SplitStrategy;
+  participants: RecordPaymentParticipantDTO[];
+}
+
+export interface PaymentParticipant {
+  participant_id: string;
+  person_index: number;
   phone_number: string;
-  journal_number?: string; // not required for Cash payments
+  journal_number?: string | null;
   bank_name: BankName;
+  amount: number;
+  percentage?: number | null;
+  selected_items?: ParticipantSelectedItem[];
 }
 
 // Payment record returned from DB
@@ -125,10 +161,17 @@ export interface Payment {
   id: string;
   order_id: string;
   business_id: string;
-  phone_number: string;
-  journal_number?: string | null; // null for Cash payments
-  bank_name: BankName;
+  payment_mode: PaymentMode;
+  split_strategy: SplitStrategy;
+  total_amount: number;
+  participant_count: number;
+  // Legacy summary fields retained for backwards compatibility / quick scans
+  phone_number?: string | null;
+  journal_number?: string | null;
+  bank_name?: BankName | null;
   created_at: string;
+  participants_json?: PaymentParticipant[];
+  participants?: PaymentParticipant[];
   // joined from orders via getPaymentHistory
   order?: { total: number };
 }
