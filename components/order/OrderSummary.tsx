@@ -202,7 +202,7 @@ export default function OrderSummary({
 
             {isOwner && (
               <Button
-                className="flex-1 bg-green-600 hover:bg-green-700 text-white disabled:opacity-50"
+                className="flex-1 bg-primary hover:bg-primary/90 text-white disabled:opacity-50"
                 onClick={() => setShowPayConfirm(true)}
                 disabled={!allServed}
               >
@@ -224,6 +224,7 @@ export default function OrderSummary({
       {showPayConfirm && (
         <PaymentDialog
           orderId={order.id}
+          orderItems={order.items}
           totalAmount={total}
           onClose={() => setShowPayConfirm(false)}
           onSuccess={() => {
