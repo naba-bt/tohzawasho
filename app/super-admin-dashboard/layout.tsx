@@ -1,5 +1,6 @@
 // app/super-admin-dashboard/layout.tsx
 import React from "react";
+import type { Metadata } from "next";
 import { SuperAdminSidebar } from "@/components/super-admin-nav/super-admin-sidebar";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Separator } from "@/components/ui/separator";
@@ -10,6 +11,19 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: {
+      index: false,
+      follow: false,
+      noimageindex: true,
+    },
+  },
+};
 
 export default function SuperAdminLayout({
   children,

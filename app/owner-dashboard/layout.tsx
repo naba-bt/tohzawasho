@@ -1,5 +1,6 @@
 // Replace the entire app/owner-dashboard/layout.tsx file
 import React from "react";
+import type { Metadata } from "next";
 import { AppSidebar } from "@/components/owner-nav/app-sidebar";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Separator } from "@/components/ui/separator";
@@ -8,6 +9,19 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+
+export const metadata: Metadata = {
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: {
+      index: false,
+      follow: false,
+      noimageindex: true,
+    },
+  },
+};
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
