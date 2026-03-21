@@ -31,13 +31,15 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Loader2,
   Pencil,
   Search,
   X,
   XIcon,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import toast from "react-hot-toast";
 
 type SortDir = "desc" | "asc";
 
@@ -56,6 +58,13 @@ function formatDate(iso: string) {
     minute: "2-digit",
     hour12: true,
   });
+}
+
+function titleCase(value: string) {
+  return value
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
 }
 
 /** Returns "YYYY-MM-DD" in local time for comparison with a date input value */
@@ -102,6 +111,20 @@ export default function TransactionsTable({ payments }: Props) {
     return "Split";
   };
 
+  const getDetailHeader = (payment: Payment) => {
+    if (payment.payment_mode !== "split_bill") {
+      return {
+        title: "Single Payment",
+        subtitle: "One person paid the full order amount",
+      };
+    }
+
+    return {
+      title: "Split Bill",
+      subtitle: `${titleCase(payment.split_strategy || "equal")} strategy`,
+    };
+  };
+
   const handleEdit = (participant: PaymentParticipant) => {
     setEditingId(participant.participant_id);
     setEditState({
@@ -119,11 +142,11 @@ export default function TransactionsTable({ payments }: Props) {
   const handleSave = async (paymentId: string, participantId: string) => {
     if (!editState) return;
     if (!editState.phone_number.trim()) {
-      alert("Phone number is required");
+      toast.error("Phone number is required");
       return;
     }
     if (editState.bank_name !== "Cash" && !editState.journal_number.trim()) {
-      alert("Journal number is required for non-cash methods");
+      toast.error("Journal number is required for non-cash methods");
       return;
     }
 
@@ -139,13 +162,14 @@ export default function TransactionsTable({ payments }: Props) {
       if (result.success) {
         setEditingId(null);
         setEditState(null);
+        toast.success("Transaction updated successfully");
         router.refresh();
       } else {
-        alert(result.error || "Failed to update payment");
+        toast.error(result.error || "Failed to update transaction");
       }
     } catch (error) {
       console.error("Error updating payment:", error);
-      alert("Failed to update payment");
+      toast.error("Failed to update transaction");
     } finally {
       setSaving(false);
     }
@@ -168,7 +192,9 @@ export default function TransactionsTable({ payments }: Props) {
     }
     if (bankFilter !== "all") {
       list = list.filter((p) =>
-        getParticipants(p).some((participant) => participant.bank_name === bankFilter),
+        getParticipants(p).some(
+          (participant) => participant.bank_name === bankFilter,
+        ),
       );
     }
     if (dateFilter) {
@@ -190,6 +216,15 @@ export default function TransactionsTable({ payments }: Props) {
 
   const SortIcon = sortDir === "desc" ? ArrowDown : ArrowUp;
   const isFiltered = search || bankFilter !== "all" || dateFilter;
+
+  useEffect(() => {
+    if (!expandedId) return;
+    const target = document.getElementById(`payment-details-${expandedId}`);
+    if (!target) return;
+
+    // Scroll opened details into view so users immediately see expanded content.
+    target.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [expandedId]);
 
   const resetPage = () => setPage(1);
 
@@ -293,11 +328,11 @@ export default function TransactionsTable({ payments }: Props) {
           {/* Scrollable table */}
           <div className="rounded-xl border shadow-sm overflow-hidden">
             <div className="overflow-x-auto overflow-y-auto max-h-[60vh]">
-              <Table className="min-w-[520px]">
+              <Table className="min-w-[720px] table-fixed">
                 <TableHeader className="sticky top-0 z-10 bg-muted/80 backdrop-blur">
                   <TableRow>
                     <TableHead
-                      className="cursor-pointer select-none whitespace-nowrap"
+                      className="w-1/6 cursor-pointer select-none whitespace-nowrap"
                       onClick={() => {
                         setSortDir((d) => (d === "desc" ? "asc" : "desc"));
                         resetPage();
@@ -308,13 +343,15 @@ export default function TransactionsTable({ payments }: Props) {
                         <SortIcon className="h-3.5 w-3.5 text-muted-foreground" />
                       </span>
                     </TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Method</TableHead>
-                    <TableHead>Participants</TableHead>
-                    <TableHead className="text-right w-px whitespace-nowrap">
+                    <TableHead className="w-1/6">Payment Type</TableHead>
+                    <TableHead className="w-1/6">Method</TableHead>
+                    <TableHead className="w-1/6">Payers</TableHead>
+                    <TableHead className="w-1/6 text-right whitespace-nowrap">
                       Amount
                     </TableHead>
-                    <TableHead className="w-px">Actions</TableHead>
+                    <TableHead className="w-1/6 whitespace-nowrap text-right">
+                      Actions
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -324,7 +361,14 @@ export default function TransactionsTable({ payments }: Props) {
 
                     return (
                       <Fragment key={p.id}>
-                        <TableRow key={p.id}>
+                        <TableRow
+                          key={p.id}
+                          className={
+                            isExpanded
+                              ? "border-l-4 border-l-primary/50"
+                              : undefined
+                          }
+                        >
                           <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
                             {formatDate(p.created_at)}
                           </TableCell>
@@ -339,7 +383,8 @@ export default function TransactionsTable({ payments }: Props) {
                             </span>
                           </TableCell>
                           <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
-                            {participants.length || p.participant_count || 0}
+                            {participants.length || p.participant_count || 0}{" "}
+                            people
                           </TableCell>
                           <TableCell className="text-right font-semibold tabular-nums whitespace-nowrap">
                             {p.total_amount != null ? (
@@ -347,25 +392,31 @@ export default function TransactionsTable({ payments }: Props) {
                             ) : p.order?.total != null ? (
                               <>Nu. {p.order.total.toFixed(2)}</>
                             ) : (
-                              <span className="text-muted-foreground/50">—</span>
+                              <span className="text-muted-foreground/50">
+                                —
+                              </span>
                             )}
                           </TableCell>
-                          <TableCell className="whitespace-nowrap">
+                          <TableCell className="whitespace-nowrap text-right">
                             <Button
                               size="sm"
                               variant="ghost"
                               onClick={() =>
-                                setExpandedId((prev) => (prev === p.id ? null : p.id))
+                                setExpandedId((prev) =>
+                                  prev === p.id ? null : p.id,
+                                )
                               }
-                              className="h-8 px-2 text-muted-foreground hover:text-foreground"
+                              className="h-8 px-2 text-muted-foreground hover:text-foreground justify-end"
                             >
                               {isExpanded ? (
                                 <>
-                                  <ChevronUp className="h-3.5 w-3.5 mr-1" /> Hide
+                                  <ChevronUp className="h-3.5 w-3.5 mr-1" />{" "}
+                                  Hide
                                 </>
                               ) : (
                                 <>
-                                  <ChevronDown className="h-3.5 w-3.5 mr-1" /> Details
+                                  <ChevronDown className="h-3.5 w-3.5 mr-1" />{" "}
+                                  Details
                                 </>
                               )}
                             </Button>
@@ -373,15 +424,37 @@ export default function TransactionsTable({ payments }: Props) {
                         </TableRow>
 
                         {isExpanded && (
-                          <TableRow>
-                            <TableCell colSpan={6} className="bg-muted/30">
+                          <TableRow id={`payment-details-${p.id}`}>
+                            <TableCell
+                              colSpan={6}
+                              className="border-l-4 border-l-primary/50"
+                            >
                               <div className="space-y-3 py-2">
-                                <div className="text-xs text-muted-foreground">
-                                  {p.payment_mode === "split_bill" ? (
-                                    <>Mode: Split bill &middot; Strategy: {p.split_strategy}</>
-                                  ) : (
-                                    <>Mode: One person paid all</>
-                                  )}
+                                <div className="rounded-lg bg-background px-4 py-3">
+                                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                    <div>
+                                      <h4 className="text-sm font-semibold text-foreground">
+                                        {getDetailHeader(p).title}
+                                      </h4>
+                                      <p className="text-xs text-muted-foreground mt-0.5">
+                                        {getDetailHeader(p).subtitle}
+                                      </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 text-xs">
+                                      <span className="inline-flex items-center rounded-full bg-blue-50 text-blue-700 px-2.5 py-1 font-medium">
+                                        {participants.length ||
+                                          p.participant_count ||
+                                          0}{" "}
+                                        people
+                                      </span>
+                                      <span className="inline-flex items-center rounded-full bg-emerald-50 text-emerald-700 px-2.5 py-1 font-semibold">
+                                        Total: Nu.{" "}
+                                        {Number(
+                                          p.total_amount ?? p.order?.total ?? 0,
+                                        ).toFixed(2)}
+                                      </span>
+                                    </div>
+                                  </div>
                                 </div>
 
                                 {participants.length === 0 ? (
@@ -391,22 +464,30 @@ export default function TransactionsTable({ payments }: Props) {
                                 ) : (
                                   <div className="space-y-2">
                                     {participants
-                                      .sort((a, b) => a.person_index - b.person_index)
+                                      .sort(
+                                        (a, b) =>
+                                          a.person_index - b.person_index,
+                                      )
                                       .map((participant) => {
-                                        const selectedItems = participant.selected_items || [];
+                                        const selectedItems =
+                                          participant.selected_items || [];
                                         const isEditing =
-                                          editingId === participant.participant_id;
+                                          editingId ===
+                                          participant.participant_id;
                                         return (
                                           <div
                                             key={participant.participant_id}
-                                            className="rounded-md border bg-background p-3"
+                                            className="rounded-md border bg-background p-3 shadow-sm"
                                           >
                                             <div className="flex items-center justify-between mb-2">
-                                              <p className="text-sm font-medium">
-                                                Person {participant.person_index}
+                                              <p className="text-sm font-medium text-foreground">
+                                                Payer {participant.person_index}
                                               </p>
                                               <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
-                                                Nu. {Number(participant.amount).toFixed(2)}
+                                                Nu.{" "}
+                                                {Number(
+                                                  participant.amount,
+                                                ).toFixed(2)}
                                               </span>
                                             </div>
 
@@ -414,14 +495,16 @@ export default function TransactionsTable({ payments }: Props) {
                                               <Input
                                                 value={
                                                   isEditing
-                                                    ? (editState?.phone_number ?? "")
+                                                    ? (editState?.phone_number ??
+                                                      "")
                                                     : participant.phone_number
                                                 }
                                                 disabled={!isEditing}
                                                 onChange={(e) =>
                                                   setEditState((prev) => ({
                                                     ...prev!,
-                                                    phone_number: e.target.value,
+                                                    phone_number:
+                                                      e.target.value,
                                                   }))
                                                 }
                                                 placeholder="Phone number"
@@ -429,15 +512,20 @@ export default function TransactionsTable({ payments }: Props) {
                                               />
                                               {isEditing ? (
                                                 <Select
-                                                  value={editState?.bank_name || participant.bank_name}
+                                                  value={
+                                                    editState?.bank_name ||
+                                                    participant.bank_name
+                                                  }
                                                   onValueChange={(value) =>
                                                     setEditState((prev) => ({
                                                       ...prev!,
-                                                      bank_name: value as BankName,
+                                                      bank_name:
+                                                        value as BankName,
                                                       journal_number:
                                                         value === "Cash"
                                                           ? ""
-                                                          : prev!.journal_number,
+                                                          : prev!
+                                                              .journal_number,
                                                     }))
                                                   }
                                                 >
@@ -446,7 +534,10 @@ export default function TransactionsTable({ payments }: Props) {
                                                   </SelectTrigger>
                                                   <SelectContent className="bg-white">
                                                     {BANK_OPTIONS.map((b) => (
-                                                      <SelectItem key={b} value={b}>
+                                                      <SelectItem
+                                                        key={b}
+                                                        value={b}
+                                                      >
                                                         {b}
                                                       </SelectItem>
                                                     ))}
@@ -458,7 +549,9 @@ export default function TransactionsTable({ payments }: Props) {
                                                 </div>
                                               )}
 
-                                              {isEditing && editState?.bank_name === "Cash" ? (
+                                              {isEditing &&
+                                              editState?.bank_name ===
+                                                "Cash" ? (
                                                 <div className="h-8 px-3 rounded-md border flex items-center text-xs text-muted-foreground">
                                                   Journal not required
                                                 </div>
@@ -466,14 +559,17 @@ export default function TransactionsTable({ payments }: Props) {
                                                 <Input
                                                   value={
                                                     isEditing
-                                                      ? (editState?.journal_number ?? "")
-                                                      : (participant.journal_number ?? "")
+                                                      ? (editState?.journal_number ??
+                                                        "")
+                                                      : (participant.journal_number ??
+                                                        "")
                                                   }
                                                   disabled={!isEditing}
                                                   onChange={(e) =>
                                                     setEditState((prev) => ({
                                                       ...prev!,
-                                                      journal_number: e.target.value,
+                                                      journal_number:
+                                                        e.target.value,
                                                     }))
                                                   }
                                                   placeholder="Journal number"
@@ -496,7 +592,11 @@ export default function TransactionsTable({ payments }: Props) {
                                                       disabled={saving}
                                                       className="h-7 w-7 p-0 text-green-600 hover:text-green-700 hover:bg-green-50"
                                                     >
-                                                      <Check className="h-4 w-4" />
+                                                      {saving ? (
+                                                        <Loader2 className="h-4 w-4 animate-spin" />
+                                                      ) : (
+                                                        <Check className="h-4 w-4" />
+                                                      )}
                                                     </Button>
                                                     <Button
                                                       size="sm"
@@ -512,7 +612,9 @@ export default function TransactionsTable({ payments }: Props) {
                                                   <Button
                                                     size="sm"
                                                     variant="ghost"
-                                                    onClick={() => handleEdit(participant)}
+                                                    onClick={() =>
+                                                      handleEdit(participant)
+                                                    }
                                                     className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground"
                                                   >
                                                     <Pencil className="h-3.5 w-3.5" />
@@ -523,13 +625,17 @@ export default function TransactionsTable({ payments }: Props) {
 
                                             {participant.percentage != null && (
                                               <p className="text-xs text-muted-foreground mt-1">
-                                                {Number(participant.percentage).toFixed(2)}%
+                                                {Number(
+                                                  participant.percentage,
+                                                ).toFixed(2)}
+                                                %
                                               </p>
                                             )}
 
                                             {selectedItems.length > 0 && (
                                               <p className="text-xs text-muted-foreground mt-2">
-                                                Items: {selectedItems
+                                                Items:{" "}
+                                                {selectedItems
                                                   .map(
                                                     (item) =>
                                                       `${item.item_name}${item.size_name !== "Regular" ? ` (${item.size_name})` : ""} x${item.quantity}`,

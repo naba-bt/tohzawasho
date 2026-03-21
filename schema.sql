@@ -145,38 +145,75 @@ CREATE TABLE public.orders (
   business_id uuid NOT NULL,
   table_id uuid NOT NULL,
   items jsonb NOT NULL,
-  special_note text,
+  special_note text NULL,
   subtotal numeric NOT NULL DEFAULT 0,
   gst_rate numeric NOT NULL DEFAULT 0,
   service_charge_rate numeric NOT NULL DEFAULT 0,
   total numeric NOT NULL,
-  payment_status text NOT NULL DEFAULT 'pending'::text CHECK (payment_status = ANY (ARRAY['pending'::text, 'completed'::text])),
+  payment_status text NOT NULL DEFAULT 'pending'::text,
   created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   CONSTRAINT orders_pkey PRIMARY KEY (id),
-  CONSTRAINT orders_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id),
-  CONSTRAINT orders_table_id_fkey FOREIGN KEY (table_id) REFERENCES public.restaurant_tables(id)
-);
+  CONSTRAINT orders_business_id_fkey FOREIGN KEY (business_id) REFERENCES business_information(id),
+  CONSTRAINT orders_table_id_fkey FOREIGN KEY (table_id) REFERENCES restaurant_tables(id),
+  CONSTRAINT orders_payment_status_check CHECK (
+    (
+      payment_status = ANY (ARRAY['pending'::text, 'completed'::text])
+    )
+  )
+) TABLESPACE pg_default;
+
 CREATE TABLE public.payments (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL,
   business_id uuid NOT NULL,
-  phone_number text NOT NULL,
-  journal_number text, -- null for Cash payments
-  bank_name text NOT NULL CHECK (bank_name = ANY (ARRAY[
-    'Cash'::text,
-    'BDBL ePay'::text,
-    'BNB MyPay'::text,
-    'BNB mPay'::text,
-    'DK Bank'::text,
-    'DrukPay'::text,
-    'eTeeru'::text,
-    'goBOB'::text,
-    'mBOB'::text,
-    'tPay'::text
-  ])),
+  phone_number text NULL,
+  journal_number text NULL,
+  bank_name text NULL,
   created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
+  payment_mode text NOT NULL DEFAULT 'pay_all'::text,
+  split_strategy text NOT NULL DEFAULT 'none'::text,
+  total_amount numeric NOT NULL,
+  participant_count integer NOT NULL DEFAULT 1,
+  participants_json jsonb NOT NULL DEFAULT '[]'::jsonb,
   CONSTRAINT payments_pkey PRIMARY KEY (id),
-  CONSTRAINT payments_order_id_fkey FOREIGN KEY (order_id) REFERENCES public.orders(id),
-  CONSTRAINT payments_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
-);
+  CONSTRAINT payments_order_id_unique UNIQUE (order_id),
+  CONSTRAINT payments_business_id_fkey FOREIGN KEY (business_id) REFERENCES business_information(id),
+  CONSTRAINT payments_order_id_fkey FOREIGN KEY (order_id) REFERENCES orders(id),
+  CONSTRAINT payments_split_strategy_check CHECK (
+    (
+      split_strategy = ANY (
+        ARRAY[
+          'none'::text,
+          'equal'::text,
+          'by_item'::text,
+          'percentage'::text
+        ]
+      )
+    )
+  ),
+  CONSTRAINT payments_participant_count_check CHECK ((participant_count > 0)),
+  CONSTRAINT payments_payment_mode_check CHECK (
+    (
+      payment_mode = ANY (ARRAY['pay_all'::text, 'split_bill'::text])
+    )
+  ),
+  CONSTRAINT payments_bank_name_check CHECK (
+    (
+      bank_name = ANY (
+        ARRAY[
+          'Cash'::text,
+          'BDBL ePay'::text,
+          'BNB MyPay'::text,
+          'BNB mPay'::text,
+          'DK Bank'::text,
+          'DrukPay'::text,
+          'eTeeru'::text,
+          'goBOB'::text,
+          'mBOB'::text,
+          'tPay'::text
+        ]
+      )
+    )
+  )
+) TABLESPACE pg_default;

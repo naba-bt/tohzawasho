@@ -81,7 +81,10 @@ function distributeEqual(totalAmount: number, participantCount: number) {
   return amounts;
 }
 
-function amountsFromPercentages(totalAmount: number, percentages: number[]): number[] {
+function amountsFromPercentages(
+  totalAmount: number,
+  percentages: number[],
+): number[] {
   if (!percentages.length) return [];
   const amounts = percentages.map((p) => round2(totalAmount * (p / 100)));
   const used = round2(amounts.reduce((sum, value) => sum + value, 0));
@@ -121,21 +124,30 @@ export default function PaymentDialog({
 }: PaymentDialogProps) {
   const [isPending, startTransition] = useTransition();
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("pay_all");
-  const [splitStrategy, setSplitStrategy] = useState<Exclude<SplitStrategy, "none">>("equal");
+  const [splitStrategy, setSplitStrategy] =
+    useState<Exclude<SplitStrategy, "none">>("equal");
   const [participantCount, setParticipantCount] = useState(2);
-  const [participants, setParticipants] = useState<ParticipantForm[]>([createParticipant(0)]);
-  const [itemAllocations, setItemAllocations] = useState<Record<number, Record<string, number>>>({});
+  const [participants, setParticipants] = useState<ParticipantForm[]>([
+    createParticipant(0),
+  ]);
+  const [itemAllocations, setItemAllocations] = useState<
+    Record<number, Record<string, number>>
+  >({});
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const effectiveParticipantCount =
-    paymentMode === "pay_all" ? 1 : Math.max(participantCount, MIN_SPLIT_PARTICIPANTS);
+    paymentMode === "pay_all"
+      ? 1
+      : Math.max(participantCount, MIN_SPLIT_PARTICIPANTS);
 
   const uniqueItems = useMemo<UniqueOrderItem[]>(() => {
     const grouped = new Map<string, UniqueOrderItem>();
     orderItems.forEach((item) => {
       const key = `${item.menu_item_id}::${item.size_id}`;
       const quantity = Number(item.quantity || 0);
-      const subtotal = round2(Number(item.subtotal || item.unit_price * quantity || 0));
+      const subtotal = round2(
+        Number(item.subtotal || item.unit_price * quantity || 0),
+      );
       if (!grouped.has(key)) {
         grouped.set(key, {
           item_key: key,
@@ -165,7 +177,10 @@ export default function PaymentDialog({
   }, [uniqueItems]);
 
   const orderSubtotal = useMemo(
-    () => round2(orderItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0)),
+    () =>
+      round2(
+        orderItems.reduce((sum, item) => sum + Number(item.subtotal || 0), 0),
+      ),
     [orderItems],
   );
 
@@ -175,7 +190,11 @@ export default function PaymentDialog({
       assigned[item.item_key] = 0;
     });
 
-    for (let personIdx = 0; personIdx < effectiveParticipantCount; personIdx += 1) {
+    for (
+      let personIdx = 0;
+      personIdx < effectiveParticipantCount;
+      personIdx += 1
+    ) {
       const personMap = itemAllocations[personIdx] || {};
       uniqueItems.forEach((item) => {
         assigned[item.item_key] += Number(personMap[item.item_key] || 0);
@@ -187,19 +206,30 @@ export default function PaymentDialog({
   const remainingByItem = useMemo(() => {
     const remaining: Record<string, number> = {};
     uniqueItems.forEach((item) => {
-      remaining[item.item_key] = Math.max(0, Number(item.quantity || 0) - Number(assignedByItem[item.item_key] || 0));
+      remaining[item.item_key] = Math.max(
+        0,
+        Number(item.quantity || 0) - Number(assignedByItem[item.item_key] || 0),
+      );
     });
     return remaining;
   }, [assignedByItem, uniqueItems]);
 
   const unassignedTotalCount = useMemo(
-    () => uniqueItems.reduce((sum, item) => sum + Number(remainingByItem[item.item_key] || 0), 0),
+    () =>
+      uniqueItems.reduce(
+        (sum, item) => sum + Number(remainingByItem[item.item_key] || 0),
+        0,
+      ),
     [remainingByItem, uniqueItems],
   );
 
   const byItemBaseAmounts = useMemo(() => {
     const base = Array.from({ length: effectiveParticipantCount }, () => 0);
-    for (let personIdx = 0; personIdx < effectiveParticipantCount; personIdx += 1) {
+    for (
+      let personIdx = 0;
+      personIdx < effectiveParticipantCount;
+      personIdx += 1
+    ) {
       const personMap = itemAllocations[personIdx] || {};
       uniqueItems.forEach((item) => {
         const qty = Number(personMap[item.item_key] || 0);
@@ -213,7 +243,8 @@ export default function PaymentDialog({
     if (!byItemBaseAmounts.length) return [];
     const extras = round2(totalAmount - orderSubtotal);
     const raw = byItemBaseAmounts.map((base) => {
-      if (orderSubtotal <= 0) return round2(totalAmount / byItemBaseAmounts.length);
+      if (orderSubtotal <= 0)
+        return round2(totalAmount / byItemBaseAmounts.length);
       return round2(base + extras * (base / orderSubtotal));
     });
     const used = round2(raw.reduce((sum, value) => sum + value, 0));
@@ -227,7 +258,8 @@ export default function PaymentDialog({
     setParticipants((prev) => {
       const next = [...prev];
       if (next.length < target) {
-        for (let i = next.length; i < target; i += 1) next.push(createParticipant(i));
+        for (let i = next.length; i < target; i += 1)
+          next.push(createParticipant(i));
       } else if (next.length > target) {
         next.splice(target);
       }
@@ -241,11 +273,17 @@ export default function PaymentDialog({
   useEffect(() => {
     setItemAllocations((prev) => {
       const next: Record<number, Record<string, number>> = {};
-      for (let personIdx = 0; personIdx < effectiveParticipantCount; personIdx += 1) {
+      for (
+        let personIdx = 0;
+        personIdx < effectiveParticipantCount;
+        personIdx += 1
+      ) {
         const currentPerson = prev[personIdx] || {};
         const normalizedPerson: Record<string, number> = {};
         uniqueItems.forEach((item) => {
-          normalizedPerson[item.item_key] = Number(currentPerson[item.item_key] || 0);
+          normalizedPerson[item.item_key] = Number(
+            currentPerson[item.item_key] || 0,
+          );
         });
         next[personIdx] = normalizedPerson;
       }
@@ -288,12 +326,17 @@ export default function PaymentDialog({
     setParticipants((prev) => {
       const next = [...prev];
       next[index] = { ...next[index], [key]: value };
-      if (key === "bank_name" && value === "Cash") next[index].journal_number = "";
+      if (key === "bank_name" && value === "Cash")
+        next[index].journal_number = "";
       return next;
     });
   };
 
-  const adjustItemQuantity = (personIndex: number, itemKey: string, delta: 1 | -1) => {
+  const adjustItemQuantity = (
+    personIndex: number,
+    itemKey: string,
+    delta: 1 | -1,
+  ) => {
     setItemAllocations((prev) => {
       const currentForPerson = Number(prev[personIndex]?.[itemKey] || 0);
       const totalAssigned = Object.values(prev).reduce(
@@ -326,30 +369,53 @@ export default function PaymentDialog({
     const e: Record<string, string> = {};
 
     participants.forEach((participant, index) => {
-      if (!participant.phone_number.trim()) e[`participant-${index}-phone`] = "Phone number is required";
-      if (!participant.bank_name) e[`participant-${index}-bank`] = "Payment method is required";
-      if (participant.bank_name !== "Cash" && !participant.journal_number.trim()) {
+      if (!participant.phone_number.trim())
+        e[`participant-${index}-phone`] = "Phone number is required";
+      if (!participant.bank_name)
+        e[`participant-${index}-bank`] = "Payment method is required";
+      if (
+        participant.bank_name !== "Cash" &&
+        !participant.journal_number.trim()
+      ) {
         e[`participant-${index}-journal`] = "Journal number is required";
       }
-      if (participant.amount <= 0) e[`participant-${index}-amount`] = "Amount must be greater than 0";
-      if (paymentMode === "split_bill" && splitStrategy === "percentage" && participant.percentage < 0) {
+      if (participant.amount <= 0)
+        e[`participant-${index}-amount`] = "Amount must be greater than 0";
+      if (
+        paymentMode === "split_bill" &&
+        splitStrategy === "percentage" &&
+        participant.percentage < 0
+      ) {
         e[`participant-${index}-percentage`] = "Percentage cannot be negative";
       }
     });
 
-    const total = round2(participants.reduce((sum, participant) => sum + Number(participant.amount || 0), 0));
+    const total = round2(
+      participants.reduce(
+        (sum, participant) => sum + Number(participant.amount || 0),
+        0,
+      ),
+    );
     if (Math.abs(total - round2(totalAmount)) > 0.01) {
       e.total = "Split amounts must equal the order total";
     }
 
     if (paymentMode === "split_bill" && splitStrategy === "percentage") {
       const percentageTotal = round2(
-        participants.reduce((sum, participant) => sum + Number(participant.percentage || 0), 0),
+        participants.reduce(
+          (sum, participant) => sum + Number(participant.percentage || 0),
+          0,
+        ),
       );
-      if (Math.abs(percentageTotal - 100) > 0.01) e.percentage_total = "All percentages together must equal 100";
+      if (Math.abs(percentageTotal - 100) > 0.01)
+        e.percentage_total = "All percentages together must equal 100";
     }
 
-    if (paymentMode === "split_bill" && splitStrategy === "by_item" && unassignedTotalCount > 0) {
+    if (
+      paymentMode === "split_bill" &&
+      splitStrategy === "by_item" &&
+      unassignedTotalCount > 0
+    ) {
       e.items = `Assign all items before confirming (${unassignedTotalCount} remaining)`;
     }
 
@@ -379,7 +445,10 @@ export default function PaymentDialog({
             : {}),
           ...(paymentMode === "split_bill" && splitStrategy === "by_item"
             ? {
-                selected_items: toSelectedItems(uniqueItems, itemAllocations[index] || {}),
+                selected_items: toSelectedItems(
+                  uniqueItems,
+                  itemAllocations[index] || {},
+                ),
               }
             : {}),
         })),
@@ -401,7 +470,10 @@ export default function PaymentDialog({
         <div className="px-6 pt-6 pb-4 border-b">
           <h3 className="font-semibold text-base">Record Payment</h3>
           <p className="text-sm text-muted-foreground mt-0.5">
-            Total: <span className="font-bold text-foreground">Nu. {totalAmount.toFixed(2)}</span>
+            Total:{" "}
+            <span className="font-bold text-foreground">
+              Nu. {totalAmount.toFixed(2)}
+            </span>
           </p>
         </div>
 
@@ -437,7 +509,10 @@ export default function PaymentDialog({
                   value={participantCount}
                   onChange={(e) =>
                     setParticipantCount(
-                      Math.max(MIN_SPLIT_PARTICIPANTS, Number(e.target.value || MIN_SPLIT_PARTICIPANTS)),
+                      Math.max(
+                        MIN_SPLIT_PARTICIPANTS,
+                        Number(e.target.value || MIN_SPLIT_PARTICIPANTS),
+                      ),
                     )
                   }
                   className="max-w-[200px]"
@@ -448,7 +523,9 @@ export default function PaymentDialog({
                 <Label>Split Strategy</Label>
                 <Select
                   value={splitStrategy}
-                  onValueChange={(value) => setSplitStrategy(value as Exclude<SplitStrategy, "none">)}
+                  onValueChange={(value) =>
+                    setSplitStrategy(value as Exclude<SplitStrategy, "none">)
+                  }
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -492,84 +569,112 @@ export default function PaymentDialog({
             {participants.map((participant, index) => {
               const isCash = participant.bank_name === "Cash";
               return (
-                <div key={participant.participant_id} className="rounded-lg border p-3 space-y-3">
+                <div
+                  key={participant.participant_id}
+                  className="rounded-lg border p-3 space-y-3"
+                >
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-semibold">
-                      {paymentMode === "pay_all" ? "Payer" : `Person ${index + 1}`}
+                      {paymentMode === "pay_all"
+                        ? "Payer"
+                        : `Person ${index + 1}`}
                     </p>
                     <span className="text-xs font-medium rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5">
                       Nu. {Number(participant.amount || 0).toFixed(2)}
                     </span>
                   </div>
 
-                  {paymentMode === "split_bill" && splitStrategy === "by_item" && (
-                    <div className="space-y-2">
-                      <Label>Items</Label>
-                      {uniqueItems.map((item) => {
-                        const personQty = Number(itemAllocations[index]?.[item.item_key] || 0);
-                        const remainingIfNotOwned =
-                          Number(remainingByItem[item.item_key] || 0) + personQty;
-                        const canAdd = remainingIfNotOwned > personQty;
-                        return (
-                          <div
-                            key={`${participant.participant_id}-${item.item_key}`}
-                            className="rounded-md border px-2 py-1.5 flex items-center justify-between"
-                          >
-                            <div className="min-w-0">
-                              <p className="text-xs font-medium truncate">
-                                {item.item_name}
-                                {item.size_name !== "Regular" ? ` (${item.size_name})` : ""}
-                              </p>
-                              <p className="text-[11px] text-muted-foreground">
-                                Nu. {item.unit_price.toFixed(2)} each
-                              </p>
+                  {paymentMode === "split_bill" &&
+                    splitStrategy === "by_item" && (
+                      <div className="space-y-2">
+                        <Label>Items</Label>
+                        {uniqueItems.map((item) => {
+                          const personQty = Number(
+                            itemAllocations[index]?.[item.item_key] || 0,
+                          );
+                          const remainingIfNotOwned =
+                            Number(remainingByItem[item.item_key] || 0) +
+                            personQty;
+                          const canAdd = remainingIfNotOwned > personQty;
+                          return (
+                            <div
+                              key={`${participant.participant_id}-${item.item_key}`}
+                              className="rounded-md border px-2 py-1.5 flex items-center justify-between"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium truncate">
+                                  {item.item_name}
+                                  {item.size_name !== "Regular"
+                                    ? ` (${item.size_name})`
+                                    : ""}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground">
+                                  Nu. {item.unit_price.toFixed(2)} each
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  className="h-7 w-7 p-0"
+                                  onClick={() =>
+                                    adjustItemQuantity(index, item.item_key, -1)
+                                  }
+                                  disabled={personQty <= 0}
+                                >
+                                  -
+                                </Button>
+                                <span className="w-6 text-center text-sm tabular-nums">
+                                  {personQty}
+                                </span>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  className="h-7 w-7 p-0"
+                                  onClick={() =>
+                                    adjustItemQuantity(index, item.item_key, 1)
+                                  }
+                                  disabled={!canAdd}
+                                >
+                                  +
+                                </Button>
+                              </div>
                             </div>
-                            <div className="flex items-center gap-1">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                className="h-7 w-7 p-0"
-                                onClick={() => adjustItemQuantity(index, item.item_key, -1)}
-                                disabled={personQty <= 0}
-                              >
-                                -
-                              </Button>
-                              <span className="w-6 text-center text-sm tabular-nums">{personQty}</span>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                className="h-7 w-7 p-0"
-                                onClick={() => adjustItemQuantity(index, item.item_key, 1)}
-                                disabled={!canAdd}
-                              >
-                                +
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          );
+                        })}
+                      </div>
+                    )}
 
-                  {paymentMode === "split_bill" && splitStrategy === "percentage" && (
-                    <div className="space-y-1.5">
-                      <Label>Percentage</Label>
-                      <Input
-                        type="number"
-                        min={0}
-                        max={100}
-                        step={0.01}
-                        value={participant.percentage}
-                        onChange={(e) =>
-                          setParticipantField(index, "percentage", Number(e.target.value || 0))
-                        }
-                        className={errors[`participant-${index}-percentage`] ? "border-red-500" : ""}
-                      />
-                      {errors[`participant-${index}-percentage`] && (
-                        <p className="text-xs text-red-500">{errors[`participant-${index}-percentage`]}</p>
-                      )}
-                    </div>
-                  )}
+                  {paymentMode === "split_bill" &&
+                    splitStrategy === "percentage" && (
+                      <div className="space-y-1.5">
+                        <Label>Percentage</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={0.01}
+                          value={participant.percentage}
+                          onChange={(e) =>
+                            setParticipantField(
+                              index,
+                              "percentage",
+                              Number(e.target.value || 0),
+                            )
+                          }
+                          className={
+                            errors[`participant-${index}-percentage`]
+                              ? "border-red-500"
+                              : ""
+                          }
+                        />
+                        {errors[`participant-${index}-percentage`] && (
+                          <p className="text-xs text-red-500">
+                            {errors[`participant-${index}-percentage`]}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                   <div className="space-y-1.5">
                     <Label>Customer Phone Number</Label>
@@ -577,11 +682,23 @@ export default function PaymentDialog({
                       type="tel"
                       placeholder="e.g. 17xxxxxx"
                       value={participant.phone_number}
-                      onChange={(e) => setParticipantField(index, "phone_number", e.target.value)}
-                      className={errors[`participant-${index}-phone`] ? "border-red-500" : ""}
+                      onChange={(e) =>
+                        setParticipantField(
+                          index,
+                          "phone_number",
+                          e.target.value,
+                        )
+                      }
+                      className={
+                        errors[`participant-${index}-phone`]
+                          ? "border-red-500"
+                          : ""
+                      }
                     />
                     {errors[`participant-${index}-phone`] && (
-                      <p className="text-xs text-red-500">{errors[`participant-${index}-phone`]}</p>
+                      <p className="text-xs text-red-500">
+                        {errors[`participant-${index}-phone`]}
+                      </p>
                     )}
                   </div>
 
@@ -589,9 +706,21 @@ export default function PaymentDialog({
                     <Label>Payment Method</Label>
                     <Select
                       value={participant.bank_name}
-                      onValueChange={(value) => setParticipantField(index, "bank_name", value as BankName)}
+                      onValueChange={(value) =>
+                        setParticipantField(
+                          index,
+                          "bank_name",
+                          value as BankName,
+                        )
+                      }
                     >
-                      <SelectTrigger className={errors[`participant-${index}-bank`] ? "border-red-500" : ""}>
+                      <SelectTrigger
+                        className={
+                          errors[`participant-${index}-bank`]
+                            ? "border-red-500"
+                            : ""
+                        }
+                      >
                         <SelectValue placeholder="Select method..." />
                       </SelectTrigger>
                       <SelectContent className="bg-white">
@@ -603,7 +732,9 @@ export default function PaymentDialog({
                       </SelectContent>
                     </Select>
                     {errors[`participant-${index}-bank`] && (
-                      <p className="text-xs text-red-500">{errors[`participant-${index}-bank`]}</p>
+                      <p className="text-xs text-red-500">
+                        {errors[`participant-${index}-bank`]}
+                      </p>
                     )}
                   </div>
 
@@ -613,36 +744,59 @@ export default function PaymentDialog({
                       <Input
                         placeholder="e.g. TXN123456"
                         value={participant.journal_number}
-                        onChange={(e) => setParticipantField(index, "journal_number", e.target.value)}
-                        className={errors[`participant-${index}-journal`] ? "border-red-500" : ""}
+                        onChange={(e) =>
+                          setParticipantField(
+                            index,
+                            "journal_number",
+                            e.target.value,
+                          )
+                        }
+                        className={
+                          errors[`participant-${index}-journal`]
+                            ? "border-red-500"
+                            : ""
+                        }
                       />
                       {errors[`participant-${index}-journal`] && (
-                        <p className="text-xs text-red-500">{errors[`participant-${index}-journal`]}</p>
+                        <p className="text-xs text-red-500">
+                          {errors[`participant-${index}-journal`]}
+                        </p>
                       )}
                     </div>
                   )}
 
                   {errors[`participant-${index}-amount`] && (
-                    <p className="text-xs text-red-500">{errors[`participant-${index}-amount`]}</p>
+                    <p className="text-xs text-red-500">
+                      {errors[`participant-${index}-amount`]}
+                    </p>
                   )}
                 </div>
               );
             })}
           </div>
 
-          {errors.items && <p className="text-xs text-red-500">{errors.items}</p>}
+          {errors.items && (
+            <p className="text-xs text-red-500">{errors.items}</p>
+          )}
           {errors.percentage_total && (
             <p className="text-xs text-red-500">{errors.percentage_total}</p>
           )}
-          {errors.total && <p className="text-xs text-red-500">{errors.total}</p>}
+          {errors.total && (
+            <p className="text-xs text-red-500">{errors.total}</p>
+          )}
         </div>
 
         <div className="px-6 pb-6 flex gap-3">
-          <Button variant="outline" className="flex-1" onClick={onClose} disabled={isPending}>
+          <Button
+            variant="outline"
+            className="flex-1"
+            onClick={onClose}
+            disabled={isPending}
+          >
             Cancel
           </Button>
           <Button
-            className="flex-1 bg-green-600 hover:bg-green-700 text-white"
+            className="flex-1 bg-primary hover:bg-primary/90 text-white"
             onClick={handleConfirm}
             disabled={isPending}
           >

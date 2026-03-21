@@ -2,7 +2,11 @@
 
 import { getCurrentUserBusinessId } from "@/lib/actions/order/actions";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { Payment, PaymentParticipant, RecordPaymentDTO } from "@/lib/types/order";
+import {
+  Payment,
+  PaymentParticipant,
+  RecordPaymentDTO,
+} from "@/lib/types/order";
 import { revalidatePath } from "next/cache";
 
 const MONEY_TOLERANCE = 0.01;
@@ -53,8 +57,11 @@ function inferHeaderFromParticipants(participants: PaymentParticipant[]) {
 
   return {
     phone_number: firstParticipant?.phone_number ?? null,
-    journal_number: participants.length === 1 ? firstParticipant?.journal_number ?? null : null,
-    bank_name: allSameMethod ? firstParticipant?.bank_name ?? null : null,
+    journal_number:
+      participants.length === 1
+        ? (firstParticipant?.journal_number ?? null)
+        : null,
+    bank_name: allSameMethod ? (firstParticipant?.bank_name ?? null) : null,
   };
 }
 
@@ -85,6 +92,25 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     if (order.payment_status === "completed")
       return { success: false, error: "Payment already completed" };
 
+    // Enforce one final payment row per order at app-level.
+    // This complements (and does not replace) the recommended DB unique constraint.
+    const { data: existingPayment, error: existingPaymentError } =
+      await supabase
+        .from("payments")
+        .select("id")
+        .eq("business_id", businessId)
+        .eq("order_id", dto.order_id)
+        .limit(1)
+        .maybeSingle();
+
+    if (existingPaymentError) throw existingPaymentError;
+    if (existingPayment) {
+      return {
+        success: false,
+        error: "Payment already recorded for this order",
+      };
+    }
+
     if (!dto.participants?.length) {
       return { success: false, error: "At least one participant is required" };
     }
@@ -103,12 +129,21 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 
     for (const participant of dto.participants) {
       if (!participant.phone_number.trim()) {
-        return { success: false, error: "Participant phone number is required" };
+        return {
+          success: false,
+          error: "Participant phone number is required",
+        };
       }
       if (!participant.bank_name) {
-        return { success: false, error: "Participant payment method is required" };
+        return {
+          success: false,
+          error: "Participant payment method is required",
+        };
       }
-      if (participant.bank_name !== "Cash" && !participant.journal_number?.trim()) {
+      if (
+        participant.bank_name !== "Cash" &&
+        !participant.journal_number?.trim()
+      ) {
         return {
           success: false,
           error: "Journal number is required for non-cash payment methods",
@@ -133,7 +168,10 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       };
     }
 
-    if (dto.payment_mode === "split_bill" && dto.split_strategy === "percentage") {
+    if (
+      dto.payment_mode === "split_bill" &&
+      dto.split_strategy === "percentage"
+    ) {
       const percentageTotal = round2(
         dto.participants.reduce((sum, p) => sum + Number(p.percentage || 0), 0),
       );
@@ -175,7 +213,16 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       .select()
       .single();
 
-    if (insertError) throw insertError;
+    if (insertError) {
+      // Graceful message when DB-level uniqueness is enabled.
+      if ((insertError as { code?: string }).code === "23505") {
+        return {
+          success: false,
+          error: "Payment already recorded for this order",
+        };
+      }
+      throw insertError;
+    }
 
     // 2) Mark order as paid after payment record is successfully created
     const { error: updateError } = await supabase
@@ -186,7 +233,11 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       })
       .eq("id", dto.order_id);
 
-    if (updateError) throw updateError;
+    if (updateError) {
+      // Best-effort compensation to avoid half-written state (payment row exists while order stays pending).
+      await supabase.from("payments").delete().eq("id", payment.id);
+      throw updateError;
+    }
 
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/transactions");
@@ -295,7 +346,8 @@ export async function updatePaymentParticipant(
       return { success: false, error: "Payment participant not found" };
     }
 
-    const participants = (paymentOwner.participants_json ?? []) as PaymentParticipant[];
+    const participants = (paymentOwner.participants_json ??
+      []) as PaymentParticipant[];
     const targetIndex = participants.findIndex(
       (participant) => participant.participant_id === participantId,
     );
@@ -320,6 +372,20 @@ export async function updatePaymentParticipant(
         ? { journal_number: updates.journal_number || null }
         : {}),
     };
+
+    if (!nextParticipant.phone_number?.trim()) {
+      return { success: false, error: "Phone number is required" };
+    }
+    if (
+      nextParticipant.bank_name !== "Cash" &&
+      !nextParticipant.journal_number?.trim()
+    ) {
+      return {
+        success: false,
+        error: "Journal number is required for non-cash payment methods",
+      };
+    }
+
     updatedParticipants[targetIndex] = nextParticipant;
 
     const headerSummary = inferHeaderFromParticipants(updatedParticipants);
@@ -396,23 +462,22 @@ export async function getPaymentHistory(
     if (error) throw error;
 
     const normalized = (data || []).map((payment) => {
-      const participants =
-        ((payment.participants_json as PaymentParticipant[] | null) ?? []).map(
-          (participant, index) => ({
-            ...participant,
-            participant_id:
-              participant.participant_id ||
-              `participant-${index + 1}-${payment.id}`,
-            person_index: participant.person_index || index + 1,
-            selected_items: participant.selected_items || [],
-          }),
-        );
+      const participants = (
+        (payment.participants_json as PaymentParticipant[] | null) ?? []
+      ).map((participant, index) => ({
+        ...participant,
+        participant_id:
+          participant.participant_id ||
+          `participant-${index + 1}-${payment.id}`,
+        person_index: participant.person_index || index + 1,
+        selected_items: participant.selected_items || [],
+      }));
 
       const normalizedMode =
         payment.payment_mode === "split_bill" ? "split_bill" : "pay_all";
       const normalizedStrategy =
         normalizedMode === "split_bill"
-          ? (payment.split_strategy || "equal")
+          ? payment.split_strategy || "equal"
           : "none";
 
       return {
@@ -423,7 +488,11 @@ export async function getPaymentHistory(
       };
     });
 
-    return { success: true, payments: normalized as Payment[], total: count ?? 0 };
+    return {
+      success: true,
+      payments: normalized as Payment[],
+      total: count ?? 0,
+    };
   } catch (error) {
     console.error("Error fetching payment history:", error);
     return {
