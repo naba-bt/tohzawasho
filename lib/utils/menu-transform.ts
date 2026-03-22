@@ -2,6 +2,7 @@
 
 import { MenuCategory, MenuItem, Restaurant } from "@/lib/types/menu";
 import { PublicMenuData } from "@/lib/types/table-management";
+import { normalizeMenuImageUrl } from "@/lib/utils/image-url";
 
 export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
   restaurant: Restaurant;
@@ -50,7 +51,7 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
         description: item.description || "",
         price,
         sizes,
-        image: item.image_url || "/default-food-img.png",
+        image: normalizeMenuImageUrl(item.image_url),
         isVeg: item.is_vegetarian ?? null,
         isAvailable: item.is_available ?? true,
         category: category.id,

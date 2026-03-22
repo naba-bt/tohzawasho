@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { X } from "lucide-react";
 import Image from "next/image";
 import { MenuItem } from "@/lib/types/menu";
+import { getDefaultMenuImage } from "@/lib/utils/image-url";
 
 interface MenuItemModalProps {
   item: MenuItem | null;
@@ -15,14 +16,17 @@ export default function MenuItemModal({
   isOpen,
   onClose,
 }: MenuItemModalProps) {
+  const fallbackImage = getDefaultMenuImage();
   const [selectedSize, setSelectedSize] = useState<string>("");
+  const [imageSrc, setImageSrc] = useState<string>(fallbackImage);
 
   // Reset state when modal opens with new item
   useEffect(() => {
     if (item && isOpen) {
       setSelectedSize(item.sizes[0] || "");
+      setImageSrc(item.image || fallbackImage);
     }
-  }, [item, isOpen]);
+  }, [item, isOpen, fallbackImage]);
 
   // Scroll lock - prevent background scrolling when modal is open
   useEffect(() => {
@@ -80,13 +84,15 @@ export default function MenuItemModal({
         {/* Food Image */}
         <div className="relative h-56 bg-gradient-to-br from-gray-100 to-gray-200 flex-shrink-0 overflow-hidden">
           <Image
-            src={item.image}
+            src={imageSrc}
             alt={item.name}
             fill
             className="object-cover transition-transform duration-300 hover:scale-105"
             sizes="(max-width: 768px) 100vw, 50vw"
-            onError={(e) => {
-              e.currentTarget.src = "/default-food-img.png";
+            onError={() => {
+              if (imageSrc !== fallbackImage) {
+                setImageSrc(fallbackImage);
+              }
             }}
           />
 

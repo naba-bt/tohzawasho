@@ -2,7 +2,8 @@
 import { Card } from "@/components/ui/card";
 import Image from "next/image";
 import { MenuItem } from "@/lib/types/menu";
-import { useState } from "react";
+import { getDefaultMenuImage } from "@/lib/utils/image-url";
+import { useEffect, useState } from "react";
 
 interface MenuItemCardProps {
   item: MenuItem;
@@ -10,8 +11,16 @@ interface MenuItemCardProps {
 }
 
 export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
+  const fallbackImage = getDefaultMenuImage();
   const [imageError, setImageError] = useState(false);
   const [imageLoading, setImageLoading] = useState(true);
+  const [imageSrc, setImageSrc] = useState(item.image || fallbackImage);
+
+  useEffect(() => {
+    setImageSrc(item.image || fallbackImage);
+    setImageError(false);
+    setImageLoading(true);
+  }, [item.image, fallbackImage]);
 
   const isAvailable = item.isAvailable ?? true;
 
@@ -26,6 +35,12 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
 
   // ✅ FIXED: Better fallback image handling
   const handleImageError = () => {
+    if (imageSrc !== fallbackImage) {
+      setImageSrc(fallbackImage);
+      setImageLoading(true);
+      return;
+    }
+
     setImageError(true);
     setImageLoading(false);
   };
@@ -48,7 +63,7 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
         <div className="relative h-32 bg-gray-200">
           {!imageError ? (
             <Image
-              src={item.image || "/default-food-img.png"}
+              src={imageSrc}
               alt={item.name}
               fill
               className={`object-cover transition-opacity duration-300 ${
