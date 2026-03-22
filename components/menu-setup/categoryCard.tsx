@@ -350,6 +350,7 @@ function MenuItemForm({
                 src={imagePreviewUrl}
                 alt="Item preview"
                 fill
+                sizes="80px"
                 className="object-cover"
               />
             </div>
@@ -921,6 +922,7 @@ export default function CategoryCard({
                           src={item.image_url || "/default-food-img.png"}
                           alt={item.name}
                           fill
+                          sizes="48px"
                           className="object-cover"
                         />
                       </div>

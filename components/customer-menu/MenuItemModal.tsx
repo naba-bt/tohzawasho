@@ -19,6 +19,8 @@ export default function MenuItemModal({
   const fallbackImage = getDefaultMenuImage();
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [imageSrc, setImageSrc] = useState<string>(fallbackImage);
+  const isRemoteImage =
+    imageSrc.startsWith("http://") || imageSrc.startsWith("https://");
 
   // Reset state when modal opens with new item
   useEffect(() => {
@@ -87,6 +89,7 @@ export default function MenuItemModal({
             src={imageSrc}
             alt={item.name}
             fill
+            unoptimized={isRemoteImage}
             className="object-cover transition-transform duration-300 hover:scale-105"
             sizes="(max-width: 768px) 100vw, 50vw"
             onError={() => {

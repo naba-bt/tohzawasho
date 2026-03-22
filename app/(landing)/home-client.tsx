@@ -76,6 +76,7 @@ export default function HomeClient() {
                 src="/restaurant-illustration.svg"
                 alt="Restaurant digital menu illustration"
                 fill
+                sizes="(max-width: 1024px) 100vw, 42vw"
                 className="object-contain"
                 priority
               />

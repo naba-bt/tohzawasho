@@ -15,6 +15,8 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
   const [imageError, setImageError] = useState(false);
   const [imageLoading, setImageLoading] = useState(true);
   const [imageSrc, setImageSrc] = useState(item.image || fallbackImage);
+  const isRemoteImage =
+    imageSrc.startsWith("http://") || imageSrc.startsWith("https://");
 
   useEffect(() => {
     setImageSrc(item.image || fallbackImage);
@@ -66,6 +68,7 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
               src={imageSrc}
               alt={item.name}
               fill
+              unoptimized={isRemoteImage}
               className={`object-cover transition-opacity duration-300 ${
                 imageLoading ? "opacity-0" : "opacity-100"
               }`}

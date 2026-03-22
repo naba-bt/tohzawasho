@@ -51,7 +51,7 @@ interface ItemTemplateSelectorProps {
   selectedCategories: SelectedCategory[];
   onItemSelection: (
     categoryId: string,
-    items: SelectedCategory["selectedItems"]
+    items: SelectedCategory["selectedItems"],
   ) => void;
   onNext: () => void;
   onBack: () => void;
@@ -64,7 +64,7 @@ export default function ItemTemplateSelector({
   onBack,
 }: ItemTemplateSelectorProps) {
   const [expandedCategories, setExpandedCategories] = React.useState<string[]>(
-    selectedCategories.map((cat) => cat.template.id)
+    selectedCategories.map((cat) => cat.template.id),
   );
   const [customItems, setCustomItems] = React.useState<
     Record<
@@ -81,7 +81,7 @@ export default function ItemTemplateSelector({
     Record<string, File | null>
   >({});
   const [addingCustomItem, setAddingCustomItem] = React.useState<string | null>(
-    null
+    null,
   ); // Track which category is being added
   const [expandedCustomForms, setExpandedCustomForms] = React.useState<
     string[]
@@ -91,7 +91,7 @@ export default function ItemTemplateSelector({
     setExpandedCategories((prev) =>
       prev.includes(categoryId)
         ? prev.filter((id) => id !== categoryId)
-        : [...prev, categoryId]
+        : [...prev, categoryId],
     );
   };
 
@@ -99,7 +99,7 @@ export default function ItemTemplateSelector({
     setExpandedCustomForms((prev) =>
       prev.includes(categoryId)
         ? prev.filter((id) => id !== categoryId)
-        : [...prev, categoryId]
+        : [...prev, categoryId],
     );
   };
 
@@ -107,24 +107,24 @@ export default function ItemTemplateSelector({
     categoryId: string,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     item: any,
-    isTemplate: boolean = true
+    isTemplate: boolean = true,
   ) => {
     const category = selectedCategories.find(
-      (cat) => cat.template.id === categoryId
+      (cat) => cat.template.id === categoryId,
     );
     if (!category) return;
 
     const itemId = isTemplate ? `${categoryId}-${item.name}` : item.id;
     const existingItems = category.selectedItems;
     const isSelected = existingItems.some(
-      (selectedItem) => selectedItem.id === itemId
+      (selectedItem) => selectedItem.id === itemId,
     );
 
     let newItems;
     if (isSelected) {
       // Remove item
       newItems = existingItems.filter(
-        (selectedItem) => selectedItem.id !== itemId
+        (selectedItem) => selectedItem.id !== itemId,
       );
     } else {
       // Add item
@@ -144,14 +144,14 @@ export default function ItemTemplateSelector({
 
           const uploadResult = await uploadImageWithCompression(
             file,
-            uploadMenuItemImage
+            uploadMenuItemImage,
           );
           if (uploadResult.success && uploadResult.url) {
             imageUrl = uploadResult.url;
           } else {
             console.error(
               "Failed to upload template item image:",
-              uploadResult.error
+              uploadResult.error,
             );
             imageUrl = "/default-food-img.png";
           }
@@ -178,7 +178,7 @@ export default function ItemTemplateSelector({
 
   const handleSelectAllForCategory = (categoryId: string) => {
     const category = selectedCategories.find(
-      (cat) => cat.template.id === categoryId
+      (cat) => cat.template.id === categoryId,
     );
     if (!category) return;
 
@@ -189,7 +189,7 @@ export default function ItemTemplateSelector({
     if (allSelected) {
       // Unselect all template items, keep custom items
       const customItems = category.selectedItems.filter(
-        (item) => item.isCustom
+        (item) => item.isCustom,
       );
       onItemSelection(categoryId, customItems);
     } else {
@@ -203,7 +203,7 @@ export default function ItemTemplateSelector({
         isVegetarian: item.isVegetarian, // Include vegetarian status from template
       }));
       const customItems = category.selectedItems.filter(
-        (item) => item.isCustom
+        (item) => item.isCustom,
       );
       onItemSelection(categoryId, [...templateItems, ...customItems]);
     }
@@ -223,7 +223,7 @@ export default function ItemTemplateSelector({
         // Upload image to GitHub
         const uploadResult = await uploadImageWithCompression(
           imageFile,
-          uploadMenuItemImage
+          uploadMenuItemImage,
         );
         if (uploadResult.success && uploadResult.url) {
           imageUrl = uploadResult.url;
@@ -244,7 +244,7 @@ export default function ItemTemplateSelector({
       };
 
       const category = selectedCategories.find(
-        (cat) => cat.template.id === categoryId
+        (cat) => cat.template.id === categoryId,
       );
       if (category) {
         onItemSelection(categoryId, [...category.selectedItems, newItem]);
@@ -277,7 +277,7 @@ export default function ItemTemplateSelector({
 
   const handleCustomItemImageChange = (
     categoryId: string,
-    file: File | null
+    file: File | null,
   ) => {
     setCustomItemImages((prev) => ({
       ...prev,
@@ -288,7 +288,7 @@ export default function ItemTemplateSelector({
   const updateCustomItem = (
     categoryId: string,
     field: string,
-    value: string | boolean | undefined
+    value: string | boolean | undefined,
   ) => {
     setCustomItems((prev) => ({
       ...prev,
@@ -301,7 +301,7 @@ export default function ItemTemplateSelector({
 
   const totalSelectedItems = selectedCategories.reduce(
     (sum, cat) => sum + cat.selectedItems.length,
-    0
+    0,
   );
   const canProceed = totalSelectedItems > 0;
 
@@ -332,10 +332,10 @@ export default function ItemTemplateSelector({
           const isExpanded = expandedCategories.includes(category.template.id);
           const IconComponent = category.template.icon;
           const templateItemsSelected = category.selectedItems.filter(
-            (item) => !item.isCustom
+            (item) => !item.isCustom,
           ).length;
           const customItemsSelected = category.selectedItems.filter(
-            (item) => item.isCustom
+            (item) => item.isCustom,
           ).length;
           const allTemplateItemsSelected =
             templateItemsSelected === category.template.items.length;
@@ -412,7 +412,7 @@ export default function ItemTemplateSelector({
                       {category.template.items.map((item) => {
                         const itemId = `${category.template.id}-${item.name}`;
                         const isSelected = category.selectedItems.some(
-                          (selectedItem) => selectedItem.id === itemId
+                          (selectedItem) => selectedItem.id === itemId,
                         );
 
                         return (
@@ -568,7 +568,7 @@ export default function ItemTemplateSelector({
                             </span>
                           </div>
                           {expandedCustomForms.includes(
-                            category.template.id
+                            category.template.id,
                           ) ? (
                             <ChevronUp className="h-4 w-4 text-gray-500" />
                           ) : (
@@ -588,7 +588,7 @@ export default function ItemTemplateSelector({
                                   onChange={(e) =>
                                     handleCustomItemImageChange(
                                       category.template.id,
-                                      e.target.files?.[0] || null
+                                      e.target.files?.[0] || null,
                                     )
                                   }
                                   className="hidden"
@@ -601,10 +601,11 @@ export default function ItemTemplateSelector({
                                   {customItemImages[category.template.id] ? (
                                     <Image
                                       src={URL.createObjectURL(
-                                        customItemImages[category.template.id]!
+                                        customItemImages[category.template.id]!,
                                       )}
                                       alt="Custom item"
                                       fill
+                                      sizes="96px"
                                       className="object-cover"
                                     />
                                   ) : (
@@ -633,7 +634,7 @@ export default function ItemTemplateSelector({
                                     updateCustomItem(
                                       category.template.id,
                                       "name",
-                                      e.target.value
+                                      e.target.value,
                                     )
                                   }
                                 />
@@ -652,7 +653,7 @@ export default function ItemTemplateSelector({
                                     updateCustomItem(
                                       category.template.id,
                                       "description",
-                                      e.target.value
+                                      e.target.value,
                                     )
                                   }
                                 />
@@ -671,9 +672,9 @@ export default function ItemTemplateSelector({
                                       ?.isVegetarian === undefined
                                       ? "none"
                                       : customItems[category.template.id]
-                                          ?.isVegetarian
-                                      ? "veg"
-                                      : "non-veg"
+                                            ?.isVegetarian
+                                        ? "veg"
+                                        : "non-veg"
                                   }
                                   onValueChange={(value) => {
                                     let vegStatus: boolean | undefined;
@@ -685,7 +686,7 @@ export default function ItemTemplateSelector({
                                     updateCustomItem(
                                       category.template.id,
                                       "isVegetarian",
-                                      vegStatus
+                                      vegStatus,
                                     );
                                   }}
                                 >
@@ -720,7 +721,7 @@ export default function ItemTemplateSelector({
                                     updateCustomItem(
                                       category.template.id,
                                       "price",
-                                      e.target.value
+                                      e.target.value,
                                     )
                                   }
                                 />

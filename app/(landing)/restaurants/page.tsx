@@ -147,6 +147,7 @@ export default function RestaurantsPage() {
                 src="/tired.png"
                 alt="Restaurant problems solved"
                 fill
+                sizes="(max-width: 768px) 100vw, 50vw"
                 className="object-contain"
               />
             </div>

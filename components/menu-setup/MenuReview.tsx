@@ -54,7 +54,7 @@ interface MenuReviewProps {
   onFinish: () => void;
   onUpdateCategory: (
     categoryId: string,
-    updatedCategory: SelectedCategory
+    updatedCategory: SelectedCategory,
   ) => void;
   isLoading?: boolean; // Added loading prop
 }
@@ -76,22 +76,22 @@ export default function MenuReview({
     isVegetarian?: boolean; // Add vegetarian status to editing state
   } | null>(null);
   const [editingItemImage, setEditingItemImage] = React.useState<File | null>(
-    null
+    null,
   );
   const [isSavingEdit, setIsSavingEdit] = React.useState(false); // Add loading state for edit saves
 
   const totalItems = selectedCategories.reduce(
     (sum, cat) => sum + cat.selectedItems.length,
-    0
+    0,
   );
   const totalCategories = selectedCategories.filter(
-    (cat) => cat.selectedItems.length > 0
+    (cat) => cat.selectedItems.length > 0,
   ).length;
 
   // Helper function to get item image with proper typing
   const getItemImage = (
     item: SelectedCategory["selectedItems"][0],
-    category: SelectedCategory
+    category: SelectedCategory,
   ): string => {
     // If the item has a custom image (either custom item or updated template item), use it
     if (item.image) {
@@ -101,7 +101,7 @@ export default function MenuReview({
     // For template items without custom image, find the image from the template
     if (!item.isCustom) {
       const templateItem = category.template.items.find(
-        (templateItem) => templateItem.name === item.name
+        (templateItem) => templateItem.name === item.name,
       );
       return templateItem?.image || "/default-food-img.png";
     }
@@ -112,7 +112,7 @@ export default function MenuReview({
 
   const handleEditItem = (
     category: SelectedCategory,
-    item: SelectedCategory["selectedItems"][0]
+    item: SelectedCategory["selectedItems"][0],
   ) => {
     const currentImage = getItemImage(item, category);
 
@@ -135,7 +135,7 @@ export default function MenuReview({
 
         // Find the category and update the item
         const categoryToUpdate = selectedCategories.find(
-          (cat) => cat.template.id === editingItem.categoryId
+          (cat) => cat.template.id === editingItem.categoryId,
         );
 
         if (categoryToUpdate) {
@@ -146,14 +146,14 @@ export default function MenuReview({
             try {
               const uploadResult = await uploadImageWithCompression(
                 editingItemImage,
-                uploadMenuItemImage
+                uploadMenuItemImage,
               );
               if (uploadResult.success && uploadResult.url) {
                 imageUrl = uploadResult.url;
               } else {
                 console.error(
                   "Failed to upload edited item image:",
-                  uploadResult.error
+                  uploadResult.error,
                 );
                 // Keep existing image on failure
               }
@@ -173,7 +173,7 @@ export default function MenuReview({
                   image: imageUrl,
                   isVegetarian: editingItem.isVegetarian, // Update vegetarian status from edit form
                 }
-              : item
+              : item,
           );
 
           const updatedCategory = {
@@ -427,8 +427,8 @@ export default function MenuReview({
                     editingItem.isVegetarian === undefined
                       ? "none"
                       : editingItem.isVegetarian
-                      ? "veg"
-                      : "non-veg"
+                        ? "veg"
+                        : "non-veg"
                   }
                   onValueChange={(value) => {
                     let vegStatus: boolean | undefined;
@@ -465,6 +465,7 @@ export default function MenuReview({
                       }
                       alt={editingItem.name}
                       fill
+                      sizes="80px"
                       className="object-cover"
                     />
                   </div>
