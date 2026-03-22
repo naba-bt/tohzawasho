@@ -28,6 +28,15 @@ const restaurantOwnerRoutes = [
 ];
 
 export async function middleware(request: NextRequest) {
+  // --- SEO: Redirect www to non-www to prevent duplicate content ---
+  const host = request.headers.get("host") || "";
+  if (host.startsWith("www.")) {
+    const newHost = host.replace(/^www\./, "");
+    const redirectUrl = new URL(request.url);
+    redirectUrl.host = newHost;
+    return NextResponse.redirect(redirectUrl, { status: 308 });
+  }
+
   const response = NextResponse.next();
 
   // Create Supabase client for middleware
