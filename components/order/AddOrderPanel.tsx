@@ -19,7 +19,7 @@ interface AddOrderPanelProps {
   onBack: () => void;
   onOrderPlaced: () => void;
   /** Called instead of onOrderPlaced when saving an EDIT (no fetchData — realtime UPDATE handles state). */
-  onOrderUpdated?: (tableId: string) => void;
+  onOrderUpdated?: (tableId: string, orderId: string) => void;
 }
 
 export default function AddOrderPanel({
@@ -169,7 +169,7 @@ export default function AddOrderPanel({
       if (result.success) {
         toast.success(existingOrder ? "Order updated!" : "Order placed!");
         if (existingOrder && onOrderUpdated) {
-          onOrderUpdated(tableId);
+          onOrderUpdated(tableId, existingOrder.id);
         } else {
           onOrderPlaced();
         }

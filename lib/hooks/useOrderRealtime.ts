@@ -42,35 +42,36 @@ export function useOrderRealtime({
   useEffect(() => {
     if (!businessId) return;
 
-    // Guard against the cleanup running before getSession() resolves.
-    // Without this, if businessId changes before the promise settles, a
-    // channel is created and immediately orphaned (never removed).
     let cancelled = false;
     let removeChannel: () => void = () => {};
+    let activeToken: string | null = null;
+    let lastRestartAt = 0;
 
     const supabase = createSupabaseClient();
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    const startChannel = (token: string) => {
       if (cancelled) return;
+      if (token === activeToken) return;
 
-      // Inject the user JWT before subscribing. Without this, Supabase
-      // Realtime evaluates RLS as the anon role (auth.uid() = null) and
-      // silently drops every event.
-      if (session?.access_token) {
-        supabase.realtime.setAuth(session.access_token);
-      }
+      activeToken = token;
+      supabase.realtime.setAuth(token);
+
+      // Replace any existing channel when token/business scope changes.
+      removeChannel();
 
       const channel = supabase
         .channel(`orders:business:${businessId}`)
         .on(
           "postgres_changes",
-          // A single "*" subscription avoids the INSERT-specific RLS
-          // evaluation inconsistency that silently drops INSERT events for
-          // non-owner staff when the USING clause uses a UNION subquery.
-          { event: "*", schema: "public", table: "orders" },
+          {
+            event: "*",
+            schema: "public",
+            table: "orders",
+            filter: `business_id=eq.${businessId}`,
+          },
           (payload) => {
             const order = (payload.new ?? payload.old) as Order;
-            if (!order || order.business_id !== businessId) return;
+            if (!order) return;
 
             if (payload.eventType === "INSERT") {
               onInsertRef.current?.(order);
@@ -81,13 +82,53 @@ export function useOrderRealtime({
         )
         .subscribe((status, err) => {
           if (err) console.error("[useOrderRealtime] channel error:", err);
+
+          if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+            console.warn("[useOrderRealtime] channel unstable:", status);
+
+            // Throttle reconnect attempts to avoid tight reconnect loops.
+            const now = Date.now();
+            if (activeToken && now - lastRestartAt > 3000) {
+              lastRestartAt = now;
+              startChannel(activeToken);
+            }
+          }
         });
 
-      removeChannel = () => supabase.removeChannel(channel);
+      removeChannel = () => {
+        supabase.removeChannel(channel);
+      };
+    };
+
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (cancelled) return;
+      const token = session?.access_token;
+      if (token) startChannel(token);
+    });
+
+    const {
+      data: { subscription: authSubscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+
+      if (
+        event === "INITIAL_SESSION" ||
+        event === "SIGNED_IN" ||
+        event === "TOKEN_REFRESHED"
+      ) {
+        const token = session?.access_token;
+        if (token) startChannel(token);
+      }
+
+      if (event === "SIGNED_OUT") {
+        activeToken = null;
+        removeChannel();
+      }
     });
 
     return () => {
       cancelled = true;
+      authSubscription.unsubscribe();
       removeChannel();
     };
   }, [businessId]);

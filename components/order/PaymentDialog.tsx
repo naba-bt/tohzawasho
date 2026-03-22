@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
+import { X } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -127,6 +128,7 @@ export default function PaymentDialog({
   const [splitStrategy, setSplitStrategy] =
     useState<Exclude<SplitStrategy, "none">>("equal");
   const [participantCount, setParticipantCount] = useState(2);
+  const [participantCountInput, setParticipantCountInput] = useState("2");
   const [participants, setParticipants] = useState<ParticipantForm[]>([
     createParticipant(0),
   ]);
@@ -269,6 +271,20 @@ export default function PaymentDialog({
       }));
     });
   }, [effectiveParticipantCount]);
+
+  // Keep the text input synchronized when participant count is changed by logic.
+  useEffect(() => {
+    setParticipantCountInput(String(participantCount));
+  }, [participantCount]);
+
+  const commitParticipantCountInput = () => {
+    const parsed = Number(participantCountInput);
+    const clamped = Number.isFinite(parsed)
+      ? Math.max(MIN_SPLIT_PARTICIPANTS, Math.floor(parsed))
+      : MIN_SPLIT_PARTICIPANTS;
+    setParticipantCount(clamped);
+    setParticipantCountInput(String(clamped));
+  };
 
   useEffect(() => {
     setItemAllocations((prev) => {
@@ -466,7 +482,16 @@ export default function PaymentDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="bg-background rounded-xl shadow-xl w-full max-w-4xl mx-auto max-h-[90vh] overflow-y-auto">
+      <div className="relative bg-background rounded-xl shadow-xl w-full max-w-4xl mx-auto max-h-[90vh] overflow-y-auto">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close payment dialog"
+          className="absolute right-3 top-3 z-10 rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+        >
+          <X className="h-4 w-4" />
+        </button>
+
         <div className="px-6 pt-6 pb-4 border-b">
           <h3 className="font-semibold text-base">Record Payment</h3>
           <p className="text-sm text-muted-foreground mt-0.5">
@@ -506,15 +531,27 @@ export default function PaymentDialog({
                   type="number"
                   min={MIN_SPLIT_PARTICIPANTS}
                   step={1}
-                  value={participantCount}
-                  onChange={(e) =>
-                    setParticipantCount(
-                      Math.max(
-                        MIN_SPLIT_PARTICIPANTS,
-                        Number(e.target.value || MIN_SPLIT_PARTICIPANTS),
-                      ),
-                    )
-                  }
+                  value={participantCountInput}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setParticipantCountInput(raw);
+
+                    // Update live only when input is a valid number and already
+                    // at/above minimum, so users can type naturally.
+                    const parsed = Number(raw);
+                    if (
+                      Number.isFinite(parsed) &&
+                      parsed >= MIN_SPLIT_PARTICIPANTS
+                    ) {
+                      setParticipantCount(Math.floor(parsed));
+                    }
+                  }}
+                  onBlur={commitParticipantCountInput}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      commitParticipantCountInput();
+                    }
+                  }}
                   className="max-w-[200px]"
                 />
               </div>

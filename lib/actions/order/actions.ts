@@ -361,7 +361,30 @@ export async function updateOrder(
             o.menu_item_id === newItem.menu_item_id &&
             o.size_id === newItem.size_id,
         );
-        return prev ? { ...newItem, status: prev.status } : newItem;
+
+        // If the same item/size already existed but quantity increased after it
+        // had progressed (preparing/ready/served), treat it as newly added work.
+        // We keep pending status so kitchen/waiter can process it again.
+        if (prev) {
+          const quantityIncreased = newItem.quantity > prev.quantity;
+          const progressedStatus = prev.status !== "pending";
+
+          if (quantityIncreased && progressedStatus) {
+            return {
+              ...newItem,
+              status: "pending" as const,
+            };
+          }
+
+          return {
+            ...newItem,
+            status: prev.status,
+            preparing_started_at: prev.preparing_started_at,
+            served_at: prev.served_at,
+          };
+        }
+
+        return newItem;
       });
     }
 

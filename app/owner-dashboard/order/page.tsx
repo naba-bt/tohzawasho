@@ -76,7 +76,11 @@ export default function OrderPage() {
   // Ref to suppress self-notifications: when THIS device edits an order, the
   // realtime UPDATE fires back to us too. We skip add/cancel detection for that
   // one event so the editor doesn't get a badge for their own action.
-  const suppressEditRef = useRef<string | null>(null);
+  const suppressEditRef = useRef<{
+    tableId: string;
+    orderId: string;
+    expiresAt: number;
+  } | null>(null);
 
   // Mirror of tables in a ref so realtime callbacks can read current state
   // without needing to be inside a setState updater (which must be pure).
@@ -132,6 +136,29 @@ export default function OrderPage() {
 
   useEffect(() => {
     fetchData();
+  }, [fetchData]);
+
+  // Background reconciliation: if any realtime event is missed due to transient
+  // network/channel issues, periodic/focus fetch keeps UI state convergent.
+  useEffect(() => {
+    const onFocus = () => {
+      fetchData();
+    };
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchData();
+      }
+    }, 30000);
+
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, [fetchData]);
 
   // Prime the AudioContext on the first user interaction so that sounds work
@@ -193,7 +220,12 @@ export default function OrderPage() {
 
       // If this UPDATE was triggered by THIS device's edit, skip add/cancel
       // detection for it — the editor already knows what they changed.
-      const isSuppressed = suppressEditRef.current === updatedOrder.table_id;
+      const suppression = suppressEditRef.current;
+      const isSuppressed =
+        !!suppression &&
+        suppression.tableId === updatedOrder.table_id &&
+        suppression.orderId === updatedOrder.id &&
+        Date.now() < suppression.expiresAt;
       if (isSuppressed) suppressEditRef.current = null;
 
       // Detect: new items were added to an existing order via the Edit button.
@@ -228,6 +260,108 @@ export default function OrderPage() {
             message: `Table ${tableNum}: ${itemNames} added to order`,
             variant: "info" as const,
             sound: "new-order" as const,
+            tableId: updatedOrder.table_id,
+          });
+          setUnreadCounts((prev) => ({
+            ...prev,
+            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
+          }));
+        }
+      }
+
+      // Detect: reordered items where a previously progressed line was increased.
+      // Example: item was served, owner/waiter edits order and increases quantity.
+      // Backend resets this merged line to pending, so notify kitchen/owner/waiter.
+      if (
+        !isSuppressed &&
+        existingOrder &&
+        updatedOrder.payment_status !== "completed"
+      ) {
+        const reorderedItems = updatedOrder.items
+          .map((updatedItem) => {
+            const old = existingOrder.items.find(
+              (o) =>
+                o.menu_item_id === updatedItem.menu_item_id &&
+                o.size_id === updatedItem.size_id,
+            );
+
+            if (!old) return null;
+            if (updatedItem.quantity <= old.quantity) return null;
+            if (old.status === "pending") return null;
+            if (updatedItem.status !== "pending") return null;
+
+            return {
+              itemName:
+                updatedItem.size_name !== "Regular"
+                  ? `${updatedItem.item_name} (${updatedItem.size_name})`
+                  : updatedItem.item_name,
+              delta: updatedItem.quantity - old.quantity,
+            };
+          })
+          .filter((c): c is { itemName: string; delta: number } => c !== null);
+
+        if (reorderedItems.length > 0) {
+          const itemNames = reorderedItems
+            .map((i) => `${i.itemName} (+${i.delta})`)
+            .join(", ");
+
+          pushNotification({
+            id: `reorder:${updatedOrder.id}:${Date.now()}`,
+            message: `Table ${tableNum}: reordered ${itemNames}`,
+            variant: "info" as const,
+            sound: "new-order" as const,
+            tableId: updatedOrder.table_id,
+          });
+          setUnreadCounts((prev) => ({
+            ...prev,
+            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
+          }));
+        }
+      }
+
+      // Detect: quantity changes on existing pending items (same item/size, different qty)
+      if (
+        !isSuppressed &&
+        existingOrder &&
+        updatedOrder.payment_status !== "completed"
+      ) {
+        const quantityChanges = updatedOrder.items
+          .map((updatedItem) => {
+            const old = existingOrder.items.find(
+              (o) =>
+                o.menu_item_id === updatedItem.menu_item_id &&
+                o.size_id === updatedItem.size_id,
+            );
+
+            if (!old) return null;
+            if (old.quantity === updatedItem.quantity) return null;
+
+            // Keep notifications focused on editable/pending lines.
+            if (old.status !== "pending" || updatedItem.status !== "pending") {
+              return null;
+            }
+
+            return {
+              itemName:
+                updatedItem.size_name !== "Regular"
+                  ? `${updatedItem.item_name} (${updatedItem.size_name})`
+                  : updatedItem.item_name,
+              delta: updatedItem.quantity - old.quantity,
+            };
+          })
+          .filter((c): c is { itemName: string; delta: number } => c !== null);
+
+        if (quantityChanges.length > 0) {
+          const changeText = quantityChanges
+            .map(
+              (c) => `${c.itemName} ${c.delta > 0 ? `+${c.delta}` : c.delta}`,
+            )
+            .join(", ");
+
+          pushNotification({
+            id: `qty:${updatedOrder.id}:${Date.now()}`,
+            message: `Table ${tableNum}: quantity updated (${changeText})`,
+            variant: "info" as const,
             tableId: updatedOrder.table_id,
           });
           setUnreadCounts((prev) => ({
@@ -281,7 +415,7 @@ export default function OrderPage() {
       // this order (INSERT was silently dropped by Supabase for non-owner users),
       // show a "new order" notification so kitchen knows to start preparing.
       if (
-        role === "kitchen" &&
+        (role === "kitchen" || role === "waiter") &&
         !existingOrder &&
         updatedOrder.payment_status !== "completed"
       ) {
@@ -421,9 +555,14 @@ export default function OrderPage() {
   // addedItems / cancelledItems both come out empty and no notification fires.
   // The realtime UPDATE event carries the full updated order and updates state
   // itself, so no manual refetch is needed.
-  const handleOrderEdited = useCallback((tableId: string) => {
-    // Suppress the echo of this edit's realtime UPDATE on this device.
-    suppressEditRef.current = tableId;
+  const handleOrderEdited = useCallback((tableId: string, orderId: string) => {
+    // Suppress only the immediate self-echo update for this exact order.
+    // TTL prevents stale suppression from impacting later legitimate events.
+    suppressEditRef.current = {
+      tableId,
+      orderId,
+      expiresAt: Date.now() + 8000,
+    };
     setActivePanel(null);
   }, []);
 
@@ -465,7 +604,9 @@ export default function OrderPage() {
             defaultServiceChargeRate={defaultServiceChargeRate}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
-            onOrderUpdated={(tableId) => handleOrderEdited(tableId)}
+            onOrderUpdated={(tableId, orderId) =>
+              handleOrderEdited(tableId, orderId)
+            }
           />
         ) : (
           <>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import {
   Select,
   SelectContent,
@@ -109,6 +109,12 @@ export default function ItemStatusDropdown({
 }: ItemStatusDropdownProps) {
   const [status, setStatus] = useState<ItemStatus>(initialStatus);
   const [isPending, startTransition] = useTransition();
+
+  // Keep local UI state in sync with realtime updates from parent props.
+  // Without this, expanded cards can show stale status until remounted.
+  useEffect(() => {
+    setStatus(initialStatus);
+  }, [initialStatus]);
 
   const callUpdate = (newStatus: ItemStatus) => {
     if (newStatus === status) return;
