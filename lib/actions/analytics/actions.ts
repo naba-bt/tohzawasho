@@ -1,7 +1,8 @@
-// lib/actions/analytics/actions.ts
 "use server";
+// lib/actions/analytics/actions.ts
 
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { unstable_cache } from "next/cache";
+import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   AnalyticsTimeRange,
   ItemCombinationAnalytics,
@@ -300,8 +301,10 @@ export async function getRevenueAnalytics(
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
-    const supabase = await createSupabaseServerClient();
-    const { startDate, endDate } = getDateRange(timeRange);
+    const getCachedStats = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
+        const { startDate, endDate } = getDateRange(timeRange);
 
     // Fetch completed orders with payment timestamps from payments table
     const { data: orders, error: ordersError } = await supabase
@@ -522,6 +525,12 @@ export async function getRevenueAnalytics(
     };
 
     return { success: true, analytics };
+      },
+      [`revenue-analytics-${businessId}-${JSON.stringify(timeRange)}`],
+      { revalidate: 300 } // 5 minutes
+    );
+
+    return await getCachedStats();
   } catch (error) {
     console.error("Error fetching revenue analytics:", error);
     return {

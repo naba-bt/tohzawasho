@@ -2,6 +2,7 @@
 "use server";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { cache } from "react";
 
 export interface SidebarData {
   success: boolean;
@@ -17,7 +18,7 @@ export interface SidebarData {
   error?: string;
 }
 
-export async function getSidebarData(): Promise<SidebarData> {
+export const getSidebarData = cache(async (): Promise<SidebarData> => {
   try {
     const supabase = await createSupabaseServerClient();
 
@@ -126,4 +127,4 @@ export async function getSidebarData(): Promise<SidebarData> {
       error: error instanceof Error ? error.message : "Unknown error",
     };
   }
-}
+});

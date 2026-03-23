@@ -1,7 +1,6 @@
-// lib/actions/menu/actions.ts
 "use server";
 
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   deleteFileFromSupabase,
   generateUniqueFileName,
@@ -19,7 +18,7 @@ import {
   UpdateMenuCategoryDTO,
   UpdateMenuItemDTO,
 } from "@/lib/types/menu-management";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 
 // Helper function to extract file path from Supabase Storage URL
 function extractFilePathFromUrl(url: string): string | null {
@@ -195,6 +194,7 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/menu-setup");
+    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
     return { success: true, category };
   } catch (error) {
     console.error("Error creating menu category:", error);
@@ -264,6 +264,7 @@ export async function updateMenuCategory(
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/menu-setup");
+    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
     return { success: true, category };
   } catch (error) {
     console.error("Error updating menu category:", error);
@@ -310,6 +311,7 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
     }
 
     revalidatePath("/owner-dashboard/menu-setup");
+    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
     return { success: true };
   } catch (error) {
     console.error("Error deleting menu category:", error);
@@ -377,6 +379,7 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
     };
 
     revalidatePath("/owner-dashboard/menu-setup");
+    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
     return { success: true, item: completeItem };
   } catch (error) {
     console.error("Error creating menu item:", error);
@@ -556,6 +559,7 @@ export async function deleteMenuItem(itemId: string): Promise<{
     }
 
     revalidatePath("/owner-dashboard/menu-setup");
+    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
     return { success: true };
   } catch (error) {
     console.error("Error deleting menu item:", error);
@@ -662,6 +666,7 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
     if (setupStatusError) throw setupStatusError;
 
     revalidatePath("/owner-dashboard/menu-setup");
+    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
     return {
       success: true,
       message: `Menu setup completed successfully with ${categories.length} categories and ${totalItems} items!`,
@@ -691,42 +696,50 @@ export async function getCompleteMenu(): Promise<{
       return { success: false, error: "Business not found" };
     }
 
-    const supabase = await createSupabaseServerClient();
+    const getCachedMenu = unstable_cache(
+        async () => {
+          const supabase = supabaseAdmin;
 
-    const { data: categories, error: categoriesError } = await supabase
-      .from("menu_categories")
-      .select(
-        `
-        *,
-        menu_items (
-          *,
-          menu_item_sizes (*)
-        )
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("is_active", true)
-      .order("display_order", { ascending: true });
+        const { data: categories, error: categoriesError } = await supabase
+          .from("menu_categories")
+          .select(
+            `
+            *,
+            menu_items (
+              *,
+              menu_item_sizes (*)
+            )
+          `,
+          )
+          .eq("business_id", businessId)
+          .eq("is_active", true)
+          .order("display_order", { ascending: true });
 
-    if (categoriesError) throw categoriesError;
+        if (categoriesError) throw categoriesError;
 
-    // Transform the data to include properly sorted items and sizes
-    const categoriesWithSortedItems =
-      categories?.map((category) => ({
-        ...category,
-        items: (category.menu_items || [])
-          .sort((a: MenuItem, b: MenuItem) => a.display_order - b.display_order)
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          .map((item: any) => ({
-            ...item,
-            sizes: (item.menu_item_sizes || []).sort(
-              (a: MenuItemSize, b: MenuItemSize) =>
-                a.display_order - b.display_order,
-            ),
-          })),
-      })) || [];
+        // Transform the data to include properly sorted items and sizes
+        const categoriesWithSortedItems =
+          categories?.map((category) => ({
+            ...category,
+            items: (category.menu_items || [])
+              .sort((a: MenuItem, b: MenuItem) => a.display_order - b.display_order)
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              .map((item: any) => ({
+                ...item,
+                sizes: (item.menu_item_sizes || []).sort(
+                  (a: MenuItemSize, b: MenuItemSize) =>
+                    a.display_order - b.display_order,
+                ),
+              })),
+          })) || [];
 
-    return { success: true, categories: categoriesWithSortedItems };
+        return { success: true, categories: categoriesWithSortedItems };
+      },
+      [`complete-menu-${businessId}`],
+      { tags: [`menu-${businessId}`], revalidate: 900 }
+    );
+
+    return await getCachedMenu();
   } catch (error) {
     console.error("Error fetching complete menu:", error);
     return {

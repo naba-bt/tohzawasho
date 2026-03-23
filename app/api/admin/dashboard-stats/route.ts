@@ -97,7 +97,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       data: statsData,
-    });
+    }, { headers: { "Cache-Control": "private, max-age=300" } });
   } catch (error) {
     console.error("Dashboard stats error:", error);
     return NextResponse.json(
