@@ -351,6 +351,7 @@ function MenuItemForm({
                 alt="Item preview"
                 fill
                 sizes="80px"
+                unoptimized
                 className="object-cover"
               />
             </div>
@@ -923,6 +924,7 @@ export default function CategoryCard({
                           alt={item.name}
                           fill
                           sizes="48px"
+                          unoptimized
                           className="object-cover"
                         />
                       </div>

@@ -264,6 +264,7 @@ export default function MenuReview({
                             alt={item.name}
                             width={48}
                             height={48}
+                            unoptimized
                             className="rounded-md object-cover flex-shrink-0"
                           />
                           <div className="flex-1">
@@ -466,6 +467,7 @@ export default function MenuReview({
                       alt={editingItem.name}
                       fill
                       sizes="80px"
+                      unoptimized
                       className="object-cover"
                     />
                   </div>

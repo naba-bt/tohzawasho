@@ -159,6 +159,7 @@ export function MenuItemCard({
                         alt="menu item"
                         width={40}
                         height={40}
+                        unoptimized
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -230,6 +231,7 @@ export function MenuItemCard({
                               alt="Uploaded item"
                               width={80}
                               height={80}
+                              unoptimized
                               className="w-full h-full object-cover"
                             />
                           ) : (

@@ -94,6 +94,7 @@ export async function uploadMenuItemImage(
       "menu-items", // bucket name
       "", // no subfolder
       uniqueFileName,
+      { cacheControl: "31536000" },
     );
 
     if (!uploadResult.success) {

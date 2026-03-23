@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
       if (!fileName || !folderName || !base64Content || !fileType) {
         return NextResponse.json(
           { error: "Missing required fields" },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -45,13 +45,13 @@ export async function POST(request: NextRequest) {
           {
             error: `Invalid folder. Must be one of: ${validFolders.join(", ")}`,
           },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
       // Convert base64 to buffer
       const binaryString = Buffer.from(base64Content, "base64").toString(
-        "binary"
+        "binary",
       );
       const bytes = new Uint8Array(binaryString.length);
       for (let i = 0; i < binaryString.length; i++) {
@@ -66,7 +66,7 @@ export async function POST(request: NextRequest) {
         .from(bucket)
         .upload(filePath, bytes, {
           contentType: fileType,
-          cacheControl: "3600",
+          cacheControl: "31536000",
           upsert: false,
         });
 
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
         console.error("Supabase upload error:", error);
         return NextResponse.json(
           { error: "Failed to upload image" },
-          { status: 500 }
+          { status: 500 },
         );
       }
 
@@ -96,7 +96,7 @@ export async function POST(request: NextRequest) {
       if (!file) {
         return NextResponse.json(
           { error: "No file provided" },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -107,7 +107,7 @@ export async function POST(request: NextRequest) {
           {
             error: `Invalid folder. Must be one of: ${validFolders.join(", ")}`,
           },
-          { status: 400 }
+          { status: 400 },
         );
       }
 
@@ -124,7 +124,7 @@ export async function POST(request: NextRequest) {
         .from(bucket)
         .upload(filePath, buffer, {
           contentType: file.type,
-          cacheControl: "3600",
+          cacheControl: "31536000",
           upsert: false,
         });
 
@@ -132,7 +132,7 @@ export async function POST(request: NextRequest) {
         console.error("Supabase upload error:", error);
         return NextResponse.json(
           { error: "Failed to upload image" },
-          { status: 500 }
+          { status: 500 },
         );
       }
 
@@ -154,7 +154,7 @@ export async function POST(request: NextRequest) {
           error instanceof Error ? error.message : "Failed to upload image",
         success: false,
       },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
