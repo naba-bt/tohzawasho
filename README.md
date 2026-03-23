@@ -2,7 +2,7 @@
 
 ## Overview
 
-The frontend of **Toh Zawa Sho** is built using **Next.js** and **ShadCN** to provide a seamless, responsive, and user-friendly digital restaurant menu management system. This project enables customers to scan QR codes, browse digital menus, place orders, and enhance their dining experience. It also helps restaurant owners manage orders efficiently and gain valuable insights
+The frontend of **Toh Zawa Sho** is built using **Next.js** and **ShadCN** to provide a seamless, responsive, and user-friendly digital restaurant menu management system. This project enables customers to scan QR codes, browse digital menus, place orders, and enhance their dining experience. It also helps restaurant owners manage orders efficiently and gain valuable insights.
 
 ## Features
 
