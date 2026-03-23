@@ -8,16 +8,18 @@ import { useEffect, useState } from "react";
 interface MenuItemCardProps {
   item: MenuItem;
   onClick: () => void;
+  prioritizeLoading?: boolean;
 }
 
-export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
+export default function MenuItemCard({
+  item,
+  onClick,
+  prioritizeLoading = false,
+}: MenuItemCardProps) {
   const fallbackImage = getDefaultMenuImage();
   const [imageError, setImageError] = useState(false);
   const [imageLoading, setImageLoading] = useState(true);
   const [imageSrc, setImageSrc] = useState(item.image || fallbackImage);
-  const isRemoteImage =
-    imageSrc.startsWith("http://") || imageSrc.startsWith("https://");
-
   useEffect(() => {
     setImageSrc(item.image || fallbackImage);
     setImageError(false);
@@ -68,14 +70,14 @@ export default function MenuItemCard({ item, onClick }: MenuItemCardProps) {
               src={imageSrc}
               alt={item.name}
               fill
-              unoptimized={isRemoteImage}
+              unoptimized
               className={`object-cover transition-opacity duration-300 ${
                 imageLoading ? "opacity-0" : "opacity-100"
               }`}
               sizes="(max-width: 768px) 50vw, 25vw"
               onError={handleImageError}
               onLoad={handleImageLoad}
-              priority={false}
+              priority={prioritizeLoading}
             />
           ) : (
             // ✅ FIXED: SVG fallback that always works

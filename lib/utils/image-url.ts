@@ -7,14 +7,73 @@ function ensureHttpsForSupabase(url: string): string {
   return url;
 }
 
-function buildPublicStorageUrl(pathOrBucketPath: string): string | null {
+function getSupabaseBaseUrl(): string | null {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
+  return supabaseUrl || null;
+}
+
+function extractBucketPathFromPathname(pathname: string): string | null {
+  const pathnameWithoutQuery = pathname.split(/[?#]/)[0] || "";
+  const normalizedPath = pathnameWithoutQuery.replace(/^\/+/, "");
+
+  const storagePrefix = "storage/v1/object/public/";
+  if (normalizedPath.startsWith(storagePrefix)) {
+    const bucketPath = normalizedPath.slice(storagePrefix.length);
+    return bucketPath || null;
+  }
+
+  const objectPrefix = "object/public/";
+  if (normalizedPath.startsWith(objectPrefix)) {
+    const bucketPath = normalizedPath.slice(objectPrefix.length);
+    return bucketPath || null;
+  }
+
+  const publicPrefix = "public/";
+  if (normalizedPath.startsWith(publicPrefix)) {
+    const bucketPath = normalizedPath.slice(publicPrefix.length);
+    return bucketPath || null;
+  }
+
+  // Handle common malformed legacy values that were saved as bucket-relative paths
+  // (e.g. "/menu-items/file.jpg" or "/business-images/menu-items/file.jpg").
+  const directBucketPrefixes = [
+    "menu-items/",
+    "business-images/",
+    "logos/",
+    "covers/",
+  ];
+
+  for (const prefix of directBucketPrefixes) {
+    if (normalizedPath.startsWith(prefix)) {
+      return normalizedPath;
+    }
+  }
+
+  return null;
+}
+
+function extractBucketPathFromAbsoluteUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return extractBucketPathFromPathname(parsed.pathname);
+  } catch {
+    return null;
+  }
+}
+
+function buildPublicStorageUrl(pathOrBucketPath: string): string | null {
+  const supabaseUrl = getSupabaseBaseUrl();
   if (!supabaseUrl) return null;
 
   // Accept both forms:
   // 1) "menu-items/file.jpg" (bucket/path)
   // 2) "file.jpg" (defaults to menu-items bucket)
-  const normalized = pathOrBucketPath.replace(/^\/+/, "");
+  const normalized =
+    extractBucketPathFromPathname(pathOrBucketPath) ||
+    pathOrBucketPath.replace(/^\/+/, "");
+
+  if (!normalized) return null;
+
   const withBucket = normalized.includes("/")
     ? normalized
     : `menu-items/${normalized}`;
@@ -26,11 +85,26 @@ export function normalizeMenuImageUrl(imageUrl?: string | null): string {
   const raw = (imageUrl || "").trim();
   if (!raw) return DEFAULT_MENU_IMAGE;
 
-  if (raw.startsWith("/")) return raw;
   if (raw.startsWith("//")) return `https:${raw}`;
 
   if (raw.startsWith("http://") || raw.startsWith("https://")) {
-    return ensureHttpsForSupabase(raw);
+    const secureUrl = ensureHttpsForSupabase(raw);
+    const bucketPath = extractBucketPathFromAbsoluteUrl(secureUrl);
+
+    if (bucketPath) {
+      const rebuilt = buildPublicStorageUrl(bucketPath);
+      return rebuilt || secureUrl;
+    }
+
+    return secureUrl;
+  }
+
+  if (raw.startsWith("/")) {
+    const bucketPath = extractBucketPathFromPathname(raw);
+    if (bucketPath) {
+      return buildPublicStorageUrl(bucketPath) || DEFAULT_MENU_IMAGE;
+    }
+    return raw;
   }
 
   const maybeStorageUrl = buildPublicStorageUrl(raw);

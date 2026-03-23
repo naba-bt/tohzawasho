@@ -433,6 +433,7 @@ export default function ItemTemplateSelector({
                                 alt={item.name}
                                 width={48}
                                 height={48}
+                                unoptimized
                                 className="rounded-md object-cover flex-shrink-0"
                               />
                               <div className="flex-1">
@@ -508,6 +509,7 @@ export default function ItemTemplateSelector({
                                 alt={item.name}
                                 width={40}
                                 height={40}
+                                unoptimized
                                 className="rounded-md object-cover flex-shrink-0"
                               />
                               <div className="flex-1">
@@ -606,6 +608,7 @@ export default function ItemTemplateSelector({
                                       alt="Custom item"
                                       fill
                                       sizes="96px"
+                                      unoptimized
                                       className="object-cover"
                                     />
                                   ) : (
