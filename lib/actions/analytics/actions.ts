@@ -57,37 +57,35 @@ function getDateRange(timeRange: AnalyticsTimeRange): {
     endDate = new Date(timeRange.end_date);
     endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "daily") {
-    // Last 30 days including today
+    // Today only
     startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 29);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "weekly") {
-    // Last 12 weeks
+    // This week (Monday to Sunday)
+    const dayOfWeek = now.getDay();
+    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // days since Monday
     startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 12 * 7); // 12 weeks back
+    startDate.setDate(now.getDate() - diff);
     startDate.setHours(0, 0, 0, 0);
+    
+    // End on Sunday
+    endDate = new Date(startDate);
+    endDate.setDate(startDate.getDate() + 6);
     endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "monthly") {
-    // Last 12 months
-    startDate = new Date(now);
-    startDate.setMonth(startDate.getMonth() - 11);
-    startDate.setDate(1);
+    // Current month (1st to current)
+    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   } else if (timeRange.period === "yearly") {
-    // Last 5 years
-    startDate = new Date(now);
-    startDate.setFullYear(startDate.getFullYear() - 4);
-    startDate.setMonth(0);
-    startDate.setDate(1);
+    // Current year (Jan 1 to current)
+    startDate = new Date(now.getFullYear(), 0, 1);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   } else {
-    // Default to last 30 days
+    // Default to today
     startDate = new Date(now);
-    startDate = new Date(now);
-    startDate.setDate(startDate.getDate() - 29);
     startDate.setHours(0, 0, 0, 0);
     endDate.setHours(23, 59, 59, 999);
   }
@@ -100,47 +98,47 @@ function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
   startDate: Date;
   endDate: Date;
 } {
-  const now = new Date();
-  let startDate: Date;
-  let endDate = new Date(now);
+  return getDateRange(timeRange);
+}
 
-  if (timeRange.start_date && timeRange.end_date) {
-    // Custom date range
-    startDate = new Date(timeRange.start_date);
-    startDate.setHours(0, 0, 0, 0);
-    endDate = new Date(timeRange.end_date);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "daily") {
-    // Today only
-    startDate = new Date(now);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "weekly") {
-    // This week (Monday to Sunday)
-    const dayOfWeek = now.getDay();
-    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // Calculate days since Monday
-    startDate = new Date(now);
-    startDate.setDate(now.getDate() - diff); // Go back to Monday
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "monthly") {
-    // This month (1st to last day)
-    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "yearly") {
-    // This year (Jan 1 to Dec 31)
-    startDate = new Date(now.getFullYear(), 0, 1);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else {
-    // Default to today
-    startDate = new Date(now);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
+/** Fill in missing hours with zero revenue for today */
+function fillHourlyRevenue(
+  revenueMap: Map<string, { revenue: number; orders: number }>,
+  startDate: Date,
+  endDate: Date,
+): Array<{ date: string; revenue: number; orders: number }> {
+  const result: Array<{ date: string; revenue: number; orders: number }> = [];
+  const current = new Date(startDate);
+  current.setHours(0, 0, 0, 0);
+
+  const endDateNorm = new Date(endDate);
+  const now = new Date();
+  
+  // Cap it at the current time so we don't show future hours today
+  if (endDateNorm.getTime() > now.getTime()) {
+    endDateNorm.setTime(now.getTime());
   }
 
-  return { startDate, endDate };
+  while (current.getTime() <= endDateNorm.getTime()) {
+    const year = current.getFullYear();
+    const month = String(current.getMonth() + 1).padStart(2, "0");
+    const day = String(current.getDate()).padStart(2, "0");
+    const hour = String(current.getHours()).padStart(2, "0");
+    
+    // Create an ISO string-like format for Date parsing in frontend
+    // Note: use local time so we format it without Z.
+    // e.g. "2023-10-15T09:00:00"
+    const hourKey = `${year}-${month}-${day}T${hour}:00:00`;
+    const data = revenueMap.get(hourKey) || { revenue: 0, orders: 0 };
+    result.push({
+      date: hourKey,
+      revenue: data.revenue,
+      orders: data.orders,
+    });
+    current.setHours(current.getHours() + 1);
+  }
+
+  return result;
 }
 
 /** Fill in missing dates with zero revenue */
@@ -169,42 +167,6 @@ function fillDailyRevenue(
       orders: data.orders,
     });
     current.setDate(current.getDate() + 1);
-  }
-
-  return result;
-}
-
-/** Fill in missing weeks with zero revenue */
-function fillWeeklyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-
-  // Get Monday of the start week
-  const dayOfWeek = current.getDay();
-  const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-  current.setDate(current.getDate() - diff);
-  current.setHours(0, 0, 0, 0);
-
-  const endDateNorm = new Date(endDate);
-  endDateNorm.setHours(0, 0, 0, 0);
-
-  while (current.getTime() <= endDateNorm.getTime()) {
-    // Use local date to avoid timezone issues
-    const year = current.getFullYear();
-    const month = String(current.getMonth() + 1).padStart(2, "0");
-    const day = String(current.getDate()).padStart(2, "0");
-    const weekKey = `${year}-${month}-${day}`;
-    const data = revenueMap.get(weekKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date: weekKey,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-    current.setDate(current.getDate() + 7); // Move to next week
   }
 
   return result;
@@ -261,30 +223,6 @@ function fillMonthlyRevenue(
   return result;
 }
 
-/** Fill in missing years with zero revenue */
-function fillYearlyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  let currentYear = startDate.getFullYear();
-  const endYear = endDate.getFullYear();
-
-  while (currentYear <= endYear) {
-    const yearKey = currentYear.toString();
-    const data = revenueMap.get(yearKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date: `${yearKey}-01-01`, // Store as first day of year
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-    currentYear++;
-  }
-
-  return result;
-}
-
 // ---------------------------------------------------------------------------
 // Revenue Analytics
 // ---------------------------------------------------------------------------
@@ -328,12 +266,10 @@ export async function getRevenueAnalytics(
       orders: number;
     }> = [];
 
-    if (timeRange.period === "weekly") {
-      dailyRevenueForEmpty = fillWeeklyRevenue(new Map(), startDate, endDate);
-    } else if (timeRange.period === "monthly") {
+    if (timeRange.period === "yearly") {
       dailyRevenueForEmpty = fillMonthlyRevenue(new Map(), startDate, endDate);
-    } else if (timeRange.period === "yearly") {
-      dailyRevenueForEmpty = fillYearlyRevenue(new Map(), startDate, endDate);
+    } else if (timeRange.period === "daily") {
+      dailyRevenueForEmpty = fillHourlyRevenue(new Map(), startDate, endDate);
     } else {
       dailyRevenueForEmpty = fillDailyRevenue(new Map(), startDate, endDate);
     }
@@ -402,27 +338,20 @@ export async function getRevenueAnalytics(
         const paymentDateTime = new Date(paymentDate);
         let key: string;
 
-        if (timeRange.period === "weekly") {
-          // Group by week (Monday of the week)
-          const dayOfWeek = paymentDateTime.getDay();
-          const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
-          const monday = new Date(paymentDateTime);
-          monday.setDate(monday.getDate() - diff);
-          // Use local date to avoid timezone issues
-          const year = monday.getFullYear();
-          const month = String(monday.getMonth() + 1).padStart(2, "0");
-          const day = String(monday.getDate()).padStart(2, "0");
-          key = `${year}-${month}-${day}`;
-        } else if (timeRange.period === "monthly") {
+        if (timeRange.period === "yearly") {
           // Group by month (YYYY-MM)
           const year = paymentDateTime.getFullYear();
           const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
           key = `${year}-${month}`;
-        } else if (timeRange.period === "yearly") {
-          // Group by year (YYYY)
-          key = paymentDateTime.getFullYear().toString();
+        } else if (timeRange.period === "daily") {
+          // Group by hour
+          const year = paymentDateTime.getFullYear();
+          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
+          const day = String(paymentDateTime.getDate()).padStart(2, "0");
+          const hour = String(paymentDateTime.getHours()).padStart(2, "0");
+          key = `${year}-${month}-${day}T${hour}:00:00`;
         } else {
-          // Daily grouping (default for "daily" and custom)
+          // Daily grouping (default for "weekly", "monthly", and custom)
           const year = paymentDateTime.getFullYear();
           const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
           const day = String(paymentDateTime.getDate()).padStart(2, "0");
@@ -440,14 +369,12 @@ export async function getRevenueAnalytics(
     // Fill in missing periods with zero revenue
     let dailyRevenue: Array<{ date: string; revenue: number; orders: number }>;
 
-    if (timeRange.period === "weekly") {
-      dailyRevenue = fillWeeklyRevenue(revenueMap, startDate, endDate);
-    } else if (timeRange.period === "monthly") {
+    if (timeRange.period === "yearly") {
       dailyRevenue = fillMonthlyRevenue(revenueMap, startDate, endDate);
-    } else if (timeRange.period === "yearly") {
-      dailyRevenue = fillYearlyRevenue(revenueMap, startDate, endDate);
+    } else if (timeRange.period === "daily") {
+      dailyRevenue = fillHourlyRevenue(revenueMap, startDate, endDate);
     } else {
-      // Daily for "daily" and custom ranges
+      // Daily for "weekly", "monthly" and custom ranges
       dailyRevenue = fillDailyRevenue(revenueMap, startDate, endDate);
     }
 
