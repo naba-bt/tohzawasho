@@ -20,6 +20,7 @@ interface TableGridViewProps {
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
+  onTableSwitched?: (orderId: string) => void;
 }
 
 export default function TableGridView({
@@ -33,6 +34,7 @@ export default function TableGridView({
   onAddOrder,
   onEditOrder,
   onTablePaid,
+  onTableSwitched,
 }: TableGridViewProps) {
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
 
@@ -65,6 +67,9 @@ export default function TableGridView({
         const isOpen = openTable === table.id;
         const itemCount = table.active_order?.items.length ?? 0;
         const unread = unreadCounts[table.id] ?? 0;
+        const availableTargetTables = tables
+          .filter((t) => !t.active_order && t.id !== table.id)
+          .map((t) => ({ id: t.id, table_number: t.table_number }));
 
         return (
           <div
@@ -213,6 +218,8 @@ export default function TableGridView({
                   <OrderSummary
                     order={table.active_order!}
                     role={role}
+                    tableNumber={table.table_number}
+                    availableTargetTables={availableTargetTables}
                     onEdit={() =>
                       onEditOrder(
                         table.id,
@@ -221,6 +228,7 @@ export default function TableGridView({
                       )
                     }
                     onPaid={onTablePaid}
+                    onSwitched={onTableSwitched}
                   />
                 ) : role !== "kitchen" ? (
                   <div className="flex gap-3 pt-4">

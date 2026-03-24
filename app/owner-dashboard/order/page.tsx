@@ -72,12 +72,17 @@ export default function OrderPage() {
   const [tableNotifications, setTableNotifications] = useState<
     Record<string, OrderNotification[]>
   >({});
+  const MAX_TABLE_NOTIFICATIONS = 30;
 
   // Ref to suppress self-notifications: when THIS device edits an order, the
   // realtime UPDATE fires back to us too. We skip add/cancel detection for that
   // one event so the editor doesn't get a badge for their own action.
   const suppressEditRef = useRef<{
     tableId: string;
+    orderId: string;
+    expiresAt: number;
+  } | null>(null);
+  const suppressSwitchRef = useRef<{
     orderId: string;
     expiresAt: number;
   } | null>(null);
@@ -94,13 +99,15 @@ export default function OrderPage() {
     if (notif.tableId) {
       setTableNotifications((prev) => ({
         ...prev,
-        [notif.tableId!]: [...(prev[notif.tableId!] ?? []), notif],
+        [notif.tableId!]: [...(prev[notif.tableId!] ?? []), notif].slice(
+          -MAX_TABLE_NOTIFICATIONS,
+        ),
       }));
     }
     if (notif.sound === "new-order") playNewOrderSound();
     else if (notif.sound === "item-ready") playItemReadySound();
     else if (notif.sound === "payment") playPaymentSound();
-  }, []);
+  }, [MAX_TABLE_NOTIFICATIONS]);
 
   // businessId: prefer profile value (available immediately) over tables[0]
   const tablesBusinessId = useMemo(
@@ -211,12 +218,19 @@ export default function OrderPage() {
 
   const handleOrderUpdate = useCallback(
     (updatedOrder: Order) => {
-      // Read current state from ref (pure — no side effects inside setter)
-      const table = tablesRef.current.find(
+      // Read current state from ref (pure — no side effects inside setter).
+      // For table switches, we locate by order id first so we can clear the
+      // old table and avoid treating the move as a brand-new order.
+      const targetTable = tablesRef.current.find(
         (t) => t.id === updatedOrder.table_id,
       );
-      const tableNum = table?.table_number ?? "?";
-      const existingOrder = table?.active_order;
+      const previousTable = tablesRef.current.find(
+        (t) => t.active_order?.id === updatedOrder.id,
+      );
+      const previousTableId = previousTable?.id ?? null;
+      const previousTableNum = previousTable?.table_number ?? "?";
+      const tableNum = targetTable?.table_number ?? "?";
+      const existingOrder = previousTable?.active_order;
 
       // If this UPDATE was triggered by THIS device's edit, skip add/cancel
       // detection for it — the editor already knows what they changed.
@@ -227,78 +241,132 @@ export default function OrderPage() {
         suppression.orderId === updatedOrder.id &&
         Date.now() < suppression.expiresAt;
       if (isSuppressed) suppressEditRef.current = null;
+      const switchSuppression = suppressSwitchRef.current;
+      const isSwitchSuppressed =
+        !!switchSuppression &&
+        switchSuppression.orderId === updatedOrder.id &&
+        Date.now() < switchSuppression.expiresAt;
+      if (isSwitchSuppressed) suppressSwitchRef.current = null;
 
-      // Detect: new items were added to an existing order via the Edit button.
-      // This is the primary realtime signal for kitchen when owner/waiter
-      // adds more items to a table that is already being served.
+      const isTableSwitch =
+        !!existingOrder &&
+        existingOrder.table_id !== updatedOrder.table_id &&
+        updatedOrder.payment_status !== "completed";
+
+      if (isTableSwitch && !isSwitchSuppressed) {
+        pushNotification({
+          id: `switch:${updatedOrder.id}:${Date.now()}`,
+          message: `Order moved from Table ${previousTableNum} to Table ${tableNum}`,
+          variant: "info" as const,
+          sound: "new-order" as const,
+          tableId: updatedOrder.table_id,
+        });
+        setUnreadCounts((prev) => ({
+          ...prev,
+          [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
+        }));
+      }
+
       if (
         !isSuppressed &&
+        !isTableSwitch &&
         existingOrder &&
         updatedOrder.payment_status !== "completed"
       ) {
-        const addedItems = updatedOrder.items.filter(
-          (updatedItem) =>
-            updatedItem.status === "pending" &&
-            !existingOrder.items.some(
-              (o) =>
-                o.menu_item_id === updatedItem.menu_item_id &&
-                o.size_id === updatedItem.size_id,
-            ),
-        );
-
-        if (addedItems.length > 0) {
-          const itemNames = addedItems
-            .map((i) =>
-              i.size_name !== "Regular"
-                ? `${i.item_name} (${i.size_name})`
-                : i.item_name,
-            )
-            .join(", ");
-
-          pushNotification({
-            id: `added:${updatedOrder.id}:${Date.now()}`,
-            message: `Table ${tableNum}: ${itemNames} added to order`,
-            variant: "info" as const,
-            sound: "new-order" as const,
-            tableId: updatedOrder.table_id,
-          });
+        const bumpUnread = () =>
           setUnreadCounts((prev) => ({
             ...prev,
             [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
           }));
+
+        const toKey = (menuItemId: string, sizeId: string) =>
+          `${menuItemId}::${sizeId}`;
+
+        const buildStats = (items: Order["items"]) => {
+          const total = new Map<string, number>();
+          const pending = new Map<string, number>();
+          const nonPending = new Map<string, number>();
+          const label = new Map<string, string>();
+
+          for (const item of items) {
+            const key = toKey(item.menu_item_id, item.size_id);
+            total.set(key, (total.get(key) ?? 0) + item.quantity);
+            if (item.status === "pending") {
+              pending.set(key, (pending.get(key) ?? 0) + item.quantity);
+            } else {
+              nonPending.set(key, (nonPending.get(key) ?? 0) + item.quantity);
+            }
+            if (!label.has(key) || item.status === "pending") {
+              label.set(
+                key,
+                item.size_name !== "Regular"
+                  ? `${item.item_name} (${item.size_name})`
+                  : item.item_name,
+              );
+            }
+          }
+
+          return { total, pending, nonPending, label };
+        };
+
+        const oldStats = buildStats(existingOrder.items);
+        const newStats = buildStats(updatedOrder.items);
+        const keys = new Set([
+          ...oldStats.total.keys(),
+          ...newStats.total.keys(),
+          ...oldStats.pending.keys(),
+          ...newStats.pending.keys(),
+        ]);
+
+        const addedItems: string[] = [];
+        const reorderedItems: Array<{ itemName: string; delta: number }> = [];
+        const quantityChanges: Array<{ itemName: string; delta: number }> = [];
+        const cancelledItems: Array<{ itemName: string; delta: number }> = [];
+
+        for (const key of keys) {
+          const oldTotal = oldStats.total.get(key) ?? 0;
+          const newTotal = newStats.total.get(key) ?? 0;
+          const oldPending = oldStats.pending.get(key) ?? 0;
+          const newPending = newStats.pending.get(key) ?? 0;
+          const oldNonPending = oldStats.nonPending.get(key) ?? 0;
+          const label = newStats.label.get(key) ?? oldStats.label.get(key);
+          if (!label) continue;
+
+          const pendingDelta = newPending - oldPending;
+
+          if (newPending > 0 && oldTotal === 0) {
+            addedItems.push(label);
+            continue;
+          }
+
+          if (pendingDelta > 0 && oldNonPending > 0) {
+            reorderedItems.push({ itemName: label, delta: pendingDelta });
+            continue;
+          }
+
+          if (pendingDelta > 0 && oldTotal > 0 && oldNonPending === 0) {
+            quantityChanges.push({ itemName: label, delta: pendingDelta });
+            continue;
+          }
+
+          // Cancellation means quantity was actually removed from the order.
+          // Status transitions (pending -> preparing/ready/served) should not
+          // trigger cancellation notifications.
+          if (pendingDelta < 0 && oldPending > 0 && newTotal < oldTotal) {
+            cancelledItems.push({ itemName: label, delta: Math.abs(pendingDelta) });
+          }
         }
-      }
 
-      // Detect: reordered items where a previously progressed line was increased.
-      // Example: item was served, owner/waiter edits order and increases quantity.
-      // Backend resets this merged line to pending, so notify kitchen/owner/waiter.
-      if (
-        !isSuppressed &&
-        existingOrder &&
-        updatedOrder.payment_status !== "completed"
-      ) {
-        const reorderedItems = updatedOrder.items
-          .map((updatedItem) => {
-            const old = existingOrder.items.find(
-              (o) =>
-                o.menu_item_id === updatedItem.menu_item_id &&
-                o.size_id === updatedItem.size_id,
-            );
-
-            if (!old) return null;
-            if (updatedItem.quantity <= old.quantity) return null;
-            if (old.status === "pending") return null;
-            if (updatedItem.status !== "pending") return null;
-
-            return {
-              itemName:
-                updatedItem.size_name !== "Regular"
-                  ? `${updatedItem.item_name} (${updatedItem.size_name})`
-                  : updatedItem.item_name,
-              delta: updatedItem.quantity - old.quantity,
-            };
-          })
-          .filter((c): c is { itemName: string; delta: number } => c !== null);
+        if (addedItems.length > 0) {
+          pushNotification({
+            id: `added:${updatedOrder.id}:${Date.now()}`,
+            message: `Table ${tableNum}: ${addedItems.join(", ")} added to order`,
+            variant: "info" as const,
+            sound: "new-order" as const,
+            tableId: updatedOrder.table_id,
+          });
+          bumpUnread();
+        }
 
         if (reorderedItems.length > 0) {
           const itemNames = reorderedItems
@@ -312,50 +380,12 @@ export default function OrderPage() {
             sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
-          setUnreadCounts((prev) => ({
-            ...prev,
-            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-          }));
+          bumpUnread();
         }
-      }
-
-      // Detect: quantity changes on existing pending items (same item/size, different qty)
-      if (
-        !isSuppressed &&
-        existingOrder &&
-        updatedOrder.payment_status !== "completed"
-      ) {
-        const quantityChanges = updatedOrder.items
-          .map((updatedItem) => {
-            const old = existingOrder.items.find(
-              (o) =>
-                o.menu_item_id === updatedItem.menu_item_id &&
-                o.size_id === updatedItem.size_id,
-            );
-
-            if (!old) return null;
-            if (old.quantity === updatedItem.quantity) return null;
-
-            // Keep notifications focused on editable/pending lines.
-            if (old.status !== "pending" || updatedItem.status !== "pending") {
-              return null;
-            }
-
-            return {
-              itemName:
-                updatedItem.size_name !== "Regular"
-                  ? `${updatedItem.item_name} (${updatedItem.size_name})`
-                  : updatedItem.item_name,
-              delta: updatedItem.quantity - old.quantity,
-            };
-          })
-          .filter((c): c is { itemName: string; delta: number } => c !== null);
 
         if (quantityChanges.length > 0) {
           const changeText = quantityChanges
-            .map(
-              (c) => `${c.itemName} ${c.delta > 0 ? `+${c.delta}` : c.delta}`,
-            )
+            .map((c) => `${c.itemName} +${c.delta}`)
             .join(", ");
 
           pushNotification({
@@ -364,38 +394,12 @@ export default function OrderPage() {
             variant: "info" as const,
             tableId: updatedOrder.table_id,
           });
-          setUnreadCounts((prev) => ({
-            ...prev,
-            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-          }));
+          bumpUnread();
         }
-      }
-
-      // Detect: pending items removed from an existing order via the Edit button.
-      // Only "pending" items can be meaningfully cancelled — anything already
-      // preparing/ready/served should be handled in person by the kitchen/waiter.
-      if (
-        !isSuppressed &&
-        existingOrder &&
-        updatedOrder.payment_status !== "completed"
-      ) {
-        const cancelledItems = existingOrder.items.filter(
-          (oldItem) =>
-            oldItem.status === "pending" &&
-            !updatedOrder.items.some(
-              (u) =>
-                u.menu_item_id === oldItem.menu_item_id &&
-                u.size_id === oldItem.size_id,
-            ),
-        );
 
         if (cancelledItems.length > 0) {
           const itemNames = cancelledItems
-            .map((i) =>
-              i.size_name !== "Regular"
-                ? `${i.item_name} (${i.size_name})`
-                : i.item_name,
-            )
+            .map((i) => `${i.itemName} (-${i.delta})`)
             .join(", ");
 
           pushNotification({
@@ -404,13 +408,9 @@ export default function OrderPage() {
             variant: "warning" as const,
             tableId: updatedOrder.table_id,
           });
-          setUnreadCounts((prev) => ({
-            ...prev,
-            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-          }));
+          bumpUnread();
         }
       }
-
       // Kitchen fallback: if this UPDATE is the first time kitchen is seeing
       // this order (INSERT was silently dropped by Supabase for non-owner users),
       // show a "new order" notification so kitchen knows to start preparing.
@@ -434,12 +434,22 @@ export default function OrderPage() {
 
       // Detect: any individual item that just became ready
       if (existingOrder && (role === "waiter" || role === "restaurant-owner")) {
+        const oldByLineId = new Map(
+          existingOrder.items
+            .filter((i) => !!i.line_id)
+            .map((i) => [i.line_id as string, i]),
+        );
+
         const newlyReady = updatedOrder.items.filter((updatedItem) => {
-          const old = existingOrder.items.find(
-            (o) =>
-              o.menu_item_id === updatedItem.menu_item_id &&
-              o.size_id === updatedItem.size_id,
-          );
+          const old =
+            (updatedItem.line_id
+              ? oldByLineId.get(updatedItem.line_id)
+              : undefined) ??
+            existingOrder.items.find(
+              (o) =>
+                o.menu_item_id === updatedItem.menu_item_id &&
+                o.size_id === updatedItem.size_id,
+            );
           return updatedItem.status === "ready" && old?.status !== "ready";
         });
 
@@ -487,6 +497,15 @@ export default function OrderPage() {
       setTables((prev) =>
         sortTables(
           prev.map((t) => {
+            // Clear source table if this order moved to a different table.
+            if (
+              previousTableId &&
+              previousTableId !== updatedOrder.table_id &&
+              t.id === previousTableId
+            ) {
+              return { ...t, active_order: null };
+            }
+
             if (t.id !== updatedOrder.table_id) return t;
             return {
               ...t,
@@ -572,6 +591,18 @@ export default function OrderPage() {
     fetchData();
   }, [fetchData]);
 
+  const handleTableSwitched = useCallback((orderId: string) => {
+    // Local actor gets react-hot-toast from the dialog itself. Suppress the
+    // immediate realtime echo table-notification on this same device only.
+    suppressSwitchRef.current = {
+      orderId,
+      expiresAt: Date.now() + 8000,
+    };
+    // Realtime update should move the order between tables immediately.
+    // Fetch once to reconcile in case this client missed a channel event.
+    fetchData();
+  }, [fetchData]);
+
   if (isLoading) return <OrderLoading />;
   if (error) return <OrderError message={error} onRetry={fetchData} />;
 
@@ -632,6 +663,7 @@ export default function OrderPage() {
                   })
                 }
                 onTablePaid={handleTablePaid}
+                onTableSwitched={handleTableSwitched}
               />
             </div>
 
@@ -657,6 +689,7 @@ export default function OrderPage() {
                   })
                 }
                 onTablePaid={handleTablePaid}
+                onTableSwitched={handleTableSwitched}
               />
             </div>
           </>
@@ -665,3 +698,4 @@ export default function OrderPage() {
     </div>
   );
 }
+

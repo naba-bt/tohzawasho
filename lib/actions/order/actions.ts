@@ -17,6 +17,47 @@ import { revalidatePath } from "next/cache";
 // Helpers
 // ---------------------------------------------------------------------------
 
+type OrderUpdateItemInput = {
+  menu_item_id: string;
+  size_id: string;
+  quantity: number;
+};
+
+type GroupedQuantity = {
+  menu_item_id: string;
+  size_id: string;
+  quantity: number;
+};
+
+function makeOrderItemKey(menuItemId: string, sizeId: string): string {
+  return `${menuItemId}::${sizeId}`;
+}
+
+function createOrderLineId(): string {
+  return `line-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] {
+  const grouped = new Map<string, GroupedQuantity>();
+
+  for (const item of items) {
+    if (!item.quantity || item.quantity <= 0) continue;
+    const key = makeOrderItemKey(item.menu_item_id, item.size_id);
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.quantity += item.quantity;
+      continue;
+    }
+    grouped.set(key, {
+      menu_item_id: item.menu_item_id,
+      size_id: item.size_id,
+      quantity: item.quantity,
+    });
+  }
+
+  return [...grouped.values()];
+}
+
 /** Returns the business_id for the current user (owner OR waiter). */
 export async function getCurrentUserBusinessId(): Promise<string | null> {
   const supabase = await createSupabaseServerClient();
@@ -348,44 +389,130 @@ export async function updateOrder(
 
     let items = existingOrder.items as OrderItemDetail[];
     if (data.items) {
-      const built = await buildOrderItems(supabase, data.items);
-      if (!built.success || !built.items)
-        return { success: false, error: built.error };
-
-      // Preserve the kitchen/waiter progress for items that already existed.
-      // Only brand-new items (not matched by menu_item_id + size_id) stay "pending".
+      const requestedItems = groupInputQuantities(data.items);
       const oldItems = existingOrder.items as OrderItemDetail[];
-      items = built.items.map((newItem) => {
-        const prev = oldItems.find(
-          (o) =>
-            o.menu_item_id === newItem.menu_item_id &&
-            o.size_id === newItem.size_id,
-        );
 
-        // If the same item/size already existed but quantity increased after it
-        // had progressed (preparing/ready/served), treat it as newly added work.
-        // We keep pending status so kitchen/waiter can process it again.
-        if (prev) {
-          const quantityIncreased = newItem.quantity > prev.quantity;
-          const progressedStatus = prev.status !== "pending";
+      // Non-pending lines are immutable order history. They cannot be removed
+      // or reduced via edit mode; new demand should appear as new pending work.
+      const lockedItems = oldItems.filter((item) => item.status !== "pending");
+      const lockedQtyByKey = new Map<string, number>();
+      for (const locked of lockedItems) {
+        const key = makeOrderItemKey(locked.menu_item_id, locked.size_id);
+        lockedQtyByKey.set(key, (lockedQtyByKey.get(key) ?? 0) + locked.quantity);
+      }
 
-          if (quantityIncreased && progressedStatus) {
-            return {
-              ...newItem,
-              status: "pending" as const,
-            };
-          }
+      const requestedQtyByKey = new Map<string, number>();
+      const requestedOrderKeys: string[] = [];
+      for (const req of requestedItems) {
+        const key = makeOrderItemKey(req.menu_item_id, req.size_id);
+        requestedQtyByKey.set(key, req.quantity);
+        requestedOrderKeys.push(key);
+      }
 
+      // Server-side guard: progressed items cannot be cancelled/reduced.
+      for (const [key, lockedQty] of lockedQtyByKey.entries()) {
+        const desiredQty = requestedQtyByKey.get(key) ?? 0;
+        if (desiredQty < lockedQty) {
           return {
-            ...newItem,
-            status: prev.status,
-            preparing_started_at: prev.preparing_started_at,
-            served_at: prev.served_at,
+            success: false,
+            error:
+              "Cannot remove items that are already preparing, ready, or served.",
+          };
+        }
+      }
+
+      const oldSnapshotByKey = new Map<
+        string,
+        { item_name: string; size_name: string; unit_price: number }
+      >();
+      const oldPendingLineIdByKey = new Map<string, string>();
+      for (const oldItem of oldItems) {
+        const key = makeOrderItemKey(oldItem.menu_item_id, oldItem.size_id);
+        if (!oldSnapshotByKey.has(key)) {
+          oldSnapshotByKey.set(key, {
+            item_name: oldItem.item_name,
+            size_name: oldItem.size_name,
+            unit_price: oldItem.unit_price,
+          });
+        }
+        if (
+          oldItem.status === "pending" &&
+          oldItem.line_id &&
+          !oldPendingLineIdByKey.has(key)
+        ) {
+          oldPendingLineIdByKey.set(key, oldItem.line_id);
+        }
+      }
+
+      // Fetch current menu snapshots for requested keys so newly-added pending
+      // lines use up-to-date display data and pricing.
+      const uniqueSizeIds = [...new Set(requestedItems.map((i) => i.size_id))];
+      const uniqueItemIds = [
+        ...new Set(requestedItems.map((i) => i.menu_item_id)),
+      ];
+
+      const snapshotByKey = new Map<
+        string,
+        { item_name: string; size_name: string; unit_price: number }
+      >();
+
+      if (uniqueSizeIds.length > 0) {
+        const { data: sizeRows, error: sizeError } = await supabase
+          .from("menu_item_sizes")
+          .select("id, item_id, size_name, price, menu_items(name)")
+          .in("id", uniqueSizeIds)
+          .in("item_id", uniqueItemIds);
+
+        if (sizeError) {
+          return { success: false, error: "Failed to validate order items" };
+        }
+
+        for (const row of (sizeRows ?? []) as Array<Record<string, unknown>>) {
+          const menuItemId = row.item_id as string;
+          const sizeId = row.id as string;
+          const key = makeOrderItemKey(menuItemId, sizeId);
+          snapshotByKey.set(key, {
+            item_name:
+              ((row.menu_items as Record<string, unknown> | null)?.name as
+                | string
+                | undefined) ?? "Unknown",
+            size_name: row.size_name as string,
+            unit_price: Number(row.price),
+          });
+        }
+      }
+
+      // Keep all progressed lines unchanged, then append editable pending lines.
+      const nextItems: OrderItemDetail[] = lockedItems.map((item) => ({ ...item }));
+      for (const key of requestedOrderKeys) {
+        const desiredQty = requestedQtyByKey.get(key) ?? 0;
+        const lockedQty = lockedQtyByKey.get(key) ?? 0;
+        const pendingQty = desiredQty - lockedQty;
+        if (pendingQty <= 0) continue;
+
+        const snapshot = snapshotByKey.get(key) ?? oldSnapshotByKey.get(key);
+        if (!snapshot) {
+          return {
+            success: false,
+            error: "One or more selected items are no longer available.",
           };
         }
 
-        return newItem;
-      });
+        const [menu_item_id, size_id] = key.split("::");
+        nextItems.push({
+          line_id: oldPendingLineIdByKey.get(key) ?? createOrderLineId(),
+          menu_item_id,
+          size_id,
+          item_name: snapshot.item_name,
+          size_name: snapshot.size_name,
+          unit_price: snapshot.unit_price,
+          quantity: pendingQty,
+          subtotal: snapshot.unit_price * pendingQty,
+          status: "pending",
+        });
+      }
+
+      items = nextItems;
     }
 
     const subtotal = items.reduce((sum, i) => sum + i.subtotal, 0);
@@ -441,6 +568,134 @@ export async function updateOrderTaxRates(
     gst_rate: gstRate,
     service_charge_rate: serviceChargeRate,
   });
+}
+
+// ---------------------------------------------------------------------------
+// Switch active order to another table (owner/waiter)
+// ---------------------------------------------------------------------------
+
+export async function switchOrderTable(
+  orderId: string,
+  targetTableId: string,
+): Promise<{ success: boolean; order?: Order; error?: string }> {
+  try {
+    if (!orderId || !targetTableId) {
+      return { success: false, error: "Order and target table are required" };
+    }
+
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { success: false, error: "User not authenticated" };
+
+    const { data: userProfile, error: userError } = await supabase
+      .from("user_profiles")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+
+    if (userError || !userProfile) {
+      return { success: false, error: "Unable to resolve user role" };
+    }
+
+    const userRole = userProfile.role as
+      | "restaurant-owner"
+      | "waiter"
+      | "kitchen";
+
+    if (userRole === "kitchen") {
+      return {
+        success: false,
+        error: "Kitchen staff cannot switch tables",
+      };
+    }
+
+    const { data: existingOrder, error: orderError } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("id", orderId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (orderError || !existingOrder) {
+      return { success: false, error: "Order not found" };
+    }
+
+    if (existingOrder.payment_status !== "pending") {
+      return { success: false, error: "Only active orders can be moved" };
+    }
+
+    if (existingOrder.table_id === targetTableId) {
+      return { success: false, error: "Order is already on that table" };
+    }
+
+    const { data: targetTable, error: tableError } = await supabase
+      .from("restaurant_tables")
+      .select("id, is_active")
+      .eq("id", targetTableId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (tableError || !targetTable) {
+      return { success: false, error: "Target table not found" };
+    }
+
+    if (!targetTable.is_active) {
+      return { success: false, error: "Target table is inactive" };
+    }
+
+    const { data: targetActiveOrder } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("business_id", businessId)
+      .eq("table_id", targetTableId)
+      .eq("payment_status", "pending")
+      .maybeSingle();
+
+    if (targetActiveOrder) {
+      return {
+        success: false,
+        error: "Target table is already occupied",
+      };
+    }
+
+    const { data: updatedOrder, error: updateError } = await supabase
+      .from("orders")
+      .update({
+        table_id: targetTableId,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", orderId)
+      .eq("business_id", businessId)
+      .eq("payment_status", "pending")
+      .select()
+      .single();
+
+    if (updateError) {
+      // Unique index violations (if present) are surfaced as a graceful conflict.
+      if (updateError.code === "23505") {
+        return {
+          success: false,
+          error: "Target table is already occupied",
+        };
+      }
+      throw updateError;
+    }
+
+    revalidatePath("/owner-dashboard/order");
+    return { success: true, order: updatedOrder as Order };
+  } catch (error) {
+    console.error("Error switching order table:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to switch table",
+    };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -542,13 +797,43 @@ export async function updateItemStatus(
       | "waiter"
       | "kitchen";
 
-    // Find the item first so we can check its current status
+    // Find the item first so we can check its current status.
+    // Prefer stable line_id (supports multiple lines for the same item/size).
     const items = existingOrder.items as OrderItemDetail[];
-    const itemIndex = items.findIndex(
-      (item) =>
-        item.menu_item_id === data.menu_item_id &&
-        item.size_id === data.size_id,
-    );
+    let itemIndex = -1;
+
+    if (data.line_id) {
+      itemIndex = items.findIndex((item) => item.line_id === data.line_id);
+    }
+
+    if (itemIndex === -1) {
+      // Legacy fallback for older clients/orders that do not pass line_id.
+      const preferredCurrentStatus =
+        data.status === "preparing"
+          ? "pending"
+          : data.status === "ready"
+            ? "preparing"
+            : data.status === "served"
+              ? "ready"
+              : null;
+
+      if (preferredCurrentStatus) {
+        itemIndex = items.findIndex(
+          (item) =>
+            item.menu_item_id === data.menu_item_id &&
+            item.size_id === data.size_id &&
+            item.status === preferredCurrentStatus,
+        );
+      }
+    }
+
+    if (itemIndex === -1) {
+      itemIndex = items.findIndex(
+        (item) =>
+          item.menu_item_id === data.menu_item_id &&
+          item.size_id === data.size_id,
+      );
+    }
 
     if (itemIndex === -1) {
       return { success: false, error: "Item not found in order" };
@@ -645,6 +930,7 @@ async function buildOrderItems(
 
     const unitPrice = Number(sizeData.price);
     result.push({
+      line_id: createOrderLineId(),
       menu_item_id: item.menu_item_id,
       size_id: item.size_id,
       item_name:

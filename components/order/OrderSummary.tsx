@@ -1,27 +1,35 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Edit, CheckCircle } from "lucide-react";
+import { Edit, CheckCircle, ArrowLeftRight } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole, ItemStatus } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
+import SwitchTableDialog from "./SwitchTableDialog";
 import { cn } from "@/lib/utils";
 
 interface OrderSummaryProps {
   order: Order;
   role: OrderRole;
+  tableNumber: string;
+  availableTargetTables: Array<{ id: string; table_number: string }>;
   onEdit: () => void;
   onPaid: () => void;
+  onSwitched?: (orderId: string) => void;
 }
 
 export default function OrderSummary({
   order,
   role,
+  tableNumber,
+  availableTargetTables,
   onEdit,
   onPaid,
+  onSwitched,
 }: OrderSummaryProps) {
   const [showPayConfirm, setShowPayConfirm] = useState(false);
+  const [showSwitchDialog, setShowSwitchDialog] = useState(false);
 
   const gstRate = order.gst_rate ?? 0;
   const serviceChargeRate = order.service_charge_rate ?? 0;
@@ -72,7 +80,7 @@ export default function OrderSummary({
       <div className="space-y-3 mb-4">
         {sortedItems.map((item, idx) => (
           <div
-            key={`${item.menu_item_id}-${item.size_id}-${idx}`}
+            key={item.line_id ?? `${item.menu_item_id}-${item.size_id}-${idx}`}
             className={cn(
               "flex flex-col gap-1 text-sm rounded-md transition-colors",
               // Highlight "ready" rows for waiter — jumps out visually when scanning
@@ -99,6 +107,7 @@ export default function OrderSummary({
               {/* Status dropdown — all roles see it, but options are gated by role */}
               <ItemStatusDropdown
                 orderId={order.id}
+                lineId={item.line_id}
                 menuItemId={item.menu_item_id}
                 sizeId={item.size_id}
                 initialStatus={item.status}
@@ -190,7 +199,17 @@ export default function OrderSummary({
       {/* Actions — owner and waiter can edit order; only owner can mark paid */}
       {(isOwner || role === "waiter") && (
         <>
-          <div className="flex gap-3">
+          <div className="flex gap-2">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => setShowSwitchDialog(true)}
+              disabled={availableTargetTables.length === 0}
+            >
+              <ArrowLeftRight className="h-4 w-4 mr-1.5" />
+              Switch
+            </Button>
+
             <Button
               variant="outline"
               className="flex-1 border-primary text-primary"
@@ -217,6 +236,11 @@ export default function OrderSummary({
               served
             </p>
           )}
+          {availableTargetTables.length === 0 && (
+            <p className="text-xs text-muted-foreground mt-2 text-center">
+              No empty table available for switching
+            </p>
+          )}
         </>
       )}
 
@@ -231,6 +255,18 @@ export default function OrderSummary({
             setShowPayConfirm(false);
             onPaid();
           }}
+        />
+      )}
+
+      {/* Switch table dialog — owner/waiter */}
+      {showSwitchDialog && (
+        <SwitchTableDialog
+          open={showSwitchDialog}
+          orderId={order.id}
+          currentTableNumber={tableNumber}
+          availableTables={availableTargetTables}
+          onOpenChange={setShowSwitchDialog}
+          onSwitched={onSwitched}
         />
       )}
     </div>

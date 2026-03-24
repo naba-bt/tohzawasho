@@ -163,6 +163,10 @@ CREATE TABLE public.orders (
   )
 ) TABLESPACE pg_default;
 
+CREATE UNIQUE INDEX IF NOT EXISTS orders_one_pending_order_per_table_idx
+ON public.orders (table_id)
+WHERE payment_status = 'pending';
+
 CREATE TABLE public.payments (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   order_id uuid NOT NULL,

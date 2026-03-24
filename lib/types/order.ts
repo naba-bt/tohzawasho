@@ -5,6 +5,7 @@ export type ItemStatus = "pending" | "preparing" | "ready" | "served";
 
 // Snapshotted order item — all display data captured at order time
 export interface OrderItemDetail {
+  line_id?: string; // stable line identifier for status updates
   menu_item_id: string;
   size_id: string;
   item_name: string; // snapshot
@@ -91,6 +92,7 @@ export type OrderRole = "restaurant-owner" | "waiter" | "kitchen";
 // DTO for updating item status
 export interface UpdateItemStatusDTO {
   order_id: string;
+  line_id?: string;
   menu_item_id: string;
   size_id: string;
   status: ItemStatus;

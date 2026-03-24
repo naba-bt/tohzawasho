@@ -26,6 +26,7 @@ interface TableAccordionListProps {
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
+  onTableSwitched?: (orderId: string) => void;
 }
 
 export default function TableAccordionList({
@@ -39,6 +40,7 @@ export default function TableAccordionList({
   onAddOrder,
   onEditOrder,
   onTablePaid,
+  onTableSwitched,
 }: TableAccordionListProps) {
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
 
@@ -73,6 +75,9 @@ export default function TableAccordionList({
       {tables.map((table) => {
         const hasOrder = !!table.active_order;
         const unread = unreadCounts[table.id] ?? 0;
+        const availableTargetTables = tables
+          .filter((t) => !t.active_order && t.id !== table.id)
+          .map((t) => ({ id: t.id, table_number: t.table_number }));
 
         return (
           <AccordionItem
@@ -158,6 +163,8 @@ export default function TableAccordionList({
                 <OrderSummary
                   order={table.active_order!}
                   role={role}
+                  tableNumber={table.table_number}
+                  availableTargetTables={availableTargetTables}
                   onEdit={() =>
                     onEditOrder(
                       table.id,
@@ -166,6 +173,7 @@ export default function TableAccordionList({
                     )
                   }
                   onPaid={onTablePaid}
+                  onSwitched={onTableSwitched}
                 />
               ) : (
                 /* ── Empty table: show Add Order only for non-kitchen ── */

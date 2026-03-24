@@ -18,8 +18,42 @@ interface AddOrderPanelProps {
   defaultServiceChargeRate: number;
   onBack: () => void;
   onOrderPlaced: () => void;
-  /** Called instead of onOrderPlaced when saving an EDIT (no fetchData — realtime UPDATE handles state). */
+  /** Called instead of onOrderPlaced when saving an EDIT (no fetchData - realtime UPDATE handles state). */
   onOrderUpdated?: (tableId: string, orderId: string) => void;
+}
+
+function makeItemKey(menuItemId: string, sizeId: string): string {
+  return `${menuItemId}::${sizeId}`;
+}
+
+function makeLineId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function buildRequestItems(
+  cartItems: CartItem[],
+): Array<{ menu_item_id: string; size_id: string; quantity: number }> {
+  const grouped = new Map<
+    string,
+    { menu_item_id: string; size_id: string; quantity: number }
+  >();
+
+  for (const item of cartItems) {
+    if (item.quantity <= 0) continue;
+    const key = makeItemKey(item.menu_item_id, item.size_id);
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.quantity += item.quantity;
+      continue;
+    }
+    grouped.set(key, {
+      menu_item_id: item.menu_item_id,
+      size_id: item.size_id,
+      quantity: item.quantity,
+    });
+  }
+
+  return [...grouped.values()];
 }
 
 export default function AddOrderPanel({
@@ -32,16 +66,20 @@ export default function AddOrderPanel({
   onOrderPlaced,
   onOrderUpdated,
 }: AddOrderPanelProps) {
-  // Initialise cart from existing order in edit mode
+  // Initialise cart from existing order in edit mode (including status)
   const [cartItems, setCartItems] = useState<CartItem[]>(
     existingOrder
-      ? existingOrder.items.map((i) => ({
+      ? existingOrder.items.map((i, index) => ({
+          line_id:
+            i.line_id ??
+            `existing-${index}-${i.menu_item_id}-${i.size_id}-${i.status}`,
           menu_item_id: i.menu_item_id,
           size_id: i.size_id,
           item_name: i.item_name,
           size_name: i.size_name,
           unit_price: i.unit_price,
           quantity: i.quantity,
+          status: i.status,
         }))
       : [],
   );
@@ -52,26 +90,25 @@ export default function AddOrderPanel({
     null,
   );
   const [isPending, startTransition] = useTransition();
-  const [showConfirm, setShowConfirm] = useState(false);
 
-  // Scroll to the most recently added/incremented item
-  const [lastAddedSizeId, setLastAddedSizeId] = useState<string | null>(null);
+  // Scroll to the most recently added/incremented line
+  const [lastAddedLineId, setLastAddedLineId] = useState<string | null>(null);
   const cartScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!lastAddedSizeId || !cartScrollRef.current) return;
+    if (!lastAddedLineId || !cartScrollRef.current) return;
     const el = cartScrollRef.current.querySelector(
-      `[data-size-id="${lastAddedSizeId}"]`,
+      `[data-line-id="${lastAddedLineId}"]`,
     );
     el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [lastAddedSizeId, cartItems]);
+  }, [lastAddedLineId, cartItems]);
 
   // Called when an item is selected from the search bar
   const handleSearchSelect = (item: MenuSearchResult) => {
     if (item.has_multiple_sizes && item.sizes.length > 1) {
       setSizePickerItem(item);
     } else {
-      // Single size — add directly
+      // Single size - add directly
       const size = item.sizes[0];
       if (!size) return;
       addToCart(item, size.id, size.size_name, size.price);
@@ -95,40 +132,62 @@ export default function AddOrderPanel({
     sizeName: string,
     price: number,
   ) => {
+    const key = makeItemKey(item.id, sizeId);
+    let updatedLineId: string | null = null;
+
     setCartItems((prev) => {
-      const existing = prev.find((c) => c.size_id === sizeId);
-      if (existing) {
+      // Only merge into an existing pending line.
+      const editableLine = prev.find(
+        (c) =>
+          c.status === "pending" &&
+          makeItemKey(c.menu_item_id, c.size_id) === key,
+      );
+
+      if (editableLine) {
+        updatedLineId = editableLine.line_id;
         return prev.map((c) =>
-          c.size_id === sizeId ? { ...c, quantity: c.quantity + 1 } : c,
+          c.line_id === editableLine.line_id
+            ? { ...c, quantity: c.quantity + 1 }
+            : c,
         );
       }
+
+      const lineId = makeLineId("new");
+      updatedLineId = lineId;
       return [
         ...prev,
         {
+          line_id: lineId,
           menu_item_id: item.id,
           size_id: sizeId,
           item_name: item.name,
           size_name: sizeName,
           unit_price: price,
           quantity: 1,
+          status: "pending",
         },
       ];
     });
-    setLastAddedSizeId(sizeId);
+
+    if (updatedLineId) setLastAddedLineId(updatedLineId);
   };
 
-  const handleQuantityChange = (sizeId: string, delta: number) => {
+  const handleQuantityChange = (lineId: string, delta: number) => {
     setCartItems((prev) =>
       prev
-        .map((c) =>
-          c.size_id === sizeId ? { ...c, quantity: c.quantity + delta } : c,
-        )
+        .map((c) => {
+          if (c.line_id !== lineId) return c;
+          if (c.status !== "pending") return c;
+          return { ...c, quantity: c.quantity + delta };
+        })
         .filter((c) => c.quantity > 0),
     );
   };
 
-  const handleDelete = (sizeId: string) => {
-    setCartItems((prev) => prev.filter((c) => c.size_id !== sizeId));
+  const handleDelete = (lineId: string) => {
+    setCartItems((prev) =>
+      prev.filter((c) => !(c.line_id === lineId && c.status === "pending")),
+    );
   };
 
   const handlePlaceOrder = () => {
@@ -136,17 +195,9 @@ export default function AddOrderPanel({
       toast.error("Please add at least one item");
       return;
     }
-    setShowConfirm(true);
-  };
 
-  const handleConfirm = () => {
-    setShowConfirm(false);
     startTransition(async () => {
-      const items = cartItems.map((c) => ({
-        menu_item_id: c.menu_item_id,
-        size_id: c.size_id,
-        quantity: c.quantity,
-      }));
+      const items = buildRequestItems(cartItems);
 
       let result;
       if (existingOrder) {
@@ -179,6 +230,13 @@ export default function AddOrderPanel({
     });
   };
 
+  const editableItems = existingOrder
+    ? cartItems.filter((item) => item.status === "pending")
+    : cartItems;
+  const lockedItems = existingOrder
+    ? cartItems.filter((item) => item.status !== "pending")
+    : [];
+
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
@@ -210,8 +268,14 @@ export default function AddOrderPanel({
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
               Added items
             </p>
-            {cartItems.map((item, idx) => (
-              <div key={item.size_id} data-size-id={item.size_id}>
+            {existingOrder && (
+              <p className="text-xs text-muted-foreground mb-2">
+                Only <span className="font-medium">Not started</span> items can
+                be edited or removed.
+              </p>
+            )}
+            {editableItems.map((item, idx) => (
+              <div key={item.line_id} data-line-id={item.line_id}>
                 <OrderItemRow
                   index={idx + 1}
                   item={item}
@@ -220,6 +284,27 @@ export default function AddOrderPanel({
                 />
               </div>
             ))}
+            {existingOrder && lockedItems.length > 0 && (
+              <>
+                <div className="my-3 flex items-center gap-3">
+                  <div className="h-px flex-1 bg-border" />
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    Completed or In Progress
+                  </p>
+                  <div className="h-px flex-1 bg-border" />
+                </div>
+                {lockedItems.map((item, idx) => (
+                  <div key={item.line_id} data-line-id={item.line_id}>
+                    <OrderItemRow
+                      index={editableItems.length + idx + 1}
+                      item={item}
+                      onQuantityChange={handleQuantityChange}
+                      onDelete={handleDelete}
+                    />
+                  </div>
+                ))}
+              </>
+            )}
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
@@ -242,7 +327,7 @@ export default function AddOrderPanel({
             className="w-full rounded-lg border bg-background px-3 py-2 text-base sm:text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
           />
           <p className="text-xs text-muted-foreground mt-1">
-            Separate multiple notes with a comma — e.g.{" "}
+            Separate multiple notes with a comma - e.g.{" "}
             <span className="italic">Less spicy, no onions</span>
           </p>
         </div>
@@ -256,74 +341,14 @@ export default function AddOrderPanel({
           onClick={handlePlaceOrder}
         >
           {isPending
-            ? "Placing..."
+            ? existingOrder
+              ? "Updating..."
+              : "Placing..."
             : existingOrder
               ? "Update Order"
               : "Place Order"}
         </Button>
       </div>
-
-      {/* Confirmation Dialog */}
-      {showConfirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-background rounded-xl shadow-xl p-6 max-w-sm w-full mx-4">
-            <h3 className="font-semibold text-base mb-2">
-              {existingOrder ? "Update order?" : "Place order?"}
-            </h3>
-            <p className="text-sm text-muted-foreground mb-4">
-              <span className="font-medium">{cartItems.length} item(s)</span>{" "}
-              for Table {tableNumber}
-            </p>
-            {specialNote &&
-              (() => {
-                const notes = specialNote
-                  .split(/[,\n]+/)
-                  .map((n) => n.trim())
-                  .filter(Boolean);
-                return (
-                  <div className="mb-4 flex gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-900/20">
-                    <span className="mt-0.5 text-amber-500 shrink-0">
-                      <svg
-                        xmlns="http://www.w3.org/2000/svg"
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                      </svg>
-                    </span>
-                    <ul className="text-xs font-medium text-amber-800 dark:text-amber-300 leading-snug space-y-0.5 list-none">
-                      {notes.map((note, i) => (
-                        <li key={i}>• {note}</li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })()}
-            <div className="flex gap-3">
-              <Button
-                variant="outline"
-                className="flex-1"
-                onClick={() => setShowConfirm(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                className="flex-1"
-                onClick={handleConfirm}
-                disabled={isPending}
-              >
-                {isPending ? "Placing..." : "Confirm"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Size picker */}
       <SizePickerModal

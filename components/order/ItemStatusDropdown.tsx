@@ -92,6 +92,7 @@ function getNextStatus(
 
 interface ItemStatusDropdownProps {
   orderId: string;
+  lineId?: string;
   menuItemId: string;
   sizeId: string;
   initialStatus: ItemStatus;
@@ -102,6 +103,7 @@ interface ItemStatusDropdownProps {
 
 export default function ItemStatusDropdown({
   orderId,
+  lineId,
   menuItemId,
   sizeId,
   initialStatus,
@@ -124,6 +126,7 @@ export default function ItemStatusDropdown({
     startTransition(async () => {
       const result = await updateItemStatus({
         order_id: orderId,
+        line_id: lineId,
         menu_item_id: menuItemId,
         size_id: sizeId,
         status: newStatus,
