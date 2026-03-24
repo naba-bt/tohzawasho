@@ -19,7 +19,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       categories: result.categories,
-    });
+    }, { headers: { "Cache-Control": "public, max-age=600, stale-while-revalidate=1800" } });
   } catch (error) {
     console.error("Categories GET error:", error);
     return NextResponse.json(

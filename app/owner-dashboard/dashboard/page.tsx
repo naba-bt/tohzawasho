@@ -19,9 +19,54 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type TimePeriod = "daily" | "weekly" | "monthly" | "yearly" | "custom";
+
+function RollingNumber({
+  value,
+  formatter,
+  duration = 700,
+}: {
+  value: number;
+  formatter: (value: number) => string;
+  duration?: number;
+}) {
+  const [displayValue, setDisplayValue] = useState(value);
+  const previousValueRef = useRef(value);
+
+  useEffect(() => {
+    const startValue = previousValueRef.current;
+    const endValue = value;
+
+    if (startValue === endValue) {
+      setDisplayValue(endValue);
+      return;
+    }
+
+    let frameId = 0;
+    const startTime = performance.now();
+
+    const animate = (now: number) => {
+      const progress = Math.min((now - startTime) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = startValue + (endValue - startValue) * eased;
+      setDisplayValue(next);
+
+      if (progress < 1) {
+        frameId = requestAnimationFrame(animate);
+      } else {
+        previousValueRef.current = endValue;
+      }
+    };
+
+    frameId = requestAnimationFrame(animate);
+
+    return () => cancelAnimationFrame(frameId);
+  }, [value, duration]);
+
+  return <>{formatter(displayValue)}</>;
+}
 
 export default function DashboardPage() {
   const [period, setPeriod] = useState<TimePeriod>("daily");
@@ -71,46 +116,60 @@ export default function DashboardPage() {
             }
           : { period, include_current: true };
 
-      // Fetch all analytics in parallel
-      const [revenue, menuItems, peakHours, combinations] = await Promise.all([
-        fetch("/api/analytics/revenue", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
-        }).then((r) => r.json()),
+      const timeRangeParam = encodeURIComponent(JSON.stringify(requestBody));
+      const limit = 5;
 
-        fetch("/api/analytics/menu-items", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...requestBody, limit: 5 }),
-        }).then((r) => r.json()),
+      const dashboard = await fetch(
+        `/api/analytics/dashboard?timeRange=${timeRangeParam}&limit=${limit}`,
+      ).then((r) => r.json());
 
-        fetch("/api/analytics/peak-hours", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestBody),
-        }).then((r) => r.json()),
-
-        fetch("/api/analytics/item-combinations", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...requestBody, limit: 5 }),
-        }).then((r) => r.json()),
-      ]);
-
-      if (revenue.success) setRevenueData(revenue.analytics);
-      if (menuItems.success)
+      if (dashboard.success) {
+        setRevenueData(dashboard.revenue);
         setMenuItemsData({
-          best_sellers: menuItems.best_sellers || [],
-          worst_sellers: menuItems.worst_sellers || [],
+          best_sellers: dashboard.menuItems?.best_sellers || [],
+          worst_sellers: dashboard.menuItems?.worst_sellers || [],
         });
-      if (peakHours.success) setPeakHoursData(peakHours.analytics || []);
-      if (combinations.success)
-        setCombinationsData(combinations.combinations || []);
+        setPeakHoursData(dashboard.peakHours || []);
+        setCombinationsData(dashboard.combinations || []);
+      }
     } catch (error) {
       console.error("Error fetching analytics:", error);
     }
   };
+
+  // Live updates via SSE (vendor-neutral)
+  useEffect(() => {
+    let refreshTimeout: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (refreshTimeout) return;
+      refreshTimeout = setTimeout(() => {
+        refreshTimeout = null;
+        fetchAllAnalytics();
+      }, 100); // Reduced from 500ms for faster realtime response
+    };
+
+    const evtSource = new EventSource("/api/analytics/dashboard/stream");
+    evtSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        if (data?.type === "analytics-updated") {
+          scheduleRefresh();
+        }
+      } catch {
+        // Ignore malformed events
+      }
+    };
+
+    evtSource.onerror = () => {
+      // Let the browser retry automatically (EventSource does built-in backoff)
+    };
+
+    return () => {
+      if (refreshTimeout) clearTimeout(refreshTimeout);
+      evtSource.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const formatCurrency = (amount: number) => {
     return (
@@ -129,6 +188,11 @@ export default function DashboardPage() {
     if (hour < 12) return `${hour} AM`;
     return `${hour - 12} PM`;
   };
+
+  const formatWholeNumber = (value: number) =>
+    new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(
+      Math.round(value),
+    );
 
   const getCurrentPeriodLabel = () => {
     if (period === "custom" && customStartDate && customEndDate) {
@@ -239,7 +303,10 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-xl sm:text-2xl font-bold">
-                  {formatCurrency(revenueData?.current_period_revenue || 0)}
+                  <RollingNumber
+                    value={revenueData?.current_period_revenue || 0}
+                    formatter={formatCurrency}
+                  />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {getCurrentPeriodLabel()}
@@ -256,7 +323,10 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-xl sm:text-2xl font-bold">
-                  {revenueData?.current_period_orders || 0}
+                  <RollingNumber
+                    value={revenueData?.current_period_orders || 0}
+                    formatter={formatWholeNumber}
+                  />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {getCurrentPeriodLabel()}
@@ -273,7 +343,10 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-xl sm:text-2xl font-bold">
-                  {formatCurrency(revenueData?.current_period_gst || 0)}
+                  <RollingNumber
+                    value={revenueData?.current_period_gst || 0}
+                    formatter={formatCurrency}
+                  />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {getCurrentPeriodLabel()}
@@ -290,9 +363,10 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-xl sm:text-2xl font-bold">
-                  {formatCurrency(
-                    revenueData?.current_period_service_charge || 0,
-                  )}
+                  <RollingNumber
+                    value={revenueData?.current_period_service_charge || 0}
+                    formatter={formatCurrency}
+                  />
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {getCurrentPeriodLabel()}

@@ -11,7 +11,7 @@ const appUrl =
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
   title: {
-    default: "Toh Zawa Sho | Digital QR Menu for Restaurants",
+    default: "Toh Zawa Sho",
     template: "%s | Toh Zawa Sho",
   },
   description:

@@ -7,8 +7,7 @@ import TableAccordionList from "@/components/order/TableAccordionList";
 import TableGridView from "@/components/order/TableGridView";
 import { OrderError } from "@/components/ui/dashboard-error";
 import { OrderLoading } from "@/components/ui/dashboard-loading";
-import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
-import { getTaxSettings } from "@/lib/actions/settings/actions";
+import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
 import {
@@ -119,20 +118,16 @@ export default function OrderPage() {
   const fetchData = useCallback(async () => {
     try {
       setError(null);
-      const [tablesResult, taxResult] = await Promise.all([
-        getTablesWithOrderStatus(),
-        getTaxSettings(),
-      ]);
+      const result = await getOrderPageBootstrap();
 
-      if (tablesResult.success && tablesResult.tables) {
-        setTables(tablesResult.tables);
+      if (result.success) {
+        setTables(result.tables || []);
+        setDefaultGstRate(result.taxSettings?.gst_rate ?? 0);
+        setDefaultServiceChargeRate(
+          result.taxSettings?.service_charge_rate ?? 0,
+        );
       } else {
-        setError(tablesResult.error ?? "Failed to fetch tables");
-      }
-
-      if (taxResult.success && taxResult.data) {
-        setDefaultGstRate(taxResult.data.gst_rate);
-        setDefaultServiceChargeRate(taxResult.data.service_charge_rate);
+        setError(result.error ?? "Failed to fetch order page data");
       }
     } catch {
       setError("Failed to load data");

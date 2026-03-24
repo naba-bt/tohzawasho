@@ -12,7 +12,7 @@ import {
   TableResponse,
   UpdateTableDTO,
 } from "@/lib/types/table-management";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, unstable_cache } from "next/cache";
 import QRCode from "qrcode";
 
 // New interface for template-enabled QR generation
@@ -371,168 +371,179 @@ export async function getPublicMenuData(
   businessId: string,
   tableId: string,
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
-  try {
-    // Use admin client so RLS doesn't filter rows for unauthenticated visitors
-    const supabase = supabaseAdmin;
+  const getCachedData = unstable_cache(
+    async () => {
+      try {
+        // Use admin client so RLS doesn't filter rows for unauthenticated visitors
+        const supabase = supabaseAdmin;
 
-    // Get restaurant info
-    const { data: businessData, error: businessError } = await supabase
-      .from("business_information")
-      .select(
-        `
-        id,
-        user_id,
-        business_type,
-        location,
-        description,
-        logo_url,
-        cover_photo_url
-      `,
-      )
-      .eq("id", businessId)
-      .single();
+        // Get restaurant info
+        const { data: businessData, error: businessError } = await supabase
+          .from("business_information")
+          .select(
+            `
+            id,
+            user_id,
+            business_type,
+            location,
+            description,
+            logo_url,
+            cover_photo_url
+          `,
+          )
+          .eq("id", businessId)
+          .single();
 
-    if (businessError || !businessData) {
-      console.error("Business data fetch error:", businessError);
-      return { success: false, error: "Restaurant not found" };
-    }
+        if (businessError || !businessData) {
+          console.error("Business data fetch error:", businessError);
+          return { success: false, error: "Restaurant not found" };
+        }
 
-    // Get business name from user_profiles using the user_id
-    const { data: userProfileData, error: profileError } = await supabase
-      .from("user_profiles")
-      .select("business_name")
-      .eq("id", businessData.user_id)
-      .single();
+        // Get business name from user_profiles using the user_id
+        const { data: userProfileData, error: profileError } = await supabase
+          .from("user_profiles")
+          .select("business_name")
+          .eq("id", businessData.user_id)
+          .single();
 
-    if (profileError || !userProfileData) {
-      console.error("User profile fetch error:", profileError);
-    }
+        if (profileError || !userProfileData) {
+          console.error("User profile fetch error:", profileError);
+        }
 
-    const businessName = userProfileData?.business_name || "Restaurant";
+        const businessName = userProfileData?.business_name || "Restaurant";
 
-    // Get table info
-    const { data: tableData, error: tableError } = await supabase
-      .from("restaurant_tables")
-      .select("id, table_number")
-      .eq("id", tableId)
-      .eq("business_id", businessId)
-      .eq("is_active", true)
-      .single();
+        // Get table info
+        const { data: tableData, error: tableError } = await supabase
+          .from("restaurant_tables")
+          .select("id, table_number")
+          .eq("id", tableId)
+          .eq("business_id", businessId)
+          .eq("is_active", true)
+          .single();
 
-    if (tableError || !tableData) {
-      return { success: false, error: "Table not found or inactive" };
-    }
+        if (tableError || !tableData) {
+          return { success: false, error: "Table not found or inactive" };
+        }
 
-    // Get categories with proper ordering (no nested ordering)
-    const { data: categories, error: menuError } = await supabase
-      .from("menu_categories")
-      .select(
-        `
-        id,
-        name,
-        description,
-        display_order
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("is_active", true)
-      .order("display_order", { ascending: true });
+        // Get categories with proper ordering (no nested ordering)
+        const { data: categories, error: menuError } = await supabase
+          .from("menu_categories")
+          .select(
+            `
+            id,
+            name,
+            description,
+            display_order
+          `,
+          )
+          .eq("business_id", businessId)
+          .eq("is_active", true)
+          .order("display_order", { ascending: true });
 
-    if (menuError) throw menuError;
+        if (menuError) throw menuError;
 
-    // Get menu items separately with proper ordering
-    const { data: menuItems, error: itemsError } = await supabase
-      .from("menu_items")
-      .select(
-        `
-        id,
-        category_id,
-        name,
-        description,
-        image_url,
-        is_available,
-        is_vegetarian,
-        display_order
-      `,
-      )
-      .in(
-        "category_id",
-        (categories || []).map((cat) => cat.id),
-      )
-      .order("display_order", { ascending: true });
+        // Get menu items separately with proper ordering
+        const { data: menuItems, error: itemsError } = await supabase
+          .from("menu_items")
+          .select(
+            `
+            id,
+            category_id,
+            name,
+            description,
+            image_url,
+            is_available,
+            is_vegetarian,
+            display_order
+          `,
+          )
+          .in(
+            "category_id",
+            (categories || []).map((cat) => cat.id),
+          )
+          .order("display_order", { ascending: true });
 
-    if (itemsError) throw itemsError;
+        if (itemsError) throw itemsError;
 
-    // Get item sizes separately with proper ordering
-    const { data: itemSizes, error: sizesError } = await supabase
-      .from("menu_item_sizes")
-      .select(
-        `
-        id,
-        item_id,
-        size_name,
-        price,
-        display_order
-      `,
-      )
-      .in(
-        "item_id",
-        (menuItems || []).map((item) => item.id),
-      )
-      .order("display_order", { ascending: true });
+        // Get item sizes separately with proper ordering
+        const { data: itemSizes, error: sizesError } = await supabase
+          .from("menu_item_sizes")
+          .select(
+            `
+            id,
+            item_id,
+            size_name,
+            price,
+            display_order
+          `,
+          )
+          .in(
+            "item_id",
+            (menuItems || []).map((item) => item.id),
+          )
+          .order("display_order", { ascending: true });
 
-    if (sizesError) throw sizesError;
+        if (sizesError) throw sizesError;
 
-    // Organize data into the expected structure
-    const organizedCategories = (categories || []).map((category) => ({
-      id: category.id,
-      name: category.name,
-      description: category.description,
-      items: (menuItems || [])
-        .filter((item) => item.category_id === category.id)
-        .map((item) => ({
-          id: item.id,
-          name: item.name,
-          description: item.description,
-          image_url: item.image_url,
-          is_available: item.is_available,
-          is_vegetarian: item.is_vegetarian,
-          sizes: (itemSizes || [])
-            .filter((size) => size.item_id === item.id)
-            .map((size) => ({
-              id: size.id,
-              size_name: size.size_name,
-              price: size.price,
+        // Organize data into the expected structure
+        const organizedCategories = (categories || []).map((category) => ({
+          id: category.id,
+          name: category.name,
+          description: category.description,
+          items: (menuItems || [])
+            .filter((item) => item.category_id === category.id)
+            .map((item) => ({
+              id: item.id,
+              name: item.name,
+              description: item.description,
+              image_url: item.image_url,
+              is_available: item.is_available,
+              is_vegetarian: item.is_vegetarian,
+              sizes: (itemSizes || [])
+                .filter((size) => size.item_id === item.id)
+                .map((size) => ({
+                  id: size.id,
+                  size_name: size.size_name,
+                  price: size.price,
+                })),
             })),
-        })),
-    }));
+        }));
 
-    const publicMenuData: PublicMenuData = {
-      restaurant: {
-        id: businessData.id,
-        business_name: businessName,
-        business_type: businessData.business_type,
-        location: businessData.location,
-        description: businessData.description,
-        logo_url: businessData.logo_url,
-        cover_photo_url: businessData.cover_photo_url,
-      },
-      table: {
-        id: tableData.id,
-        table_number: tableData.table_number,
-      },
-      menu: {
-        categories: organizedCategories,
-      },
-    };
+        const publicMenuData: PublicMenuData = {
+          restaurant: {
+            id: businessData.id,
+            business_name: businessName,
+            business_type: businessData.business_type,
+            location: businessData.location,
+            description: businessData.description,
+            logo_url: businessData.logo_url,
+            cover_photo_url: businessData.cover_photo_url,
+          },
+          table: {
+            id: tableData.id,
+            table_number: tableData.table_number,
+          },
+          menu: {
+            categories: organizedCategories,
+          },
+        };
 
-    return { success: true, data: publicMenuData };
-  } catch (error) {
-    console.error("Error fetching public menu data:", error);
-    return {
-      success: false,
-      error:
-        error instanceof Error ? error.message : "Failed to fetch menu data",
-    };
-  }
+        return { success: true, data: publicMenuData };
+      } catch (error) {
+        console.error("Error fetching public menu data:", error);
+        return {
+          success: false,
+          error:
+            error instanceof Error ? error.message : "Failed to fetch menu data",
+        };
+      }
+    },
+    [`public-menu-${businessId}-${tableId}`],
+    {
+      revalidate: 900, // 15 minutes
+      tags: [`menu-${businessId}`, `table-${tableId}`],
+    }
+  );
+
+  return getCachedData();
 }
