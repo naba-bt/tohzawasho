@@ -73,8 +73,11 @@ export default function SwitchTableDialog({
         <DialogHeader>
           <DialogTitle>Switch Table</DialogTitle>
           <DialogDescription>
-            Move this active order from Table {currentTableNumber} to an empty
-            table.
+            Move this active order from{" "}
+            <span className="font-semibold text-foreground">
+              Table {currentTableNumber}
+            </span>{" "}
+            to an empty table.
           </DialogDescription>
         </DialogHeader>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Circle, Plus, X } from "lucide-react";
+import { ArrowLeftRight, Circle, Plus, X } from "lucide-react";
 import {
   Accordion,
   AccordionContent,
@@ -11,8 +11,15 @@ import {
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
+import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
 import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 interface TableAccordionListProps {
@@ -43,6 +50,11 @@ export default function TableAccordionList({
   onTableSwitched,
 }: TableAccordionListProps) {
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
+  const [switchDialog, setSwitchDialog] = useState<{
+    orderId: string;
+    currentTableNumber: string;
+    availableTables: Array<{ id: string; table_number: string }>;
+  } | null>(null);
 
   // Auto-collapse a table that just had its order cleared (e.g. after payment)
   useEffect(() => {
@@ -61,7 +73,8 @@ export default function TableAccordionList({
   }
 
   return (
-    <Accordion
+    <TooltipProvider delayDuration={120}>
+      <Accordion
       type="single"
       collapsible
       value={openTable}
@@ -72,7 +85,7 @@ export default function TableAccordionList({
       }}
       className="space-y-3"
     >
-      {tables.map((table) => {
+        {tables.map((table) => {
         const hasOrder = !!table.active_order;
         const unread = unreadCounts[table.id] ?? 0;
         const availableTargetTables = tables
@@ -89,7 +102,7 @@ export default function TableAccordionList({
             )}
           >
             <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/30">
-              <div className="flex items-center gap-3">
+              <div className="flex w-full items-center gap-3">
                 {/* Occupancy indicator */}
                 <Circle
                   className={cn(
@@ -102,20 +115,73 @@ export default function TableAccordionList({
                 <span className="font-semibold text-sm">
                   Table {table.table_number}
                 </span>
-                {hasOrder && (
-                  <Badge
-                    variant="secondary"
-                    className="bg-green-100 text-green-700 text-xs h-5 ml-1"
-                  >
-                    Occupied
-                  </Badge>
+                {hasOrder && role !== "kitchen" && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        className={cn(
+                          "inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors",
+                          availableTargetTables.length > 0
+                            ? "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                            : "text-muted-foreground/40 cursor-not-allowed",
+                        )}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                        }}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (availableTargetTables.length === 0) return;
+                          setSwitchDialog({
+                            orderId: table.active_order!.id,
+                            currentTableNumber: table.table_number,
+                            availableTables: availableTargetTables,
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter" && e.key !== " ") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (availableTargetTables.length === 0) return;
+                          setSwitchDialog({
+                            orderId: table.active_order!.id,
+                            currentTableNumber: table.table_number,
+                            availableTables: availableTargetTables,
+                          });
+                        }}
+                        aria-label="Switch table"
+                      >
+                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent className="bg-primary text-white">
+                      {availableTargetTables.length > 0
+                        ? "Switch table"
+                        : "No empty table available"}
+                    </TooltipContent>
+                  </Tooltip>
                 )}
-                {/* Unread badge */}
-                {unread > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
-                    {unread > 9 ? "9+" : unread}
-                  </span>
-                )}
+                <div className="ml-auto flex items-center gap-2">
+                  {/* Unread badge */}
+                  {unread > 0 && (
+                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
+                      {unread > 9 ? "9+" : unread}
+                    </span>
+                  )}
+                  {hasOrder ? (
+                    <Badge
+                      variant="secondary"
+                      className="bg-green-100 text-green-700 text-xs h-5"
+                    >
+                      Occupied
+                    </Badge>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">Empty</span>
+                  )}
+                </div>
               </div>
             </AccordionTrigger>
 
@@ -163,8 +229,6 @@ export default function TableAccordionList({
                 <OrderSummary
                   order={table.active_order!}
                   role={role}
-                  tableNumber={table.table_number}
-                  availableTargetTables={availableTargetTables}
                   onEdit={() =>
                     onEditOrder(
                       table.id,
@@ -173,7 +237,6 @@ export default function TableAccordionList({
                     )
                   }
                   onPaid={onTablePaid}
-                  onSwitched={onTableSwitched}
                 />
               ) : (
                 /* ── Empty table: show Add Order only for non-kitchen ── */
@@ -196,8 +259,22 @@ export default function TableAccordionList({
               )}
             </AccordionContent>
           </AccordionItem>
-        );
-      })}
-    </Accordion>
+          );
+        })}
+      </Accordion>
+
+      {switchDialog && (
+        <SwitchTableDialog
+          open={!!switchDialog}
+          orderId={switchDialog.orderId}
+          currentTableNumber={switchDialog.currentTableNumber}
+          availableTables={switchDialog.availableTables}
+          onOpenChange={(open) => {
+            if (!open) setSwitchDialog(null);
+          }}
+          onSwitched={onTableSwitched}
+        />
+      )}
+    </TooltipProvider>
   );
 }

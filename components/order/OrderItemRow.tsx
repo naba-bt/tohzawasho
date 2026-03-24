@@ -124,47 +124,49 @@ export default function OrderItemRow({
             Nu. {(item.unit_price * item.quantity).toFixed(2)}
           </span>
 
-          <div className="flex items-center gap-1 ml-auto">
-            <Button
-              variant="outline"
-              size="icon"
-              className={cn(
-                "h-7 w-7 shrink-0",
-                (!isPendingItem || item.quantity <= 1) && "opacity-50",
-              )}
-              onClick={() => onQuantityChange(item.line_id, -1)}
-              disabled={!isPendingItem || item.quantity <= 1}
-              aria-label="Decrease quantity"
-            >
-              <Minus className="h-3 w-3" />
-            </Button>
+          {isPendingItem ? (
+            <>
+              <div className="flex items-center gap-1 ml-auto">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className={cn("h-7 w-7 shrink-0", item.quantity <= 1 && "opacity-50")}
+                  onClick={() => onQuantityChange(item.line_id, -1)}
+                  disabled={item.quantity <= 1}
+                  aria-label="Decrease quantity"
+                >
+                  <Minus className="h-3 w-3" />
+                </Button>
 
-            <span className="w-6 text-center text-sm font-medium tabular-nums">
-              {item.quantity}
+                <span className="w-6 text-center text-sm font-medium tabular-nums">
+                  {item.quantity}
+                </span>
+
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-7 w-7 shrink-0"
+                  onClick={() => onQuantityChange(item.line_id, 1)}
+                  aria-label="Increase quantity"
+                >
+                  <Plus className="h-3 w-3" />
+                </Button>
+              </div>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 shrink-0 text-red-600 hover:text-red-700 hover:bg-red-50"
+                onClick={() => setShowConfirm(true)}
+                aria-label="Remove item"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-red-600" />
+              </Button>
+            </>
+          ) : (
+            <span className="ml-auto text-xs font-medium text-muted-foreground">
+              Qty: {item.quantity}
             </span>
-
-            <Button
-              variant="outline"
-              size="icon"
-              className={cn("h-7 w-7 shrink-0", !isPendingItem && "opacity-50")}
-              onClick={() => onQuantityChange(item.line_id, 1)}
-              disabled={!isPendingItem}
-              aria-label="Increase quantity"
-            >
-              <Plus className="h-3 w-3" />
-            </Button>
-          </div>
-
-          {isPendingItem && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 shrink-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-              onClick={() => setShowConfirm(true)}
-              aria-label="Remove item"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </Button>
           )}
         </div>
       </div>

@@ -1,12 +1,19 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { ChevronDown, Circle, Plus, X } from "lucide-react";
+import { ArrowLeftRight, ChevronDown, Circle, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
+import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
 import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 interface TableGridViewProps {
@@ -37,6 +44,11 @@ export default function TableGridView({
   onTableSwitched,
 }: TableGridViewProps) {
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
+  const [switchDialog, setSwitchDialog] = useState<{
+    orderId: string;
+    currentTableNumber: string;
+    availableTables: Array<{ id: string; table_number: string }>;
+  } | null>(null);
 
   // Auto-collapse a table that just had its order cleared (e.g. after payment)
   useEffect(() => {
@@ -61,7 +73,8 @@ export default function TableGridView({
   }
 
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+    <TooltipProvider delayDuration={120}>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
       {tables.map((table) => {
         const hasOrder = !!table.active_order;
         const isOpen = openTable === table.id;
@@ -83,56 +96,107 @@ export default function TableGridView({
             {/* Card header — clickable toggle (only interactive when occupied) */}
             <button
               className={cn(
-                "w-full px-4 py-4 flex items-center gap-3 text-left transition-colors",
+                "w-full px-4 py-4 flex items-center justify-between text-left transition-colors",
                 hasOrder
                   ? "hover:bg-muted/40 cursor-pointer"
                   : "cursor-default",
               )}
               onClick={() => hasOrder && toggle(table.id)}
             >
-              {/* Status dot */}
-              <Circle
-                className={cn(
-                  "h-3 w-3 shrink-0",
-                  hasOrder
-                    ? "fill-green-500 text-green-500"
-                    : "fill-muted-foreground/40 text-muted-foreground/40",
-                )}
-              />
+              <div className="flex min-w-0 items-center gap-3">
+                {/* Status dot */}
+                <Circle
+                  className={cn(
+                    "h-3 w-3 shrink-0",
+                    hasOrder
+                      ? "fill-green-500 text-green-500"
+                      : "fill-muted-foreground/40 text-muted-foreground/40",
+                  )}
+                />
 
-              {/* Table name */}
-              <span className="font-bold text-base flex-1 leading-tight">
-                Table {table.table_number}
-              </span>
-
-              {/* Unread badge */}
-              {unread > 0 && (
-                <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
-                  {unread > 9 ? "9+" : unread}
+                {/* Table name */}
+                <span className="font-bold text-base leading-tight">
+                  Table {table.table_number}
                 </span>
-              )}
 
-              {/* Status badge */}
-              {hasOrder ? (
-                <Badge
-                  variant="secondary"
-                  className="bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-xs px-2 py-0.5 shrink-0"
-                >
-                  Occupied
-                </Badge>
-              ) : (
-                <span className="text-xs text-muted-foreground shrink-0">
-                  Empty
-                </span>
-              )}
-
-              <ChevronDown
-                className={cn(
-                  "h-4 w-4 text-muted-foreground transition-transform duration-200 shrink-0 ml-1",
-                  !hasOrder && "invisible",
-                  isOpen && "rotate-180",
+                {/* Switch icon near table number (owner/waiter only) */}
+                {hasOrder && role !== "kitchen" && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                      className={cn(
+                        "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors",
+                        availableTargetTables.length > 0
+                          ? "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                          : "text-muted-foreground/40 cursor-not-allowed",
+                      )}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (availableTargetTables.length === 0) return;
+                          setSwitchDialog({
+                            orderId: table.active_order!.id,
+                            currentTableNumber: table.table_number,
+                            availableTables: availableTargetTables,
+                          });
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key !== "Enter" && e.key !== " ") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (availableTargetTables.length === 0) return;
+                          setSwitchDialog({
+                            orderId: table.active_order!.id,
+                            currentTableNumber: table.table_number,
+                            availableTables: availableTargetTables,
+                          });
+                        }}
+                        aria-label="Switch table"
+                      >
+                        <ArrowLeftRight className="h-4 w-4" />
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent className="bg-primary text-white">
+                      {availableTargetTables.length > 0
+                        ? "Switch table"
+                        : "No empty table available"}
+                    </TooltipContent>
+                  </Tooltip>
                 )}
-              />
+              </div>
+
+              <div className="ml-3 flex shrink-0 items-center gap-2">
+                {/* Unread badge */}
+                {unread > 0 && (
+                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
+                    {unread > 9 ? "9+" : unread}
+                  </span>
+                )}
+
+                {/* Status badge */}
+                {hasOrder ? (
+                  <Badge
+                    variant="secondary"
+                    className="bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-xs px-2 py-0.5 shrink-0"
+                  >
+                    Occupied
+                  </Badge>
+                ) : (
+                  <span className="text-xs text-muted-foreground shrink-0">
+                    Empty
+                  </span>
+                )}
+
+                <ChevronDown
+                  className={cn(
+                    "h-4 w-4 text-muted-foreground transition-transform duration-200 shrink-0",
+                    !hasOrder && "invisible",
+                    isOpen && "rotate-180",
+                  )}
+                />
+              </div>
             </button>
 
             {/* Collapsed summary for occupied tables */}
@@ -218,8 +282,6 @@ export default function TableGridView({
                   <OrderSummary
                     order={table.active_order!}
                     role={role}
-                    tableNumber={table.table_number}
-                    availableTargetTables={availableTargetTables}
                     onEdit={() =>
                       onEditOrder(
                         table.id,
@@ -228,7 +290,6 @@ export default function TableGridView({
                       )
                     }
                     onPaid={onTablePaid}
-                    onSwitched={onTableSwitched}
                   />
                 ) : role !== "kitchen" ? (
                   <div className="flex gap-3 pt-4">
@@ -254,6 +315,20 @@ export default function TableGridView({
           </div>
         );
       })}
-    </div>
+      </div>
+
+      {switchDialog && (
+        <SwitchTableDialog
+          open={!!switchDialog}
+          orderId={switchDialog.orderId}
+          currentTableNumber={switchDialog.currentTableNumber}
+          availableTables={switchDialog.availableTables}
+          onOpenChange={(open) => {
+            if (!open) setSwitchDialog(null);
+          }}
+          onSwitched={onTableSwitched}
+        />
+      )}
+    </TooltipProvider>
   );
 }
