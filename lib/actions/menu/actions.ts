@@ -21,6 +21,10 @@ import {
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 
+function invalidateMenuCache(businessId: string) {
+  revalidateTag(`menu-${businessId}`);
+}
+
 // Helper function to extract file path from Supabase Storage URL
 function extractFilePathFromUrl(url: string): string | null {
   try {
@@ -138,24 +142,31 @@ export async function checkMenuSetupStatus(): Promise<{
       };
     }
 
-    const supabase = await createSupabaseServerClient();
+    const getCachedSetupStatus = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
+        const { data: setupStatus, error } = await supabase
+          .from("menu_setup_status")
+          .select("*")
+          .eq("business_id", businessId)
+          .single();
 
-    const { data: setupStatus, error } = await supabase
-      .from("menu_setup_status")
-      .select("*")
-      .eq("business_id", businessId)
-      .single();
+        if (error && error.code !== "PGRST116") {
+          // PGRST116 is "not found" error
+          throw error;
+        }
 
-    if (error && error.code !== "PGRST116") {
-      // PGRST116 is "not found" error
-      throw error;
-    }
+        return {
+          success: true,
+          isSetupComplete: setupStatus?.is_setup_complete || false,
+          setupStatus: setupStatus || undefined,
+        };
+      },
+      [`menu-setup-status-${businessId}`],
+      { revalidate: 300, tags: [`menu-${businessId}`] },
+    );
 
-    return {
-      success: true,
-      isSetupComplete: setupStatus?.is_setup_complete || false,
-      setupStatus: setupStatus || undefined,
-    };
+    return await getCachedSetupStatus();
   } catch (error) {
     console.error("Error checking menu setup status:", error);
     return {
@@ -196,7 +207,15 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
     return { success: true, category };
   } catch (error) {
     console.error("Error creating menu category:", error);
@@ -220,17 +239,23 @@ export async function getMenuCategories(): Promise<{
       return { success: false, error: "Business not found" };
     }
 
-    const supabase = await createSupabaseServerClient();
+    const getCachedCategories = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
+        const { data: categories, error } = await supabase
+          .from("menu_categories")
+          .select("*")
+          .eq("business_id", businessId)
+          .order("display_order", { ascending: true });
 
-    const { data: categories, error } = await supabase
-      .from("menu_categories")
-      .select("*")
-      .eq("business_id", businessId)
-      .order("display_order", { ascending: true });
+        if (error) throw error;
+        return { success: true, categories: categories || [] };
+      },
+      [`menu-categories-${businessId}`],
+      { revalidate: 300, tags: [`menu-${businessId}`] },
+    );
 
-    if (error) throw error;
-
-    return { success: true, categories: categories || [] };
+    return await getCachedCategories();
   } catch (error) {
     console.error("Error fetching menu categories:", error);
     return {
@@ -266,7 +291,15 @@ export async function updateMenuCategory(
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
     return { success: true, category };
   } catch (error) {
     console.error("Error updating menu category:", error);
@@ -313,7 +346,15 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
     }
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
     return { success: true };
   } catch (error) {
     console.error("Error deleting menu category:", error);
@@ -381,7 +422,15 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
     };
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
     return { success: true, item: completeItem };
   } catch (error) {
     console.error("Error creating menu item:", error);
@@ -518,6 +567,17 @@ export async function updateMenuItem(
       sizes: sizes.sort((a, b) => a.display_order - b.display_order),
     };
 
+    revalidatePath("/owner-dashboard/menu-setup");
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
+
     return { success: true, item: completeItem };
   } catch (error) {
     console.error("Error updating menu item:", error);
@@ -561,7 +621,15 @@ export async function deleteMenuItem(itemId: string): Promise<{
     }
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
     return { success: true };
   } catch (error) {
     console.error("Error deleting menu item:", error);
@@ -668,7 +736,15 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
     if (setupStatusError) throw setupStatusError;
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
+    try {
+      const bId = await getCurrentUserBusinessId();
+      if (bId) {
+        invalidateMenuCache(bId);
+        notifyAnalyticsUpdate(bId);
+      }
+    } catch (error) {
+      console.error("Cache revalidation failed:", error);
+    }
     return {
       success: true,
       message: `Menu setup completed successfully with ${categories.length} categories and ${totalItems} items!`,
@@ -747,6 +823,63 @@ export async function getCompleteMenu(): Promise<{
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to fetch menu",
+    };
+  }
+}
+
+export async function getMenuSetupBootstrap(): Promise<{
+  success: boolean;
+  isSetupComplete: boolean;
+  setupStatus?: MenuSetupStatus;
+  categories?: Array<
+    MenuCategory & { items: (MenuItem & { sizes: MenuItemSize[] })[] }
+  >;
+  error?: string;
+}> {
+  try {
+    const setupStatusResult = await checkMenuSetupStatus();
+    if (!setupStatusResult.success) {
+      return {
+        success: false,
+        isSetupComplete: false,
+        error: setupStatusResult.error || "Failed to load menu setup status",
+      };
+    }
+
+    if (!setupStatusResult.isSetupComplete) {
+      return {
+        success: true,
+        isSetupComplete: false,
+        setupStatus: setupStatusResult.setupStatus,
+        categories: [],
+      };
+    }
+
+    const menuResult = await getCompleteMenu();
+    if (!menuResult.success) {
+      return {
+        success: false,
+        isSetupComplete: true,
+        setupStatus: setupStatusResult.setupStatus,
+        error: menuResult.error || "Failed to load menu data",
+      };
+    }
+
+    return {
+      success: true,
+      isSetupComplete: true,
+      setupStatus: setupStatusResult.setupStatus,
+      categories: menuResult.categories || [],
+    };
+  } catch (error) {
+    console.error("Error loading menu setup bootstrap:", error);
+    return {
+      success: false,
+      isSetupComplete: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to load menu setup bootstrap",
     };
   }
 }

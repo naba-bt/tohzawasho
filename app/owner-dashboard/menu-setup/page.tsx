@@ -14,9 +14,9 @@ import {
 import { Plus } from "lucide-react";
 import * as React from "react";
 import {
-  checkMenuSetupStatus,
   completeMenuSetup,
   getCompleteMenu,
+  getMenuSetupBootstrap,
   deleteMenuCategory,
   updateMenuCategory,
 } from "@/lib/actions/menu/actions";
@@ -101,38 +101,25 @@ export default function MenuSetupPage() {
     async function checkSetupStatus() {
       try {
         setIsLoading(true);
-        // console.log("🔍 Checking menu setup status...");
-        const result = await checkMenuSetupStatus();
-        // console.log("📊 Setup status result:", result);
+        const result = await getMenuSetupBootstrap();
 
         if (result.success && result.isSetupComplete) {
           setIsMenuAlreadySetup(true);
           setIsQuickSetup(false);
           setCurrentStep("manage");
+          const categories = result.categories || [];
 
-          // Load existing menu data WITH items
-          // console.log("📋 Loading complete menu...");
-          const menuResult = await getCompleteMenu();
-          // console.log("📋 Complete menu result:", menuResult);
+          // Store complete menu data for CategoryCard
+          setCompleteMenuData(categories);
 
-          if (menuResult.success && menuResult.categories) {
-            // Store complete menu data for CategoryCard
-            setCompleteMenuData(menuResult.categories);
-
-            // Convert to simple format for management state
-            const convertedCategories = menuResult.categories.map(
-              (category) => ({
-                id: category.id,
-                title: category.name,
-                isOpen: false,
-                isEditing: false,
-              }),
-            );
-            // console.log("🏷️ Converted categories:", convertedCategories);
-            setManualCategories(convertedCategories);
-          }
-        } else {
-          // console.log("🆕 Menu not setup yet, showing template flow");
+          // Convert to simple format for management state
+          const convertedCategories = categories.map((category) => ({
+            id: category.id,
+            title: category.name,
+            isOpen: false,
+            isEditing: false,
+          }));
+          setManualCategories(convertedCategories);
         }
       } catch (error) {
         console.error("❌ Error checking menu setup status:", error);

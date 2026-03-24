@@ -73,6 +73,10 @@ function invalidateAnalyticsCache(businessId: string) {
   revalidateTag(`item-combinations-analytics-${businessId}`);
 }
 
+function invalidateOrderTablesCache(businessId: string) {
+  revalidateTag(`order-tables-${businessId}`);
+}
+
 // ---------------------------------------------------------------------------
 // Record payment — marks order as paid AND inserts a payments row atomically
 // ---------------------------------------------------------------------------
@@ -250,6 +254,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/transactions");
     revalidatePath("/owner-dashboard/dashboard");
+    invalidateOrderTablesCache(businessId);
     invalidateAnalyticsCache(businessId);
     notifyAnalyticsUpdate(businessId);
     return { success: true, payment: payment as Payment };

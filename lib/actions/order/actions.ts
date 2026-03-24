@@ -1,7 +1,7 @@
 ﻿// lib/actions/order/actions.ts
 "use server";
 
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import {
   CreateOrderDTO,
@@ -12,7 +12,8 @@ import {
   UpdateItemStatusDTO,
   UpdateOrderDTO,
 } from "@/lib/types/order";
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -52,6 +53,10 @@ function invalidateAnalyticsCache(businessId: string) {
   revalidateTag(`menu-item-analytics-${businessId}`);
   revalidateTag(`peak-hours-analytics-${businessId}`);
   revalidateTag(`item-combinations-analytics-${businessId}`);
+}
+
+function invalidateOrderTablesCache(businessId: string) {
+  revalidateTag(`order-tables-${businessId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -132,59 +137,113 @@ export async function getTablesWithOrderStatus(): Promise<{
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
-    const supabase = await createSupabaseServerClient();
-    const { data: tables, error: tablesError } = await supabase
-      .from("restaurant_tables")
-      .select("*")
-      .eq("business_id", businessId)
-      .eq("is_active", true)
-      .order("table_number", { ascending: true });
+    const getCachedTables = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
+        const { data: tables, error: tablesError } = await supabase
+          .from("restaurant_tables")
+          .select("*")
+          .eq("business_id", businessId)
+          .eq("is_active", true)
+          .order("table_number", { ascending: true });
 
-    if (tablesError) throw tablesError;
+        if (tablesError) throw tablesError;
 
-    const tableIds = (tables || []).map((t) => t.id);
-    let activeOrders: Order[] = [];
+        const tableIds = (tables || []).map((t) => t.id);
+        let activeOrders: Order[] = [];
 
-    if (tableIds.length > 0) {
-      const { data: orders, error: ordersError } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("business_id", businessId)
-        .eq("payment_status", "pending")
-        .in("table_id", tableIds);
-      if (ordersError) throw ordersError;
-      activeOrders = (orders || []) as Order[];
-    }
+        if (tableIds.length > 0) {
+          const { data: orders, error: ordersError } = await supabase
+            .from("orders")
+            .select("*")
+            .eq("business_id", businessId)
+            .eq("payment_status", "pending")
+            .in("table_id", tableIds);
+          if (ordersError) throw ordersError;
+          activeOrders = (orders || []) as Order[];
+        }
 
-    const tablesWithOrders: TableWithOrder[] = (tables || []).map((table) => ({
-      ...table,
-      active_order: activeOrders.find((o) => o.table_id === table.id) ?? null,
-    }));
-
-    // Sort: occupied tables first (oldest order first), then empty tables by table_number
-    tablesWithOrders.sort((a, b) => {
-      const aOrder = a.active_order;
-      const bOrder = b.active_order;
-      if (aOrder && bOrder) {
-        return (
-          new Date(aOrder.created_at).getTime() -
-          new Date(bOrder.created_at).getTime()
+        const tablesWithOrders: TableWithOrder[] = (tables || []).map(
+          (table) => ({
+            ...table,
+            active_order:
+              activeOrders.find((o) => o.table_id === table.id) ?? null,
+          }),
         );
-      }
-      if (aOrder) return -1;
-      if (bOrder) return 1;
-      return (
-        Number(a.table_number) - Number(b.table_number) ||
-        String(a.table_number).localeCompare(String(b.table_number))
-      );
-    });
 
-    return { success: true, tables: tablesWithOrders };
+        // Sort: occupied tables first (oldest order first), then empty tables by table_number
+        tablesWithOrders.sort((a, b) => {
+          const aOrder = a.active_order;
+          const bOrder = b.active_order;
+          if (aOrder && bOrder) {
+            return (
+              new Date(aOrder.created_at).getTime() -
+              new Date(bOrder.created_at).getTime()
+            );
+          }
+          if (aOrder) return -1;
+          if (bOrder) return 1;
+          return (
+            Number(a.table_number) - Number(b.table_number) ||
+            String(a.table_number).localeCompare(String(b.table_number))
+          );
+        });
+
+        return { success: true, tables: tablesWithOrders };
+      },
+      [`order-tables-${businessId}`],
+      { revalidate: 10, tags: [`order-tables-${businessId}`] },
+    );
+
+    return await getCachedTables();
   } catch (error) {
     console.error("Error fetching tables with order status:", error);
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to fetch tables",
+    };
+  }
+}
+
+export async function getOrderPageBootstrap(): Promise<{
+  success: boolean;
+  tables?: TableWithOrder[];
+  taxSettings?: TaxSettings;
+  error?: string;
+}> {
+  try {
+    const [tablesResult, taxResult] = await Promise.all([
+      getTablesWithOrderStatus(),
+      getTaxSettings(),
+    ]);
+
+    if (!tablesResult.success) {
+      return {
+        success: false,
+        error: tablesResult.error || "Failed to fetch tables",
+      };
+    }
+
+    if (!taxResult.success) {
+      return {
+        success: false,
+        error: taxResult.error || "Failed to fetch tax settings",
+      };
+    }
+
+    return {
+      success: true,
+      tables: tablesResult.tables || [],
+      taxSettings: taxResult.data,
+    };
+  } catch (error) {
+    console.error("Error fetching order bootstrap data:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Failed to fetch order bootstrap data",
     };
   }
 }
@@ -322,6 +381,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (orderError) throw orderError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateOrderTablesCache(businessId);
     invalidateAnalyticsCache(businessId);
     notifyAnalyticsUpdate(businessId);
     return { success: true, order: order as Order };
@@ -432,6 +492,7 @@ export async function updateOrder(
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateOrderTablesCache(businessId);
     invalidateAnalyticsCache(businessId);
     notifyAnalyticsUpdate(businessId);
     return { success: true, order: updatedOrder as Order };
@@ -499,6 +560,7 @@ export async function completePayment(orderId: string): Promise<{
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateOrderTablesCache(businessId);
     invalidateAnalyticsCache(businessId);
     notifyAnalyticsUpdate(businessId);
     return { success: true, order: completedOrder as Order };
@@ -625,6 +687,7 @@ export async function updateItemStatus(
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateOrderTablesCache(businessId);
     invalidateAnalyticsCache(businessId);
     notifyAnalyticsUpdate(businessId);
     return { success: true, order: updatedOrder as Order };
