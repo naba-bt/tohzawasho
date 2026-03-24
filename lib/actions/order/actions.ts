@@ -2,6 +2,7 @@
 "use server";
 
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import {
   CreateOrderDTO,
   MenuSearchResult,
@@ -11,7 +12,7 @@ import {
   UpdateItemStatusDTO,
   UpdateOrderDTO,
 } from "@/lib/types/order";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -40,6 +41,17 @@ export async function getCurrentUserBusinessId(): Promise<string | null> {
     .eq("id", user.id)
     .single();
   return profile?.employer_business_id || null;
+}
+
+// ---------------------------------------------------------------------------
+// Cache Invalidation Helper
+// ---------------------------------------------------------------------------
+
+function invalidateAnalyticsCache(businessId: string) {
+  revalidateTag(`revenue-analytics-${businessId}`);
+  revalidateTag(`menu-item-analytics-${businessId}`);
+  revalidateTag(`peak-hours-analytics-${businessId}`);
+  revalidateTag(`item-combinations-analytics-${businessId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -310,6 +322,8 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (orderError) throw orderError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
     return { success: true, order: order as Order };
   } catch (error) {
     console.error("Error creating order:", error);
@@ -418,6 +432,8 @@ export async function updateOrder(
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
     return { success: true, order: updatedOrder as Order };
   } catch (error) {
     console.error("Error updating order:", error);
@@ -483,6 +499,8 @@ export async function completePayment(orderId: string): Promise<{
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
     return { success: true, order: completedOrder as Order };
   } catch (error) {
     console.error("Error completing payment:", error);
@@ -607,6 +625,8 @@ export async function updateItemStatus(
     if (updateError) throw updateError;
 
     revalidatePath("/owner-dashboard/order");
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
     return { success: true, order: updatedOrder as Order };
   } catch (error) {
     console.error("Error updating item status:", error);

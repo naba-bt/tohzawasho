@@ -1,13 +1,14 @@
 "use server";
 
 import { getCurrentUserBusinessId } from "@/lib/actions/order/actions";
+import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   Payment,
   PaymentParticipant,
   RecordPaymentDTO,
 } from "@/lib/types/order";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 
 const MONEY_TOLERANCE = 0.01;
 
@@ -63,6 +64,13 @@ function inferHeaderFromParticipants(participants: PaymentParticipant[]) {
         : null,
     bank_name: allSameMethod ? (firstParticipant?.bank_name ?? null) : null,
   };
+}
+
+function invalidateAnalyticsCache(businessId: string) {
+  revalidateTag(`revenue-analytics-${businessId}`);
+  revalidateTag(`menu-item-analytics-${businessId}`);
+  revalidateTag(`peak-hours-analytics-${businessId}`);
+  revalidateTag(`item-combinations-analytics-${businessId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +249,9 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/transactions");
+    revalidatePath("/owner-dashboard/dashboard");
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
     return { success: true, payment: payment as Payment };
   } catch (error) {
     console.error("Error recording payment:", error);

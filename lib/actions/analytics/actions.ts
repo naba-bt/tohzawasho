@@ -25,21 +25,33 @@ async function getCurrentUserBusinessId(): Promise<string | null> {
   } = await supabase.auth.getUser();
   if (!user) return null;
 
-  // Try owner first
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-  if (businessInfo?.id) return businessInfo.id;
+  const userId = user.id;
 
-  // Fallback: waiter
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("employer_business_id")
-    .eq("id", user.id)
-    .single();
-  return profile?.employer_business_id || null;
+  const getCachedBusinessId = unstable_cache(
+    async () => {
+      const adminClient = supabaseAdmin;
+
+      // Try owner first
+      const { data: businessInfo } = await adminClient
+        .from("business_information")
+        .select("id")
+        .eq("user_id", userId)
+        .single();
+      if (businessInfo?.id) return businessInfo.id;
+
+      // Fallback: waiter
+      const { data: profile } = await adminClient
+        .from("user_profiles")
+        .select("employer_business_id")
+        .eq("id", userId)
+        .single();
+      return profile?.employer_business_id || null;
+    },
+    [`user-business-id-${userId}`],
+    { revalidate: 3600, tags: ["business_info"] },
+  );
+
+  return getCachedBusinessId();
 }
 
 /** Parse time range to get start and end dates */
@@ -454,7 +466,7 @@ export async function getRevenueAnalytics(
     return { success: true, analytics };
       },
       [`revenue-analytics-${businessId}-${JSON.stringify(timeRange)}`],
-      { revalidate: 300 } // 5 minutes
+      { revalidate: 300, tags: [`revenue-analytics-${businessId}`] } // 5 minutes
     );
 
     return await getCachedStats();
@@ -487,7 +499,9 @@ export async function getMenuItemAnalytics(
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
-    const supabase = await createSupabaseServerClient();
+    const getCachedStats = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
     // Fetch completed orders with payment timestamps from payments table
@@ -563,11 +577,17 @@ export async function getMenuItemAnalytics(
     const bestSellers = sortedByQuantity.slice(0, limitValue);
     const worstSellers = sortedByQuantity.slice(-limitValue).reverse();
 
-    return {
-      success: true,
-      best_sellers: bestSellers,
-      worst_sellers: worstSellers,
-    };
+            return {
+          success: true,
+          best_sellers: bestSellers,
+          worst_sellers: worstSellers,
+        };
+      },
+      [`menu-item-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || 10}`],
+      { revalidate: 300, tags: [`menu-item-analytics-${businessId}`] }
+    );
+
+    return await getCachedStats();
   } catch (error) {
     console.error("Error fetching menu item analytics:", error);
     return {
@@ -595,7 +615,9 @@ export async function getPeakHoursAnalytics(
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
-    const supabase = await createSupabaseServerClient();
+    const getCachedStats = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
     // Fetch orders by creation time (when orders were placed)
@@ -636,7 +658,13 @@ export async function getPeakHoursAnalytics(
       }))
       .sort((a, b) => a.hour - b.hour);
 
-    return { success: true, analytics };
+            return { success: true, analytics };
+      },
+      [`peak-hours-analytics-${businessId}-${JSON.stringify(timeRange)}`],
+      { revalidate: 300, tags: [`peak-hours-analytics-${businessId}`] }
+    );
+
+    return await getCachedStats();
   } catch (error) {
     console.error("Error fetching peak hours analytics:", error);
     return {
@@ -665,7 +693,9 @@ export async function getItemCombinations(
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
-    const supabase = await createSupabaseServerClient();
+    const getCachedStats = unstable_cache(
+      async () => {
+        const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
     // Fetch completed orders with payment timestamps from payments table
@@ -762,7 +792,13 @@ export async function getItemCombinations(
     const limitValue = limit || 10;
     const result = sortedCombinations.slice(0, limitValue);
 
-    return { success: true, combinations: result };
+            return { success: true, combinations: result };
+      },
+      [`item-combinations-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || 10}`],
+      { revalidate: 300, tags: [`item-combinations-analytics-${businessId}`] }
+    );
+
+    return await getCachedStats();
   } catch (error) {
     console.error("Error fetching item combinations analytics:", error);
     return {

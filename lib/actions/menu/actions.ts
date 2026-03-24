@@ -19,6 +19,7 @@ import {
   UpdateMenuItemDTO,
 } from "@/lib/types/menu-management";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 
 // Helper function to extract file path from Supabase Storage URL
 function extractFilePathFromUrl(url: string): string | null {
@@ -195,7 +196,7 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
+    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
     return { success: true, category };
   } catch (error) {
     console.error("Error creating menu category:", error);
@@ -265,7 +266,7 @@ export async function updateMenuCategory(
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
+    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
     return { success: true, category };
   } catch (error) {
     console.error("Error updating menu category:", error);
@@ -312,7 +313,7 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
     }
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
+    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
     return { success: true };
   } catch (error) {
     console.error("Error deleting menu category:", error);
@@ -380,7 +381,7 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
     };
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
+    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
     return { success: true, item: completeItem };
   } catch (error) {
     console.error("Error creating menu item:", error);
@@ -560,7 +561,7 @@ export async function deleteMenuItem(itemId: string): Promise<{
     }
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
+    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
     return { success: true };
   } catch (error) {
     console.error("Error deleting menu item:", error);
@@ -667,7 +668,7 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
     if (setupStatusError) throw setupStatusError;
 
     revalidatePath("/owner-dashboard/menu-setup");
-    try { const bId = await getCurrentUserBusinessId(); if (bId) revalidateTag(`menu-${bId}`); } catch (e) {}
+    try { const bId = await getCurrentUserBusinessId(); if (bId) { revalidateTag(`menu-`); notifyAnalyticsUpdate(bId); } } catch (error) { console.error("Cache revalidation failed:", error); }
     return {
       success: true,
       message: `Menu setup completed successfully with ${categories.length} categories and ${totalItems} items!`,

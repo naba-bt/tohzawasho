@@ -3,11 +3,20 @@ import { getItemCombinations } from "@/lib/actions/analytics/actions";
 import { AnalyticsTimeRange } from "@/lib/types/order";
 import { NextRequest, NextResponse } from "next/server";
 
-export async function POST(request: NextRequest) {
+export async function GET(request: NextRequest) {
   try {
-    const body = await request.json();
-    const timeRange: AnalyticsTimeRange = body;
-    const limit = body.limit || 10;
+    const { searchParams } = new URL(request.url);
+    const timeRangeString = searchParams.get("timeRange");
+    const limit = Number(searchParams.get("limit")) || 10;
+
+    if (!timeRangeString) {
+      return NextResponse.json(
+        { success: false, error: "timeRange query parameter is required" },
+        { status: 400 },
+      );
+    }
+
+    const timeRange: AnalyticsTimeRange = JSON.parse(timeRangeString);
 
     // Validate time range
     if (!timeRange.period && (!timeRange.start_date || !timeRange.end_date)) {
@@ -36,7 +45,7 @@ export async function POST(request: NextRequest) {
       message: `Found ${result.combinations?.length || 0} popular item combinations`,
     });
   } catch (error) {
-    console.error("Item combinations analytics POST error:", error);
+    console.error("Item combinations analytics GET error:", error);
     return NextResponse.json(
       { success: false, error: "Internal server error" },
       { status: 500 },
