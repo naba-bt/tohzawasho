@@ -130,48 +130,6 @@ export default function DashboardPage() {
     return `${hour - 12} PM`;
   };
 
-  const getWeekRange = (dateString: string) => {
-    const date = new Date(dateString);
-    // Get the day of the week (0 = Sunday, 1 = Monday, etc.)
-    const dayOfWeek = date.getDay();
-    // Calculate start of week (Sunday)
-    const startOfWeek = new Date(date);
-    startOfWeek.setDate(date.getDate() - dayOfWeek);
-    // Calculate end of week (Saturday)
-    const endOfWeek = new Date(startOfWeek);
-    endOfWeek.setDate(startOfWeek.getDate() + 6);
-
-    const startStr = startOfWeek.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-    const endStr = endOfWeek.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-
-    return `${startStr} - ${endStr}`;
-  };
-
-  const getMonthRange = (dateString: string) => {
-    const date = new Date(dateString);
-    // Get the first day of the month
-    const startOfMonth = new Date(date.getFullYear(), date.getMonth(), 1);
-    // Get the last day of the month
-    const endOfMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0);
-
-    const startStr = startOfMonth.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-    const endStr = endOfMonth.toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    });
-
-    return `${startStr} - ${endStr}`;
-  };
-
   const getCurrentPeriodLabel = () => {
     if (period === "custom" && customStartDate && customEndDate) {
       return `${new Date(customStartDate).toLocaleDateString()} - ${new Date(customEndDate).toLocaleDateString()}`;
@@ -210,16 +168,16 @@ export default function DashboardPage() {
         >
           <TabsList className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex">
             <TabsTrigger value="daily" className="text-xs sm:text-sm">
-              Daily
+              Today
             </TabsTrigger>
             <TabsTrigger value="weekly" className="text-xs sm:text-sm">
-              Weekly
+              Week
             </TabsTrigger>
             <TabsTrigger value="monthly" className="text-xs sm:text-sm">
-              Monthly
+              Month
             </TabsTrigger>
             <TabsTrigger value="yearly" className="text-xs sm:text-sm">
-              Yearly
+              Year
             </TabsTrigger>
             <TabsTrigger value="custom" className="text-xs sm:text-sm">
               Custom
@@ -350,13 +308,13 @@ export default function DashboardPage() {
               <CardHeader>
                 <CardTitle className="text-base sm:text-lg">
                   {period === "daily"
-                    ? "Daily Revenue (Last 30 Days)"
+                    ? "Revenue (Today)"
                     : period === "weekly"
-                      ? "Weekly Revenue (Last 12 Weeks)"
+                      ? "Revenue (This Week)"
                       : period === "monthly"
-                        ? "Monthly Revenue (Last 12 Months)"
+                        ? "Revenue (This Month)"
                         : period === "yearly"
-                          ? "Yearly Revenue (Last 5 Years)"
+                          ? "Revenue (This Year)"
                           : "Revenue Trend"}
                 </CardTitle>
               </CardHeader>
@@ -413,17 +371,24 @@ export default function DashboardPage() {
                                 {/* X-axis Label */}
                                 <div className="text-[10px] sm:text-xs text-muted-foreground text-center w-full truncate">
                                   {period === "yearly"
-                                    ? new Date(item.date).getFullYear()
-                                    : period === "monthly"
-                                      ? getMonthRange(item.date)
-                                      : period === "weekly"
-                                        ? getWeekRange(item.date)
-                                        : new Date(
-                                            item.date,
-                                          ).toLocaleDateString("en-US", {
+                                    ? new Date(item.date).toLocaleDateString(
+                                        "en-US",
+                                        { month: "short" },
+                                      )
+                                    : period === "daily"
+                                      ? new Date(
+                                          item.date,
+                                        ).toLocaleTimeString("en-US", {
+                                          hour: "numeric",
+                                          hour12: true,
+                                        })
+                                      : new Date(item.date).toLocaleDateString(
+                                          "en-US",
+                                          {
                                             month: "short",
                                             day: "numeric",
-                                          })}
+                                          },
+                                        )}
                                 </div>
                               </div>
                             );

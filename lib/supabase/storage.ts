@@ -20,7 +20,8 @@ export async function uploadFileToSupabase(
   file: File,
   bucket: string,
   folder: string = "",
-  customFileName?: string
+  customFileName?: string,
+  options?: { cacheControl?: string },
 ): Promise<StorageUploadResult> {
   try {
     const supabase = await createSupabaseServerClient();
@@ -37,6 +38,7 @@ export async function uploadFileToSupabase(
     // Generate file path
     const fileName = customFileName || file.name;
     const filePath = folder ? `${folder}/${fileName}` : fileName;
+    const cacheControl = options?.cacheControl || "3600";
 
     // Convert file to ArrayBuffer for upload
     const arrayBuffer = await file.arrayBuffer();
@@ -46,6 +48,7 @@ export async function uploadFileToSupabase(
       .from(bucket)
       .upload(filePath, arrayBuffer, {
         contentType: file.type,
+        cacheControl,
         upsert: false, // Don't overwrite existing files
       });
 
@@ -88,7 +91,8 @@ export async function uploadFileWithServiceRole(
   file: File,
   bucket: string,
   folder: string = "",
-  customFileName?: string
+  customFileName?: string,
+  options?: { cacheControl?: string },
 ): Promise<StorageUploadResult> {
   try {
     // Create Supabase client with service role key
@@ -107,6 +111,7 @@ export async function uploadFileWithServiceRole(
     // Generate file path
     const fileName = customFileName || file.name;
     const filePath = folder ? `${folder}/${fileName}` : fileName;
+    const cacheControl = options?.cacheControl || "3600";
 
     // Convert file to ArrayBuffer for upload
     const arrayBuffer = await file.arrayBuffer();
@@ -116,6 +121,7 @@ export async function uploadFileWithServiceRole(
       .from(bucket)
       .upload(filePath, arrayBuffer, {
         contentType: file.type,
+        cacheControl,
         upsert: false, // Don't overwrite existing files
       });
 
@@ -154,7 +160,7 @@ export async function uploadFileWithServiceRole(
  */
 export async function deleteFileFromSupabase(
   bucket: string,
-  filePath: string
+  filePath: string,
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const supabase = await createSupabaseServerClient();
@@ -187,7 +193,7 @@ export async function deleteFileFromSupabase(
  */
 export function generateUniqueFileName(
   originalName: string,
-  prefix?: string
+  prefix?: string,
 ): string {
   const timestamp = Date.now();
   const extension = originalName.split(".").pop();

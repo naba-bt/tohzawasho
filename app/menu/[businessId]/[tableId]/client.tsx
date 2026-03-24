@@ -226,11 +226,12 @@ export default function CustomerMenuClient({
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
-            {filteredItems.map((item) => (
+            {filteredItems.map((item, index) => (
               <MenuItemCard
                 key={item.id}
                 item={item}
                 onClick={() => handleItemClick(item)}
+                prioritizeLoading={index < 4}
               />
             ))}
           </div>

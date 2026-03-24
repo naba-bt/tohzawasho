@@ -19,8 +19,6 @@ export default function MenuItemModal({
   const fallbackImage = getDefaultMenuImage();
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [imageSrc, setImageSrc] = useState<string>(fallbackImage);
-  const isRemoteImage =
-    imageSrc.startsWith("http://") || imageSrc.startsWith("https://");
 
   // Reset state when modal opens with new item
   useEffect(() => {
@@ -74,7 +72,7 @@ export default function MenuItemModal({
       />
 
       {/* Modal */}
-      <div className="relative bg-white rounded-3xl mx-auto max-w-md w-full h-[50 vh] overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95 duration-200">
+      <div className="relative bg-white rounded-3xl mx-auto max-w-md w-full h-[50vh] overflow-hidden shadow-2xl flex flex-col animate-in zoom-in-95 duration-200">
         {/* Close button */}
         <button
           onClick={onClose}
@@ -89,7 +87,7 @@ export default function MenuItemModal({
             src={imageSrc}
             alt={item.name}
             fill
-            unoptimized={isRemoteImage}
+            unoptimized
             className="object-cover transition-transform duration-300 hover:scale-105"
             sizes="(max-width: 768px) 100vw, 50vw"
             onError={() => {
