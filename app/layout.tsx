@@ -58,7 +58,7 @@ export default function RootLayout({
       </head>
       <body className={`${poppins.variable} bg-screen`}>
         <AuthProvider>
-          {children} <Toaster position="top-right" />
+          {children} <Toaster position="top-right" containerClassName="print:hidden" />
         </AuthProvider>
       </body>
     </html>

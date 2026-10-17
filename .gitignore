@@ -41,3 +41,8 @@ yarn-error.log*
 next-env.d.ts
 
 /lib/generated/prisma
+
+# claude code context
+CLAUDE.md
+.mcp.json
+*.local.md

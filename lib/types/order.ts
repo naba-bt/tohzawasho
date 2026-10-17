@@ -178,6 +178,44 @@ export interface Payment {
   order?: { total: number };
 }
 
+export interface ReceiptLineItem {
+  item_name: string;
+  size_name: string;
+  quantity: number;
+  unit_price: number;
+  subtotal: number;
+}
+
+// One payer line on the receipt (no phone numbers — the bill is handed to customers)
+export interface ReceiptPaymentLine {
+  person_index: number;
+  bank_name: BankName;
+  journal_number: string | null;
+  amount: number;
+}
+
+export interface ReceiptData {
+  payment_id: string;
+  order_id: string;
+  paid_at: string;
+  table_number: string;
+  payment_mode: PaymentMode;
+  split_strategy: SplitStrategy;
+  paid_by: ReceiptPaymentLine[];
+  restaurant: {
+    business_name: string;
+    location: string;
+    phone_number?: string | null;
+  };
+  items: ReceiptLineItem[];
+  subtotal: number;
+  gst_rate: number;
+  gst_amount: number;
+  service_charge_rate: number;
+  service_charge_amount: number;
+  total: number;
+}
+
 // Analytics types
 export interface RevenueAnalytics {
   total_revenue: number;

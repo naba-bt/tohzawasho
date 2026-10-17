@@ -33,6 +33,7 @@ import {
   ChevronUp,
   Loader2,
   Pencil,
+  Printer,
   Search,
   X,
   XIcon,
@@ -173,6 +174,11 @@ export default function TransactionsTable({ payments }: Props) {
     } finally {
       setSaving(false);
     }
+  };
+
+  const openReceipt = (paymentId: string) => {
+    const returnTo = encodeURIComponent("/owner-dashboard/transactions");
+    router.push(`/receipt/${paymentId}?returnTo=${returnTo}`);
   };
 
   const filtered = useMemo(() => {
@@ -328,7 +334,7 @@ export default function TransactionsTable({ payments }: Props) {
           {/* Scrollable table */}
           <div className="rounded-xl border shadow-sm overflow-hidden">
             <div className="overflow-x-auto overflow-y-auto max-h-[60vh]">
-              <Table className="min-w-[720px] table-fixed">
+              <Table className="min-w-[860px] table-fixed">
                 <TableHeader className="sticky top-0 z-10 bg-muted/80 backdrop-blur">
                   <TableRow>
                     <TableHead
@@ -349,7 +355,7 @@ export default function TransactionsTable({ payments }: Props) {
                     <TableHead className="w-1/6 text-right whitespace-nowrap">
                       Amount
                     </TableHead>
-                    <TableHead className="w-1/6 whitespace-nowrap text-right">
+                    <TableHead className="w-[220px] whitespace-nowrap text-right">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -398,28 +404,39 @@ export default function TransactionsTable({ payments }: Props) {
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                setExpandedId((prev) =>
-                                  prev === p.id ? null : p.id,
-                                )
-                              }
-                              className="h-8 px-2 text-muted-foreground hover:text-foreground justify-end"
-                            >
-                              {isExpanded ? (
-                                <>
-                                  <ChevronUp className="h-3.5 w-3.5 mr-1" />{" "}
-                                  Hide
-                                </>
-                              ) : (
-                                <>
-                                  <ChevronDown className="h-3.5 w-3.5 mr-1" />{" "}
-                                  Details
-                                </>
-                              )}
-                            </Button>
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openReceipt(p.id)}
+                                className="h-8 px-2"
+                              >
+                                <Printer className="h-3.5 w-3.5 mr-1" />
+                                View Bill
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setExpandedId((prev) =>
+                                    prev === p.id ? null : p.id,
+                                  )
+                                }
+                                className="h-8 px-2 text-muted-foreground hover:text-foreground justify-end"
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <ChevronUp className="h-3.5 w-3.5 mr-1" />{" "}
+                                    Hide
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="h-3.5 w-3.5 mr-1" />{" "}
+                                    Details
+                                  </>
+                                )}
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
 
