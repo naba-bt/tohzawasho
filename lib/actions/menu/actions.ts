@@ -22,7 +22,7 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 
 function invalidateMenuCache(businessId: string) {
-  revalidateTag(`menu-${businessId}`);
+  revalidateTag(`menu-${businessId}`, { expire: 0 });
 }
 
 // Helper function to extract file path from Supabase Storage URL
