@@ -98,6 +98,7 @@ function normalizeReceiptItems(items: unknown): ReceiptLineItem[] {
       const subtotal = round2(Number(row.subtotal || quantity * unitPrice));
 
       return {
+        line_id: row.line_id,
         item_name: row.item_name || "Unknown item",
         size_name: row.size_name || "Regular",
         quantity,
@@ -598,7 +599,7 @@ export async function getReceiptData(paymentId: string): Promise<{
 
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, table_id, items, subtotal, gst_rate, service_charge_rate, total")
+      .select("id, table_id, items, subtotal, gst_rate, service_charge_rate")
       .eq("id", payment.order_id)
       .eq("business_id", businessId)
       .single();
@@ -653,9 +654,8 @@ export async function getReceiptData(paymentId: string): Promise<{
     const serviceChargeRate = round2(Number(order.service_charge_rate || 0));
     const gstAmount = round2(subtotal * (gstRate / 100));
     const serviceChargeAmount = round2(subtotal * (serviceChargeRate / 100));
-    const total = round2(
-      Number(order.total || subtotal + gstAmount + serviceChargeAmount),
-    );
+    // Derive the total from the printed lines so the bill always adds up.
+    const total = round2(subtotal + gstAmount + serviceChargeAmount);
 
     const paidBy: ReceiptPaymentLine[] = (
       (payment.participants_json as PaymentParticipant[] | null) ?? []

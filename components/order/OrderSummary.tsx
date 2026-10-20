@@ -8,6 +8,7 @@ import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 
 interface OrderSummaryProps {
   order: Order;
@@ -236,10 +237,13 @@ export default function OrderSummary({
           onClose={() => setShowPayConfirm(false)}
           onSuccess={(paymentId) => {
             setShowPayConfirm(false);
-            onPaid();
             if (paymentId) {
+              // Leaving the page, so no need to refresh the table list first.
               openReceiptPage(paymentId);
+              return;
             }
+            toast("Payment recorded. Open the bill from Transactions.");
+            onPaid();
           }}
         />
       )}

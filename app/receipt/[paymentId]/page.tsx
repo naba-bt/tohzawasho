@@ -135,7 +135,7 @@ export default async function ReceiptPage({
           </thead>
           <tbody>
             {receipt.items.map((item, index) => (
-              <tr key={`${item.item_name}-${item.size_name}-${index}`}>
+              <tr key={item.line_id ?? `${item.item_name}-${item.size_name}-${index}`}>
                 <td>
                   <div className={styles.itemName}>{item.item_name}</div>
                   <div className={styles.itemSize}>{item.size_name}</div>

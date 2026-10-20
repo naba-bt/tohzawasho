@@ -179,6 +179,7 @@ export interface Payment {
 }
 
 export interface ReceiptLineItem {
+  line_id?: string;
   item_name: string;
   size_name: string;
   quantity: number;

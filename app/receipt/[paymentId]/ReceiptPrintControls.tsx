@@ -20,10 +20,17 @@ export default function ReceiptPrintControls({
   useEffect(() => {
     if (!autoPrint || hasPrintedRef.current) return;
     hasPrintedRef.current = true;
-    const timer = window.setTimeout(() => {
-      window.print();
-    }, 150);
-    return () => window.clearTimeout(timer);
+    let cancelled = false;
+    let timer: number | undefined;
+    // Wait for web fonts so the first print isn't laid out with fallback fonts.
+    document.fonts.ready.then(() => {
+      if (cancelled) return;
+      timer = window.setTimeout(() => window.print(), 150);
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [autoPrint]);
 
   return (
