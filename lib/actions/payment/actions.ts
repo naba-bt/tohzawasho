@@ -67,14 +67,14 @@ function inferHeaderFromParticipants(participants: PaymentParticipant[]) {
 }
 
 function invalidateAnalyticsCache(businessId: string) {
-  revalidateTag(`revenue-analytics-${businessId}`);
-  revalidateTag(`menu-item-analytics-${businessId}`);
-  revalidateTag(`peak-hours-analytics-${businessId}`);
-  revalidateTag(`item-combinations-analytics-${businessId}`);
+  revalidateTag(`revenue-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`menu-item-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`peak-hours-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`item-combinations-analytics-${businessId}`, { expire: 0 });
 }
 
 function invalidateOrderTablesCache(businessId: string) {
-  revalidateTag(`order-tables-${businessId}`);
+  revalidateTag(`order-tables-${businessId}`, { expire: 0 });
 }
 
 // ---------------------------------------------------------------------------
