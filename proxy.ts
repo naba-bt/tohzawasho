@@ -1,4 +1,4 @@
-// middleware.ts - FIXED VERSION
+// proxy.ts (Next.js 16 renamed middleware to proxy; runs on the Node.js runtime)
 import { createServerClient } from "@supabase/ssr";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -27,7 +27,7 @@ const restaurantOwnerRoutes = [
   "/api/restaurant",
 ];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   // --- SEO: Redirect www to non-www to prevent duplicate content ---
   const host = request.headers.get("host") || "";
   if (host.startsWith("www.")) {
