@@ -7,10 +7,13 @@ import {
   Payment,
   PaymentParticipant,
   ReceiptData,
-  ReceiptLineItem,
-  ReceiptPaymentLine,
   RecordPaymentDTO,
 } from "@/lib/types/order";
+import {
+  buildPaidByLines,
+  computeReceiptTotals,
+  normalizeReceiptItems,
+} from "@/lib/utils/receipt";
 import { revalidatePath, revalidateTag } from "next/cache";
 
 const MONEY_TOLERANCE = 0.01;
@@ -78,35 +81,6 @@ function invalidateAnalyticsCache(businessId: string) {
 
 function invalidateOrderTablesCache(businessId: string) {
   revalidateTag(`order-tables-${businessId}`, { expire: 0 });
-}
-
-function normalizeReceiptItems(items: unknown): ReceiptLineItem[] {
-  if (!Array.isArray(items)) return [];
-
-  return items
-    .map((item) => {
-      const row = item as Partial<ReceiptLineItem> & {
-        item_name?: string;
-        size_name?: string;
-        unit_price?: number | string;
-        quantity?: number | string;
-        subtotal?: number | string;
-      };
-
-      const quantity = Number(row.quantity || 0);
-      const unitPrice = round2(Number(row.unit_price || 0));
-      const subtotal = round2(Number(row.subtotal || quantity * unitPrice));
-
-      return {
-        line_id: row.line_id,
-        item_name: row.item_name || "Unknown item",
-        size_name: row.size_name || "Regular",
-        quantity,
-        unit_price: unitPrice,
-        subtotal,
-      };
-    })
-    .filter((item) => item.quantity > 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -649,27 +623,14 @@ export async function getReceiptData(paymentId: string): Promise<{
     }
 
     const items = normalizeReceiptItems(order.items);
-    const subtotal = round2(Number(order.subtotal || 0));
-    const gstRate = round2(Number(order.gst_rate || 0));
-    const serviceChargeRate = round2(Number(order.service_charge_rate || 0));
-    const gstAmount = round2(subtotal * (gstRate / 100));
-    const serviceChargeAmount = round2(subtotal * (serviceChargeRate / 100));
-    // Derive the total from the printed lines so the bill always adds up.
-    const total = round2(subtotal + gstAmount + serviceChargeAmount);
-
-    const paidBy: ReceiptPaymentLine[] = (
-      (payment.participants_json as PaymentParticipant[] | null) ?? []
-    )
-      .map((participant, index) => ({
-        person_index: participant.person_index || index + 1,
-        bank_name: participant.bank_name,
-        journal_number:
-          participant.bank_name === "Cash"
-            ? null
-            : participant.journal_number || null,
-        amount: round2(Number(participant.amount || 0)),
-      }))
-      .sort((a, b) => a.person_index - b.person_index);
+    const totals = computeReceiptTotals(
+      order.subtotal,
+      order.gst_rate,
+      order.service_charge_rate,
+    );
+    const paidBy = buildPaidByLines(
+      payment.participants_json as PaymentParticipant[] | null,
+    );
 
     const receipt: ReceiptData = {
       payment_id: payment.id,
@@ -686,12 +647,7 @@ export async function getReceiptData(paymentId: string): Promise<{
         phone_number: businessPhone,
       },
       items,
-      subtotal,
-      gst_rate: gstRate,
-      gst_amount: gstAmount,
-      service_charge_rate: serviceChargeRate,
-      service_charge_amount: serviceChargeAmount,
-      total,
+      ...totals,
     };
 
     return { success: true, receipt };
