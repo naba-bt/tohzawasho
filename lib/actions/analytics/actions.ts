@@ -12,6 +12,14 @@ import {
   PeakHoursAnalytics,
   RevenueAnalytics,
 } from "@/lib/types/order";
+import {
+  fillDailyRevenue,
+  fillHourlyRevenue,
+  fillMonthlyRevenue,
+  getDateRange,
+  revenueBucketKey,
+} from "@/lib/utils/analytics-dates";
+import { zonedHour } from "@/lib/utils/timezone";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -54,186 +62,12 @@ async function getCurrentUserBusinessId(): Promise<string | null> {
   return getCachedBusinessId();
 }
 
-/** Parse time range to get start and end dates */
-function getDateRange(timeRange: AnalyticsTimeRange): {
-  startDate: Date;
-  endDate: Date;
-} {
-  const now = new Date();
-  let startDate: Date;
-  let endDate = new Date(now);
-
-  if (timeRange.start_date && timeRange.end_date) {
-    // Custom date range
-    startDate = new Date(timeRange.start_date);
-    startDate.setHours(0, 0, 0, 0);
-    endDate = new Date(timeRange.end_date);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "daily") {
-    // Today only
-    startDate = new Date(now);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "weekly") {
-    // This week (Monday to Sunday)
-    const dayOfWeek = now.getDay();
-    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // days since Monday
-    startDate = new Date(now);
-    startDate.setDate(now.getDate() - diff);
-    startDate.setHours(0, 0, 0, 0);
-    
-    // End on Sunday
-    endDate = new Date(startDate);
-    endDate.setDate(startDate.getDate() + 6);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "monthly") {
-    // Current month (1st to current)
-    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "yearly") {
-    // Current year (Jan 1 to current)
-    startDate = new Date(now.getFullYear(), 0, 1);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else {
-    // Default to today
-    startDate = new Date(now);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  }
-
-  return { startDate, endDate };
-}
-
 /** Parse time range to get current period dates (for menu items analytics) */
 function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
   startDate: Date;
   endDate: Date;
 } {
   return getDateRange(timeRange);
-}
-
-/** Fill in missing hours with zero revenue for today */
-function fillHourlyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-  current.setHours(0, 0, 0, 0);
-
-  const endDateNorm = new Date(endDate);
-  const now = new Date();
-  
-  // Cap it at the current time so we don't show future hours today
-  if (endDateNorm.getTime() > now.getTime()) {
-    endDateNorm.setTime(now.getTime());
-  }
-
-  while (current.getTime() <= endDateNorm.getTime()) {
-    const year = current.getFullYear();
-    const month = String(current.getMonth() + 1).padStart(2, "0");
-    const day = String(current.getDate()).padStart(2, "0");
-    const hour = String(current.getHours()).padStart(2, "0");
-    
-    // Create an ISO string-like format for Date parsing in frontend
-    // Note: use local time so we format it without Z.
-    // e.g. "2023-10-15T09:00:00"
-    const hourKey = `${year}-${month}-${day}T${hour}:00:00`;
-    const data = revenueMap.get(hourKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date: hourKey,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-    current.setHours(current.getHours() + 1);
-  }
-
-  return result;
-}
-
-/** Fill in missing dates with zero revenue */
-function fillDailyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-  current.setHours(0, 0, 0, 0);
-
-  const endDateNorm = new Date(endDate);
-  endDateNorm.setHours(23, 59, 59, 999);
-
-  while (current.getTime() <= endDateNorm.getTime()) {
-    // Use local date to avoid timezone issues
-    const year = current.getFullYear();
-    const month = String(current.getMonth() + 1).padStart(2, "0");
-    const day = String(current.getDate()).padStart(2, "0");
-    const dateKey = `${year}-${month}-${day}`;
-    const data = revenueMap.get(dateKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date: dateKey,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-    current.setDate(current.getDate() + 1);
-  }
-
-  return result;
-}
-
-/** Fill in missing months with zero revenue */
-function fillMonthlyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-
-  // Get first day of start month
-  const startYear = startDate.getFullYear();
-  const startMonth = startDate.getMonth();
-
-  // Get first day of end month (include the entire end month)
-  const endYear = endDate.getFullYear();
-  const endMonth = endDate.getMonth();
-
-  let currentYear = startYear;
-  let currentMonth = startMonth;
-
-  while (
-    currentYear < endYear ||
-    (currentYear === endYear && currentMonth <= endMonth)
-  ) {
-    const monthKey =
-      currentYear === startYear && currentMonth < 10
-        ? `${currentYear}-0${currentMonth + 1}`
-        : currentMonth < 10
-          ? `${currentYear}-0${currentMonth + 1}`
-          : `${currentYear}-${currentMonth + 1}`;
-
-    const data = revenueMap.get(monthKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date:
-        currentMonth < 9
-          ? `${currentYear}-0${currentMonth + 1}-01`
-          : `${currentYear}-${currentMonth + 1}-01`,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-
-    // Move to next month
-    currentMonth++;
-    if (currentMonth > 11) {
-      currentMonth = 0;
-      currentYear++;
-    }
-  }
-
-  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -350,28 +184,7 @@ export async function getRevenueAnalytics(
       }
 
       if (paymentDate) {
-        const paymentDateTime = new Date(paymentDate);
-        let key: string;
-
-        if (timeRange.period === "yearly") {
-          // Group by month (YYYY-MM)
-          const year = paymentDateTime.getFullYear();
-          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
-          key = `${year}-${month}`;
-        } else if (timeRange.period === "daily") {
-          // Group by hour
-          const year = paymentDateTime.getFullYear();
-          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
-          const day = String(paymentDateTime.getDate()).padStart(2, "0");
-          const hour = String(paymentDateTime.getHours()).padStart(2, "0");
-          key = `${year}-${month}-${day}T${hour}:00:00`;
-        } else {
-          // Daily grouping (default for "weekly", "monthly", and custom)
-          const year = paymentDateTime.getFullYear();
-          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
-          const day = String(paymentDateTime.getDate()).padStart(2, "0");
-          key = `${year}-${month}-${day}`;
-        }
+        const key = revenueBucketKey(new Date(paymentDate), timeRange.period);
 
         const existing = revenueMap.get(key) || { revenue: 0, orders: 0 };
         revenueMap.set(key, {
@@ -640,7 +453,7 @@ export async function getPeakHoursAnalytics(
 
     ordersList.forEach((order) => {
       if (order.created_at) {
-        const hour = new Date(order.created_at).getHours();
+        const hour = zonedHour(new Date(order.created_at));
         const existing = hourlyMap.get(hour) || { order_count: 0, revenue: 0 };
         hourlyMap.set(hour, {
           order_count: existing.order_count + 1,
