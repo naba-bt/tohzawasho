@@ -623,14 +623,14 @@ export async function getPeakHoursAnalytics(
     // Fetch orders by creation time (when orders were placed)
     const { data: orders, error: ordersError } = await supabase
       .from("orders")
-      .select("*")
+      .select("created_at, total")
       .eq("business_id", businessId)
       .gte("created_at", startDate.toISOString())
       .lte("created_at", endDate.toISOString());
 
     if (ordersError) throw ordersError;
 
-    const ordersList = (orders || []) as Order[];
+    const ordersList = (orders || []) as Pick<Order, "created_at" | "total">[];
 
     // Group by hour (based on when order was created)
     const hourlyMap = new Map<
