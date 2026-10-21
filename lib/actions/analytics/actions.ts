@@ -620,43 +620,24 @@ export async function getPeakHoursAnalytics(
         const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
-    // Fetch orders by creation time (when orders were placed)
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select("created_at, total")
-      .eq("business_id", businessId)
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Pick<Order, "created_at" | "total">[];
-
-    // Group by hour (based on when order was created)
-    const hourlyMap = new Map<
-      number,
-      { order_count: number; revenue: number }
-    >();
-
-    ordersList.forEach((order) => {
-      if (order.created_at) {
-        const hour = new Date(order.created_at).getHours();
-        const existing = hourlyMap.get(hour) || { order_count: 0, revenue: 0 };
-        hourlyMap.set(hour, {
-          order_count: existing.order_count + 1,
-          revenue: existing.revenue + Number(order.total),
-        });
-      }
+    // Aggregate by hour of creation in Postgres (see migrations/20260421_peak_hours_rpc.sql).
+    // Hour is bucketed in the server's timezone, matching the previous Date#getHours() behaviour.
+    const { data: rows, error: rpcError } = await supabase.rpc("get_peak_hours", {
+      p_business_id: businessId,
+      p_start: startDate.toISOString(),
+      p_end: endDate.toISOString(),
+      p_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     });
 
-    // Convert to array and sort by hour
-    const analytics: PeakHoursAnalytics[] = Array.from(hourlyMap.entries())
-      .map(([hour, data]) => ({
-        hour,
-        order_count: data.order_count,
-        revenue: data.revenue,
-      }))
-      .sort((a, b) => a.hour - b.hour);
+    if (rpcError) throw rpcError;
+
+    const analytics: PeakHoursAnalytics[] = (
+      (rows ?? []) as Array<{ hour: number; order_count: number; revenue: number }>
+    ).map((row) => ({
+      hour: Number(row.hour),
+      order_count: Number(row.order_count),
+      revenue: Number(row.revenue),
+    }));
 
             return { success: true, analytics };
       },
