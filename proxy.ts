@@ -199,6 +199,16 @@ export async function proxy(request: NextRequest) {
     );
   }
 
+  // Bills (/receipt/*) are for owners and waiters. Kitchen staff only handle
+  // preparation, so send them back to the order page. getReceiptData enforces
+  // the same rule server-side; this is defense in depth.
+  if (
+    profile?.role === "kitchen" &&
+    (path === "/receipt" || path.startsWith("/receipt/"))
+  ) {
+    return NextResponse.redirect(new URL("/owner-dashboard/order", request.url));
+  }
+
   // User can access the requested page
   return response;
 }
