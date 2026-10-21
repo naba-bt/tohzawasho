@@ -17,7 +17,13 @@ const eslintConfig = defineConfig([
       "react-hooks/static-components": "warn",
     },
   },
-  globalIgnores([".next/**", "out/**", "build/**", "next-env.d.ts"]),
+  globalIgnores([
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+    ".claude/**",
+  ]),
 ]);
 
 export default eslintConfig;
