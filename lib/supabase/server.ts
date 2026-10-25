@@ -14,6 +14,8 @@ export async function createSupabaseServerClient() {
         getAll() {
           return cookieStore.getAll();
         },
+        // The second (cache headers) argument is ignored: cookies() can't set
+        // response headers. proxy.ts applies them when it refreshes the session.
         setAll(cookiesToSet) {
           try {
             cookiesToSet.forEach(({ name, value, options }) =>
