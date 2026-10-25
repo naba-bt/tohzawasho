@@ -1,5 +1,5 @@
 // lib/email/service.ts
-import nodemailer from "nodemailer";
+import nodemailer, { type Transporter } from "nodemailer";
 
 // Utility function to get current year for email footers
 const getCurrentYear = (): number => {
@@ -45,9 +45,9 @@ const emailConfig: EmailConfig = {
 };
 
 // Create reusable transporter
-let transporter: nodemailer.Transporter | null = null;
+let transporter: Transporter | null = null;
 
-const getTransporter = (): nodemailer.Transporter => {
+const getTransporter = (): Transporter => {
   if (!transporter) {
     transporter = nodemailer.createTransport(emailConfig);
   }

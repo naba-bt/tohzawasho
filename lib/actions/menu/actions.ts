@@ -23,7 +23,7 @@ import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
 function invalidateMenuCache(businessId: string) {
-  revalidateTag(`menu-${businessId}`);
+  revalidateTag(`menu-${businessId}`, { expire: 0 });
 }
 
 // Helper function to extract file path from Supabase Storage URL

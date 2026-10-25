@@ -17,11 +17,18 @@ import {
   BANK_OPTIONS,
   BankName,
   OrderItemDetail,
-  ParticipantSelectedItem,
   PaymentMode,
   RecordPaymentDTO,
   SplitStrategy,
 } from "@/lib/types/order";
+import {
+  amountsFromPercentages,
+  distributeByItem,
+  distributeEqual,
+  round2,
+  toSelectedItems,
+  type UniqueOrderItem,
+} from "@/lib/utils/split-bill";
 import toast from "react-hot-toast";
 
 type ParticipantForm = {
@@ -34,30 +41,15 @@ type ParticipantForm = {
   percentage: number;
 };
 
-type UniqueOrderItem = {
-  item_key: string;
-  menu_item_id: string;
-  size_id: string;
-  item_name: string;
-  size_name: string;
-  unit_price: number;
-  quantity: number;
-  subtotal: number;
-};
-
 interface PaymentDialogProps {
   orderId: string;
   orderItems: OrderItemDetail[];
   totalAmount: number;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (paymentId: string) => void;
 }
 
 const MIN_SPLIT_PARTICIPANTS = 2;
-
-function round2(value: number) {
-  return Math.round(value * 100) / 100;
-}
 
 function createParticipant(index: number): ParticipantForm {
   const random = Math.random().toString(36).slice(2, 8);
@@ -70,50 +62,6 @@ function createParticipant(index: number): ParticipantForm {
     amount: 0,
     percentage: 0,
   };
-}
-
-function distributeEqual(totalAmount: number, participantCount: number) {
-  if (participantCount <= 0) return [];
-  const base = round2(totalAmount / participantCount);
-  const amounts = Array.from({ length: participantCount }, () => base);
-  const used = round2(base * participantCount);
-  const diff = round2(totalAmount - used);
-  amounts[participantCount - 1] = round2(amounts[participantCount - 1] + diff);
-  return amounts;
-}
-
-function amountsFromPercentages(
-  totalAmount: number,
-  percentages: number[],
-): number[] {
-  if (!percentages.length) return [];
-  const amounts = percentages.map((p) => round2(totalAmount * (p / 100)));
-  const used = round2(amounts.reduce((sum, value) => sum + value, 0));
-  const diff = round2(totalAmount - used);
-  amounts[amounts.length - 1] = round2(amounts[amounts.length - 1] + diff);
-  return amounts;
-}
-
-function toSelectedItems(
-  uniqueItems: UniqueOrderItem[],
-  allocationByItem: Record<string, number>,
-): ParticipantSelectedItem[] {
-  return uniqueItems
-    .map((item) => {
-      const quantity = Number(allocationByItem[item.item_key] || 0);
-      if (quantity <= 0) return null;
-      return {
-        selection_id: `${item.item_key}`,
-        menu_item_id: item.menu_item_id,
-        size_id: item.size_id,
-        item_name: item.item_name,
-        size_name: item.size_name,
-        unit_price: item.unit_price,
-        quantity,
-        subtotal: round2(quantity * item.unit_price),
-      };
-    })
-    .filter(Boolean) as ParticipantSelectedItem[];
 }
 
 export default function PaymentDialog({
@@ -241,19 +189,10 @@ export default function PaymentDialog({
     return base.map((value) => round2(value));
   }, [effectiveParticipantCount, itemAllocations, uniqueItems]);
 
-  const splitByItemAmounts = useMemo(() => {
-    if (!byItemBaseAmounts.length) return [];
-    const extras = round2(totalAmount - orderSubtotal);
-    const raw = byItemBaseAmounts.map((base) => {
-      if (orderSubtotal <= 0)
-        return round2(totalAmount / byItemBaseAmounts.length);
-      return round2(base + extras * (base / orderSubtotal));
-    });
-    const used = round2(raw.reduce((sum, value) => sum + value, 0));
-    const diff = round2(totalAmount - used);
-    raw[raw.length - 1] = round2(raw[raw.length - 1] + diff);
-    return raw;
-  }, [byItemBaseAmounts, orderSubtotal, totalAmount]);
+  const splitByItemAmounts = useMemo(
+    () => distributeByItem(byItemBaseAmounts, orderSubtotal, totalAmount),
+    [byItemBaseAmounts, orderSubtotal, totalAmount],
+  );
 
   useEffect(() => {
     const target = effectiveParticipantCount;
@@ -472,8 +411,9 @@ export default function PaymentDialog({
 
       const result = await recordPayment(dto);
       if (result.success) {
+        const paymentId = result.payment?.id ?? "";
         toast.success("Payment recorded!");
-        onSuccess();
+        onSuccess(paymentId);
       } else {
         toast.error(result.error ?? "Failed to record payment");
       }

@@ -67,14 +67,14 @@ function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] 
 // ---------------------------------------------------------------------------
 
 function invalidateAnalyticsCache(businessId: string) {
-  revalidateTag(`revenue-analytics-${businessId}`);
-  revalidateTag(`menu-item-analytics-${businessId}`);
-  revalidateTag(`peak-hours-analytics-${businessId}`);
-  revalidateTag(`item-combinations-analytics-${businessId}`);
+  revalidateTag(`revenue-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`menu-item-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`peak-hours-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`item-combinations-analytics-${businessId}`, { expire: 0 });
 }
 
 function invalidateOrderTablesCache(businessId: string) {
-  revalidateTag(`order-tables-${businessId}`);
+  revalidateTag(`order-tables-${businessId}`, { expire: 0 });
 }
 
 // ---------------------------------------------------------------------------
@@ -221,6 +221,12 @@ export async function getTablesWithOrderStatus(): Promise<{
       error: error instanceof Error ? error.message : "Failed to fetch tables",
     };
   }
+}
+
+// lib/auth/business.ts is not a server-actions module, so client components
+// (the dashboard's realtime subscription) reach the business id through this.
+export async function getBusinessIdForClient(): Promise<string | null> {
+  return getCurrentUserBusinessId();
 }
 
 export async function getOrderPageBootstrap(): Promise<{

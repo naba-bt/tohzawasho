@@ -2,12 +2,18 @@
 
 import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   Payment,
   PaymentParticipant,
+  ReceiptData,
   RecordPaymentDTO,
 } from "@/lib/types/order";
+import {
+  buildPaidByLines,
+  computeReceiptTotals,
+  normalizeReceiptItems,
+} from "@/lib/utils/receipt";
 import { revalidatePath, revalidateTag } from "next/cache";
 
 const MONEY_TOLERANCE = 0.01;
@@ -67,14 +73,14 @@ function inferHeaderFromParticipants(participants: PaymentParticipant[]) {
 }
 
 function invalidateAnalyticsCache(businessId: string) {
-  revalidateTag(`revenue-analytics-${businessId}`);
-  revalidateTag(`menu-item-analytics-${businessId}`);
-  revalidateTag(`peak-hours-analytics-${businessId}`);
-  revalidateTag(`item-combinations-analytics-${businessId}`);
+  revalidateTag(`revenue-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`menu-item-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`peak-hours-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`item-combinations-analytics-${businessId}`, { expire: 0 });
 }
 
 function invalidateOrderTablesCache(businessId: string) {
-  revalidateTag(`order-tables-${businessId}`);
+  revalidateTag(`order-tables-${businessId}`, { expire: 0 });
 }
 
 // ---------------------------------------------------------------------------
@@ -517,6 +523,140 @@ export async function getPaymentHistory(
         error instanceof Error
           ? error.message
           : "Failed to fetch payment history",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Get receipt data for a payment (owner/waiter business-scoped)
+// ---------------------------------------------------------------------------
+export async function getReceiptData(paymentId: string): Promise<{
+  success: boolean;
+  receipt?: ReceiptData;
+  error?: string;
+}> {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { success: false, error: "Not authenticated" };
+
+    // Kitchen staff handle preparation only — bills are for owners/waiters.
+    const { data: currentProfile } = await supabase
+      .from("user_profiles")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+    if (
+      currentProfile?.role !== "restaurant-owner" &&
+      currentProfile?.role !== "waiter"
+    ) {
+      return { success: false, error: "Not authorized" };
+    }
+
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const { data: payment, error: paymentError } = await supabase
+      .from("payments")
+      .select(
+        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json",
+      )
+      .eq("id", paymentId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (paymentError || !payment) {
+      return { success: false, error: "Payment not found" };
+    }
+
+    const { data: order, error: orderError } = await supabase
+      .from("orders")
+      .select("id, table_id, items, subtotal, gst_rate, service_charge_rate")
+      .eq("id", payment.order_id)
+      .eq("business_id", businessId)
+      .single();
+
+    if (orderError || !order) {
+      return { success: false, error: "Order not found for this payment" };
+    }
+
+    const { data: table, error: tableError } = await supabase
+      .from("restaurant_tables")
+      .select("table_number")
+      .eq("id", order.table_id)
+      .eq("business_id", businessId)
+      .single();
+
+    if (tableError || !table) {
+      return { success: false, error: "Table not found for this payment" };
+    }
+
+    // businessId is already verified for this user, so the restaurant header
+    // is read with the service role. Waiters can't rely on RLS to read the
+    // owner's profile row (and shouldn't need to once user_profiles is locked down).
+    const { data: businessInfo, error: businessInfoError } = await supabaseAdmin
+      .from("business_information")
+      .select("user_id, location")
+      .eq("id", businessId)
+      .single();
+
+    if (businessInfoError || !businessInfo) {
+      return { success: false, error: "Business information not found" };
+    }
+
+    let businessName = "Restaurant";
+    let businessPhone: string | null = null;
+
+    if (businessInfo.user_id) {
+      const { data: profile } = await supabaseAdmin
+        .from("user_profiles")
+        .select("business_name, phone_number")
+        .eq("id", businessInfo.user_id)
+        .maybeSingle();
+
+      if (profile) {
+        businessName = profile.business_name || businessName;
+        businessPhone = profile.phone_number || null;
+      }
+    }
+
+    const items = normalizeReceiptItems(order.items);
+    const totals = computeReceiptTotals(
+      order.subtotal,
+      order.gst_rate,
+      order.service_charge_rate,
+      payment.total_amount,
+    );
+    const paidBy = buildPaidByLines(
+      payment.participants_json as PaymentParticipant[] | null,
+    );
+
+    const receipt: ReceiptData = {
+      payment_id: payment.id,
+      order_id: order.id,
+      paid_at: payment.created_at,
+      table_number: table.table_number,
+      payment_mode:
+        payment.payment_mode === "split_bill" ? "split_bill" : "pay_all",
+      split_strategy: payment.split_strategy || "none",
+      paid_by: paidBy,
+      restaurant: {
+        business_name: businessName,
+        location: businessInfo.location,
+        phone_number: businessPhone,
+      },
+      items,
+      ...totals,
+    };
+
+    return { success: true, receipt };
+  } catch (error) {
+    console.error("Error fetching receipt data:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to fetch receipt",
     };
   }
 }

@@ -1,4 +1,4 @@
-// middleware.ts - FIXED VERSION
+// proxy.ts (Next.js 16 renamed middleware to proxy; runs on the Node.js runtime)
 import { createServerClient } from "@supabase/ssr";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -27,7 +27,7 @@ const restaurantOwnerRoutes = [
   "/api/restaurant",
 ];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   // --- SEO: Redirect www to non-www to prevent duplicate content ---
   const host = request.headers.get("host") || "";
   if (host.startsWith("www.")) {
@@ -48,12 +48,17 @@ export async function middleware(request: NextRequest) {
         getAll() {
           return request.cookies.getAll();
         },
-        setAll(cookiesToSet) {
+        setAll(cookiesToSet, headers) {
           cookiesToSet.forEach(({ name, value, options }) =>
             request.cookies.set(name, value),
           );
           cookiesToSet.forEach(({ name, value, options }) =>
             response.cookies.set(name, value, options),
+          );
+          // Cache-Control/Expires/Pragma from @supabase/ssr so a CDN never
+          // caches a response that carries refreshed auth cookies.
+          Object.entries(headers).forEach(([key, value]) =>
+            response.headers.set(key, value),
           );
         },
       },
@@ -197,6 +202,16 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(
       new URL("/owner-dashboard/order", request.url),
     );
+  }
+
+  // Bills (/receipt/*) are for owners and waiters. Kitchen staff only handle
+  // preparation, so send them back to the order page. getReceiptData enforces
+  // the same rule server-side; this is defense in depth.
+  if (
+    profile?.role === "kitchen" &&
+    (path === "/receipt" || path.startsWith("/receipt/"))
+  ) {
+    return NextResponse.redirect(new URL("/owner-dashboard/order", request.url));
   }
 
   // User can access the requested page
