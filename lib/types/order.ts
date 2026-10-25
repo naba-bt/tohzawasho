@@ -214,6 +214,7 @@ export interface ReceiptData {
   gst_amount: number;
   service_charge_rate: number;
   service_charge_amount: number;
+  adjustment: number;
   total: number;
 }
 

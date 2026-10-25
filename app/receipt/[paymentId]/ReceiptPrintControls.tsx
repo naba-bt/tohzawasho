@@ -25,13 +25,21 @@ export default function ReceiptPrintControls({
     // Wait for web fonts so the first print isn't laid out with fallback fonts.
     document.fonts.ready.then(() => {
       if (cancelled) return;
-      timer = window.setTimeout(() => window.print(), 150);
+      timer = window.setTimeout(() => {
+        window.print();
+        // Drop ?autoprint so a refresh or back navigation doesn't print again.
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("autoprint")) {
+          url.searchParams.delete("autoprint");
+          router.replace(`${url.pathname}${url.search}`, { scroll: false });
+        }
+      }, 150);
     });
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [autoPrint]);
+  }, [autoPrint, router]);
 
   return (
     <div className="print:hidden flex items-center justify-center gap-2 mb-4">

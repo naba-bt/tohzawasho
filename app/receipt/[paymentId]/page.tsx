@@ -24,8 +24,12 @@ function formatCurrency(value: number) {
   return `Nu. ${Number(value || 0).toFixed(2)}`;
 }
 
+// This is a server component and Vercel runs in UTC, so the zone must be explicit.
+const RECEIPT_TIME_ZONE = "Asia/Thimphu";
+
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString("en-BT", {
+    timeZone: RECEIPT_TIME_ZONE,
     day: "2-digit",
     month: "short",
     year: "numeric",
@@ -169,6 +173,15 @@ export default async function ReceiptPage({
                 : "—"}
             </span>
           </div>
+          {receipt.adjustment !== 0 && (
+            <div className={styles.totalRow}>
+              <span>Adjustment</span>
+              <span>
+                {receipt.adjustment < 0 ? "-" : ""}
+                {formatCurrency(Math.abs(receipt.adjustment))}
+              </span>
+            </div>
+          )}
           <div className={`${styles.totalRow} ${styles.grandTotal}`}>
             <span>Total</span>
             <span>{formatCurrency(receipt.total)}</span>

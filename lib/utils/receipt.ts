@@ -13,6 +13,8 @@ export interface ReceiptTotals {
   gst_amount: number;
   service_charge_rate: number;
   service_charge_amount: number;
+  // Difference between the amount actually paid and the lines above (normally 0).
+  adjustment: number;
   total: number;
 }
 
@@ -47,19 +49,30 @@ export function normalizeReceiptItems(items: unknown): ReceiptLineItem[] {
     .filter((item) => item.quantity > 0);
 }
 
-// The total is derived from the rounded lines that are printed, so the bill
-// always adds up (Supabase returns numeric columns as strings, hence NumericInput).
+// The lines are derived from the rounded subtotal and rates (Supabase returns
+// numeric columns as strings, hence NumericInput). When the amount that was
+// actually paid is known it is the source of truth for the total: if the order
+// changed after payment, the difference is printed as an adjustment so the bill
+// still adds up and never disagrees with the payment lines.
 export function computeReceiptTotals(
   subtotalInput: NumericInput,
   gstRateInput: NumericInput,
   serviceChargeRateInput: NumericInput,
+  paidTotalInput?: NumericInput,
 ): ReceiptTotals {
   const subtotal = round2(Number(subtotalInput || 0));
   const gstRate = round2(Number(gstRateInput || 0));
   const serviceChargeRate = round2(Number(serviceChargeRateInput || 0));
   const gstAmount = round2(subtotal * (gstRate / 100));
   const serviceChargeAmount = round2(subtotal * (serviceChargeRate / 100));
-  const total = round2(subtotal + gstAmount + serviceChargeAmount);
+  const linesTotal = round2(subtotal + gstAmount + serviceChargeAmount);
+
+  const hasPaidTotal =
+    paidTotalInput !== null &&
+    paidTotalInput !== undefined &&
+    paidTotalInput !== "" &&
+    Number.isFinite(Number(paidTotalInput));
+  const total = hasPaidTotal ? round2(Number(paidTotalInput)) : linesTotal;
 
   return {
     subtotal,
@@ -67,6 +80,7 @@ export function computeReceiptTotals(
     gst_amount: gstAmount,
     service_charge_rate: serviceChargeRate,
     service_charge_amount: serviceChargeAmount,
+    adjustment: round2(total - linesTotal),
     total,
   };
 }

@@ -15,7 +15,49 @@ describe("computeReceiptTotals", () => {
       gst_amount: 2.5,
       service_charge_rate: 10,
       service_charge_amount: 5,
+      adjustment: 0,
       total: 57.5,
+    });
+  });
+
+  describe("with the amount that was paid", () => {
+    it("matches the derived total when nothing changed (no adjustment)", () => {
+      const totals = computeReceiptTotals(50, 5, 10, 57.5);
+      expect(totals.total).toBe(57.5);
+      expect(totals.adjustment).toBe(0);
+    });
+
+    it("accepts the numeric string Supabase returns for total_amount", () => {
+      expect(computeReceiptTotals(50, 5, 10, "57.50").adjustment).toBe(0);
+    });
+
+    it("uses the paid amount as the total and prints the difference when the order changed", () => {
+      // Order edited after payment: lines now say 60.00 + 3 + 6 = 69.00, but 57.50 was paid.
+      const totals = computeReceiptTotals(60, 5, 10, 57.5);
+      expect(totals.total).toBe(57.5);
+      expect(totals.adjustment).toBe(-11.5);
+      expect(
+        round2(
+          totals.subtotal +
+            totals.gst_amount +
+            totals.service_charge_amount +
+            totals.adjustment,
+        ),
+      ).toBe(totals.total);
+    });
+
+    it("keeps a one-cent rounding difference visible instead of hiding it", () => {
+      const totals = computeReceiptTotals(45.1, 7.5, 10, 53);
+      expect(totals.total).toBe(53);
+      expect(totals.adjustment).toBe(0.01);
+    });
+
+    it("falls back to the derived total when the paid amount is missing", () => {
+      for (const missing of [null, undefined, ""]) {
+        const totals = computeReceiptTotals(50, 5, 10, missing);
+        expect(totals.total).toBe(57.5);
+        expect(totals.adjustment).toBe(0);
+      }
     });
   });
 

@@ -561,7 +561,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     const { data: payment, error: paymentError } = await supabase
       .from("payments")
       .select(
-        "id, order_id, business_id, created_at, payment_mode, split_strategy, participants_json",
+        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json",
       )
       .eq("id", paymentId)
       .eq("business_id", businessId)
@@ -627,6 +627,7 @@ export async function getReceiptData(paymentId: string): Promise<{
       order.subtotal,
       order.gst_rate,
       order.service_charge_rate,
+      payment.total_amount,
     );
     const paidBy = buildPaidByLines(
       payment.participants_json as PaymentParticipant[] | null,
