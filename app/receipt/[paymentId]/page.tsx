@@ -1,5 +1,6 @@
 import { getReceiptData } from "@/lib/actions/payment/actions";
 import { ReceiptData } from "@/lib/types/order";
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import ReceiptPrintControls from "./ReceiptPrintControls";
@@ -25,11 +26,9 @@ function formatCurrency(value: number) {
 }
 
 // This is a server component and Vercel runs in UTC, so the zone must be explicit.
-const RECEIPT_TIME_ZONE = "Asia/Thimphu";
-
 function formatDateTime(iso: string) {
   return new Date(iso).toLocaleString("en-BT", {
-    timeZone: RECEIPT_TIME_ZONE,
+    timeZone: APP_TIME_ZONE,
     day: "2-digit",
     month: "short",
     year: "numeric",
