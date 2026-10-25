@@ -7,6 +7,8 @@ import { Order, OrderRole, ItemStatus } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
 import { cn } from "@/lib/utils";
+import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 
 interface OrderSummaryProps {
   order: Order;
@@ -21,7 +23,12 @@ export default function OrderSummary({
   onEdit,
   onPaid,
 }: OrderSummaryProps) {
+  const router = useRouter();
   const [showPayConfirm, setShowPayConfirm] = useState(false);
+  const openReceiptPage = (paymentId: string) => {
+    const returnTo = encodeURIComponent("/owner-dashboard/order");
+    router.push(`/receipt/${paymentId}?returnTo=${returnTo}`);
+  };
 
   const gstRate = order.gst_rate ?? 0;
   const serviceChargeRate = order.service_charge_rate ?? 0;
@@ -228,8 +235,14 @@ export default function OrderSummary({
           orderItems={order.items}
           totalAmount={total}
           onClose={() => setShowPayConfirm(false)}
-          onSuccess={() => {
+          onSuccess={(paymentId) => {
             setShowPayConfirm(false);
+            if (paymentId) {
+              // Leaving the page, so no need to refresh the table list first.
+              openReceiptPage(paymentId);
+              return;
+            }
+            toast("Payment recorded. Open the bill from Transactions.");
             onPaid();
           }}
         />

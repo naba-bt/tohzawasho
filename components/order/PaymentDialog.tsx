@@ -46,7 +46,7 @@ interface PaymentDialogProps {
   orderItems: OrderItemDetail[];
   totalAmount: number;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (paymentId: string) => void;
 }
 
 const MIN_SPLIT_PARTICIPANTS = 2;
@@ -411,8 +411,9 @@ export default function PaymentDialog({
 
       const result = await recordPayment(dto);
       if (result.success) {
+        const paymentId = result.payment?.id ?? "";
         toast.success("Payment recorded!");
-        onSuccess();
+        onSuccess(paymentId);
       } else {
         toast.error(result.error ?? "Failed to record payment");
       }

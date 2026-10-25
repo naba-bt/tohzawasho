@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["**/*.test.ts"],
-    exclude: ["node_modules/**", ".next/**"],
+    // Keep Vitest's defaults (they skip every node_modules) and also skip build
+    // output and Claude Code worktrees under .claude/, which have their own copies.
+    exclude: [...configDefaults.exclude, ".next/**", ".claude/**"],
   },
 });

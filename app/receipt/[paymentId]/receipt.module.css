@@ -1,0 +1,208 @@
+.page {
+  min-height: 100vh;
+  padding: 1.5rem;
+  background: #f4f4f5;
+}
+
+.paper {
+  width: min(100%, 460px);
+  margin: 0 auto;
+  background: #ffffff;
+  color: #111827;
+  border: 1px solid #e5e7eb;
+  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.08);
+  border-radius: 8px;
+  padding: 1rem 1.1rem;
+  font-family: "Courier New", Courier, monospace;
+}
+
+.restaurantName {
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-align: center;
+  margin: 0;
+}
+
+.restaurantMeta {
+  margin: 0.35rem 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: #4b5563;
+}
+
+.divider {
+  border-top: 1px dashed #d1d5db;
+  margin: 0.75rem 0;
+}
+
+.metaGrid {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.4rem 0.8rem;
+  font-size: 0.8rem;
+}
+
+.metaLabel {
+  color: #6b7280;
+}
+
+.metaValue {
+  text-align: right;
+  font-weight: 600;
+}
+
+.itemsTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+  table-layout: fixed;
+}
+
+.itemCol {
+  width: 44%;
+}
+
+.itemHeaderCol {
+  text-align: left;
+}
+
+.qtyHeaderCol,
+.qtyCol {
+  width: 10%;
+  text-align: center;
+}
+
+.priceHeaderCol,
+.priceCol {
+  width: 21%;
+  text-align: right;
+  padding-right: 0.65rem;
+}
+
+.totalHeaderCol,
+.totalCol {
+  width: 25%;
+  text-align: right;
+}
+
+.itemsTable th {
+  color: #6b7280;
+  font-weight: 700;
+  padding: 0.3rem 0;
+}
+
+.itemsTable td {
+  padding: 0.3rem 0;
+  vertical-align: top;
+}
+
+.itemName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.itemSize {
+  color: #6b7280;
+  font-size: 0.72rem;
+  margin-top: 0.1rem;
+}
+
+.totals {
+  margin-top: 0.4rem;
+  font-size: 0.82rem;
+}
+
+.totalRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.2rem 0;
+}
+
+.grandTotal {
+  font-size: 0.95rem;
+  font-weight: 800;
+  border-top: 1px solid #d1d5db;
+  margin-top: 0.25rem;
+  padding-top: 0.5rem;
+}
+
+.paymentHeading {
+  font-weight: 700;
+  color: #4b5563;
+  margin-bottom: 0.2rem;
+}
+
+.paymentLine + .paymentLine {
+  margin-top: 0.15rem;
+}
+
+.paymentRef {
+  color: #6b7280;
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.footer {
+  text-align: center;
+  font-size: 0.76rem;
+  color: #6b7280;
+  margin-top: 0.65rem;
+}
+
+@media print {
+  .page {
+    /* 100vh in print can spill onto a blank second page */
+    min-height: auto;
+    padding: 0;
+    background: #ffffff;
+  }
+
+  .paper {
+    width: 80mm;
+    max-width: 80mm;
+    border: none;
+    box-shadow: none;
+    border-radius: 0;
+    padding: 4mm 3.5mm;
+  }
+
+  /* Fit 80mm thermal paper: keep "Nu. 0.00" and labels on one line */
+  .metaLabel,
+  .qtyCol,
+  .priceCol,
+  .totalCol {
+    white-space: nowrap;
+  }
+
+  .metaGrid,
+  .itemsTable {
+    font-size: 0.7rem;
+  }
+
+  .itemCol {
+    width: 38%;
+  }
+
+  .qtyHeaderCol,
+  .qtyCol {
+    width: 8%;
+  }
+
+  .priceHeaderCol,
+  .priceCol {
+    width: 26%;
+    padding-right: 0.3rem;
+  }
+
+  .totalHeaderCol,
+  .totalCol {
+    width: 28%;
+  }
+}
+
+@page {
+  size: auto;
+  margin: 6mm;
+}
