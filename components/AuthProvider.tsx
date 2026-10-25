@@ -97,23 +97,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     checkSession();
 
-    // Listen for auth state changes
+    let unmounted = false;
+
+    // Listen for auth state changes.
+    // Keep this callback synchronous: auth-js awaits it while signing in (and,
+    // before 2.118, while holding its init lock), so awaiting another Supabase
+    // call here can deadlock and leave signInWithPassword hanging. The profile
+    // fetch is deferred until the callback has returned.
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_IN" && session) {
         setUser(session.user);
 
-        // Get user profile
-        const { data: profileData, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single();
+        const userId = session.user.id;
+        setTimeout(async () => {
+          // Get user profile
+          const { data: profileData, error: profileError } = await supabase
+            .from("user_profiles")
+            .select("*")
+            .eq("id", userId)
+            .single();
 
-        if (!profileError) {
-          setProfile(profileData);
-        }
+          if (!profileError && !unmounted) {
+            setProfile(profileData);
+          }
+        }, 0);
       } else if (event === "SIGNED_OUT") {
         setUser(null);
         setProfile(null);
@@ -121,7 +130,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      unmounted = true;
+      subscription.unsubscribe();
+    };
   }, [router, supabase]);
 
   // Clean server-side logout with hard refresh
