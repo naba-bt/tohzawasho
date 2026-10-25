@@ -19,7 +19,7 @@ import {
   getDateRange,
   revenueBucketKey,
 } from "@/lib/utils/analytics-dates";
-import { zonedHour } from "@/lib/utils/timezone";
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -433,43 +433,24 @@ export async function getPeakHoursAnalytics(
         const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
-    // Fetch orders by creation time (when orders were placed)
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("business_id", businessId)
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
-
-    // Group by hour (based on when order was created)
-    const hourlyMap = new Map<
-      number,
-      { order_count: number; revenue: number }
-    >();
-
-    ordersList.forEach((order) => {
-      if (order.created_at) {
-        const hour = zonedHour(new Date(order.created_at));
-        const existing = hourlyMap.get(hour) || { order_count: 0, revenue: 0 };
-        hourlyMap.set(hour, {
-          order_count: existing.order_count + 1,
-          revenue: existing.revenue + Number(order.total),
-        });
-      }
+    // Aggregate by hour of creation in Postgres (see migrations/20260421_peak_hours_rpc.sql).
+    // The hour is bucketed in the restaurant's time zone, not the server's (Vercel runs in UTC).
+    const { data: rows, error: rpcError } = await supabase.rpc("get_peak_hours", {
+      p_business_id: businessId,
+      p_start: startDate.toISOString(),
+      p_end: endDate.toISOString(),
+      p_tz: APP_TIME_ZONE,
     });
 
-    // Convert to array and sort by hour
-    const analytics: PeakHoursAnalytics[] = Array.from(hourlyMap.entries())
-      .map(([hour, data]) => ({
-        hour,
-        order_count: data.order_count,
-        revenue: data.revenue,
-      }))
-      .sort((a, b) => a.hour - b.hour);
+    if (rpcError) throw rpcError;
+
+    const analytics: PeakHoursAnalytics[] = (
+      (rows ?? []) as Array<{ hour: number; order_count: number; revenue: number }>
+    ).map((row) => ({
+      hour: Number(row.hour),
+      order_count: Number(row.order_count),
+      revenue: Number(row.revenue),
+    }));
 
             return { success: true, analytics };
       },

@@ -221,3 +221,20 @@ CREATE TABLE public.payments (
     )
   )
 ) TABLESPACE pg_default;
+
+-- Performance indexes (see migrations/20260421_performance_indexes.sql)
+CREATE INDEX IF NOT EXISTS orders_business_status_created_idx
+  ON public.orders (business_id, payment_status, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_table_idx
+  ON public.orders (table_id);
+CREATE INDEX IF NOT EXISTS payments_business_created_idx
+  ON public.payments (business_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS menu_categories_business_order_idx
+  ON public.menu_categories (business_id, display_order);
+CREATE INDEX IF NOT EXISTS menu_items_category_order_idx
+  ON public.menu_items (category_id, display_order);
+CREATE INDEX IF NOT EXISTS menu_item_sizes_item_order_idx
+  ON public.menu_item_sizes (item_id, display_order);
+CREATE INDEX IF NOT EXISTS user_profiles_employer_idx
+  ON public.user_profiles (employer_business_id)
+  WHERE employer_business_id IS NOT NULL;

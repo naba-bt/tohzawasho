@@ -14,6 +14,7 @@ import {
 } from "@/lib/types/order";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
+import { getCurrentUserBusinessId } from "@/lib/auth/business";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -60,30 +61,6 @@ function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] 
   return [...grouped.values()];
 }
 
-/** Returns the business_id for the current user (owner OR waiter). */
-export async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // Try owner first
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-  if (businessInfo?.id) return businessInfo.id;
-
-  // Fallback: waiter
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("employer_business_id")
-    .eq("id", user.id)
-    .single();
-  return profile?.employer_business_id || null;
-}
 
 // ---------------------------------------------------------------------------
 // Cache Invalidation Helper
@@ -244,6 +221,12 @@ export async function getTablesWithOrderStatus(): Promise<{
       error: error instanceof Error ? error.message : "Failed to fetch tables",
     };
   }
+}
+
+// lib/auth/business.ts is not a server-actions module, so client components
+// (the dashboard's realtime subscription) reach the business id through this.
+export async function getBusinessIdForClient(): Promise<string | null> {
+  return getCurrentUserBusinessId();
 }
 
 export async function getOrderPageBootstrap(): Promise<{

@@ -19,7 +19,7 @@ vi.mock("next/cache", () => ({
   revalidateTag: vi.fn(),
 }));
 vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn() }));
-vi.mock("@/lib/actions/order/actions", () => ({
+vi.mock("@/lib/auth/business", () => ({
   getCurrentUserBusinessId: vi.fn(async () => state.businessId),
 }));
 vi.mock("@/lib/supabase/server", () => {

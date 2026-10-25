@@ -3,7 +3,7 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getCurrentUserBusinessId } from "@/lib/actions/order/actions";
+import { getBusinessIdForClient } from "@/lib/actions/order/actions";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import {
   ItemCombinationAnalytics,
@@ -173,7 +173,7 @@ export default function DashboardPage() {
   // below are handled by different serverless instances and never meet.
   const [businessId, setBusinessId] = useState<string | null>(null);
   useEffect(() => {
-    getCurrentUserBusinessId()
+    getBusinessIdForClient()
       .then(setBusinessId)
       .catch(() => setBusinessId(null));
   }, []);

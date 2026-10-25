@@ -1,6 +1,6 @@
 "use server";
 
-import { getCurrentUserBusinessId } from "@/lib/actions/order/actions";
+import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {

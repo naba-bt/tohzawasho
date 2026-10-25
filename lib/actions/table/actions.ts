@@ -14,6 +14,7 @@ import {
 } from "@/lib/types/table-management";
 import { revalidatePath, unstable_cache } from "next/cache";
 import QRCode from "qrcode";
+import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
 // New interface for template-enabled QR generation
 export interface QRCodeTemplateResult {
@@ -26,25 +27,6 @@ export interface QRCodeTemplateResult {
   gstRate?: number;
   serviceChargeRate?: number;
   error?: string;
-}
-
-// Helper function to get business_id for the current user
-async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-
-  return businessInfo?.id || null;
 }
 
 // Get all tables for the current restaurant
