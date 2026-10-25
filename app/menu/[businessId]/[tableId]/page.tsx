@@ -3,8 +3,20 @@ import { getPublicMenuData } from "@/lib/actions/table/actions";
 import { notFound } from "next/navigation";
 import CustomerMenuClient from "./client";
 
-// Always fetch fresh data — never serve a cached version
-export const dynamic = "force-dynamic";
+// The menu changes rarely and is read on every QR scan, so the rendered page is
+// cached (ISR) and served from the CDN. It is refreshed on demand: every menu
+// mutation calls revalidateTag(`menu-${businessId}`), which also invalidates this
+// page because it is rendered from data cached under that tag. The time below is
+// only a safety net for changes that don't invalidate it (restaurant name, logo,
+// table switched off).
+export const revalidate = 900;
+
+// No pages are built ahead of time. Returning an empty list (with dynamicParams left
+// on) makes Next render each menu on its first scan and cache it from then on,
+// instead of treating the route as fully dynamic.
+export function generateStaticParams() {
+  return [];
+}
 
 interface PublicMenuPageProps {
   params: Promise<{

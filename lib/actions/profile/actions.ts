@@ -4,7 +4,7 @@
 import { uploadBusinessImage } from "@/lib/actions/business/actions";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
 // Helper function to extract file path from Supabase Storage URL
@@ -286,6 +286,8 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
     }
 
     revalidatePath("/owner-dashboard/profile");
+    // The customer menu shows the restaurant name and logo and is cached.
+    revalidateTag(`menu-${businessId}`, { expire: 0 });
     return { success: true };
   } catch (error) {
     console.error("Error updating profile:", error);

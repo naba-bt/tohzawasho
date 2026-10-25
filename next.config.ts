@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   images: {
+    // Resized images are cached for a week. Uploaded menu photos get a new file name
+    // (timestamp) whenever they change, so a long TTL never serves a stale photo.
+    minimumCacheTTL: 60 * 60 * 24 * 7,
     remotePatterns: [
       {
         protocol: "https",

@@ -81,6 +81,38 @@ function getCompressionOptions(type: string) {
   }
 }
 
+const PDFJS_SRC =
+  "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let pdfJsPromise: Promise<any> | null = null;
+
+/** Loads PDF.js from the CDN once, only when a large PDF has to be converted. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function loadPdfJs(): Promise<any> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const existing = (window as any).pdfjsLib;
+  if (existing) return Promise.resolve(existing);
+
+  if (!pdfJsPromise) {
+    pdfJsPromise = new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = PDFJS_SRC;
+      script.async = true;
+      script.onload = () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        resolve((window as any).pdfjsLib ?? null);
+      };
+      script.onerror = () => {
+        pdfJsPromise = null; // allow a retry on the next upload
+        resolve(null);
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return pdfJsPromise;
+}
+
 /**
  * Convert PDF to compressed image
  * This is necessary because large PDFs can't be easily compressed without libraries
@@ -93,11 +125,10 @@ async function convertPdfToImage(file: File, type: string): Promise<File> {
       try {
         const pdfData = new Uint8Array(this.result as ArrayBuffer);
 
-        // Load PDF.js library dynamically
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const pdfjsLib = (window as any).pdfjsLib;
+        // Load PDF.js on demand (it is no longer loaded on every page)
+        const pdfjsLib = await loadPdfJs();
         if (!pdfjsLib) {
-          // If pdf.js not loaded, reject with helpful error
+          // If pdf.js could not be loaded, reject with helpful error
           const error = new Error(
             "PDF file is too large (over 1MB). Please upload a smaller PDF or convert it to an image (JPG/PNG) first."
           );
