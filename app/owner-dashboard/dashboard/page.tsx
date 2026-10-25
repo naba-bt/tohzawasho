@@ -3,6 +3,8 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { getCurrentUserBusinessId } from "@/lib/actions/order/actions";
+import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import {
   ItemCombinationAnalytics,
   MenuItemAnalytics,
@@ -19,9 +21,13 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type TimePeriod = "daily" | "weekly" | "monthly" | "yearly" | "custom";
+
+// After a payment the order row changes a moment before the server finishes
+// invalidating the analytics cache, so wait briefly before refetching.
+const REALTIME_REFRESH_DELAY_MS = 800;
 
 function RollingNumber({
   value,
@@ -137,23 +143,62 @@ export default function DashboardPage() {
     }
   };
 
-  // Live updates via SSE (vendor-neutral)
+  // Live updates. Timers and listeners outlive renders, so they refresh through
+  // this ref and always use the period and dates currently selected (a copy of
+  // fetchAllAnalytics captured on the first render would reload "today" over a
+  // week or month view).
+  const fetchRef = useRef<() => void>(() => {});
   useEffect(() => {
-    let refreshTimeout: ReturnType<typeof setTimeout> | null = null;
-    const scheduleRefresh = () => {
-      if (refreshTimeout) return;
-      refreshTimeout = setTimeout(() => {
-        refreshTimeout = null;
-        fetchAllAnalytics();
-      }, 100); // Reduced from 500ms for faster realtime response
-    };
+    fetchRef.current = fetchAllAnalytics;
+  });
 
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleRefresh = useCallback((delayMs: number) => {
+    if (refreshTimerRef.current) return; // a refresh is already queued
+    refreshTimerRef.current = setTimeout(() => {
+      refreshTimerRef.current = null;
+      fetchRef.current();
+    }, delayMs);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    },
+    [],
+  );
+
+  // Live updates via Supabase Realtime on the orders table, the same channel
+  // the order page uses. It works on Vercel, where a payment and the SSE stream
+  // below are handled by different serverless instances and never meet.
+  const [businessId, setBusinessId] = useState<string | null>(null);
+  useEffect(() => {
+    getCurrentUserBusinessId()
+      .then(setBusinessId)
+      .catch(() => setBusinessId(null));
+  }, []);
+
+  useOrderRealtime({
+    businessId,
+    // A new order changes peak hours; a completed payment changes revenue.
+    onInsert: () => scheduleRefresh(REALTIME_REFRESH_DELAY_MS),
+    onUpdate: (order) => {
+      if (order.payment_status === "completed") {
+        scheduleRefresh(REALTIME_REFRESH_DELAY_MS);
+      }
+    },
+  });
+
+  // Live updates via SSE. The client list lives in server memory, so this only
+  // reaches the dashboard when both requests hit the same process (for example
+  // `next start` or a single server), not across Vercel instances.
+  useEffect(() => {
     const evtSource = new EventSource("/api/analytics/dashboard/stream");
     evtSource.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data);
         if (data?.type === "analytics-updated") {
-          scheduleRefresh();
+          scheduleRefresh(100);
         }
       } catch {
         // Ignore malformed events
@@ -165,11 +210,9 @@ export default function DashboardPage() {
     };
 
     return () => {
-      if (refreshTimeout) clearTimeout(refreshTimeout);
       evtSource.close();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [scheduleRefresh]);
 
   const formatCurrency = (amount: number) => {
     return (
