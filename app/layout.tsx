@@ -49,13 +49,6 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <head>
-        {/* PDF.js for PDF to image conversion */}
-        <script
-          src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"
-          async
-        ></script>
-      </head>
       <body className={`${poppins.variable} bg-screen`}>
         <AuthProvider>
           {children} <Toaster position="top-right" containerClassName="print:hidden" />

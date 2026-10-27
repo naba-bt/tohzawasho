@@ -87,7 +87,6 @@ export default function MenuItemModal({
             src={imageSrc}
             alt={item.name}
             fill
-            unoptimized
             className="object-cover transition-transform duration-300 hover:scale-105"
             sizes="(max-width: 768px) 100vw, 50vw"
             onError={() => {
