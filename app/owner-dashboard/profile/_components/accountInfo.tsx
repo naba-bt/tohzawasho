@@ -15,63 +15,76 @@ import {
 } from "@/lib/actions/profile/actions";
 import toast from "react-hot-toast";
 
-export default function AccountInfo() {
-  const [formData, setFormData] = useState({
-    email: "",
-    phoneNumber: "",
-    openingDays: [] as string[],
-    openingTime: "09:00 AM",
-    closingTime: "08:00 PM",
-    businessType: "",
-    location: "",
-    description: "",
-  });
+const DAY_ABBREVIATIONS: { [key: string]: string } = {
+  monday: "Mon",
+  tuesday: "Tue",
+  wednesday: "Wed",
+  thursday: "Thu",
+  friday: "Fri",
+  saturday: "Sat",
+  sunday: "Sun",
+};
+
+const EMPTY_FORM = {
+  email: "",
+  phoneNumber: "",
+  openingDays: [] as string[],
+  openingTime: "09:00 AM",
+  closingTime: "08:00 PM",
+  businessType: "",
+  location: "",
+  description: "",
+};
+
+function profileToForm(data: ProfileData): typeof EMPTY_FORM {
+  // Convert business hours to opening days format
+  const openingDays = data.business_hours
+    .filter((hour) => !hour.is_closed)
+    .map((hour) => DAY_ABBREVIATIONS[hour.day_of_week] || hour.day_of_week);
+
+  // Get opening and closing times (assuming same for all days)
+  const firstHour = data.business_hours[0];
+
+  return {
+    email: data.email,
+    phoneNumber: data.phone_number,
+    openingDays,
+    openingTime: firstHour?.opening_time || "09:00 AM",
+    closingTime: firstHour?.closing_time || "08:00 PM",
+    businessType: data.business_type,
+    location: data.location,
+    description: data.description,
+  };
+}
+
+export default function AccountInfo({
+  initialData,
+}: {
+  /** Loaded on the server; null makes the form fetch it itself. */
+  initialData: ProfileData | null;
+}) {
+  const [formData, setFormData] = useState(
+    initialData ? profileToForm(initialData) : EMPTY_FORM,
+  );
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialData === null);
   const [saving, setSaving] = useState(false);
-  const [originalData, setOriginalData] = useState<ProfileData | null>(null);
+  const [originalData, setOriginalData] = useState<ProfileData | null>(
+    initialData,
+  );
 
-  // Load profile data on component mount
+  // Load profile data on mount, unless the server already supplied it
   useEffect(() => {
+    if (initialData) return;
     async function loadProfileData() {
       try {
         setLoading(true);
         const result = await getProfileData();
 
         if (result.success && result.data) {
-          const data = result.data;
-          setOriginalData(data);
-
-          // Convert business hours to opening days format
-          const openingDays = data.business_hours
-            .filter((hour) => !hour.is_closed)
-            .map((hour) => {
-              const dayMap: { [key: string]: string } = {
-                monday: "Mon",
-                tuesday: "Tue",
-                wednesday: "Wed",
-                thursday: "Thu",
-                friday: "Fri",
-                saturday: "Sat",
-                sunday: "Sun",
-              };
-              return dayMap[hour.day_of_week] || hour.day_of_week;
-            });
-
-          // Get opening and closing times (assuming same for all days)
-          const firstHour = data.business_hours[0];
-
-          setFormData({
-            email: data.email,
-            phoneNumber: data.phone_number,
-            openingDays,
-            openingTime: firstHour?.opening_time || "09:00 AM",
-            closingTime: firstHour?.closing_time || "08:00 PM",
-            businessType: data.business_type,
-            location: data.location,
-            description: data.description,
-          });
+          setOriginalData(result.data);
+          setFormData(profileToForm(result.data));
         } else {
           toast.error(result.error || "Failed to load profile data");
         }
@@ -84,6 +97,7 @@ export default function AccountInfo() {
     }
 
     loadProfileData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleChange = (
