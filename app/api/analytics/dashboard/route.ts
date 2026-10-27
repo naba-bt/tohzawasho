@@ -1,9 +1,4 @@
-import {
-  getItemCombinations,
-  getMenuItemAnalytics,
-  getPeakHoursAnalytics,
-  getRevenueAnalytics,
-} from "@/lib/actions/analytics/actions";
+import { loadDashboardAnalytics } from "@/lib/analytics/dashboard-data";
 import { AnalyticsTimeRange } from "@/lib/types/order";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -33,44 +28,14 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const [revenue, menuItems, peakHours, combinations] = await Promise.all([
-      getRevenueAnalytics(timeRange),
-      getMenuItemAnalytics(timeRange, limit),
-      getPeakHoursAnalytics(timeRange),
-      getItemCombinations(timeRange, limit),
-    ]);
-
-    if (!revenue.success)
+    const result = await loadDashboardAnalytics(timeRange, limit);
+    if (!result.success)
       return NextResponse.json(
-        { success: false, error: revenue.error },
-        { status: 400 },
-      );
-    if (!menuItems.success)
-      return NextResponse.json(
-        { success: false, error: menuItems.error },
-        { status: 400 },
-      );
-    if (!peakHours.success)
-      return NextResponse.json(
-        { success: false, error: peakHours.error },
-        { status: 400 },
-      );
-    if (!combinations.success)
-      return NextResponse.json(
-        { success: false, error: combinations.error },
+        { success: false, error: result.error },
         { status: 400 },
       );
 
-    return NextResponse.json({
-      success: true,
-      revenue: revenue.analytics,
-      menuItems: {
-        best_sellers: menuItems.best_sellers || [],
-        worst_sellers: menuItems.worst_sellers || [],
-      },
-      peakHours: peakHours.analytics || [],
-      combinations: combinations.combinations || [],
-    });
+    return NextResponse.json({ success: true, ...result.data });
   } catch (error) {
     console.error("Dashboard analytics GET error:", error);
     return NextResponse.json(
