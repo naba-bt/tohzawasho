@@ -101,30 +101,34 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 
     const supabase = await createSupabaseServerClient();
 
-    // Validate order belongs to this business and is still pending
-    const { data: order, error: fetchError } = await supabase
-      .from("orders")
-      .select("id, payment_status, total")
-      .eq("id", dto.order_id)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !order)
-      return { success: false, error: "Order not found" };
-    if (order.payment_status === "completed")
-      return { success: false, error: "Payment already completed" };
-
-    // Enforce one final payment row per order at app-level.
-    // This complements (and does not replace) the recommended DB unique constraint.
-    const { data: existingPayment, error: existingPaymentError } =
-      await supabase
+    // Validate order belongs to this business and is still pending, and check no
+    // payment exists yet. The two reads are independent, so run them together.
+    const [orderResult, existingPaymentResult] = await Promise.all([
+      supabase
+        .from("orders")
+        .select("id, payment_status, total")
+        .eq("id", dto.order_id)
+        .eq("business_id", businessId)
+        .single(),
+      // Enforce one final payment row per order at app-level.
+      // This complements (and does not replace) the recommended DB unique constraint.
+      supabase
         .from("payments")
         .select("id")
         .eq("business_id", businessId)
         .eq("order_id", dto.order_id)
         .limit(1)
-        .maybeSingle();
+        .maybeSingle(),
+    ]);
 
+    const { data: order, error: fetchError } = orderResult;
+    if (fetchError || !order)
+      return { success: false, error: "Order not found" };
+    if (order.payment_status === "completed")
+      return { success: false, error: "Payment already completed" };
+
+    const { data: existingPayment, error: existingPaymentError } =
+      existingPaymentResult;
     if (existingPaymentError) throw existingPaymentError;
     if (existingPayment) {
       return {

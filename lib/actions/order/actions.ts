@@ -14,7 +14,10 @@ import {
 } from "@/lib/types/order";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
-import { getCurrentUserBusinessId } from "@/lib/auth/business";
+import {
+  getCurrentUserBusinessId,
+  getCurrentUserContext,
+} from "@/lib/auth/business";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -648,22 +651,13 @@ export async function switchOrderTable(
 
     const supabase = await createSupabaseServerClient();
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return { success: false, error: "User not authenticated" };
-
-    const { data: userProfile, error: userError } = await supabase
-      .from("user_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-
-    if (userError || !userProfile) {
+    const userContext = await getCurrentUserContext();
+    if (!userContext) return { success: false, error: "User not authenticated" };
+    if (!userContext.role) {
       return { success: false, error: "Unable to resolve user role" };
     }
 
-    const userRole = userProfile.role as
+    const userRole = userContext.role as
       | "restaurant-owner"
       | "waiter"
       | "kitchen";
@@ -844,21 +838,9 @@ export async function updateItemStatus(
       };
     }
 
-    // Resolve the current user's role for permission enforcement
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    const { data: userProfile } = user
-      ? await supabase
-          .from("user_profiles")
-          .select("role")
-          .eq("id", user.id)
-          .single()
-      : { data: null };
-    const userRole = (userProfile?.role ?? "restaurant-owner") as
-      | "restaurant-owner"
-      | "waiter"
-      | "kitchen";
+    // The role comes from the per-request user context (no extra auth round trip).
+    const userRole = ((await getCurrentUserContext())?.role ??
+      "restaurant-owner") as "restaurant-owner" | "waiter" | "kitchen";
 
     // Find the item first so we can check its current status.
     // Prefer stable line_id (supports multiple lines for the same item/size).
