@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@/components/AuthProvider";
+import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -48,7 +48,7 @@ type ActivePanel = {
 } | null;
 
 export default function OrderPage() {
-  const { profile } = useAuth();
+  const { profile } = useAuthProfile();
   // Derive a safe role — kitchen/waiter/owner. Defaults to owner if profile not
   // yet loaded (brief flash is fine; buttons are protected by role check anyway).
   const role: OrderRole =

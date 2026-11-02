@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createSupabaseClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
 
@@ -17,9 +24,14 @@ interface UserProfile {
 interface AuthContextType {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   user: any | null;
+  /** The signed-in user's row in user_profiles. Loaded on demand: see useAuthProfile. */
   profile: UserProfile | null;
+  /** True while the session check is running. */
   loading: boolean;
+  /** True while someone is signed in and their profile has not loaded yet. */
+  profileLoading: boolean;
   error: string | null;
+  requestProfile: () => void;
   signOut: () => Promise<void>;
   refreshSession: () => Promise<void>;
 }
@@ -29,7 +41,9 @@ const AuthContext = createContext<AuthContextType>({
   user: null,
   profile: null,
   loading: true,
+  profileLoading: false,
   error: null,
+  requestProfile: () => {},
   signOut: async () => {},
   refreshSession: async () => {},
 });
@@ -41,11 +55,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // The profile is only needed by a few screens (the order page, ProtectedRoute), so
+  // it is fetched once one of them asks for it rather than on every page load.
+  const [profileRequested, setProfileRequested] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(false);
+  const profileFetchedFor = useRef<string | null>(null);
+  const requestProfile = useCallback(() => setProfileRequested(true), []);
 
   const router = useRouter();
   const supabase = createSupabaseClient();
 
-  // Initial session and profile check
+  // Initial session check
   useEffect(() => {
     const checkSession = async () => {
       try {
@@ -71,21 +91,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
 
         setUser(session.user);
-
-        // Get user profile
-        const { data: profileData, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single();
-
-        if (profileError) {
-          console.error("Profile error:", profileError);
-          setError("Failed to get user profile");
-          return;
-        }
-
-        setProfile(profileData);
         setError(null);
       } catch (err) {
         console.error("Auth check error:", err);
@@ -97,8 +102,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     checkSession();
 
-    let unmounted = false;
-
     // Listen for auth state changes.
     // Keep this callback synchronous: auth-js awaits it while signing in (and,
     // before 2.118, while holding its init lock), so awaiting another Supabase
@@ -109,32 +112,64 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_IN" && session) {
         setUser(session.user);
-
-        const userId = session.user.id;
-        setTimeout(async () => {
-          // Get user profile
-          const { data: profileData, error: profileError } = await supabase
-            .from("user_profiles")
-            .select("*")
-            .eq("id", userId)
-            .single();
-
-          if (!profileError && !unmounted) {
-            setProfile(profileData);
-          }
-        }, 0);
+        // A different user signing in needs their own profile; the effect below
+        // fetches it again if a screen has asked for it.
+        if (profileFetchedFor.current !== session.user.id) {
+          profileFetchedFor.current = null;
+          setProfile(null);
+          setProfileLoaded(false);
+        }
       } else if (event === "SIGNED_OUT") {
         setUser(null);
         setProfile(null);
+        setProfileLoaded(false);
+        profileFetchedFor.current = null;
         router.push("/login");
       }
     });
 
     return () => {
-      unmounted = true;
       subscription.unsubscribe();
     };
   }, [router, supabase]);
+
+  // Fetch the profile once a screen has asked for it. Doing this in an effect
+  // (not in the auth callback above) keeps the callback synchronous, which avoids
+  // the auth-js lock deadlock described there.
+  const userId: string | undefined = user?.id;
+  useEffect(() => {
+    if (!profileRequested || !userId) return;
+    if (profileFetchedFor.current === userId) return;
+    profileFetchedFor.current = userId;
+
+    let cancelled = false;
+    let done = false;
+    (async () => {
+      const { data: profileData, error: profileError } = await supabase
+        .from("user_profiles")
+        .select("*")
+        .eq("id", userId)
+        .single();
+      if (cancelled) return;
+      if (profileError) {
+        console.error("Profile error:", profileError);
+        setError("Failed to get user profile");
+      } else {
+        setProfile(profileData);
+        setError(null);
+      }
+      done = true;
+      setProfileLoaded(true);
+    })();
+
+    return () => {
+      cancelled = true;
+      // Allow a retry if the effect was torn down before the fetch finished.
+      if (!done && profileFetchedFor.current === userId) {
+        profileFetchedFor.current = null;
+      }
+    };
+  }, [profileRequested, userId, supabase]);
 
   // Clean server-side logout with hard refresh
   const signOut = async () => {
@@ -203,7 +238,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         profile,
         loading,
+        profileLoading: !!userId && !profileLoaded,
         error,
+        requestProfile,
         signOut,
         refreshSession,
       }}
@@ -213,11 +250,29 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Hook to use auth context
-export const useAuth = () => {
+const useAuthContext = () => {
   const context = useContext(AuthContext);
   if (context === undefined) {
     throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
+};
+
+// Session only (user, signOut...). It does not load the profile, so pages that just
+// need to sign out or know whether someone is logged in cost no extra query.
+export const useAuth = () => {
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { profile, profileLoading, requestProfile, ...session } =
+    useAuthContext();
+  return session;
+};
+
+// Session plus the user_profiles row. The first component to use this triggers the
+// profile query; `loading` stays true until both the session and profile are known.
+export const useAuthProfile = () => {
+  const { requestProfile, profileLoading, loading, ...rest } = useAuthContext();
+  useEffect(() => {
+    requestProfile();
+  }, [requestProfile]);
+  return { ...rest, loading: loading || profileLoading };
 };

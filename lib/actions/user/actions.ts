@@ -43,12 +43,23 @@ export const getSidebarData = cache(async (): Promise<SidebarData> => {
         .toUpperCase();
     };
 
-    // Get user profile — include role, username, employer_business_id for staff
-    const { data: profile, error: profileError } = await supabase
-      .from("user_profiles")
-      .select("business_name, role, username, employer_business_id")
-      .eq("id", user.id)
-      .single();
+    // The profile and the owner's business row do not depend on each other, so
+    // fetch them together (staff accounts simply find no business of their own).
+    const [
+      { data: profile, error: profileError },
+      { data: businessInfo, error: businessError },
+    ] = await Promise.all([
+      supabase
+        .from("user_profiles")
+        .select("business_name, role, username, employer_business_id")
+        .eq("id", user.id)
+        .single(),
+      supabase
+        .from("business_information")
+        .select("business_type, logo_url")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+    ]);
 
     if (profileError || !profile) {
       return { success: false, error: "Failed to fetch user profile" };
@@ -99,12 +110,6 @@ export const getSidebarData = cache(async (): Promise<SidebarData> => {
     }
 
     // ── Owner path ───────────────────────────────────────────────────────────
-    const { data: businessInfo, error: businessError } = await supabase
-      .from("business_information")
-      .select("business_type, logo_url")
-      .eq("user_id", user.id)
-      .single();
-
     if (businessError || !businessInfo) {
       return { success: false, error: "Failed to fetch business information" };
     }
