@@ -2,12 +2,12 @@
 // lib/actions/analytics/actions.ts
 
 import { unstable_cache } from "next/cache";
+import { cache } from "react";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   AnalyticsTimeRange,
   ItemCombinationAnalytics,
   MenuItemAnalytics,
-  Order,
   OrderItemDetail,
   PeakHoursAnalytics,
   RevenueAnalytics,
@@ -25,8 +25,12 @@ import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Returns the business_id for the current user (owner OR waiter). */
-async function getCurrentUserBusinessId(): Promise<string | null> {
+/**
+ * Returns the business_id for the current user (owner OR waiter).
+ * Memoized per request: the dashboard runs all four analytics functions at once,
+ * so the session lookup happens once instead of four times.
+ */
+const getCurrentUserBusinessId = cache(async (): Promise<string | null> => {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -60,7 +64,7 @@ async function getCurrentUserBusinessId(): Promise<string | null> {
   );
 
   return getCachedBusinessId();
-}
+});
 
 /** Parse time range to get current period dates (for menu items analytics) */
 function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
@@ -68,6 +72,66 @@ function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
   endDate: Date;
 } {
   return getDateRange(timeRange);
+}
+
+/**
+ * A completed order with only the columns the analytics read, plus its payment
+ * timestamp. `items` is the bulk of an order row (about 85%) but only the item
+ * analytics need it, so everything else on the row (ids, notes, status
+ * timestamps) is no longer downloaded.
+ */
+interface CompletedOrderRow {
+  total: number;
+  subtotal: number;
+  gst_rate: number | null;
+  service_charge_rate: number | null;
+  items: OrderItemDetail[];
+  // Supabase returns the joined payment as an object or a one-element array.
+  payments: { created_at: string } | { created_at: string }[] | null;
+}
+
+/** The payment timestamp of an order, whichever shape the join returned. */
+function getPaymentDate(order: CompletedOrderRow): string | null {
+  const { payments } = order;
+  if (Array.isArray(payments)) return payments[0]?.created_at ?? null;
+  return payments?.created_at ?? null;
+}
+
+// Reads that are already running, so that the revenue, best-seller and
+// combination analytics (requested together by the dashboard) share one
+// database read when their caches are cold instead of each running their own.
+const inFlightOrderReads = new Map<string, Promise<CompletedOrderRow[]>>();
+
+/** Completed orders paid within the time range, as the analytics need them. */
+function fetchCompletedOrders(
+  businessId: string,
+  timeRange: AnalyticsTimeRange,
+): Promise<CompletedOrderRow[]> {
+  const { startDate, endDate } = getDateRange(timeRange);
+  const key = `${businessId}:${startDate.toISOString()}:${endDate.toISOString()}`;
+
+  const running = inFlightOrderReads.get(key);
+  if (running) return running;
+
+  const read = (async () => {
+    const { data, error } = await supabaseAdmin
+      .from("orders")
+      .select(
+        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at)",
+      )
+      .eq("business_id", businessId)
+      .eq("payment_status", "completed")
+      .gte("payments.created_at", startDate.toISOString())
+      .lte("payments.created_at", endDate.toISOString());
+
+    if (error) throw error;
+    return (data ?? []) as unknown as CompletedOrderRow[];
+  })().finally(() => {
+    inFlightOrderReads.delete(key);
+  });
+
+  inFlightOrderReads.set(key, read);
+  return read;
 }
 
 // ---------------------------------------------------------------------------
@@ -87,26 +151,9 @@ export async function getRevenueAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const supabase = supabaseAdmin;
         const { startDate, endDate } = getDateRange(timeRange);
 
-    // Fetch completed orders with payment timestamps from payments table
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select(
-        `
-        *,
-        payments!inner(created_at)
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("payments.created_at", startDate.toISOString())
-      .lte("payments.created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
+    const ordersList = await fetchCompletedOrders(businessId, timeRange);
 
     // Even if no orders, return filled time periods with zeros
     let dailyRevenueForEmpty: Array<{
@@ -169,19 +216,7 @@ export async function getRevenueAnalytics(
       totalServiceCharge += serviceCharge;
 
       // Group revenue by time period using payment date
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const orderWithPayment = order as any;
-      let paymentDate = null;
-
-      // Handle both array and object response from Supabase join
-      if (
-        Array.isArray(orderWithPayment.payments) &&
-        orderWithPayment.payments.length > 0
-      ) {
-        paymentDate = orderWithPayment.payments[0].created_at;
-      } else if (orderWithPayment.payments?.created_at) {
-        paymentDate = orderWithPayment.payments.created_at;
-      }
+      const paymentDate = getPaymentDate(order);
 
       if (paymentDate) {
         const key = revenueBucketKey(new Date(paymentDate), timeRange.period);
@@ -218,18 +253,7 @@ export async function getRevenueAnalytics(
         getCurrentPeriodDateRange(timeRange);
 
       ordersList.forEach((order) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const orderWithPayment = order as any;
-        let paymentDate = null;
-
-        if (
-          Array.isArray(orderWithPayment.payments) &&
-          orderWithPayment.payments.length > 0
-        ) {
-          paymentDate = orderWithPayment.payments[0].created_at;
-        } else if (orderWithPayment.payments?.created_at) {
-          paymentDate = orderWithPayment.payments.created_at;
-        }
+        const paymentDate = getPaymentDate(order);
 
         if (paymentDate) {
           const paymentDateTime = new Date(paymentDate);
@@ -314,26 +338,7 @@ export async function getMenuItemAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const supabase = supabaseAdmin;
-    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
-
-    // Fetch completed orders with payment timestamps from payments table
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select(
-        `
-        *,
-        payments!inner(created_at)
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("payments.created_at", startDate.toISOString())
-      .lte("payments.created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
+    const ordersList = await fetchCompletedOrders(businessId, timeRange);
 
     // Aggregate item data
     const itemMap = new Map<
@@ -348,8 +353,7 @@ export async function getMenuItemAnalytics(
     >();
 
     ordersList.forEach((order) => {
-      const items = order.items as OrderItemDetail[];
-      items.forEach((item) => {
+      order.items.forEach((item) => {
         const key = item.menu_item_id;
         const existing = itemMap.get(key) || {
           item_name: item.item_name,
@@ -489,26 +493,7 @@ export async function getItemCombinations(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const supabase = supabaseAdmin;
-    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
-
-    // Fetch completed orders with payment timestamps from payments table
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select(
-        `
-        *,
-        payments!inner(created_at)
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("payments.created_at", startDate.toISOString())
-      .lte("payments.created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
+    const ordersList = await fetchCompletedOrders(businessId, timeRange);
 
     if (ordersList.length === 0) {
       return { success: true, combinations: [] };
@@ -530,7 +515,7 @@ export async function getItemCombinations(
 
     // Analyze each order for item combinations
     ordersList.forEach((order) => {
-      const items = order.items as OrderItemDetail[];
+      const items = order.items;
 
       // For each pair of items in the order
       for (let i = 0; i < items.length; i++) {
