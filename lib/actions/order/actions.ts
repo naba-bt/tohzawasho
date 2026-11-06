@@ -839,8 +839,16 @@ export async function updateItemStatus(
     }
 
     // The role comes from the per-request user context (no extra auth round trip).
-    const userRole = ((await getCurrentUserContext())?.role ??
-      "restaurant-owner") as "restaurant-owner" | "waiter" | "kitchen";
+    // A role that cannot be read, or that this flow does not know, gets no
+    // permissions at all rather than being treated as the owner.
+    const userRole = (await getCurrentUserContext())?.role;
+    if (
+      userRole !== "restaurant-owner" &&
+      userRole !== "waiter" &&
+      userRole !== "kitchen"
+    ) {
+      return { success: false, error: "Unable to resolve user role" };
+    }
 
     // Find the item first so we can check its current status.
     // Prefer stable line_id (supports multiple lines for the same item/size).
