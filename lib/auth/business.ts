@@ -22,27 +22,51 @@ export const getOwnedBusinessId = cache(async (): Promise<string | null> => {
   return businessInfo?.id || null;
 });
 
-/** business_id for the current user: owner first, then staff's employer. */
-export const getCurrentUserBusinessId = cache(
-  async (): Promise<string | null> => {
+export interface UserContext {
+  userId: string;
+  /** Role from user_profiles, or null when the profile could not be read. */
+  role: string | null;
+  /** The business this user owns, or their employer's business for staff. */
+  businessId: string | null;
+}
+
+/**
+ * The signed-in user, their role and their business, resolved once per request.
+ * The business and profile lookups only need the user id, so they run together
+ * (staff used to wait for the business lookup to miss before the profile query).
+ */
+export const getCurrentUserContext = cache(
+  async (): Promise<UserContext | null> => {
     const supabase = await createSupabaseServerClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
     if (!user) return null;
 
-    const { data: businessInfo } = await supabase
-      .from("business_information")
-      .select("id")
-      .eq("user_id", user.id)
-      .maybeSingle();
-    if (businessInfo?.id) return businessInfo.id;
+    const [{ data: businessInfo }, { data: profile }] = await Promise.all([
+      supabase
+        .from("business_information")
+        .select("id")
+        .eq("user_id", user.id)
+        .maybeSingle(),
+      supabase
+        .from("user_profiles")
+        .select("role, employer_business_id")
+        .eq("id", user.id)
+        .maybeSingle(),
+    ]);
 
-    const { data: profile } = await supabase
-      .from("user_profiles")
-      .select("employer_business_id")
-      .eq("id", user.id)
-      .maybeSingle();
-    return profile?.employer_business_id || null;
+    return {
+      userId: user.id,
+      role: profile?.role ?? null,
+      businessId: businessInfo?.id ?? profile?.employer_business_id ?? null,
+    };
+  },
+);
+
+/** business_id for the current user: owner first, then staff's employer. */
+export const getCurrentUserBusinessId = cache(
+  async (): Promise<string | null> => {
+    return (await getCurrentUserContext())?.businessId ?? null;
   },
 );
