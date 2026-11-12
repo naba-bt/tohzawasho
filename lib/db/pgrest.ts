@@ -298,6 +298,37 @@ class QueryBuilder<D = any[]> implements PromiseLike<PgResult<D>> {
       .join(", ");
   }
 
+  /**
+   * Select list for an embedded table. Handles relations nested inside it (e.g. categories ->
+   * items -> sizes) by recursing; each level is a correlated jsonb subquery on its parent.
+   */
+  private async childList(table: string, cols: string, relations: Relation[]): Promise<string> {
+    const out: string[] = [];
+    for (const item of this.splitTopLevel(cols)) {
+      const m = item.match(/^(?:(\w+):)?(\w+)(!inner)?\s*\(([\s\S]*)\)$/);
+      if (!m) {
+        out.push(this.plainColumns(item, table));
+        continue;
+      }
+      const [, alias, rel, , sub] = m;
+      const toOne = relations.find((r) => r.child === table && r.parent === rel);
+      const toMany = relations.find((r) => r.child === rel && r.parent === table);
+      if (toOne && toMany) throw new Error(`Ambiguous relationship ${table} <-> ${rel}; write a manual query`);
+      if (!toOne && !toMany) throw new Error(`No relationship between ${table} and ${rel}`);
+      const join = toOne
+        ? `${ident(rel)}.${ident(toOne.parentCol)} = ${ident(table)}.${ident(toOne.childCol)}`
+        : `${ident(rel)}.${ident(toMany!.childCol)} = ${ident(table)}.${ident(toMany!.parentCol)}`;
+      const inside = `SELECT ${await this.childList(rel, sub, relations)} FROM ${ident(rel)} WHERE ${join}`;
+      out.push(
+        (toOne
+          ? `(SELECT to_jsonb(_r) FROM (${inside}) _r)`
+          : `COALESCE((SELECT jsonb_agg(to_jsonb(_r)) FROM (${inside}) _r), '[]'::jsonb)`) +
+          ` AS ${ident(alias ?? rel)}`,
+      );
+    }
+    return out.join(", ");
+  }
+
   /** Builds the SELECT list; embedded relations become correlated jsonb subqueries. */
   private async selectList(): Promise<{ list: string; inner: string[] }> {
     const items = this.splitTopLevel(this.columns);
@@ -330,7 +361,7 @@ class QueryBuilder<D = any[]> implements PromiseLike<PgResult<D>> {
       const join = toOne
         ? `${target}.${ident(toOne.parentCol)} = ${base}.${ident(toOne.childCol)}`
         : `${target}.${ident(toMany!.childCol)} = ${base}.${ident(toMany!.parentCol)}`;
-      const inside = `SELECT ${this.plainColumns(childCols, rel)} FROM ${target} WHERE ${join}${extra}`;
+      const inside = `SELECT ${await this.childList(rel, childCols, relations)} FROM ${target} WHERE ${join}${extra}`;
       columns.push(
         (toOne
           ? `(SELECT to_jsonb(_r) FROM (${inside}) _r)`
