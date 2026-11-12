@@ -18,6 +18,8 @@ interface AddOrderPanelProps {
   defaultServiceChargeRate: number;
   onBack: () => void;
   onOrderPlaced: () => void;
+  /** Called just before a NEW order is sent, so the page can ignore this device's own realtime INSERT. */
+  onOrderSubmitting?: (tableId: string) => void;
   /** Called instead of onOrderPlaced when saving an EDIT (no fetchData - realtime UPDATE handles state). */
   onOrderUpdated?: (tableId: string, orderId: string) => void;
 }
@@ -65,6 +67,7 @@ export default function AddOrderPanel({
   onBack,
   onOrderPlaced,
   onOrderUpdated,
+  onOrderSubmitting,
 }: AddOrderPanelProps) {
   // Initialise cart from existing order in edit mode (including status)
   const [cartItems, setCartItems] = useState<CartItem[]>(
@@ -208,6 +211,8 @@ export default function AddOrderPanel({
           service_charge_rate: defaultServiceChargeRate,
         });
       } else {
+        // The realtime INSERT can arrive before this request resolves, so flag it first
+        onOrderSubmitting?.(tableId);
         result = await createOrder({
           table_id: tableId,
           items,
