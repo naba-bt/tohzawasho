@@ -1,5 +1,11 @@
 // lib/db/index.ts
-import { Pool, QueryResultRow } from "pg";
+import { Pool, QueryResultRow, types } from "pg";
+
+// Return the same JS types the Supabase client did, so existing code keeps working:
+// numeric/bigint as numbers (pg defaults to strings), timestamptz as ISO strings.
+types.setTypeParser(1700, (v) => parseFloat(v));
+types.setTypeParser(20, (v) => parseInt(v, 10));
+types.setTypeParser(1184, (v) => new Date(v).toISOString());
 
 // Reuse one pool across Next.js dev hot reloads.
 const globalForPg = globalThis as unknown as { pgPool?: Pool };

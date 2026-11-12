@@ -1,6 +1,6 @@
 // lib/auth/helpers.ts
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { createClient } from "@supabase/supabase-js";
+import { createDbClient } from "@/lib/db/pgrest";
 
 export type UserRole = "super-admin" | "restaurant-owner";
 export type UserStatus = "pending" | "approved" | "rejected";
@@ -25,11 +25,7 @@ export interface UserProfile {
   updated_at: string;
 }
 
-// Create a basic supabase client for server-side operations that don't require admin privileges
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+const supabase = createDbClient();
 
 // Sign up a new restaurant owner
 export async function signupRestaurantOwner(data: SignupData) {

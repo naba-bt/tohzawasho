@@ -173,3 +173,31 @@ About **2–3 weeks** of focused work, mostly Phases 3–5. This is longer than 
 | Missed realtime events | Refetch on SSE reconnect |
 | Printed QRs break | Token column, legacy route redirect, never change domain |
 | Data loss during cutover | Dump before and after, keep Supabase read-only 2 weeks, tested restore |
+
+## 9. Progress notes (custom-auth branch)
+
+Decision change: instead of rewriting 172 queries by hand, `lib/db/pgrest.ts` is a small
+PostgREST/supabase-js style query builder over `pg`, and `lib/supabase/server.ts` now exports
+it under the old names (`createSupabaseServerClient`, `supabaseAdmin`). Call sites are
+unchanged. It supports plain selects, count/head, insert/update/upsert/delete, the filters in
+use, order/limit/range/single/maybeSingle, and embedded selects (to-one and to-many, `!inner`,
+dotted filters) resolved from foreign keys. Ambiguous relations throw; write those by hand
+(`app/api/admin/restaurants/route.ts` was rewritten this way). Converting call sites to a typed
+query layer (Drizzle/Kysely) can still be done one file at a time later.
+
+Done: login/logout/me, middleware (Node runtime), AuthProvider, all `getUser`,
+`auth.admin.*`, `signInWithPassword` and `updateUser` call sites (via the compat client), menu
+tenancy guards, `business_id` filters on order/payment updates.
+
+Open items:
+- **RLS replacement.** Policies are still not exported from the live project. Menu category/item
+  mutations now check ownership in code; remaining id-only lookups are listed in the audit
+  (e.g. `menu_item_sizes` lookups by id when creating orders). Re-run the audit against the
+  exported policies.
+- **ON DELETE rules.** `schema.sql` shows no cascades but `deleteMenuCategory` says it relies on
+  one. Export `pg_get_constraintdef` from the live DB and mirror it in `db/local/001_schema.sql`.
+- **Storage** still bridges to Supabase Storage (`storage` in `lib/db/pgrest.ts`), and
+  `useOrderRealtime` still uses the Supabase client. Phases 5 and 6.
+- **Login rate limiting** is not implemented yet.
+- `daily-report` and analytics code query `order_items` and columns (`total_amount`,
+  `gst_amount`) that are not in `schema.sql`; check them against the live schema.

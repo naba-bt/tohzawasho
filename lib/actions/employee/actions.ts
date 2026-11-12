@@ -5,8 +5,8 @@ import {
   createSupabaseServerClient,
   supabaseAdmin,
 } from "@/lib/supabase/server";
+import { authenticate } from "@/lib/auth/session";
 import { CreateWaiterDTO, Waiter, WaiterResponse } from "@/lib/types/employee";
-import { createClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 
 /** Convert a staff username to its internal Supabase auth email. */
@@ -225,21 +225,13 @@ export async function deleteWaiter(
 }
 
 // ---------------------------------------------------------------------------
-// Verify the owner's own password using a session-less anon client
+// Verify the owner's own password (checks credentials only, no new session)
 // ---------------------------------------------------------------------------
 async function verifyOwnerPassword(
   ownerEmail: string,
   ownerPassword: string,
 ): Promise<boolean> {
-  const anonClient = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-  );
-  const { error } = await anonClient.auth.signInWithPassword({
-    email: ownerEmail,
-    password: ownerPassword,
-  });
-  return !error;
+  return (await authenticate(ownerEmail, ownerPassword)) !== null;
 }
 
 // ---------------------------------------------------------------------------

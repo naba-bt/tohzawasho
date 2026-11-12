@@ -1,10 +1,6 @@
 // app/api/info-setup/route.ts
-import { createClient } from "@supabase/supabase-js";
+import { createDbClient } from "@/lib/db/pgrest";
 import { NextRequest, NextResponse } from "next/server";
-
-// Configuration
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || "";
 
 // Day mapping for constraint compliance
 const dayMapping: Record<string, string> = {
@@ -17,8 +13,7 @@ const dayMapping: Record<string, string> = {
   Sun: "sunday",
 };
 
-// Create supabase client
-const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
+const supabase = createDbClient();
 
 export async function POST(request: NextRequest) {
   try {

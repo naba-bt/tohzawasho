@@ -243,11 +243,16 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
         payment_status: "completed",
         updated_at: new Date().toISOString(),
       })
-      .eq("id", dto.order_id);
+      .eq("id", dto.order_id)
+      .eq("business_id", businessId);
 
     if (updateError) {
       // Best-effort compensation to avoid half-written state (payment row exists while order stays pending).
-      await supabase.from("payments").delete().eq("id", payment.id);
+      await supabase
+        .from("payments")
+        .delete()
+        .eq("id", payment.id)
+        .eq("business_id", businessId);
       throw updateError;
     }
 
@@ -312,6 +317,7 @@ export async function updatePayment(
         }),
       })
       .eq("id", paymentId)
+      .eq("business_id", businessId)
       .select()
       .single();
 

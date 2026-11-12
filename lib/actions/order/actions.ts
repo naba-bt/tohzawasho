@@ -613,6 +613,7 @@ export async function updateOrder(
         updated_at: new Date().toISOString(),
       })
       .eq("id", orderId)
+      .eq("business_id", businessId)
       .select()
       .single();
 
@@ -809,6 +810,7 @@ export async function completePayment(orderId: string): Promise<{
         updated_at: new Date().toISOString(),
       })
       .eq("id", orderId)
+      .eq("business_id", businessId)
       .select()
       .single();
 
@@ -966,6 +968,7 @@ export async function updateItemStatus(
         updated_at: new Date().toISOString(),
       })
       .eq("id", data.order_id)
+      .eq("business_id", businessId)
       .select()
       .single();
 
