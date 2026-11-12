@@ -8,6 +8,7 @@ import OpeningDaysSelector from "@/components/ui/OpeningDaysSelector";
 import SelectField from "@/components/ui/SelectField";
 import { Button } from "@/components/ui/shadcn-button";
 import TimeSelector from "@/components/ui/TimeSelector";
+import { useAuth } from "@/components/AuthProvider";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -25,6 +26,7 @@ const businessTypeOptions = [
 
 export default function InformationSetupPage() {
   const router = useRouter();
+  const { refreshSession } = useAuth();
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -311,7 +313,8 @@ export default function InformationSetupPage() {
         return;
       }
 
-      // Redirect to the dashboard page
+      // first_login just flipped; refresh the provider so the route guard does not send us back here
+      await refreshSession();
       router.push("/owner-dashboard/dashboard");
     } catch (err) {
       console.error("Setup submission error:", err);

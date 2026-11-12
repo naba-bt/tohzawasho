@@ -3,6 +3,7 @@
 
 import AuthLayout from "@/components/auth/AuthLayout";
 import FormContainer from "@/components/auth/FormContainer";
+import { useAuth } from "@/components/AuthProvider";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
 import Link from "next/link";
@@ -12,6 +13,7 @@ import toast from "react-hot-toast";
 
 export default function LoginPage() {
   const router = useRouter();
+  const { refreshSession } = useAuth();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,6 +55,9 @@ export default function LoginPage() {
       }
 
       toast.success("Welcome back! Redirecting...");
+      // The provider still holds the signed-out state from page load; refresh it first or the
+      // dashboard's route guard sees no user and sends us straight back to /login.
+      await refreshSession();
       setTimeout(() => router.push(result.redirectUrl || "/"), 1000);
     } catch (err) {
       console.error("Login error:", err);
