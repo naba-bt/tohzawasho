@@ -16,6 +16,7 @@ const publicRoutes = [
   "/reset-password",
   "/menu",
   "/t",
+  "/storage", // file serving; the route itself guards private buckets
 ];
 
 // Routes that require super-admin role

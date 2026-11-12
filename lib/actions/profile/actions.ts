@@ -1,24 +1,15 @@
 // lib/actions/profile/actions.ts
 "use server";
 
+import { extractStoragePath } from "@/lib/storage/local";
 import { uploadBusinessImage } from "@/lib/actions/business/actions";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { revalidatePath } from "next/cache";
 
-// Helper function to extract file path from Supabase Storage URL
+// Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
-  try {
-    const urlObj = new URL(url);
-    const pathParts = urlObj.pathname.split("/");
-    const publicIndex = pathParts.indexOf("public");
-    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
-    const filePath = pathParts.slice(publicIndex + 2).join("/");
-    return filePath || null;
-  } catch (error) {
-    console.error("Error extracting file path from URL:", error);
-    return null;
-  }
+  return extractStoragePath(url);
 }
 
 export interface ProfileData {

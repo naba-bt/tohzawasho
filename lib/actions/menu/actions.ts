@@ -1,5 +1,6 @@
 "use server";
 
+import { extractStoragePath } from "@/lib/storage/local";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   deleteFileFromSupabase,
@@ -25,27 +26,9 @@ function invalidateMenuCache(businessId: string) {
   revalidateTag(`menu-${businessId}`);
 }
 
-// Helper function to extract file path from Supabase Storage URL
+// Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
-  try {
-    // Skip local/default images (they don't exist in Supabase Storage)
-    if (!url || url.startsWith("/") || !url.startsWith("http")) {
-      return null;
-    }
-
-    // URL format: https://nvdgfznqtaqgdfeupdhz.supabase.co/storage/v1/object/public/bucket-name/path/to/file.jpg
-    const urlObj = new URL(url);
-    const pathParts = urlObj.pathname.split("/");
-    // Find the bucket name index (after 'public')
-    const publicIndex = pathParts.indexOf("public");
-    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
-    // Everything after bucket name is the file path
-    const filePath = pathParts.slice(publicIndex + 2).join("/");
-    return filePath || null;
-  } catch (error) {
-    console.error("Error extracting file path from URL:", error);
-    return null;
-  }
+  return extractStoragePath(url);
 }
 
 // Helper function to get business_id for the current user

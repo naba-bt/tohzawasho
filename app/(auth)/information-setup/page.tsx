@@ -8,7 +8,6 @@ import OpeningDaysSelector from "@/components/ui/OpeningDaysSelector";
 import SelectField from "@/components/ui/SelectField";
 import { Button } from "@/components/ui/shadcn-button";
 import TimeSelector from "@/components/ui/TimeSelector";
-import { createSupabaseClient } from "@/lib/supabase/client";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -36,9 +35,6 @@ export default function InformationSetupPage() {
     Record<string, string | undefined>
   >({});
 
-  // Create Supabase client for client components
-  const supabase = createSupabaseClient();
-
   const [formData, setFormData] = useState({
     businessName: "",
     email: "",
@@ -58,28 +54,16 @@ export default function InformationSetupPage() {
     async function checkAuth() {
       try {
         setLoading(true);
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const { user, profile } = await res.json();
 
-        if (!user) {
+        if (!user || !profile) {
           setError("Not authenticated");
           router.push("/login");
           return;
         }
 
         setUser(user);
-
-        // Check if this is first login
-        const { data: profile, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("id", user.id)
-          .single();
-
-        if (profileError) {
-          throw profileError;
-        }
 
         // If not first login, redirect to appropriate dashboard
         if (!profile.first_login) {
@@ -107,7 +91,7 @@ export default function InformationSetupPage() {
     }
 
     checkAuth();
-  }, [supabase, router]);
+  }, [router]);
 
   // Basic form validation
   const validateForm = () => {

@@ -77,6 +77,7 @@ export interface SessionContext extends SessionUser {
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;
+  phone_number: string | null;
   employer_business_id: string | null;
 }
 
@@ -84,7 +85,7 @@ export interface SessionContext extends SessionUser {
 export function getContextByToken(token: string): Promise<SessionContext | null> {
   return queryOne<SessionContext>(
     `SELECT u.id, u.email, p.role, p.status, p.first_login, p.business_name,
-            p.employer_business_id
+            p.phone_number, p.employer_business_id
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN user_profiles p ON p.id = u.id

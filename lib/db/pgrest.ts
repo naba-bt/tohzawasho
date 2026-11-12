@@ -12,7 +12,7 @@ import {
   authenticate,
 } from "@/lib/auth/session";
 import { pool } from "@/lib/db";
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { localStorageBucket } from "@/lib/storage/local";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -623,18 +623,8 @@ const auth = {
   },
 };
 
-// Temporary bridge: file storage still uses Supabase Storage (service role) until the
-// storage phase moves uploads to local disk or S3-compatible storage.
-let storageClient: SupabaseClient | null = null;
 const storage = {
-  from: (bucket: string) => {
-    storageClient ??= createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!,
-      { auth: { persistSession: false, autoRefreshToken: false } },
-    );
-    return storageClient.storage.from(bucket);
-  },
+  from: (bucket: string) => localStorageBucket(bucket),
 };
 
 export function createDbClient() {

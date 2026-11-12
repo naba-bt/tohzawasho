@@ -12,6 +12,7 @@ export async function GET() {
           profile: {
             id: ctx.id,
             business_name: ctx.business_name,
+            phone_number: ctx.phone_number ?? undefined,
             role: ctx.role,
             status: ctx.status,
             first_login: ctx.first_login,

@@ -1,4 +1,5 @@
 // app/api/admin/signup-requests/route.ts - Approach 1: Auto-delete on rejection
+import { extractStoragePath } from "@/lib/storage/local";
 import { sendApprovalEmail, sendRejectionEmail } from "@/lib/email/service";
 import {
   createSupabaseServerClient,
@@ -7,22 +8,9 @@ import {
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { NextRequest, NextResponse } from "next/server";
 
-// Helper function to extract file path from Supabase Storage URL
+// Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
-  try {
-    // URL format: https://nvdgfznqtaqgdfeupdhz.supabase.co/storage/v1/object/public/bucket-name/path/to/file.jpg
-    const urlObj = new URL(url);
-    const pathParts = urlObj.pathname.split("/");
-    // Find the bucket name index (after 'public')
-    const publicIndex = pathParts.indexOf("public");
-    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
-    // Everything after bucket name is the file path
-    const filePath = pathParts.slice(publicIndex + 2).join("/");
-    return filePath || null;
-  } catch (error) {
-    console.error("Error extracting file path from URL:", error);
-    return null;
-  }
+  return extractStoragePath(url);
 }
 
 // Get pending signup requests

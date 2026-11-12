@@ -196,7 +196,6 @@ Open items:
   exported policies.
 - **ON DELETE rules.** `schema.sql` shows no cascades but `deleteMenuCategory` says it relies on
   one. Export `pg_get_constraintdef` from the live DB and mirror it in `db/local/001_schema.sql`.
-- **Storage** still bridges to Supabase Storage (`storage` in `lib/db/pgrest.ts`). Phase 5.
 - **Login rate limiting** is not implemented yet.
 - `daily-report` and analytics code query `order_items` and columns (`total_amount`,
   `gst_amount`) that are not in `schema.sql`; check them against the live schema.
@@ -227,3 +226,28 @@ Open items:
   not replayed; the order page's background reconciliation covers that.
 - Needs a long-lived Node process (the VPS), not serverless. Behind nginx, disable buffering for this path
   (the route already sends `X-Accel-Buffering: no`).
+
+### File storage (done on `custom-auth`)
+
+- `lib/storage/local.ts` implements `upload`, `getPublicUrl`, `remove` on local disk under `STORAGE_DIR`
+  (default `./storage-data`, gitignored); `lib/db/pgrest.ts` `storage.from(bucket)` now returns it, so upload
+  call sites are unchanged. Uploads never overwrite unless `upsert`; paths that would escape the root are refused.
+- Files are served by `app/storage/v1/object/public/[...path]/route.ts` at the same URL shape Supabase used.
+  Stored URLs are now relative (`/storage/v1/object/public/<bucket>/<path>`), so they survive a domain change.
+  `/storage` is a public route in `middleware.ts`. Only jpg/png/webp/gif/pdf render inline; everything else is
+  forced to download, with `nosniff`.
+- The `business-licenses` bucket is no longer public: only a super-admin session can read it (404 otherwise).
+- The three copies of `extractFilePathFromUrl` now share `extractStoragePath`, which understands relative,
+  local and old Supabase URLs. `normalizeMenuImageUrl` rewrites old Supabase image URLs to the local path.
+- `app/(auth)/information-setup/page.tsx` called the Supabase browser client directly (login would have broken
+  for first-login owners); it now uses `/api/auth/me`, which also returns `phone_number`.
+
+Migration steps still to do at cutover:
+- Copy every object out of the Supabase buckets (`business-images`, `menu-items`, `business-licenses`) into
+  `STORAGE_DIR/<bucket>/...`, keeping paths.
+- Rewrite stored URLs: strip `https://<project>.supabase.co` from `logo_url`, `cover_photo_url`,
+  `menu_items.image_url`, `business_license_url` (SQL `regexp_replace`).
+- Back up `STORAGE_DIR` with the database. Then remove the `*.supabase.co` entries from `next.config.ts`,
+  `lib/supabase/client.ts`, and the Supabase packages.
+- Known gap: rejecting a signup fails locally with "Failed to delete user account" because the foreign keys have
+  no `ON DELETE` rule; needs the live definitions (open item above).
