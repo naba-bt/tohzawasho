@@ -1,4 +1,5 @@
 // app/api/info-setup/route.ts
+import { getSessionUser } from "@/lib/auth/session";
 import { createDbClient } from "@/lib/db/pgrest";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -17,16 +18,31 @@ const supabase = createDbClient();
 
 export async function POST(request: NextRequest) {
   try {
-    // Parse form data
-    const formData = await request.formData();
-    const userId = formData.get("userId") as string;
-
-    if (!userId) {
+    // The account being set up is always the signed-in user, never an id from the request
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
       return NextResponse.json(
-        { success: false, error: "User ID is required" },
-        { status: 400 }
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
       );
     }
+    const userId = sessionUser.id;
+
+    // Setup is a one-time step for a fresh owner account
+    const { data: profile } = await supabase
+      .from("user_profiles")
+      .select("first_login, role")
+      .eq("id", userId)
+      .single();
+    if (!profile || profile.role !== "restaurant-owner" || !profile.first_login) {
+      return NextResponse.json(
+        { success: false, error: "Business setup is already complete" },
+        { status: 403 }
+      );
+    }
+
+    // Parse form data
+    const formData = await request.formData();
 
     // Get business information
     const businessType = formData.get("businessType") as string;

@@ -190,12 +190,8 @@ Done: login/logout/me, middleware (Node runtime), AuthProvider, all `getUser`,
 tenancy guards, `business_id` filters on order/payment updates.
 
 Open items:
-- **RLS replacement.** Policies are still not exported from the live project. Menu category/item
-  mutations now check ownership in code; remaining id-only lookups are listed in the audit
-  (e.g. `menu_item_sizes` lookups by id when creating orders). Re-run the audit against the
-  exported policies.
-- **ON DELETE rules.** `schema.sql` shows no cascades but `deleteMenuCategory` says it relies on
-  one. Export `pg_get_constraintdef` from the live DB and mirror it in `db/local/001_schema.sql`.
+- **RLS and ON DELETE** are done: policies audited in `docs/rls-audit.md`, delete rules mirrored in
+  `db/local/007_on_delete_rules.sql`. The live project has no triggers on public tables.
 - **Login rate limiting** is not implemented yet.
 - `daily-report` and analytics code query `order_items` and columns (`total_amount`,
   `gst_amount`) that are not in `schema.sql`; check them against the live schema.

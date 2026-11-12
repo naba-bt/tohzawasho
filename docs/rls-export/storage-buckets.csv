@@ -1,0 +1,4 @@
+id,name,public,file_size_limit,allowed_mime_types
+business-images,business-images,true,null,null
+business-licenses,business-licenses,true,null,null
+menu-items,menu-items,true,null,null

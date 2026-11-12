@@ -259,7 +259,6 @@ export default function InformationSetupPage() {
       if (!user) {
         throw new Error("User not authenticated");
       }
-      submitFormData.append("userId", user.id);
       submitFormData.append("businessType", formData.businessType);
       submitFormData.append("location", formData.location);
       formData.openingDays.forEach((day) => {

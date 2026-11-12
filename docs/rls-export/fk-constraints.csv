@@ -1,0 +1,48 @@
+conrelid,conname,pg_get_constraintdef
+auth.identities,identities_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.sessions,sessions_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.refresh_tokens,refresh_tokens_session_id_fkey,FOREIGN KEY (session_id) REFERENCES auth.sessions(id) ON DELETE CASCADE
+auth.mfa_factors,mfa_factors_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.mfa_challenges,mfa_challenges_auth_factor_id_fkey,FOREIGN KEY (factor_id) REFERENCES auth.mfa_factors(id) ON DELETE CASCADE
+auth.mfa_amr_claims,mfa_amr_claims_session_id_fkey,FOREIGN KEY (session_id) REFERENCES auth.sessions(id) ON DELETE CASCADE
+auth.sso_domains,sso_domains_sso_provider_id_fkey,FOREIGN KEY (sso_provider_id) REFERENCES auth.sso_providers(id) ON DELETE CASCADE
+auth.saml_providers,saml_providers_sso_provider_id_fkey,FOREIGN KEY (sso_provider_id) REFERENCES auth.sso_providers(id) ON DELETE CASCADE
+auth.saml_relay_states,saml_relay_states_sso_provider_id_fkey,FOREIGN KEY (sso_provider_id) REFERENCES auth.sso_providers(id) ON DELETE CASCADE
+auth.saml_relay_states,saml_relay_states_flow_state_id_fkey,FOREIGN KEY (flow_state_id) REFERENCES auth.flow_state(id) ON DELETE CASCADE
+auth.one_time_tokens,one_time_tokens_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.oauth_authorizations,oauth_authorizations_client_id_fkey,FOREIGN KEY (client_id) REFERENCES auth.oauth_clients(id) ON DELETE CASCADE
+auth.oauth_authorizations,oauth_authorizations_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.oauth_consents,oauth_consents_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.oauth_consents,oauth_consents_client_id_fkey,FOREIGN KEY (client_id) REFERENCES auth.oauth_clients(id) ON DELETE CASCADE
+auth.sessions,sessions_oauth_client_id_fkey,FOREIGN KEY (oauth_client_id) REFERENCES auth.oauth_clients(id) ON DELETE CASCADE
+menu_items,menu_items_category_id_fkey,FOREIGN KEY (category_id) REFERENCES menu_categories(id) ON DELETE CASCADE
+auth.webauthn_credentials,webauthn_credentials_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.webauthn_challenges,webauthn_challenges_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.scim_users,scim_users_sso_provider_id_fkey,FOREIGN KEY (sso_provider_id) REFERENCES auth.sso_providers(id) ON DELETE CASCADE
+auth.scim_users,scim_users_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE SET NULL
+menu_setup_status,menu_setup_status_business_id_fkey,FOREIGN KEY (business_id) REFERENCES business_information(id) ON DELETE CASCADE
+auth.scim_tokens,scim_tokens_sso_provider_id_fkey,FOREIGN KEY (sso_provider_id) REFERENCES auth.sso_providers(id) ON DELETE CASCADE
+auth.mfa_recovery_code_sets,mfa_recovery_code_sets_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+auth.mfa_recovery_code_sets,mfa_recovery_code_sets_mfa_factor_id_fkey,FOREIGN KEY (mfa_factor_id) REFERENCES auth.mfa_factors(id) ON DELETE CASCADE
+auth.mfa_recovery_codes,mfa_recovery_codes_mfa_recovery_code_set_id_fkey,FOREIGN KEY (mfa_recovery_code_set_id) REFERENCES auth.mfa_recovery_code_sets(id) ON DELETE CASCADE
+storage.objects,objects_bucketId_fkey,FOREIGN KEY (bucket_id) REFERENCES storage.buckets(id)
+storage.s3_multipart_uploads,s3_multipart_uploads_bucket_id_fkey,FOREIGN KEY (bucket_id) REFERENCES storage.buckets(id)
+storage.s3_multipart_uploads_parts,s3_multipart_uploads_parts_upload_id_fkey,FOREIGN KEY (upload_id) REFERENCES storage.s3_multipart_uploads(id) ON DELETE CASCADE
+storage.s3_multipart_uploads_parts,s3_multipart_uploads_parts_bucket_id_fkey,FOREIGN KEY (bucket_id) REFERENCES storage.buckets(id)
+storage.vector_indexes,vector_indexes_bucket_id_fkey,FOREIGN KEY (bucket_id) REFERENCES storage.buckets_vectors(id)
+orders,orders_business_id_fkey,FOREIGN KEY (business_id) REFERENCES business_information(id)
+orders,orders_table_id_fkey,FOREIGN KEY (table_id) REFERENCES restaurant_tables(id)
+password_reset_tokens,password_reset_tokens_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+payments,payments_business_id_fkey,FOREIGN KEY (business_id) REFERENCES business_information(id)
+payments,payments_order_id_fkey,FOREIGN KEY (order_id) REFERENCES orders(id)
+restaurant_tables,restaurant_tables_business_id_fkey,FOREIGN KEY (business_id) REFERENCES business_information(id) ON DELETE CASCADE
+signup_requests,signup_requests_reviewed_by_fkey,FOREIGN KEY (reviewed_by) REFERENCES auth.users(id)
+signup_requests,signup_requests_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+user_profiles,user_profiles_employer_business_id_fkey,FOREIGN KEY (employer_business_id) REFERENCES business_information(id) ON DELETE SET NULL
+user_profiles,user_profiles_id_fkey,FOREIGN KEY (id) REFERENCES auth.users(id) ON DELETE CASCADE
+storage.bucket_lifecycle_states,bucket_lifecycle_states_bucket_id_fkey,FOREIGN KEY (bucket_id) REFERENCES storage.buckets(id) ON DELETE CASCADE
+business_hours,business_hours_business_id_fkey,FOREIGN KEY (business_id) REFERENCES business_information(id) ON DELETE CASCADE
+business_information,business_information_user_id_fkey,FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+business_information,fk_user_profiles,FOREIGN KEY (user_id) REFERENCES user_profiles(id) ON DELETE CASCADE
+menu_categories,menu_categories_business_id_fkey,FOREIGN KEY (business_id) REFERENCES business_information(id) ON DELETE CASCADE
+menu_item_sizes,menu_item_sizes_item_id_fkey,FOREIGN KEY (item_id) REFERENCES menu_items(id) ON DELETE CASCADE

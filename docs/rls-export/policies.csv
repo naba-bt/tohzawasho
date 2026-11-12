@@ -1,0 +1,130 @@
+schemaname,tablename,policyname,permissive,roles,cmd,qual,with_check
+public,business_hours,Super admins can view all business hours,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,business_hours,Users can insert own business hours,PERMISSIVE,{public},INSERT,null,"(EXISTS ( SELECT 1
+   FROM business_information
+  WHERE ((business_information.id = business_hours.business_id) AND (business_information.user_id = ( SELECT auth.uid() AS uid)))))"
+public,business_hours,Users can update own business hours,PERMISSIVE,{public},UPDATE,"(EXISTS ( SELECT 1
+   FROM business_information
+  WHERE ((business_information.id = business_hours.business_id) AND (business_information.user_id = ( SELECT auth.uid() AS uid)))))",null
+public,business_hours,Users can view own business hours,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM business_information
+  WHERE ((business_information.id = business_hours.business_id) AND (business_information.user_id = ( SELECT auth.uid() AS uid)))))",null
+public,business_information,Public can view business info for active menus,PERMISSIVE,{public},SELECT,true,null
+public,business_information,Super admins can view all business information,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,business_information,Users can insert own business information,PERMISSIVE,{public},INSERT,null,(( SELECT auth.uid() AS uid) = user_id)
+public,business_information,Users can update own business information,PERMISSIVE,{public},UPDATE,(( SELECT auth.uid() AS uid) = user_id),null
+public,business_information,Users can view own business information,PERMISSIVE,{public},SELECT,(( SELECT auth.uid() AS uid) = user_id),null
+public,menu_categories,Public can view menu categories for menu display,PERMISSIVE,{public},SELECT,(is_active = true),null
+public,menu_categories,Super admins can view all menu categories,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,menu_categories,Users can delete own menu categories,PERMISSIVE,{public},DELETE,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_categories,Users can insert own menu categories,PERMISSIVE,{public},INSERT,null,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))"
+public,menu_categories,Users can update own menu categories,PERMISSIVE,{public},UPDATE,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_categories,Users can view own menu categories,PERMISSIVE,{public},SELECT,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_item_sizes,Public can view menu item sizes for menu display,PERMISSIVE,{public},SELECT,true,null
+public,menu_item_sizes,Super admins can view all menu item sizes,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,menu_item_sizes,Users can manage own menu item sizes,PERMISSIVE,{public},ALL,"(item_id IN ( SELECT mi.id
+   FROM ((menu_items mi
+     JOIN menu_categories mc ON ((mi.category_id = mc.id)))
+     JOIN business_information bi ON ((mc.business_id = bi.id)))
+  WHERE (bi.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_item_sizes,Users can view own menu item sizes,PERMISSIVE,{public},SELECT,"(item_id IN ( SELECT mi.id
+   FROM ((menu_items mi
+     JOIN menu_categories mc ON ((mi.category_id = mc.id)))
+     JOIN business_information bi ON ((mc.business_id = bi.id)))
+  WHERE (bi.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_items,Public can view menu items for menu display,PERMISSIVE,{public},SELECT,(is_available = true),null
+public,menu_items,Super admins can view all menu items,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,menu_items,Users can delete own menu items,PERMISSIVE,{public},DELETE,"(category_id IN ( SELECT mc.id
+   FROM (menu_categories mc
+     JOIN business_information bi ON ((mc.business_id = bi.id)))
+  WHERE (bi.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_items,Users can insert own menu items,PERMISSIVE,{public},INSERT,null,"(category_id IN ( SELECT mc.id
+   FROM (menu_categories mc
+     JOIN business_information bi ON ((mc.business_id = bi.id)))
+  WHERE (bi.user_id = ( SELECT auth.uid() AS uid))))"
+public,menu_items,Users can update own menu items,PERMISSIVE,{public},UPDATE,"(category_id IN ( SELECT mc.id
+   FROM (menu_categories mc
+     JOIN business_information bi ON ((mc.business_id = bi.id)))
+  WHERE (bi.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_items,Users can view own menu items,PERMISSIVE,{public},SELECT,"(category_id IN ( SELECT mc.id
+   FROM (menu_categories mc
+     JOIN business_information bi ON ((mc.business_id = bi.id)))
+  WHERE (bi.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_setup_status,Super admins can view all menu setup status,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,menu_setup_status,Users can manage own menu setup status,PERMISSIVE,{public},ALL,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,menu_setup_status,Users can view own menu setup status,PERMISSIVE,{public},SELECT,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,orders,orders_business_access,PERMISSIVE,{public},ALL,"(business_id = COALESCE(( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))
+ LIMIT 1), ( SELECT user_profiles.employer_business_id
+   FROM user_profiles
+  WHERE (user_profiles.id = ( SELECT auth.uid() AS uid))
+ LIMIT 1)))",null
+public,password_reset_tokens,Service role can access all tokens,PERMISSIVE,{public},ALL,(( SELECT auth.role() AS role) = 'service_role'::text),null
+public,password_reset_tokens,Users can access own reset tokens,PERMISSIVE,{public},ALL,(user_id = ( SELECT auth.uid() AS uid)),null
+public,payments,payments_business_access,PERMISSIVE,{public},ALL,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))
+UNION
+ SELECT user_profiles.employer_business_id
+   FROM user_profiles
+  WHERE (user_profiles.id = ( SELECT auth.uid() AS uid))))",null
+public,restaurant_tables,Public can view active tables for menu display,PERMISSIVE,{public},SELECT,(is_active = true),null
+public,restaurant_tables,Super admins can view all restaurant tables,PERMISSIVE,{public},SELECT,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,restaurant_tables,Users can delete own restaurant tables,PERMISSIVE,{public},DELETE,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,restaurant_tables,Users can insert own restaurant tables,PERMISSIVE,{public},INSERT,null,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))"
+public,restaurant_tables,Users can update own restaurant tables,PERMISSIVE,{public},UPDATE,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,restaurant_tables,Users can view own restaurant tables,PERMISSIVE,{public},SELECT,"(business_id IN ( SELECT business_information.id
+   FROM business_information
+  WHERE (business_information.user_id = ( SELECT auth.uid() AS uid))))",null
+public,signup_requests,Super admins can view all signup requests,PERMISSIVE,{public},ALL,"(EXISTS ( SELECT 1
+   FROM user_profiles
+  WHERE ((user_profiles.id = ( SELECT auth.uid() AS uid)) AND (user_profiles.role = 'super-admin'::text) AND (user_profiles.status = 'approved'::text))))",null
+public,signup_requests,Users can view own signup request,PERMISSIVE,{public},SELECT,(user_id = ( SELECT auth.uid() AS uid)),null
+public,user_profiles,Public can view user profiles for business names,PERMISSIVE,{public},SELECT,true,null
+public,user_profiles,Users can update own profile,PERMISSIVE,{public},UPDATE,(( SELECT auth.uid() AS uid) = id),null
+public,user_profiles,Users can view own profile,PERMISSIVE,{public},SELECT,(( SELECT auth.uid() AS uid) = id),null
+storage,objects,Authenticated users can delete business images,PERMISSIVE,{authenticated},DELETE,(bucket_id = 'business-images'::text),null
+storage,objects,Authenticated users can delete menu items,PERMISSIVE,{authenticated},DELETE,(bucket_id = 'menu-items'::text),null
+storage,objects,Authenticated users can update business images,PERMISSIVE,{authenticated},UPDATE,(bucket_id = 'business-images'::text),(bucket_id = 'business-images'::text)
+storage,objects,Authenticated users can update menu items,PERMISSIVE,{authenticated},UPDATE,(bucket_id = 'menu-items'::text),(bucket_id = 'menu-items'::text)
+storage,objects,Authenticated users can upload business images,PERMISSIVE,{authenticated},INSERT,null,(bucket_id = 'business-images'::text)
+storage,objects,Authenticated users can upload menu items,PERMISSIVE,{authenticated},INSERT,null,(bucket_id = 'menu-items'::text)
+storage,objects,Public read access to business images,PERMISSIVE,{public},SELECT,(bucket_id = 'business-images'::text),null
+storage,objects,Public read access to business licenses,PERMISSIVE,{public},SELECT,(bucket_id = 'business-licenses'::text),null
+storage,objects,Public read access to menu items,PERMISSIVE,{public},SELECT,(bucket_id = 'menu-items'::text),null
+storage,objects,Users can delete their own business license,PERMISSIVE,{authenticated},DELETE,((bucket_id = 'business-licenses'::text) AND ((auth.uid())::text = (storage.foldername(name))[1])),null
+storage,objects,Users can update their own business license,PERMISSIVE,{authenticated},UPDATE,((bucket_id = 'business-licenses'::text) AND ((auth.uid())::text = (storage.foldername(name))[1])),((bucket_id = 'business-licenses'::text) AND ((auth.uid())::text = (storage.foldername(name))[1]))
+storage,objects,Users can upload their own business license,PERMISSIVE,{authenticated},INSERT,null,((bucket_id = 'business-licenses'::text) AND ((auth.uid())::text = (storage.foldername(name))[1]))

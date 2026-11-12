@@ -3,7 +3,8 @@
 --   * auth.users replaced by public.users (same UUIDs will be copied over)
 --   * tables ordered so every FK target exists first
 --   * restaurant_tables.public_token added (stable QR token, see docs/postgres-migration-plan.md)
--- Run:  psql -d tohzawasho_dev -f db/local/001_schema.sql
+--   * foreign keys have no ON DELETE rules here; 007_on_delete_rules.sql adds the live ones
+-- Run:  psql -d tohzawasho_dev -f db/local/001_schema.sql, then the numbered files in order
 
 BEGIN;
 
