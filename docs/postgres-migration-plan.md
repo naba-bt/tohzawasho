@@ -201,3 +201,18 @@ Open items:
 - **Login rate limiting** is not implemented yet.
 - `daily-report` and analytics code query `order_items` and columns (`total_amount`,
   `gst_amount`) that are not in `schema.sql`; check them against the live schema.
+
+### QR token work (done on `custom-auth`)
+
+- QR now encodes `/t/<public_token>` (`app/t/[token]/page.tsx`). The token lookup is uncached, so
+  replacing or archiving a QR takes effect at once. `/t` is a public route in `middleware.ts`.
+- `/menu/<businessId>/<tableId>` is kept as a legacy URL and redirects (307) to the token URL, so
+  already-printed QRs keep working. Caveat: a legacy QR cannot be revoked by "Replace QR", because
+  its ids never change. Only reprinting with the token URL gives a revocable QR.
+- `deleteTable` now archives (`archived_at` set, `is_active = false`; `db/local/004_table_archive.sql`).
+  Orders and the token are kept; the archived table's QR returns 404. There is no reactivate UI yet.
+- "Replace QR" (`replaceTableQR`) issues a new token behind an inline confirm in the QR dialog.
+- Order creation is staff-only and already scoped to the signed-in business, so it needed no token
+  lookup. The customer menu is read-only.
+- Not done: reactivate UI for archived tables; unique `(business_id, table_number)` index among
+  non-archived tables (checked in code only).
