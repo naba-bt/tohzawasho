@@ -29,6 +29,7 @@ import {
   toSelectedItems,
   type UniqueOrderItem,
 } from "@/lib/utils/split-bill";
+import PaymentQr from "@/components/order/PaymentQr";
 import toast from "react-hot-toast";
 
 type ParticipantForm = {
@@ -714,6 +715,8 @@ export default function PaymentDialog({
                       </p>
                     )}
                   </div>
+
+                  {!isCash && <PaymentQr amount={participant.amount} />}
 
                   {!isCash && (
                     <div className="space-y-1.5">
