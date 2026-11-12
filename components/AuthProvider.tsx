@@ -1,8 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState } from "react";
-import { createSupabaseClient } from "@/lib/supabase/client";
-import { useRouter } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 // Define types
 interface UserProfile {
@@ -42,87 +40,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const router = useRouter();
-  const supabase = createSupabaseClient();
+  // Load the current user + profile from the session cookie
+  const loadSession = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!res.ok) throw new Error("Failed to get session");
+      const data = await res.json();
+      setUser(data.user);
+      setProfile(data.profile);
+      setError(null);
+    } catch (err) {
+      console.error("Auth check error:", err);
+      setError("Failed to get session");
+    }
+  }, []);
 
-  // Initial session and profile check
   useEffect(() => {
-    const checkSession = async () => {
-      try {
-        setLoading(true);
-
-        // Get current session
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession();
-
-        if (sessionError) {
-          console.error("Session error:", sessionError);
-          setError("Failed to get session");
-          return;
-        }
-
-        if (!session?.user) {
-          setUser(null);
-          setProfile(null);
-          setError(null);
-          return;
-        }
-
-        setUser(session.user);
-
-        // Get user profile
-        const { data: profileData, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single();
-
-        if (profileError) {
-          console.error("Profile error:", profileError);
-          setError("Failed to get user profile");
-          return;
-        }
-
-        setProfile(profileData);
-        setError(null);
-      } catch (err) {
-        console.error("Auth check error:", err);
-        setError("An unexpected error occurred");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    checkSession();
-
-    // Listen for auth state changes
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === "SIGNED_IN" && session) {
-        setUser(session.user);
-
-        // Get user profile
-        const { data: profileData, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .single();
-
-        if (!profileError) {
-          setProfile(profileData);
-        }
-      } else if (event === "SIGNED_OUT") {
-        setUser(null);
-        setProfile(null);
-        router.push("/login");
-      }
-    });
-
-    return () => subscription.unsubscribe();
-  }, [router, supabase]);
+    loadSession().finally(() => setLoading(false));
+  }, [loadSession]);
 
   // Clean server-side logout with hard refresh
   const signOut = async () => {
@@ -170,20 +105,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Refresh session function
-  const refreshSession = async () => {
-    try {
-      const { data, error } = await supabase.auth.refreshSession();
-      if (error) throw error;
-
-      if (data.session) {
-        setUser(data.session.user);
-      }
-    } catch (err) {
-      console.error("Refresh session error:", err);
-      setError("Failed to refresh session");
-    }
-  };
+  // Re-read the session (sessions are server-side, so there is no token to refresh)
+  const refreshSession = loadSession;
 
   return (
     <AuthContext.Provider

@@ -1,5 +1,5 @@
 // middleware.ts - FIXED VERSION
-import { createServerClient } from "@supabase/ssr";
+import { getContextByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -38,27 +38,6 @@ export async function middleware(request: NextRequest) {
   }
 
   const response = NextResponse.next();
-
-  // Create Supabase client for middleware
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) =>
-            request.cookies.set(name, value),
-          );
-          cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options),
-          );
-        },
-      },
-    },
-  );
 
   // Get the pathname from the URL
   const path = request.nextUrl.pathname;
@@ -102,13 +81,12 @@ export async function middleware(request: NextRequest) {
     return response;
   }
 
-  // Get authenticated user (more secure than getSession)
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Look up the session (and profile for role checks) from the session cookie
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session = token ? await getContextByToken(token) : null;
 
-  // If no user and trying to access protected route, redirect to login
-  if (!user) {
+  // If no session and trying to access protected route, redirect to login
+  if (!session) {
     // Allow api routes to return their own unauthorized responses
     if (path.startsWith("/api/")) {
       return response;
@@ -118,12 +96,8 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  // Get user profile for role-based authorization
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("role, status, first_login")
-    .eq("id", user.id)
-    .single();
+  // Profile fields for role-based authorization
+  const profile = session;
 
   // Allow information-setup access for all users with first_login=true
   if (path === "/information-setup") {
@@ -205,6 +179,8 @@ export async function middleware(request: NextRequest) {
 
 // FIXED CONFIG: Properly exclude all static assets from middleware processing
 export const config = {
+  // Node runtime: the session lookup uses the pg driver, which the Edge runtime lacks
+  runtime: "nodejs",
   matcher: [
     /*
      * Match all request paths except for the ones starting with:

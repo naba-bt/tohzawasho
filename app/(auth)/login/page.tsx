@@ -5,20 +5,13 @@ import AuthLayout from "@/components/auth/AuthLayout";
 import FormContainer from "@/components/auth/FormContainer";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
-import { createSupabaseClient } from "@/lib/supabase/client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import toast from "react-hot-toast";
 
-/** Convert a staff username to the internal auth email. */
-function usernameToEmail(username: string): string {
-  return `${username.toLowerCase()}@tzs.internal`;
-}
-
 export default function LoginPage() {
   const router = useRouter();
-  const supabase = createSupabaseClient();
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,92 +32,28 @@ export default function LoginPage() {
     const loadingToast = toast.loading("Signing you in...");
 
     try {
-      const raw = formData.identifier.trim();
-      // If no "@" it\'s a username â€” convert to internal email
-      const email = raw.includes("@") ? raw : usernameToEmail(raw);
-
-      const { data, error: authError } = await supabase.auth.signInWithPassword(
-        {
-          email,
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          emailOrPhone: formData.identifier.trim(),
           password: formData.password,
-        },
-      );
+        }),
+      });
+      const result = await response.json();
 
-      if (authError) {
-        toast.dismiss(loadingToast);
-        const msg = authError.message.includes("Invalid login credentials")
-          ? "Invalid username / email or password"
-          : authError.message;
+      toast.dismiss(loadingToast);
+
+      if (!result.success) {
+        const msg = result.error || "Login failed. Please try again.";
         toast.error(msg);
         setError(msg);
         setLoading(false);
         return;
       }
 
-      if (!data.user) {
-        toast.dismiss(loadingToast);
-        toast.error("Login failed. Please try again.");
-        setError("Login failed. Please try again.");
-        setLoading(false);
-        return;
-      }
-
-      // Fetch profile
-      const { data: profile, error: profileError } = await supabase
-        .from("user_profiles")
-        .select("*")
-        .eq("id", data.user.id)
-        .single();
-
-      if (profileError) {
-        console.error("Profile fetch error:", profileError);
-        toast.dismiss(loadingToast);
-        toast.error("Failed to fetch user profile");
-        setError("Failed to fetch user profile");
-        setLoading(false);
-        return;
-      }
-
-      if (profile.status !== "approved") {
-        await supabase.auth.signOut();
-        toast.dismiss(loadingToast);
-        let errorMessage: string;
-        switch (profile.status) {
-          case "pending":
-            errorMessage =
-              "Your account is pending approval. Please wait for admin approval.";
-            break;
-          case "rejected":
-            errorMessage =
-              profile.role === "restaurant-owner"
-                ? "Your restaurant account has been suspended. Please contact support."
-                : "Your account application has been rejected. Please contact support.";
-            break;
-          default:
-            errorMessage =
-              "Your account status is invalid. Please contact support.";
-        }
-        toast.error(errorMessage);
-        setError(errorMessage);
-        setLoading(false);
-        return;
-      }
-
-      toast.dismiss(loadingToast);
       toast.success("Welcome back! Redirecting...");
-
-      let redirectUrl = "/";
-      if (profile.first_login) {
-        redirectUrl = "/information-setup";
-      } else if (profile.role === "super-admin") {
-        redirectUrl = "/super-admin-dashboard/dashboard";
-      } else if (profile.role === "restaurant-owner") {
-        redirectUrl = "/owner-dashboard/dashboard";
-      } else if (profile.role === "waiter" || profile.role === "kitchen") {
-        redirectUrl = "/owner-dashboard/order";
-      }
-
-      setTimeout(() => router.push(redirectUrl), 1000);
+      setTimeout(() => router.push(result.redirectUrl || "/"), 1000);
     } catch (err) {
       console.error("Login error:", err);
       toast.dismiss(loadingToast);
