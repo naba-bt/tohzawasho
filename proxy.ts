@@ -15,6 +15,7 @@ const publicRoutes = [
   "/verify-otp",
   "/reset-password",
   "/menu",
+  "/t",
 ];
 
 // Routes that require super-admin role

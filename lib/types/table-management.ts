@@ -6,6 +6,8 @@ export interface RestaurantTable {
   table_number: string;
   is_active: boolean;
   qr_code_url?: string;
+  public_token: string;
+  archived_at?: string | null;
   created_at: string;
   updated_at: string;
 }
