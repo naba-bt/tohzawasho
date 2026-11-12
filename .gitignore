@@ -44,3 +44,6 @@ next-env.d.ts
 
 # local file storage
 /storage-data
+
+# real data exports used during migration (contains password hashes and PII)
+/migration-data
