@@ -5,7 +5,8 @@ import { extractStoragePath } from "@/lib/storage/local";
 import { uploadBusinessImage } from "@/lib/actions/business/actions";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
+import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
 // Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
@@ -39,25 +40,6 @@ export interface UpdateProfileData {
   closingTime?: string;
   logo?: File | null;
   coverPhoto?: File | null;
-}
-
-// Helper function to get business_id for the current user
-async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-
-  return businessInfo?.id || null;
 }
 
 // Get current user's profile data
@@ -295,6 +277,8 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
     }
 
     revalidatePath("/owner-dashboard/profile");
+    // The customer menu shows the restaurant name and logo and is cached.
+    revalidateTag(`menu-${businessId}`, { expire: 0 });
     return { success: true };
   } catch (error) {
     console.error("Error updating profile:", error);

@@ -1,4 +1,4 @@
-// middleware.ts - FIXED VERSION
+// proxy.ts (Next.js 16 renamed middleware to proxy; runs on the Node.js runtime, so the pg driver is available)
 import { getContextByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
@@ -29,7 +29,7 @@ const restaurantOwnerRoutes = [
   "/api/restaurant",
 ];
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   // --- SEO: Redirect www to non-www to prevent duplicate content ---
   const host = request.headers.get("host") || "";
   if (host.startsWith("www.")) {
@@ -175,22 +175,33 @@ export async function middleware(request: NextRequest) {
     );
   }
 
+  // Bills (/receipt/*) are for owners and waiters. Kitchen staff only handle
+  // preparation, so send them back to the order page. getReceiptData enforces
+  // the same rule server-side; this is defense in depth.
+  if (
+    profile?.role === "kitchen" &&
+    (path === "/receipt" || path.startsWith("/receipt/"))
+  ) {
+    return NextResponse.redirect(new URL("/owner-dashboard/order", request.url));
+  }
+
   // User can access the requested page
   return response;
 }
 
 // FIXED CONFIG: Properly exclude all static assets from middleware processing
 export const config = {
-  // Node runtime: the session lookup uses the pg driver, which the Edge runtime lacks
-  runtime: "nodejs",
   matcher: [
     /*
      * Match all request paths except for the ones starting with:
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
+     * - menu/ (the public customer menu: it needs no auth check, and skipping the
+     *   proxy lets the CDN serve the cached page without a function call first)
+     * - t/ and storage/ (token menu URLs and file serving: public, no session lookup)
      * And exclude all common static file extensions
      */
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot|json|xml|txt|pdf)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|menu/|t/|storage/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot|json|xml|txt|pdf)$).*)",
   ],
 };

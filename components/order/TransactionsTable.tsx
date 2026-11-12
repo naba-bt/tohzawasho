@@ -33,15 +33,19 @@ import {
   ChevronUp,
   Loader2,
   Pencil,
+  Printer,
   Search,
   X,
   XIcon,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Fragment, useEffect, useState, useTransition } from "react";
 import toast from "react-hot-toast";
-
-type SortDir = "desc" | "asc";
+import {
+  TRANSACTIONS_PAGE_SIZE,
+  TransactionsQuery,
+  transactionsQueryString,
+} from "@/lib/utils/transactions-query";
 
 interface EditState {
   phone_number: string;
@@ -67,28 +71,51 @@ function titleCase(value: string) {
     .join(" ");
 }
 
-/** Returns "YYYY-MM-DD" in local time for comparison with a date input value */
-function toLocalDateStr(iso: string) {
-  const d = new Date(iso);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 interface Props {
+  /** The rows of the page being viewed. */
   payments: Payment[];
+  /** Payments matching the filters, across all pages. */
+  total: number;
+  /** Every payment, ignoring the filters. */
+  allTotal: number;
+  /** Sum of the matching payments' amounts while filters are active. */
+  filteredAmount?: number;
+  /** Filters, sort and page; they come from the URL. */
+  query: TransactionsQuery;
 }
 
-export default function TransactionsTable({ payments }: Props) {
+export default function TransactionsTable({
+  payments,
+  total,
+  allTotal,
+  filteredAmount,
+  query,
+}: Props) {
   const router = useRouter();
-  const [search, setSearch] = useState("");
-  const [bankFilter, setBankFilter] = useState<BankName | "all">("all");
-  const [dateFilter, setDateFilter] = useState("");
-  const [sortDir, setSortDir] = useState<SortDir>("desc");
-  const [page, setPage] = useState(1);
+  const pathname = usePathname();
+  const [isPending, startTransition] = useTransition();
+  const [searchInput, setSearchInput] = useState(query.search);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editState, setEditState] = useState<EditState | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const PAGE_SIZE = 10;
+
+  // Filters, sort and page live in the URL; the server loads just that page.
+  const navigate = (next: Partial<TransactionsQuery>) => {
+    const qs = transactionsQueryString({ ...query, page: 1, ...next });
+    startTransition(() => {
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    });
+  };
+
+  // Search as the user types, but only ask the server once they pause.
+  useEffect(() => {
+    const term = searchInput.trim();
+    if (term === query.search) return;
+    const timer = setTimeout(() => navigate({ search: term }), 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInput]);
 
   const getParticipants = (payment: Payment) => payment.participants || [];
 
@@ -175,47 +202,17 @@ export default function TransactionsTable({ payments }: Props) {
     }
   };
 
-  const filtered = useMemo(() => {
-    let list = payments;
-    if (search.trim()) {
-      const q = search.trim().toLowerCase();
-      list = list.filter(
-        (p) =>
-          p.journal_number?.toLowerCase().includes(q) ||
-          p.phone_number?.toLowerCase().includes(q) ||
-          getParticipants(p).some(
-            (participant) =>
-              participant.phone_number.toLowerCase().includes(q) ||
-              participant.journal_number?.toLowerCase().includes(q),
-          ),
-      );
-    }
-    if (bankFilter !== "all") {
-      list = list.filter((p) =>
-        getParticipants(p).some(
-          (participant) => participant.bank_name === bankFilter,
-        ),
-      );
-    }
-    if (dateFilter) {
-      list = list.filter((p) => toLocalDateStr(p.created_at) === dateFilter);
-    }
-    return [...list].sort((a, b) => {
-      const diff =
-        new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-      return sortDir === "desc" ? -diff : diff;
-    });
-  }, [payments, search, bankFilter, dateFilter, sortDir]);
+  const openReceipt = (paymentId: string) => {
+    const returnTo = encodeURIComponent("/owner-dashboard/transactions");
+    router.push(`/receipt/${paymentId}?returnTo=${returnTo}`);
+  };
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const paginated = filtered.slice(
-    (safePage - 1) * PAGE_SIZE,
-    safePage * PAGE_SIZE,
-  );
+  const totalPages = Math.max(1, Math.ceil(total / TRANSACTIONS_PAGE_SIZE));
+  const safePage = Math.min(query.page, totalPages);
+  const paginated = payments;
 
-  const SortIcon = sortDir === "desc" ? ArrowDown : ArrowUp;
-  const isFiltered = search || bankFilter !== "all" || dateFilter;
+  const SortIcon = query.sortDir === "desc" ? ArrowDown : ArrowUp;
+  const isFiltered = !!(query.search || query.bank !== "all" || query.date);
 
   useEffect(() => {
     if (!expandedId) return;
@@ -226,10 +223,10 @@ export default function TransactionsTable({ payments }: Props) {
     target.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }, [expandedId]);
 
-  const resetPage = () => setPage(1);
-
   return (
-    <div className="space-y-4">
+    <div
+      className={`space-y-4 transition-opacity ${isPending ? "opacity-60" : ""}`}
+    >
       {/* Filters row */}
       <div className="flex flex-col sm:flex-row gap-3 flex-wrap">
         {/* Search: journal no. or phone */}
@@ -237,18 +234,15 @@ export default function TransactionsTable({ payments }: Props) {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
           <Input
             placeholder="Journal no. or phone..."
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              resetPage();
-            }}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             className="pl-9 pr-9"
           />
-          {search && (
+          {searchInput && (
             <button
               onClick={() => {
-                setSearch("");
-                resetPage();
+                setSearchInput("");
+                navigate({ search: "" });
               }}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
             >
@@ -263,20 +257,14 @@ export default function TransactionsTable({ payments }: Props) {
             <CalendarIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
             <Input
               type="date"
-              value={dateFilter}
-              onChange={(e) => {
-                setDateFilter(e.target.value);
-                resetPage();
-              }}
+              value={query.date}
+              onChange={(e) => navigate({ date: e.target.value })}
               className="pl-9 w-44"
             />
           </div>
-          {dateFilter && (
+          {query.date && (
             <button
-              onClick={() => {
-                setDateFilter("");
-                resetPage();
-              }}
+              onClick={() => navigate({ date: "" })}
               className="text-muted-foreground hover:text-foreground p-1 rounded hover:bg-accent"
               aria-label="Clear date"
             >
@@ -287,11 +275,8 @@ export default function TransactionsTable({ payments }: Props) {
 
         {/* Bank / method filter */}
         <Select
-          value={bankFilter}
-          onValueChange={(v) => {
-            setBankFilter(v as BankName | "all");
-            resetPage();
-          }}
+          value={query.bank}
+          onValueChange={(v) => navigate({ bank: v })}
         >
           <SelectTrigger className="w-full sm:w-44">
             <SelectValue placeholder="All methods" />
@@ -309,17 +294,14 @@ export default function TransactionsTable({ payments }: Props) {
 
       {isFiltered && (
         <p className="text-sm text-muted-foreground">
-          Showing {filtered.length} of {payments.length} transactions &middot;{" "}
+          Showing {total} of {allTotal} transactions &middot;{" "}
           <span className="font-medium text-foreground">
-            Nu.{" "}
-            {filtered
-              .reduce((sum, p) => sum + (p.order?.total ?? 0), 0)
-              .toFixed(2)}
+            Nu. {(filteredAmount ?? 0).toFixed(2)}
           </span>
         </p>
       )}
 
-      {filtered.length === 0 ? (
+      {payments.length === 0 ? (
         <div className="rounded-xl border py-12 text-center text-muted-foreground text-sm">
           No transactions match your filters.
         </div>
@@ -328,15 +310,16 @@ export default function TransactionsTable({ payments }: Props) {
           {/* Scrollable table */}
           <div className="rounded-xl border shadow-sm overflow-hidden">
             <div className="overflow-x-auto overflow-y-auto max-h-[60vh]">
-              <Table className="min-w-[720px] table-fixed">
+              <Table className="min-w-[860px] table-fixed">
                 <TableHeader className="sticky top-0 z-10 bg-muted/80 backdrop-blur">
                   <TableRow>
                     <TableHead
                       className="w-1/6 cursor-pointer select-none whitespace-nowrap"
-                      onClick={() => {
-                        setSortDir((d) => (d === "desc" ? "asc" : "desc"));
-                        resetPage();
-                      }}
+                      onClick={() =>
+                        navigate({
+                          sortDir: query.sortDir === "desc" ? "asc" : "desc",
+                        })
+                      }
                     >
                       <span className="inline-flex items-center gap-1">
                         Date
@@ -349,7 +332,7 @@ export default function TransactionsTable({ payments }: Props) {
                     <TableHead className="w-1/6 text-right whitespace-nowrap">
                       Amount
                     </TableHead>
-                    <TableHead className="w-1/6 whitespace-nowrap text-right">
+                    <TableHead className="w-[220px] whitespace-nowrap text-right">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -398,28 +381,39 @@ export default function TransactionsTable({ payments }: Props) {
                             )}
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-right">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                setExpandedId((prev) =>
-                                  prev === p.id ? null : p.id,
-                                )
-                              }
-                              className="h-8 px-2 text-muted-foreground hover:text-foreground justify-end"
-                            >
-                              {isExpanded ? (
-                                <>
-                                  <ChevronUp className="h-3.5 w-3.5 mr-1" />{" "}
-                                  Hide
-                                </>
-                              ) : (
-                                <>
-                                  <ChevronDown className="h-3.5 w-3.5 mr-1" />{" "}
-                                  Details
-                                </>
-                              )}
-                            </Button>
+                            <div className="flex items-center justify-end gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openReceipt(p.id)}
+                                className="h-8 px-2"
+                              >
+                                <Printer className="h-3.5 w-3.5 mr-1" />
+                                View Bill
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setExpandedId((prev) =>
+                                    prev === p.id ? null : p.id,
+                                  )
+                                }
+                                className="h-8 px-2 text-muted-foreground hover:text-foreground justify-end"
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <ChevronUp className="h-3.5 w-3.5 mr-1" />{" "}
+                                    Hide
+                                  </>
+                                ) : (
+                                  <>
+                                    <ChevronDown className="h-3.5 w-3.5 mr-1" />{" "}
+                                    Details
+                                  </>
+                                )}
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
 
@@ -664,14 +658,14 @@ export default function TransactionsTable({ payments }: Props) {
           {totalPages > 1 && (
             <div className="flex items-center justify-between text-sm">
               <span className="text-muted-foreground">
-                Page {safePage} of {totalPages} &middot; {filtered.length}{" "}
+                Page {safePage} of {totalPages} &middot; {total}{" "}
                 results
               </span>
               <div className="flex items-center gap-1">
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  onClick={() => navigate({ page: safePage - 1 })}
                   disabled={safePage === 1}
                   className="h-8 px-3"
                 >
@@ -703,7 +697,7 @@ export default function TransactionsTable({ payments }: Props) {
                         key={item}
                         variant={safePage === item ? "default" : "outline"}
                         size="sm"
-                        onClick={() => setPage(item as number)}
+                        onClick={() => navigate({ page: item as number })}
                         className="h-8 w-8 p-0"
                       >
                         {item}
@@ -713,7 +707,7 @@ export default function TransactionsTable({ payments }: Props) {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  onClick={() => navigate({ page: safePage + 1 })}
                   disabled={safePage === totalPages}
                   className="h-8 px-3"
                 >

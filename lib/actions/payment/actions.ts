@@ -1,13 +1,23 @@
 "use server";
 
-import { getCurrentUserBusinessId } from "@/lib/actions/order/actions";
+import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   Payment,
   PaymentParticipant,
+  ReceiptData,
   RecordPaymentDTO,
 } from "@/lib/types/order";
+import {
+  buildPaidByLines,
+  computeReceiptTotals,
+  normalizeReceiptItems,
+} from "@/lib/utils/receipt";
+import {
+  matchesPaymentSearch,
+  zonedDayRange,
+} from "@/lib/utils/transactions-query";
 import { revalidatePath, revalidateTag } from "next/cache";
 
 const MONEY_TOLERANCE = 0.01;
@@ -67,14 +77,14 @@ function inferHeaderFromParticipants(participants: PaymentParticipant[]) {
 }
 
 function invalidateAnalyticsCache(businessId: string) {
-  revalidateTag(`revenue-analytics-${businessId}`);
-  revalidateTag(`menu-item-analytics-${businessId}`);
-  revalidateTag(`peak-hours-analytics-${businessId}`);
-  revalidateTag(`item-combinations-analytics-${businessId}`);
+  revalidateTag(`revenue-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`menu-item-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`peak-hours-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`item-combinations-analytics-${businessId}`, { expire: 0 });
 }
 
 function invalidateOrderTablesCache(businessId: string) {
-  revalidateTag(`order-tables-${businessId}`);
+  revalidateTag(`order-tables-${businessId}`, { expire: 0 });
 }
 
 // ---------------------------------------------------------------------------
@@ -91,30 +101,34 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 
     const supabase = await createSupabaseServerClient();
 
-    // Validate order belongs to this business and is still pending
-    const { data: order, error: fetchError } = await supabase
-      .from("orders")
-      .select("id, payment_status, total")
-      .eq("id", dto.order_id)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !order)
-      return { success: false, error: "Order not found" };
-    if (order.payment_status === "completed")
-      return { success: false, error: "Payment already completed" };
-
-    // Enforce one final payment row per order at app-level.
-    // This complements (and does not replace) the recommended DB unique constraint.
-    const { data: existingPayment, error: existingPaymentError } =
-      await supabase
+    // Validate order belongs to this business and is still pending, and check no
+    // payment exists yet. The two reads are independent, so run them together.
+    const [orderResult, existingPaymentResult] = await Promise.all([
+      supabase
+        .from("orders")
+        .select("id, payment_status, total")
+        .eq("id", dto.order_id)
+        .eq("business_id", businessId)
+        .single(),
+      // Enforce one final payment row per order at app-level.
+      // This complements (and does not replace) the recommended DB unique constraint.
+      supabase
         .from("payments")
         .select("id")
         .eq("business_id", businessId)
         .eq("order_id", dto.order_id)
         .limit(1)
-        .maybeSingle();
+        .maybeSingle(),
+    ]);
 
+    const { data: order, error: fetchError } = orderResult;
+    if (fetchError || !order)
+      return { success: false, error: "Order not found" };
+    if (order.payment_status === "completed")
+      return { success: false, error: "Payment already completed" };
+
+    const { data: existingPayment, error: existingPaymentError } =
+      existingPaymentResult;
     if (existingPaymentError) throw existingPaymentError;
     if (existingPayment) {
       return {
@@ -446,44 +460,157 @@ export async function getPaymentHistory(
   options: {
     page?: number;
     pageSize?: number;
-    search?: string; // journal number contains
-    bank?: string; // exact bank_name match
+    search?: string; // journal or phone number, on the payment or any payer
+    bank?: string; // some payer used this method
+    date?: string; // "YYYY-MM-DD" in Bhutan time
     sortDir?: "asc" | "desc";
   } = {},
 ): Promise<{
   success: boolean;
   payments?: Payment[];
+  /** Payments matching the filters. */
   total?: number;
+  /** Every payment, ignoring the filters. */
+  allTotal?: number;
+  /** Sum of the matching payments' amounts; only set while filters are active. */
+  filteredAmount?: number;
   error?: string;
 }> {
   try {
-    const { page = 1, pageSize = 10, search, bank, sortDir = "desc" } = options;
+    const {
+      page = 1,
+      pageSize = 10,
+      search,
+      bank,
+      date,
+      sortDir = "desc",
+    } = options;
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
     const supabase = await createSupabaseServerClient();
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
+    const searchTerm = search?.trim() ?? "";
+    const hasBank = !!bank && bank !== "all";
+    const hasDate = !!date;
+    const isFiltered = !!searchTerm || hasBank || hasDate;
+    const ascending = sortDir === "asc";
 
-    let query = supabase
-      .from("payments")
-      .select("*, order:orders(total)", { count: "exact" })
-      .eq("business_id", businessId)
-      .order("created_at", { ascending: sortDir === "asc" })
-      .range(from, to);
+    // Filters the database can apply itself (everything except the text search,
+    // which also looks inside each payer and so is matched in code below).
+    const filtered = (
+      columns: string,
+      countOptions?: { count: "exact"; head?: boolean },
+    ) => {
+      let query = supabase
+        .from("payments")
+        .select(columns, countOptions)
+        .eq("business_id", businessId);
+      if (hasBank) {
+        // A JSON string: an array here would be sent as a Postgres array literal.
+        query = query.contains(
+          "participants_json",
+          JSON.stringify([{ bank_name: bank }]),
+        );
+      }
+      if (hasDate) {
+        const { start, end } = zonedDayRange(date!);
+        query = query.gte("created_at", start).lte("created_at", end);
+      }
+      return query;
+    };
 
-    if (search?.trim()) {
-      // Search on payment header fields. Client-side UI also searches participant fields.
-      query = query.or(
-        `journal_number.ilike.%${search.trim()}%,phone_number.ilike.%${search.trim()}%`,
+    const amountOf = (row: {
+      total_amount?: number | null;
+      order?: { total?: number | null } | { total?: number | null }[] | null;
+    }) => {
+      const order = Array.isArray(row.order) ? row.order[0] : row.order;
+      return Number(row.total_amount ?? order?.total ?? 0);
+    };
+
+    let pageRows: Record<string, unknown>[];
+    let total: number;
+    let filteredAmount: number | undefined;
+
+    if (searchTerm) {
+      // Text search: scan the (small) light columns of the matching payments,
+      // keep the matches in order, then load only the requested page in full.
+      const { data: scan, error: scanError } = await filtered(
+        "id, journal_number, phone_number, participants_json, total_amount, order:orders(total)",
+      )
+        .order("created_at", { ascending })
+        .limit(5000);
+      if (scanError) throw scanError;
+
+      const matches = ((scan ?? []) as unknown as (Parameters<
+        typeof matchesPaymentSearch
+      >[0] &
+        Parameters<typeof amountOf>[0] & { id: string })[]).filter((row) =>
+        matchesPaymentSearch(row, searchTerm),
       );
+      total = matches.length;
+      filteredAmount = matches.reduce((sum, row) => sum + amountOf(row), 0);
+
+      const pageIds = matches.slice(from, to + 1).map((row) => row.id);
+      if (pageIds.length === 0) {
+        pageRows = [];
+      } else {
+        const { data, error } = await supabase
+          .from("payments")
+          .select("*, order:orders(total)")
+          .eq("business_id", businessId)
+          .in("id", pageIds);
+        if (error) throw error;
+        const byId = new Map(
+          (data ?? []).map((row) => [row.id as string, row]),
+        );
+        pageRows = pageIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+      }
+    } else {
+      const { data, error, count } = await filtered("*, order:orders(total)", {
+        count: "exact",
+      })
+        .order("created_at", { ascending })
+        .range(from, to);
+      if (error?.code === "PGRST103") {
+        // The page is past the last row (a stale link, or rows were deleted):
+        // return an empty page with the real count so the caller can step back.
+        const { count: matching, error: countError } = await filtered("id", {
+          count: "exact",
+          head: true,
+        });
+        if (countError) throw countError;
+        pageRows = [];
+        total = matching ?? 0;
+      } else {
+        if (error) throw error;
+        pageRows = (data ?? []) as unknown as Record<string, unknown>[];
+        total = count ?? 0;
+      }
+
+      if (isFiltered) {
+        const { data: amounts, error: amountError } = await filtered(
+          "total_amount, order:orders(total)",
+        ).limit(5000);
+        if (amountError) throw amountError;
+        filteredAmount = ((amounts ?? []) as unknown as Parameters<
+          typeof amountOf
+        >[0][]).reduce((sum, row) => sum + amountOf(row), 0);
+      }
     }
-    if (bank && bank !== "all") query = query.eq("bank_name", bank);
 
-    const { data, error, count } = await query;
-    if (error) throw error;
+    let allTotal = total;
+    if (isFiltered) {
+      const { count, error } = await supabase
+        .from("payments")
+        .select("id", { count: "exact", head: true })
+        .eq("business_id", businessId);
+      if (error) throw error;
+      allTotal = count ?? 0;
+    }
 
-    const normalized = (data || []).map((payment) => {
+    const normalized = pageRows.map((payment) => {
       const participants = (
         (payment.participants_json as PaymentParticipant[] | null) ?? []
       ).map((participant, index) => ({
@@ -512,8 +639,10 @@ export async function getPaymentHistory(
 
     return {
       success: true,
-      payments: normalized as Payment[],
-      total: count ?? 0,
+      payments: normalized as unknown as Payment[],
+      total,
+      allTotal,
+      filteredAmount,
     };
   } catch (error) {
     console.error("Error fetching payment history:", error);
@@ -523,6 +652,140 @@ export async function getPaymentHistory(
         error instanceof Error
           ? error.message
           : "Failed to fetch payment history",
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Get receipt data for a payment (owner/waiter business-scoped)
+// ---------------------------------------------------------------------------
+export async function getReceiptData(paymentId: string): Promise<{
+  success: boolean;
+  receipt?: ReceiptData;
+  error?: string;
+}> {
+  try {
+    const supabase = await createSupabaseServerClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { success: false, error: "Not authenticated" };
+
+    // Kitchen staff handle preparation only — bills are for owners/waiters.
+    const { data: currentProfile } = await supabase
+      .from("user_profiles")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+    if (
+      currentProfile?.role !== "restaurant-owner" &&
+      currentProfile?.role !== "waiter"
+    ) {
+      return { success: false, error: "Not authorized" };
+    }
+
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const { data: payment, error: paymentError } = await supabase
+      .from("payments")
+      .select(
+        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json",
+      )
+      .eq("id", paymentId)
+      .eq("business_id", businessId)
+      .single();
+
+    if (paymentError || !payment) {
+      return { success: false, error: "Payment not found" };
+    }
+
+    const { data: order, error: orderError } = await supabase
+      .from("orders")
+      .select("id, table_id, items, subtotal, gst_rate, service_charge_rate")
+      .eq("id", payment.order_id)
+      .eq("business_id", businessId)
+      .single();
+
+    if (orderError || !order) {
+      return { success: false, error: "Order not found for this payment" };
+    }
+
+    const { data: table, error: tableError } = await supabase
+      .from("restaurant_tables")
+      .select("table_number")
+      .eq("id", order.table_id)
+      .eq("business_id", businessId)
+      .single();
+
+    if (tableError || !table) {
+      return { success: false, error: "Table not found for this payment" };
+    }
+
+    // businessId is already verified for this user, so the restaurant header
+    // is read with the service role. Waiters can't rely on RLS to read the
+    // owner's profile row (and shouldn't need to once user_profiles is locked down).
+    const { data: businessInfo, error: businessInfoError } = await supabaseAdmin
+      .from("business_information")
+      .select("user_id, location")
+      .eq("id", businessId)
+      .single();
+
+    if (businessInfoError || !businessInfo) {
+      return { success: false, error: "Business information not found" };
+    }
+
+    let businessName = "Restaurant";
+    let businessPhone: string | null = null;
+
+    if (businessInfo.user_id) {
+      const { data: profile } = await supabaseAdmin
+        .from("user_profiles")
+        .select("business_name, phone_number")
+        .eq("id", businessInfo.user_id)
+        .maybeSingle();
+
+      if (profile) {
+        businessName = profile.business_name || businessName;
+        businessPhone = profile.phone_number || null;
+      }
+    }
+
+    const items = normalizeReceiptItems(order.items);
+    const totals = computeReceiptTotals(
+      order.subtotal,
+      order.gst_rate,
+      order.service_charge_rate,
+      payment.total_amount,
+    );
+    const paidBy = buildPaidByLines(
+      payment.participants_json as PaymentParticipant[] | null,
+    );
+
+    const receipt: ReceiptData = {
+      payment_id: payment.id,
+      order_id: order.id,
+      paid_at: payment.created_at,
+      table_number: table.table_number,
+      payment_mode:
+        payment.payment_mode === "split_bill" ? "split_bill" : "pay_all",
+      split_strategy: payment.split_strategy || "none",
+      paid_by: paidBy,
+      restaurant: {
+        business_name: businessName,
+        location: businessInfo.location,
+        phone_number: businessPhone,
+      },
+      items,
+      ...totals,
+    };
+
+    return { success: true, receipt };
+  } catch (error) {
+    console.error("Error fetching receipt data:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to fetch receipt",
     };
   }
 }

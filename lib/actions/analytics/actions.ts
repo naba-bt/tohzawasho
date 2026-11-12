@@ -2,23 +2,35 @@
 // lib/actions/analytics/actions.ts
 
 import { unstable_cache } from "next/cache";
+import { cache } from "react";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   AnalyticsTimeRange,
   ItemCombinationAnalytics,
   MenuItemAnalytics,
-  Order,
   OrderItemDetail,
   PeakHoursAnalytics,
   RevenueAnalytics,
 } from "@/lib/types/order";
+import {
+  fillDailyRevenue,
+  fillHourlyRevenue,
+  fillMonthlyRevenue,
+  getDateRange,
+  revenueBucketKey,
+} from "@/lib/utils/analytics-dates";
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Returns the business_id for the current user (owner OR waiter). */
-async function getCurrentUserBusinessId(): Promise<string | null> {
+/**
+ * Returns the business_id for the current user (owner OR waiter).
+ * Memoized per request: the dashboard runs all four analytics functions at once,
+ * so the session lookup happens once instead of four times.
+ */
+const getCurrentUserBusinessId = cache(async (): Promise<string | null> => {
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -52,59 +64,7 @@ async function getCurrentUserBusinessId(): Promise<string | null> {
   );
 
   return getCachedBusinessId();
-}
-
-/** Parse time range to get start and end dates */
-function getDateRange(timeRange: AnalyticsTimeRange): {
-  startDate: Date;
-  endDate: Date;
-} {
-  const now = new Date();
-  let startDate: Date;
-  let endDate = new Date(now);
-
-  if (timeRange.start_date && timeRange.end_date) {
-    // Custom date range
-    startDate = new Date(timeRange.start_date);
-    startDate.setHours(0, 0, 0, 0);
-    endDate = new Date(timeRange.end_date);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "daily") {
-    // Today only
-    startDate = new Date(now);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "weekly") {
-    // This week (Monday to Sunday)
-    const dayOfWeek = now.getDay();
-    const diff = dayOfWeek === 0 ? 6 : dayOfWeek - 1; // days since Monday
-    startDate = new Date(now);
-    startDate.setDate(now.getDate() - diff);
-    startDate.setHours(0, 0, 0, 0);
-    
-    // End on Sunday
-    endDate = new Date(startDate);
-    endDate.setDate(startDate.getDate() + 6);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "monthly") {
-    // Current month (1st to current)
-    startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else if (timeRange.period === "yearly") {
-    // Current year (Jan 1 to current)
-    startDate = new Date(now.getFullYear(), 0, 1);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  } else {
-    // Default to today
-    startDate = new Date(now);
-    startDate.setHours(0, 0, 0, 0);
-    endDate.setHours(23, 59, 59, 999);
-  }
-
-  return { startDate, endDate };
-}
+});
 
 /** Parse time range to get current period dates (for menu items analytics) */
 function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
@@ -114,126 +74,64 @@ function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
   return getDateRange(timeRange);
 }
 
-/** Fill in missing hours with zero revenue for today */
-function fillHourlyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-  current.setHours(0, 0, 0, 0);
-
-  const endDateNorm = new Date(endDate);
-  const now = new Date();
-  
-  // Cap it at the current time so we don't show future hours today
-  if (endDateNorm.getTime() > now.getTime()) {
-    endDateNorm.setTime(now.getTime());
-  }
-
-  while (current.getTime() <= endDateNorm.getTime()) {
-    const year = current.getFullYear();
-    const month = String(current.getMonth() + 1).padStart(2, "0");
-    const day = String(current.getDate()).padStart(2, "0");
-    const hour = String(current.getHours()).padStart(2, "0");
-    
-    // Create an ISO string-like format for Date parsing in frontend
-    // Note: use local time so we format it without Z.
-    // e.g. "2023-10-15T09:00:00"
-    const hourKey = `${year}-${month}-${day}T${hour}:00:00`;
-    const data = revenueMap.get(hourKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date: hourKey,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-    current.setHours(current.getHours() + 1);
-  }
-
-  return result;
+/**
+ * A completed order with only the columns the analytics read, plus its payment
+ * timestamp. `items` is the bulk of an order row (about 85%) but only the item
+ * analytics need it, so everything else on the row (ids, notes, status
+ * timestamps) is no longer downloaded.
+ */
+interface CompletedOrderRow {
+  total: number;
+  subtotal: number;
+  gst_rate: number | null;
+  service_charge_rate: number | null;
+  items: OrderItemDetail[];
+  // Supabase returns the joined payment as an object or a one-element array.
+  payments: { created_at: string } | { created_at: string }[] | null;
 }
 
-/** Fill in missing dates with zero revenue */
-function fillDailyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
-  const current = new Date(startDate);
-  current.setHours(0, 0, 0, 0);
-
-  const endDateNorm = new Date(endDate);
-  endDateNorm.setHours(23, 59, 59, 999);
-
-  while (current.getTime() <= endDateNorm.getTime()) {
-    // Use local date to avoid timezone issues
-    const year = current.getFullYear();
-    const month = String(current.getMonth() + 1).padStart(2, "0");
-    const day = String(current.getDate()).padStart(2, "0");
-    const dateKey = `${year}-${month}-${day}`;
-    const data = revenueMap.get(dateKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date: dateKey,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-    current.setDate(current.getDate() + 1);
-  }
-
-  return result;
+/** The payment timestamp of an order, whichever shape the join returned. */
+function getPaymentDate(order: CompletedOrderRow): string | null {
+  const { payments } = order;
+  if (Array.isArray(payments)) return payments[0]?.created_at ?? null;
+  return payments?.created_at ?? null;
 }
 
-/** Fill in missing months with zero revenue */
-function fillMonthlyRevenue(
-  revenueMap: Map<string, { revenue: number; orders: number }>,
-  startDate: Date,
-  endDate: Date,
-): Array<{ date: string; revenue: number; orders: number }> {
-  const result: Array<{ date: string; revenue: number; orders: number }> = [];
+// Reads that are already running, so that the revenue, best-seller and
+// combination analytics (requested together by the dashboard) share one
+// database read when their caches are cold instead of each running their own.
+const inFlightOrderReads = new Map<string, Promise<CompletedOrderRow[]>>();
 
-  // Get first day of start month
-  const startYear = startDate.getFullYear();
-  const startMonth = startDate.getMonth();
+/** Completed orders paid within the time range, as the analytics need them. */
+function fetchCompletedOrders(
+  businessId: string,
+  timeRange: AnalyticsTimeRange,
+): Promise<CompletedOrderRow[]> {
+  const { startDate, endDate } = getDateRange(timeRange);
+  const key = `${businessId}:${startDate.toISOString()}:${endDate.toISOString()}`;
 
-  // Get first day of end month (include the entire end month)
-  const endYear = endDate.getFullYear();
-  const endMonth = endDate.getMonth();
+  const running = inFlightOrderReads.get(key);
+  if (running) return running;
 
-  let currentYear = startYear;
-  let currentMonth = startMonth;
+  const read = (async () => {
+    const { data, error } = await supabaseAdmin
+      .from("orders")
+      .select(
+        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at)",
+      )
+      .eq("business_id", businessId)
+      .eq("payment_status", "completed")
+      .gte("payments.created_at", startDate.toISOString())
+      .lte("payments.created_at", endDate.toISOString());
 
-  while (
-    currentYear < endYear ||
-    (currentYear === endYear && currentMonth <= endMonth)
-  ) {
-    const monthKey =
-      currentYear === startYear && currentMonth < 10
-        ? `${currentYear}-0${currentMonth + 1}`
-        : currentMonth < 10
-          ? `${currentYear}-0${currentMonth + 1}`
-          : `${currentYear}-${currentMonth + 1}`;
+    if (error) throw error;
+    return (data ?? []) as unknown as CompletedOrderRow[];
+  })().finally(() => {
+    inFlightOrderReads.delete(key);
+  });
 
-    const data = revenueMap.get(monthKey) || { revenue: 0, orders: 0 };
-    result.push({
-      date:
-        currentMonth < 9
-          ? `${currentYear}-0${currentMonth + 1}-01`
-          : `${currentYear}-${currentMonth + 1}-01`,
-      revenue: data.revenue,
-      orders: data.orders,
-    });
-
-    // Move to next month
-    currentMonth++;
-    if (currentMonth > 11) {
-      currentMonth = 0;
-      currentYear++;
-    }
-  }
-
-  return result;
+  inFlightOrderReads.set(key, read);
+  return read;
 }
 
 // ---------------------------------------------------------------------------
@@ -253,26 +151,9 @@ export async function getRevenueAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const supabase = supabaseAdmin;
         const { startDate, endDate } = getDateRange(timeRange);
 
-    // Fetch completed orders with payment timestamps from payments table
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select(
-        `
-        *,
-        payments!inner(created_at)
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("payments.created_at", startDate.toISOString())
-      .lte("payments.created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
+    const ordersList = await fetchCompletedOrders(businessId, timeRange);
 
     // Even if no orders, return filled time periods with zeros
     let dailyRevenueForEmpty: Array<{
@@ -335,43 +216,10 @@ export async function getRevenueAnalytics(
       totalServiceCharge += serviceCharge;
 
       // Group revenue by time period using payment date
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const orderWithPayment = order as any;
-      let paymentDate = null;
-
-      // Handle both array and object response from Supabase join
-      if (
-        Array.isArray(orderWithPayment.payments) &&
-        orderWithPayment.payments.length > 0
-      ) {
-        paymentDate = orderWithPayment.payments[0].created_at;
-      } else if (orderWithPayment.payments?.created_at) {
-        paymentDate = orderWithPayment.payments.created_at;
-      }
+      const paymentDate = getPaymentDate(order);
 
       if (paymentDate) {
-        const paymentDateTime = new Date(paymentDate);
-        let key: string;
-
-        if (timeRange.period === "yearly") {
-          // Group by month (YYYY-MM)
-          const year = paymentDateTime.getFullYear();
-          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
-          key = `${year}-${month}`;
-        } else if (timeRange.period === "daily") {
-          // Group by hour
-          const year = paymentDateTime.getFullYear();
-          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
-          const day = String(paymentDateTime.getDate()).padStart(2, "0");
-          const hour = String(paymentDateTime.getHours()).padStart(2, "0");
-          key = `${year}-${month}-${day}T${hour}:00:00`;
-        } else {
-          // Daily grouping (default for "weekly", "monthly", and custom)
-          const year = paymentDateTime.getFullYear();
-          const month = String(paymentDateTime.getMonth() + 1).padStart(2, "0");
-          const day = String(paymentDateTime.getDate()).padStart(2, "0");
-          key = `${year}-${month}-${day}`;
-        }
+        const key = revenueBucketKey(new Date(paymentDate), timeRange.period);
 
         const existing = revenueMap.get(key) || { revenue: 0, orders: 0 };
         revenueMap.set(key, {
@@ -405,18 +253,7 @@ export async function getRevenueAnalytics(
         getCurrentPeriodDateRange(timeRange);
 
       ordersList.forEach((order) => {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const orderWithPayment = order as any;
-        let paymentDate = null;
-
-        if (
-          Array.isArray(orderWithPayment.payments) &&
-          orderWithPayment.payments.length > 0
-        ) {
-          paymentDate = orderWithPayment.payments[0].created_at;
-        } else if (orderWithPayment.payments?.created_at) {
-          paymentDate = orderWithPayment.payments.created_at;
-        }
+        const paymentDate = getPaymentDate(order);
 
         if (paymentDate) {
           const paymentDateTime = new Date(paymentDate);
@@ -501,26 +338,7 @@ export async function getMenuItemAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const supabase = supabaseAdmin;
-    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
-
-    // Fetch completed orders with payment timestamps from payments table
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select(
-        `
-        *,
-        payments!inner(created_at)
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("payments.created_at", startDate.toISOString())
-      .lte("payments.created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
+    const ordersList = await fetchCompletedOrders(businessId, timeRange);
 
     // Aggregate item data
     const itemMap = new Map<
@@ -535,8 +353,7 @@ export async function getMenuItemAnalytics(
     >();
 
     ordersList.forEach((order) => {
-      const items = order.items as OrderItemDetail[];
-      items.forEach((item) => {
+      order.items.forEach((item) => {
         const key = item.menu_item_id;
         const existing = itemMap.get(key) || {
           item_name: item.item_name,
@@ -620,43 +437,24 @@ export async function getPeakHoursAnalytics(
         const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
-    // Fetch orders by creation time (when orders were placed)
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("business_id", businessId)
-      .gte("created_at", startDate.toISOString())
-      .lte("created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
-
-    // Group by hour (based on when order was created)
-    const hourlyMap = new Map<
-      number,
-      { order_count: number; revenue: number }
-    >();
-
-    ordersList.forEach((order) => {
-      if (order.created_at) {
-        const hour = new Date(order.created_at).getHours();
-        const existing = hourlyMap.get(hour) || { order_count: 0, revenue: 0 };
-        hourlyMap.set(hour, {
-          order_count: existing.order_count + 1,
-          revenue: existing.revenue + Number(order.total),
-        });
-      }
+    // Aggregate by hour of creation in Postgres (see migrations/20260421_peak_hours_rpc.sql).
+    // The hour is bucketed in the restaurant's time zone, not the server's (Vercel runs in UTC).
+    const { data: rows, error: rpcError } = await supabase.rpc("get_peak_hours", {
+      p_business_id: businessId,
+      p_start: startDate.toISOString(),
+      p_end: endDate.toISOString(),
+      p_tz: APP_TIME_ZONE,
     });
 
-    // Convert to array and sort by hour
-    const analytics: PeakHoursAnalytics[] = Array.from(hourlyMap.entries())
-      .map(([hour, data]) => ({
-        hour,
-        order_count: data.order_count,
-        revenue: data.revenue,
-      }))
-      .sort((a, b) => a.hour - b.hour);
+    if (rpcError) throw rpcError;
+
+    const analytics: PeakHoursAnalytics[] = (
+      (rows ?? []) as Array<{ hour: number; order_count: number; revenue: number }>
+    ).map((row) => ({
+      hour: Number(row.hour),
+      order_count: Number(row.order_count),
+      revenue: Number(row.revenue),
+    }));
 
             return { success: true, analytics };
       },
@@ -695,26 +493,7 @@ export async function getItemCombinations(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const supabase = supabaseAdmin;
-    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
-
-    // Fetch completed orders with payment timestamps from payments table
-    const { data: orders, error: ordersError } = await supabase
-      .from("orders")
-      .select(
-        `
-        *,
-        payments!inner(created_at)
-      `,
-      )
-      .eq("business_id", businessId)
-      .eq("payment_status", "completed")
-      .gte("payments.created_at", startDate.toISOString())
-      .lte("payments.created_at", endDate.toISOString());
-
-    if (ordersError) throw ordersError;
-
-    const ordersList = (orders || []) as Order[];
+    const ordersList = await fetchCompletedOrders(businessId, timeRange);
 
     if (ordersList.length === 0) {
       return { success: true, combinations: [] };
@@ -736,7 +515,7 @@ export async function getItemCombinations(
 
     // Analyze each order for item combinations
     ordersList.forEach((order) => {
-      const items = order.items as OrderItemDetail[];
+      const items = order.items;
 
       // For each pair of items in the order
       for (let i = 0; i < items.length; i++) {

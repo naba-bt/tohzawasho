@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { useAuth } from "./AuthProvider";
+import { useAuthProfile } from "./AuthProvider";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -14,7 +14,7 @@ export default function ProtectedRoute({
   children,
   requiredRole,
 }: ProtectedRouteProps) {
-  const { user, profile, loading, error } = useAuth();
+  const { user, profile, loading, error } = useAuthProfile();
   const router = useRouter();
   const pathname = usePathname();
 

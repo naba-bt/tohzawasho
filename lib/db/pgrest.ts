@@ -201,6 +201,14 @@ class QueryBuilder<D = any[]> implements PromiseLike<PgResult<D>> {
     });
   }
 
+  /** jsonb containment (PostgREST "cs"): a JSON string or any value that serialises to JSON. */
+  contains(col: string, value: unknown) {
+    return this.guard(() => {
+      const json = typeof value === "string" ? value : JSON.stringify(value);
+      this.conds.push(`${ident(col)} @> ${this.param(json, true)}::jsonb`);
+    });
+  }
+
   in(col: string, values: unknown[]) {
     return this.guard(() => {
       this.conds.push(
@@ -658,9 +666,35 @@ const storage = {
   from: (bucket: string) => localStorageBucket(bucket),
 };
 
+/** Calls a Postgres function with named arguments, like supabase.rpc(). */
+async function rpc(fn: string, args: Row = {}): Promise<PgResult<any[]>> {
+  try {
+    if (!IDENT.test(fn)) throw new Error(`Invalid function name "${fn}"`);
+    const keys = Object.keys(args);
+    const named = keys.map((k, i) => `${ident(k)} => $${i + 1}`).join(", ");
+    const res = await pool.query(
+      `SELECT * FROM public.${ident(fn)}(${named})`,
+      keys.map((k) => toParam(args[k])),
+    );
+    return { data: res.rows, count: null, error: null };
+  } catch (e: any) {
+    return {
+      data: null,
+      count: null,
+      error: {
+        message: e?.message ?? "Database error",
+        code: e?.code,
+        details: e?.detail ?? null,
+        hint: e?.hint ?? null,
+      },
+    };
+  }
+}
+
 export function createDbClient() {
   return {
     from: (table: string) => new QueryBuilder(table),
+    rpc,
     auth,
     storage,
   };

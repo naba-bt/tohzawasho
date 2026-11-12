@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// The dashboard asks for revenue, best sellers, peak hours and combinations at once.
+// These tests pin that the three order-based analytics share one database read and
+// only select the columns they use.
+
+const state = vi.hoisted(() => ({
+  orderSelects: [] as string[],
+  getUserCalls: 0,
+  orders: [] as unknown[],
+  ordersError: null as { message: string } | null,
+}));
+
+vi.mock("next/cache", () => ({
+  // Run the function directly: the caching itself is not under test here.
+  unstable_cache: (fn: () => Promise<unknown>) => fn,
+}));
+vi.mock("react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("react")>()),
+  cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+}));
+
+vi.mock("@/lib/supabase/server", () => {
+  const admin = {
+    from(table: string) {
+      const query = {
+        select: (columns: string) => {
+          if (table === "orders") state.orderSelects.push(columns);
+          return query;
+        },
+        eq: () => query,
+        gte: () => query,
+        lte: () => query,
+        single: async () => ({ data: { id: "biz-1" }, error: null }),
+        then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+          // Resolve on a later tick so concurrent callers overlap.
+          new Promise((r) => setTimeout(r, 5))
+            .then(() => ({ data: state.orders, error: state.ordersError }))
+            .then(resolve, reject),
+      };
+      return query;
+    },
+    rpc: async () => ({ data: [], error: null }),
+  };
+  return {
+    supabaseAdmin: admin,
+    createSupabaseServerClient: async () => ({
+      auth: {
+        getUser: async () => {
+          state.getUserCalls += 1;
+          return { data: { user: { id: "u1" } } };
+        },
+      },
+    }),
+  };
+});
+
+import {
+  getItemCombinations,
+  getMenuItemAnalytics,
+  getRevenueAnalytics,
+} from "@/lib/actions/analytics/actions";
+
+const range = { period: "yearly" as const };
+
+function order(items: { id: string; name: string; qty: number; subtotal: number }[]) {
+  return {
+    total: items.reduce((sum, i) => sum + i.subtotal, 0),
+    subtotal: items.reduce((sum, i) => sum + i.subtotal, 0),
+    gst_rate: 0,
+    service_charge_rate: 0,
+    items: items.map((i) => ({
+      menu_item_id: i.id,
+      item_name: i.name,
+      quantity: i.qty,
+      subtotal: i.subtotal,
+    })),
+    // The join comes back as an object or a one-element array.
+    payments: { created_at: new Date().toISOString() },
+  };
+}
+
+beforeEach(() => {
+  state.orderSelects = [];
+  state.getUserCalls = 0;
+  state.ordersError = null;
+  state.orders = [
+    order([
+      { id: "tea", name: "Tea", qty: 2, subtotal: 100 },
+      { id: "momo", name: "Momo", qty: 1, subtotal: 150 },
+    ]),
+    { ...order([{ id: "tea", name: "Tea", qty: 1, subtotal: 50 }]), payments: [{ created_at: new Date().toISOString() }] },
+  ];
+});
+
+describe("analytics order reads", () => {
+  it("shares one database read between revenue, best sellers and combinations", async () => {
+    const [revenue, menu, combos] = await Promise.all([
+      getRevenueAnalytics(range),
+      getMenuItemAnalytics(range),
+      getItemCombinations(range),
+    ]);
+
+    expect(state.orderSelects).toHaveLength(1);
+    expect(revenue.analytics?.total_orders).toBe(2);
+    expect(revenue.analytics?.total_revenue).toBe(300);
+    expect(menu.best_sellers?.[0]).toMatchObject({ menu_item_id: "tea", total_quantity_sold: 3 });
+    expect(combos.combinations).toHaveLength(1);
+  });
+
+  it("selects only the columns the analytics use", async () => {
+    await getRevenueAnalytics(range);
+    const [columns] = state.orderSelects;
+    expect(columns).not.toContain("*");
+    expect(columns).toContain("payments!inner(created_at)");
+    expect(columns).not.toContain("special_note");
+  });
+
+  it("reads again once the previous read has finished", async () => {
+    await getRevenueAnalytics(range);
+    await getRevenueAnalytics(range);
+    expect(state.orderSelects).toHaveLength(2);
+  });
+
+  it("does not remember a failed read", async () => {
+    state.ordersError = { message: "boom" };
+    expect((await getRevenueAnalytics(range)).success).toBe(false);
+
+    state.ordersError = null;
+    expect((await getRevenueAnalytics(range)).success).toBe(true);
+  });
+});

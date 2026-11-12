@@ -15,6 +15,16 @@ import {
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { randomUUID } from "crypto";
 import QRCode from "qrcode";
+import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
+
+// The customer menu page for a table is cached. Switching a table off/on, renumbering
+// or deleting it must show up on the QR link straight away, including a cached 404
+// for a table that was switched off and is now back on (that entry is not tagged, so
+// it can only be dropped by path).
+function invalidateCustomerMenu(businessId: string, tableId: string) {
+  revalidateTag(`table-${tableId}`, { expire: 0 });
+  revalidatePath(`/menu/${businessId}/${tableId}`);
+}
 
 // New interface for template-enabled QR generation
 export interface QRCodeTemplateResult {
@@ -27,25 +37,6 @@ export interface QRCodeTemplateResult {
   gstRate?: number;
   serviceChargeRate?: number;
   error?: string;
-}
-
-// Helper function to get business_id for the current user
-async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-
-  return businessInfo?.id || null;
 }
 
 // The QR encodes only the table's opaque public_token, never a database id, so renaming,
@@ -170,6 +161,7 @@ export async function updateTable(
     if (error) throw error;
 
     revalidatePath("/owner-dashboard/tables");
+    invalidateCustomerMenu(businessId, tableId);
     return { success: true, table };
   } catch (error) {
     console.error("Error updating table:", error);
@@ -202,8 +194,9 @@ export async function deleteTable(tableId: string): Promise<{
 
     if (error) throw error;
 
-    revalidateTag(`order-tables-${businessId}`);
+    revalidateTag(`order-tables-${businessId}`, { expire: 0 });
     revalidatePath("/owner-dashboard/tables");
+    invalidateCustomerMenu(businessId, tableId);
     return { success: true };
   } catch (error) {
     console.error("Error archiving table:", error);
@@ -451,9 +444,11 @@ export async function getPublicMenuData(
           .eq("id", businessId)
           .single();
 
+        // Failures throw instead of returning, so unstable_cache never stores them
+        // (a QR scanned before a table exists must not get a cached "not found").
         if (businessError || !businessData) {
           console.error("Business data fetch error:", businessError);
-          return { success: false, error: "Restaurant not found" };
+          throw new Error("Restaurant not found");
         }
 
         // Get business name from user_profiles using the user_id
@@ -479,7 +474,7 @@ export async function getPublicMenuData(
           .single();
 
         if (tableError || !tableData) {
-          return { success: false, error: "Table not found or inactive" };
+          throw new Error("Table not found or inactive");
         }
 
         // Get categories with proper ordering (no nested ordering)
@@ -585,22 +580,27 @@ export async function getPublicMenuData(
           },
         };
 
-        return { success: true, data: publicMenuData };
+        return publicMenuData;
       } catch (error) {
         console.error("Error fetching public menu data:", error);
-        return {
-          success: false,
-          error:
-            error instanceof Error ? error.message : "Failed to fetch menu data",
-        };
+        throw error;
       }
     },
-    [`public-menu-${businessId}-${tableId}`],
+    // v2: the cached value is now the menu itself, not a { success, data } wrapper
+    [`public-menu-v2-${businessId}-${tableId}`],
     {
       revalidate: 900, // 15 minutes
       tags: [`menu-${businessId}`, `table-${tableId}`],
     }
   );
 
-  return getCachedData();
+  try {
+    return { success: true, data: await getCachedData() };
+  } catch (error) {
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to fetch menu data",
+    };
+  }
 }

@@ -21,33 +21,15 @@ import {
 } from "@/lib/types/menu-management";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
+import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
 function invalidateMenuCache(businessId: string) {
-  revalidateTag(`menu-${businessId}`);
+  revalidateTag(`menu-${businessId}`, { expire: 0 });
 }
 
 // Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
   return extractStoragePath(url);
-}
-
-// Helper function to get business_id for the current user
-async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) return null;
-
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-
-  return businessInfo?.id || null;
 }
 
 // Tenancy is enforced here now that row-level security is gone: confirm the id belongs to

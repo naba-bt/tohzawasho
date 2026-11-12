@@ -14,6 +14,10 @@ import {
 } from "@/lib/types/order";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
+import {
+  getCurrentUserBusinessId,
+  getCurrentUserContext,
+} from "@/lib/auth/business";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -60,44 +64,20 @@ function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] 
   return [...grouped.values()];
 }
 
-/** Returns the business_id for the current user (owner OR waiter). */
-export async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // Try owner first
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-  if (businessInfo?.id) return businessInfo.id;
-
-  // Fallback: waiter
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("employer_business_id")
-    .eq("id", user.id)
-    .single();
-  return profile?.employer_business_id || null;
-}
 
 // ---------------------------------------------------------------------------
 // Cache Invalidation Helper
 // ---------------------------------------------------------------------------
 
 function invalidateAnalyticsCache(businessId: string) {
-  revalidateTag(`revenue-analytics-${businessId}`);
-  revalidateTag(`menu-item-analytics-${businessId}`);
-  revalidateTag(`peak-hours-analytics-${businessId}`);
-  revalidateTag(`item-combinations-analytics-${businessId}`);
+  revalidateTag(`revenue-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`menu-item-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`peak-hours-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`item-combinations-analytics-${businessId}`, { expire: 0 });
 }
 
 function invalidateOrderTablesCache(businessId: string) {
-  revalidateTag(`order-tables-${businessId}`);
+  revalidateTag(`order-tables-${businessId}`, { expire: 0 });
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +224,12 @@ export async function getTablesWithOrderStatus(): Promise<{
       error: error instanceof Error ? error.message : "Failed to fetch tables",
     };
   }
+}
+
+// lib/auth/business.ts is not a server-actions module, so client components
+// (the dashboard's realtime subscription) reach the business id through this.
+export async function getBusinessIdForClient(): Promise<string | null> {
+  return getCurrentUserBusinessId();
 }
 
 export async function getOrderPageBootstrap(): Promise<{
@@ -666,22 +652,13 @@ export async function switchOrderTable(
 
     const supabase = await createSupabaseServerClient();
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return { success: false, error: "User not authenticated" };
-
-    const { data: userProfile, error: userError } = await supabase
-      .from("user_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-
-    if (userError || !userProfile) {
+    const userContext = await getCurrentUserContext();
+    if (!userContext) return { success: false, error: "User not authenticated" };
+    if (!userContext.role) {
       return { success: false, error: "Unable to resolve user role" };
     }
 
-    const userRole = userProfile.role as
+    const userRole = userContext.role as
       | "restaurant-owner"
       | "waiter"
       | "kitchen";
@@ -863,21 +840,17 @@ export async function updateItemStatus(
       };
     }
 
-    // Resolve the current user's role for permission enforcement
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    const { data: userProfile } = user
-      ? await supabase
-          .from("user_profiles")
-          .select("role")
-          .eq("id", user.id)
-          .single()
-      : { data: null };
-    const userRole = (userProfile?.role ?? "restaurant-owner") as
-      | "restaurant-owner"
-      | "waiter"
-      | "kitchen";
+    // The role comes from the per-request user context (no extra auth round trip).
+    // A role that cannot be read, or that this flow does not know, gets no
+    // permissions at all rather than being treated as the owner.
+    const userRole = (await getCurrentUserContext())?.role;
+    if (
+      userRole !== "restaurant-owner" &&
+      userRole !== "waiter" &&
+      userRole !== "kitchen"
+    ) {
+      return { success: false, error: "Unable to resolve user role" };
+    }
 
     // Find the item first so we can check its current status.
     // Prefer stable line_id (supports multiple lines for the same item/size).

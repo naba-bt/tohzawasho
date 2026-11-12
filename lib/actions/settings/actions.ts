@@ -3,35 +3,13 @@
 
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { getCurrentUserBusinessId } from "@/lib/auth/business";
 
 export interface TaxSettings {
   gst_rate: number;
   service_charge_rate: number;
 }
 
-async function getCurrentUserBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // Try owner first
-  const { data: businessInfo } = await supabase
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-  if (businessInfo?.id) return businessInfo.id;
-
-  // Fallback: staff member — look up employer's business
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("employer_business_id")
-    .eq("id", user.id)
-    .single();
-  return profile?.employer_business_id || null;
-}
 
 /** Fetch the restaurant-wide GST and service charge rates. */
 export async function getTaxSettings(): Promise<{
@@ -114,7 +92,7 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
     revalidatePath("/owner-dashboard/profile");
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/settings");
-    revalidateTag(`tax-settings-${businessId}`);
+    revalidateTag(`tax-settings-${businessId}`, { expire: 0 });
     return { success: true };
   } catch (error) {
     console.error("Error updating tax settings:", error);

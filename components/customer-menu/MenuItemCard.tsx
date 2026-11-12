@@ -70,7 +70,6 @@ export default function MenuItemCard({
               src={imageSrc}
               alt={item.name}
               fill
-              unoptimized
               className={`object-cover transition-opacity duration-300 ${
                 imageLoading ? "opacity-0" : "opacity-100"
               }`}
