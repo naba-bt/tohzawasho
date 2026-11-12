@@ -196,8 +196,7 @@ Open items:
   exported policies.
 - **ON DELETE rules.** `schema.sql` shows no cascades but `deleteMenuCategory` says it relies on
   one. Export `pg_get_constraintdef` from the live DB and mirror it in `db/local/001_schema.sql`.
-- **Storage** still bridges to Supabase Storage (`storage` in `lib/db/pgrest.ts`), and
-  `useOrderRealtime` still uses the Supabase client. Phases 5 and 6.
+- **Storage** still bridges to Supabase Storage (`storage` in `lib/db/pgrest.ts`). Phase 5.
 - **Login rate limiting** is not implemented yet.
 - `daily-report` and analytics code query `order_items` and columns (`total_amount`,
   `gst_amount`) that are not in `schema.sql`; check them against the live schema.
@@ -216,3 +215,15 @@ Open items:
   lookup. The customer menu is read-only.
 - Not done: reactivate UI for archived tables; unique `(business_id, table_number)` index among
   non-archived tables (checked in code only).
+
+### Realtime (done on `custom-auth`)
+
+- `db/local/005_order_notify.sql`: trigger on `orders` insert/update sends `pg_notify('order_changes', {op,id,business_id})`
+  (ids only; NOTIFY is capped at 8000 bytes).
+- `lib/realtime/orderChanges.ts`: one `LISTEN` connection per server process, reconnects with backoff,
+  fetches the full row and fans out per business.
+- `app/api/orders/stream/route.ts`: SSE, business taken from the session (owner or employer), 401 otherwise.
+- `useOrderRealtime` now uses `EventSource` with the same signature. Events missed while disconnected are
+  not replayed; the order page's background reconciliation covers that.
+- Needs a long-lived Node process (the VPS), not serverless. Behind nginx, disable buffering for this path
+  (the route already sends `X-Accel-Buffering: no`).
