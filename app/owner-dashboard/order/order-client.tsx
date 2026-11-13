@@ -17,6 +17,7 @@ import {
   primeAudioContext,
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { compareTableNumbers } from "@/lib/utils/table-sort";
 
 // Mirrors the sort applied by getTablesWithOrderStatus on the server so that
 // realtime updates keep the list in the correct order without a full refetch.
@@ -33,10 +34,7 @@ function sortTables(tables: TableWithOrder[]): TableWithOrder[] {
     }
     if (aOrder) return -1;
     if (bOrder) return 1;
-    return (
-      Number(a.table_number) - Number(b.table_number) ||
-      String(a.table_number).localeCompare(String(b.table_number))
-    );
+    return compareTableNumbers(a.table_number, b.table_number);
   });
 }
 

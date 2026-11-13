@@ -229,6 +229,7 @@ export default function TableCard({
           <div className="flex flex-col gap-4">
             <FloatingLabelInput
               label="Table Number"
+              autoFocus
               value={tableNumber}
               onChange={(e) => setTableNumber(e.target.value)}
             />
