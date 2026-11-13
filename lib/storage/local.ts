@@ -10,14 +10,17 @@ export const PUBLIC_URL_PREFIX = "/storage/v1/object/public";
 /** Buckets only a super-admin may read (business licence documents). */
 export const PRIVATE_BUCKETS = new Set(["business-licenses"]);
 
-const BUCKET_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/i;
+// Bucket names are lowercase. Callers lowercase first; keeping this case-sensitive means an
+// upper-case name can never reach a file on a case-insensitive disk (macOS, Windows).
+const BUCKET_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 function storageRoot(): string {
-  return path.resolve(process.env.STORAGE_DIR || "./storage-data");
+  return path.resolve(/*turbopackIgnore: true*/ process.env.STORAGE_DIR || "./storage-data");
 }
 
 /** Map bucket + path to a file inside the storage root, or null if it would escape it. */
 export function resolveStoragePath(bucket: string, filePath: string): string | null {
+  bucket = bucket.toLowerCase();
   if (!BUCKET_RE.test(bucket)) return null;
 
   const segments = filePath.split("/").filter((s) => s !== "");

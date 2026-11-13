@@ -45,6 +45,7 @@ CREATE TABLE public.business_information (
   created_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
   updated_at timestamptz NOT NULL DEFAULT timezone('utc', now()),
   CONSTRAINT business_information_pkey PRIMARY KEY (id),
+  CONSTRAINT business_information_user_id_key UNIQUE (user_id),
   CONSTRAINT business_information_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id),
   CONSTRAINT fk_user_profiles FOREIGN KEY (user_id) REFERENCES public.user_profiles(id)
 );

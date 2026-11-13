@@ -13,6 +13,15 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto; -- dev only: lets SQL create bcrypt has
 
 BEGIN;
 
+-- This file wipes every table. Refuse to run anywhere that does not look like a dev database.
+DO $$
+BEGIN
+  IF current_database() !~* '(dev|test|rehearsal|scratch)' THEN
+    RAISE EXCEPTION '002_seed.sql wipes all data and only runs on a dev/test/rehearsal/scratch database, not "%"', current_database();
+  END IF;
+END
+$$;
+
 TRUNCATE public.payments, public.orders, public.restaurant_tables, public.menu_item_sizes,
          public.menu_items, public.menu_categories, public.menu_setup_status,
          public.business_hours, public.password_reset_tokens, public.signup_requests,

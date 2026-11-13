@@ -1,0 +1,180 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// Archiving ("deleting") a table and replacing its QR must stay inside the caller's
+// business, refuse to hide an unpaid order, and drop the cached token page. The Supabase
+// client is a small in-memory fake that applies .eq()/.is() filters like the real one.
+
+type Row = Record<string, unknown>;
+
+const state = vi.hoisted(() => ({
+  businessId: null as string | null,
+  tables: {} as Record<string, Row[]>,
+  revalidatedTags: [] as string[],
+  revalidatedPaths: [] as string[],
+}));
+
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn((path: string) => state.revalidatedPaths.push(path)),
+  revalidateTag: vi.fn((tag: string) => state.revalidatedTags.push(tag)),
+  unstable_cache: (fn: () => Promise<unknown>) => fn,
+}));
+vi.mock("@/lib/auth/business", () => ({
+  getOwnedBusinessId: vi.fn(async () => state.businessId),
+}));
+vi.mock("@/lib/supabase/server", () => {
+  const makeClient = () => ({
+    from(table: string) {
+      const filters: [string, unknown][] = [];
+      let patch: Row | null = null;
+      const matching = () =>
+        (state.tables[table] ?? []).filter((row) =>
+          filters.every(([col, val]) =>
+            val === null ? row[col] == null : row[col] === val,
+          ),
+        );
+      const run = async () => {
+        const rows = matching();
+        if (patch) rows.forEach((row) => Object.assign(row, patch));
+        // Return a copy, like a real response, so later updates don't rewrite it.
+        return { data: rows[0] ? { ...rows[0] } : null, error: null };
+      };
+      const query = {
+        select: () => query,
+        update: (values: Row) => {
+          patch = values;
+          return query;
+        },
+        eq: (column: string, value: unknown) => {
+          filters.push([column, value]);
+          return query;
+        },
+        is: (column: string, value: unknown) => {
+          filters.push([column, value]);
+          return query;
+        },
+        limit: () => query,
+        maybeSingle: run,
+        single: run,
+      };
+      return query;
+    },
+  });
+  return {
+    createSupabaseServerClient: async () => makeClient(),
+    supabaseAdmin: makeClient(),
+  };
+});
+
+import {
+  deleteTable,
+  getTableTokenByIds,
+  replaceTableQR,
+} from "@/lib/actions/table/actions";
+
+const BUSINESS_A = "biz-a";
+const BUSINESS_B = "biz-b";
+
+beforeEach(() => {
+  state.businessId = BUSINESS_A;
+  state.revalidatedTags = [];
+  state.revalidatedPaths = [];
+  state.tables = {
+    restaurant_tables: [
+      {
+        id: "t1",
+        business_id: BUSINESS_A,
+        public_token: "tok-t1",
+        is_active: true,
+        archived_at: null,
+        legacy_redirect: true,
+      },
+      {
+        id: "t2",
+        business_id: BUSINESS_B,
+        public_token: "tok-t2",
+        is_active: true,
+        archived_at: null,
+        legacy_redirect: true,
+      },
+    ],
+    orders: [],
+  };
+});
+
+const table = (id: string) =>
+  state.tables.restaurant_tables.find((row) => row.id === id)!;
+
+describe("deleteTable", () => {
+  it("archives a table with no open order", async () => {
+    const result = await deleteTable("t1");
+
+    expect(result.success).toBe(true);
+    expect(table("t1").is_active).toBe(false);
+    expect(table("t1").archived_at).toBeTruthy();
+  });
+
+  it("refuses to archive a table that has a pending order", async () => {
+    state.tables.orders = [
+      {
+        id: "o1",
+        table_id: "t1",
+        business_id: BUSINESS_A,
+        payment_status: "pending",
+      },
+    ];
+
+    const result = await deleteTable("t1");
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/open order/i);
+    expect(table("t1").is_active).toBe(true);
+    expect(table("t1").archived_at).toBeNull();
+  });
+
+  it("allows archiving when the table's orders are all paid", async () => {
+    state.tables.orders = [
+      {
+        id: "o1",
+        table_id: "t1",
+        business_id: BUSINESS_A,
+        payment_status: "completed",
+      },
+    ];
+
+    expect((await deleteTable("t1")).success).toBe(true);
+  });
+
+  it("does not archive another business's table", async () => {
+    const result = await deleteTable("t2");
+
+    expect(result.success).toBe(false);
+    expect(table("t2").is_active).toBe(true);
+    expect(table("t2").archived_at).toBeNull();
+  });
+});
+
+describe("replaceTableQR", () => {
+  it("issues a new token and switches off the legacy URL", async () => {
+    const result = await replaceTableQR("t1");
+
+    expect(result.success).toBe(true);
+    expect(table("t1").public_token).not.toBe("tok-t1");
+    expect(table("t1").legacy_redirect).toBe(false);
+  });
+
+  it("does not touch another business's table", async () => {
+    const result = await replaceTableQR("t2");
+
+    expect(result).toEqual({ success: false, error: "Table not found" });
+    expect(table("t2").public_token).toBe("tok-t2");
+    expect(table("t2").legacy_redirect).toBe(true);
+  });
+
+  it("makes the old /menu/<business>/<table> URL stop resolving", async () => {
+    expect(await getTableTokenByIds(BUSINESS_A, "t1")).toBe("tok-t1");
+
+    await replaceTableQR("t1");
+
+    expect(await getTableTokenByIds(BUSINESS_A, "t1")).toBeNull();
+  });
+});

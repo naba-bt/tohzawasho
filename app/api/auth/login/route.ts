@@ -1,5 +1,11 @@
 // app/api/auth/login/route.ts
 import { authenticate, createSession } from "@/lib/auth/session";
+import {
+  clearAttempts,
+  clientIp,
+  recordAttempt,
+  retryAfterSeconds,
+} from "@/lib/auth/rate-limit";
 import { queryOne } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
@@ -38,13 +44,35 @@ export async function POST(request: NextRequest) {
     const raw = emailOrPhone.trim();
     const email = raw.includes("@") ? raw : `${raw.toLowerCase()}@tzs.internal`;
 
+    // Throttle guessing: both the client IP and the account are limited, and the check runs
+    // before the password is looked at, so a locked account refuses even the right password.
+    const ip = clientIp(request.headers);
+    const accountKey = email.toLowerCase();
+    const retryAfter = Math.max(
+      await retryAfterSeconds("login_ip", ip),
+      await retryAfterSeconds("login_account", accountKey)
+    );
+    if (retryAfter > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Too many failed sign-in attempts. Please try again later.",
+          rateLimited: true,
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
+
     const user = await authenticate(email, password);
     if (!user) {
+      await recordAttempt("login_ip", ip);
+      await recordAttempt("login_account", accountKey);
       return NextResponse.json(
         { success: false, error: "Invalid username / email or password" },
         { status: 401 }
       );
     }
+    await clearAttempts("login_account", accountKey);
 
     const profile = await queryOne<LoginProfile>(
       "SELECT role, status, first_login, business_name FROM user_profiles WHERE id = $1",

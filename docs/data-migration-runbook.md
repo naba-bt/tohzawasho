@@ -16,7 +16,12 @@ share it, and delete it after cutover.
 
 1. Create a scratch database and apply the schema in order:
    `createdb tohzawasho_rehearsal`, then `db/local/001_schema.sql`, `003_sessions.sql`,
-   `004_table_archive.sql`, `005_order_notify.sql`, `007_on_delete_rules.sql` (not `002_seed.sql`).
+   `004_table_archive.sql`, `005_order_notify.sql`, `007_on_delete_rules.sql`,
+   `008_main_performance.sql` (the `get_peak_hours` function and the performance indexes; without it
+   Peak Hours analytics fails), `009_business_user_unique.sql`, `010_auth_attempts.sql` and
+   `011_table_legacy_redirect.sql` (not `002_seed.sql`, which wipes the database and refuses to run
+   unless the database name contains dev, test, rehearsal or scratch). There is no `006`: that number
+   was skipped and no file was ever committed under it.
 2. Run `export-supabase.sql` in the Supabase SQL editor. Copy the single `payload` cell (or download the
    CSV) to `migration-data/export.json`. Three shapes are accepted: the bare object, the SQL editor's
    "Copy as JSON" (`[{"payload": {...}}]`), and the CSV download. If the JSON is on the clipboard,
@@ -29,7 +34,7 @@ share it, and delete it after cutover.
    Any URL it could not download stays unchanged and is listed; fix or accept those before cutover.
 5. Point `.env.local` at the rehearsal database and `STORAGE_DIR` at the copied folder, start the app, and
    check: owner login with a real password, staff login, the tables page, a menu with images, an old
-   `/menu/<businessId>/<tableId>` link redirecting, a licence file visible only to the super-admin, and the
+   `/menu/<businessId>/<tableId>` link still opening the menu (and no longer opening it after Replace QR on that table), a licence file visible only to the super-admin, and the
    live order page.
 
 ## Known data quirk: duplicate business hours

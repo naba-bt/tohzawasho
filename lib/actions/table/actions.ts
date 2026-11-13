@@ -186,13 +186,36 @@ export async function deleteTable(tableId: string): Promise<{
 
     const supabase = await createSupabaseServerClient();
 
-    const { error } = await supabase
+    // The order page only lists active tables, so archiving a table that still has an
+    // unpaid order would hide that order while guests may still be seated.
+    const { data: openOrder, error: openOrderError } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("table_id", tableId)
+      .eq("business_id", businessId)
+      .eq("payment_status", "pending")
+      .limit(1)
+      .maybeSingle();
+
+    if (openOrderError) throw openOrderError;
+    if (openOrder) {
+      return {
+        success: false,
+        error:
+          "This table has an open order. Complete or cancel it before deleting the table.",
+      };
+    }
+
+    const { data: archived, error } = await supabase
       .from("restaurant_tables")
       .update({ archived_at: new Date().toISOString(), is_active: false })
       .eq("id", tableId)
-      .eq("business_id", businessId);
+      .eq("business_id", businessId)
+      .select("id")
+      .maybeSingle();
 
     if (error) throw error;
+    if (!archived) return { success: false, error: "Table not found" };
 
     revalidateTag(`order-tables-${businessId}`, { expire: 0 });
     revalidatePath("/owner-dashboard/tables");
@@ -222,7 +245,12 @@ export async function replaceTableQR(tableId: string): Promise<{
 
     const { data: table, error } = await supabase
       .from("restaurant_tables")
-      .update({ public_token: randomUUID().replace(/-/g, "").slice(0, 12) })
+      .update({
+        public_token: randomUUID().replace(/-/g, "").slice(0, 12),
+        // Also switch off the /menu/<businessId>/<tableId> URL printed before tokens existed,
+        // otherwise a replaced QR would keep working in the old format.
+        legacy_redirect: false,
+      })
       .eq("id", tableId)
       .eq("business_id", businessId)
       .select("id")
@@ -402,6 +430,7 @@ export async function getTableTokenByIds(
     .eq("id", tableId)
     .eq("business_id", businessId)
     .eq("is_active", true)
+    .eq("legacy_redirect", true)
     .is("archived_at", null)
     .maybeSingle();
 

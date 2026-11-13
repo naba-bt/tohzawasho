@@ -240,6 +240,15 @@ export async function updateSignupRequestStatus(
 
     if (profileError) throw profileError;
 
+    // A rejected account must not stay signed in on a cookie issued earlier.
+    if (status === "rejected") {
+      const { error: sessionError } = await supabaseAdmin
+        .from("sessions")
+        .delete()
+        .eq("user_id", request.user_id);
+      if (sessionError) throw sessionError;
+    }
+
     return { success: true };
   } catch (error) {
     console.error("Update signup status error:", error);

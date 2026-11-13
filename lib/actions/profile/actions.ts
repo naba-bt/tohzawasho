@@ -2,7 +2,7 @@
 "use server";
 
 import { extractStoragePath } from "@/lib/storage/local";
-import { uploadBusinessImage } from "@/lib/actions/business/actions";
+import { uploadBusinessImage } from "@/lib/business/setup";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { revalidatePath, revalidateTag } from "next/cache";

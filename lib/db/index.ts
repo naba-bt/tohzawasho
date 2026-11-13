@@ -17,6 +17,14 @@ export const pool =
     max: 10,
   });
 
+// An idle client can be dropped (database restart, network blip). Without a listener that is an
+// uncaught exception; log it and let the pool open a new connection on the next query.
+if (!globalForPg.pgPool) {
+  pool.on("error", (error) => {
+    console.error("Postgres pool: idle client error", error.message);
+  });
+}
+
 if (process.env.NODE_ENV !== "production") globalForPg.pgPool = pool;
 
 export async function query<T extends QueryResultRow = QueryResultRow>(

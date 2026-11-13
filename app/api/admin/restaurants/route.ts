@@ -190,6 +190,15 @@ export async function PATCH(request: NextRequest) {
       throw new Error("Failed to update restaurant status");
     }
 
+    // Suspending a restaurant signs its owner out straight away.
+    if (userStatus !== "approved") {
+      const { error: sessionError } = await supabaseAdmin
+        .from("sessions")
+        .delete()
+        .eq("user_id", restaurantId);
+      if (sessionError) throw new Error("Failed to end the owner's sessions");
+    }
+
     return NextResponse.json({
       success: true,
       message: "Restaurant status updated successfully",

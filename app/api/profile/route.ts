@@ -1,5 +1,5 @@
 // app/api/profile/route.ts
-import { uploadBusinessImage } from "@/lib/actions/business/actions";
+import { uploadBusinessImage } from "@/lib/business/setup";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   changePasswordSchema,

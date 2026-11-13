@@ -23,7 +23,10 @@ export async function GET(
   { params }: { params: Promise<{ path: string[] }> },
 ) {
   const { path: segments } = await params;
-  const [bucket, ...rest] = segments;
+  const [rawBucket, ...rest] = segments;
+  // Lowercase before the private check: on a case-insensitive disk "Business-Licenses" opens the
+  // same folder as "business-licenses" but would otherwise skip the check.
+  const bucket = rawBucket?.toLowerCase();
   if (!bucket || rest.length === 0) return new Response("Not found", { status: 404 });
 
   const isPrivate = PRIVATE_BUCKETS.has(bucket);

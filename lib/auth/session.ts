@@ -16,6 +16,10 @@ export interface SessionUser {
 const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
+// A valid bcrypt hash (cost 10, 60 chars). A malformed one makes bcrypt return at once, which
+// lets callers tell unknown from known accounts by response time.
+export const DUMMY_PASSWORD_HASH = bcrypt.hashSync("not-a-real-password", 10);
+
 export const hashPassword = (password: string) => bcrypt.hash(password, 10);
 export const verifyPassword = (password: string, hash: string) =>
   bcrypt.compare(password, hash);
@@ -29,8 +33,8 @@ export async function authenticate(
     "SELECT id, email, password_hash FROM users WHERE email = $1",
     [email.toLowerCase().trim()],
   );
-  // Compare against a dummy hash when the user is missing so timing is similar.
-  const hash = row?.password_hash ?? "$2a$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvali";
+  // Compare against a real hash when the user is missing so both paths cost the same.
+  const hash = row?.password_hash ?? DUMMY_PASSWORD_HASH;
   const ok = await verifyPassword(password, hash);
   return row && ok ? { id: row.id, email: row.email } : null;
 }
@@ -64,10 +68,14 @@ export async function getSessionUser(): Promise<SessionUser | null> {
 
 /** Same lookup for callers that already have the raw token (e.g. middleware-style code). */
 export function getUserByToken(token: string): Promise<SessionUser | null> {
+  // Only approved accounts have a live session: rejecting or suspending an account cuts it off
+  // at once, without waiting for its cookie to expire.
   return queryOne<SessionUser>(
     `SELECT u.id, u.email
-       FROM sessions s JOIN users u ON u.id = s.user_id
-      WHERE s.token_hash = $1 AND s.expires_at > now()`,
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN user_profiles p ON p.id = u.id
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND p.status = 'approved'`,
     [hashToken(token)],
   );
 }
@@ -89,7 +97,7 @@ export function getContextByToken(token: string): Promise<SessionContext | null>
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN user_profiles p ON p.id = u.id
-      WHERE s.token_hash = $1 AND s.expires_at > now()`,
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND p.status = 'approved'`,
     [hashToken(token)],
   );
 }
