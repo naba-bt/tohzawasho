@@ -15,6 +15,7 @@ import {
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { randomUUID } from "crypto";
 import QRCode from "qrcode";
+import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
@@ -72,7 +73,12 @@ export async function getTables(): Promise<TableResponse> {
 
     if (error) throw error;
 
-    return { success: true, tables: tables || [] };
+    // table_number is text, so the database sorts it as 1, 10, 11, 2: re-sort naturally.
+    const sorted = [...(tables || [])].sort((a, b) =>
+      compareTableNumbers(a.table_number, b.table_number),
+    );
+
+    return { success: true, tables: sorted };
   } catch (error) {
     console.error("Error fetching tables:", error);
     return {
