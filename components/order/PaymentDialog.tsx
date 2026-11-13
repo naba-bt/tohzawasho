@@ -29,6 +29,8 @@ import {
   toSelectedItems,
   type UniqueOrderItem,
 } from "@/lib/utils/split-bill";
+import { getPaymentQr } from "@/lib/actions/settings/actions";
+import PaymentQr from "@/components/order/PaymentQr";
 import toast from "react-hot-toast";
 
 type ParticipantForm = {
@@ -72,6 +74,7 @@ export default function PaymentDialog({
   onSuccess,
 }: PaymentDialogProps) {
   const [isPending, startTransition] = useTransition();
+  const [paymentQr, setPaymentQr] = useState<string | null>(null);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>("pay_all");
   const [splitStrategy, setSplitStrategy] =
     useState<Exclude<SplitStrategy, "none">>("equal");
@@ -193,6 +196,10 @@ export default function PaymentDialog({
     () => distributeByItem(byItemBaseAmounts, orderSubtotal, totalAmount),
     [byItemBaseAmounts, orderSubtotal, totalAmount],
   );
+
+  useEffect(() => {
+    getPaymentQr().then((r) => setPaymentQr(r.data?.payload ?? null));
+  }, []);
 
   useEffect(() => {
     const target = effectiveParticipantCount;
@@ -714,6 +721,13 @@ export default function PaymentDialog({
                       </p>
                     )}
                   </div>
+
+                  {!isCash && paymentQr && (
+                    <PaymentQr
+                      payload={paymentQr}
+                      amount={participant.amount}
+                    />
+                  )}
 
                   {!isCash && (
                     <div className="space-y-1.5">

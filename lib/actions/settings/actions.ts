@@ -3,7 +3,11 @@
 
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { getCurrentUserBusinessId } from "@/lib/auth/business";
+import {
+  getCurrentUserBusinessId,
+  getOwnedBusinessId,
+} from "@/lib/auth/business";
+import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 
 export interface TaxSettings {
   gst_rate: number;
@@ -102,6 +106,79 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
         error instanceof Error
           ? error.message
           : "Failed to update tax settings",
+    };
+  }
+}
+
+export interface PaymentQrSettings {
+  payload: string;
+  merchant: StaticNqrInfo;
+}
+
+/** The business's saved payment QR, or null when none is set. Staff can read it. */
+export async function getPaymentQr(): Promise<{
+  success: boolean;
+  data?: PaymentQrSettings | null;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) return { success: false, error: "Business not found" };
+
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase
+      .from("business_information")
+      .select("payment_qr_payload")
+      .eq("id", businessId)
+      .single();
+    if (error) throw error;
+
+    const payload: string | null = data?.payment_qr_payload ?? null;
+    if (!payload) return { success: true, data: null };
+    return { success: true, data: { payload, merchant: parseMerchantNqr(payload) } };
+  } catch (error) {
+    console.error("Error fetching payment QR:", error);
+    return { success: false, error: "Failed to fetch payment QR" };
+  }
+}
+
+/** Save (or clear, with null) the payment QR. Owner only: it decides where money goes. */
+export async function updatePaymentQr(payload: string | null): Promise<{
+  success: boolean;
+  data?: PaymentQrSettings | null;
+  error?: string;
+}> {
+  try {
+    const businessId = await getOwnedBusinessId();
+    if (!businessId) {
+      return { success: false, error: "Only the business owner can change this" };
+    }
+
+    let saved: PaymentQrSettings | null = null;
+    if (payload !== null) {
+      const text = payload.trim();
+      saved = { payload: text, merchant: parseMerchantNqr(text) };
+    }
+
+    const supabase = await createSupabaseServerClient();
+    const { error } = await supabase
+      .from("business_information")
+      .update({
+        payment_qr_payload: saved?.payload ?? null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", businessId);
+    if (error) throw error;
+
+    revalidatePath("/owner-dashboard/settings");
+    revalidatePath("/owner-dashboard/order");
+    return { success: true, data: saved };
+  } catch (error) {
+    console.error("Error updating payment QR:", error);
+    return {
+      success: false,
+      error:
+        error instanceof Error ? error.message : "Failed to save payment QR",
     };
   }
 }
