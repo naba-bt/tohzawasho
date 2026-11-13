@@ -210,7 +210,7 @@ export async function deleteTable(tableId: string): Promise<{
       return {
         success: false,
         error:
-          "This table has an open order. Complete or cancel it before deleting the table.",
+          "This table has an open order. Complete it (take payment) before deleting the table.",
       };
     }
 

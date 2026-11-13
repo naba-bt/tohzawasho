@@ -20,7 +20,9 @@ vi.mock("next/cache", () => ({
 }));
 vi.mock("@/lib/auth/business", () => ({
   getOwnedBusinessId: vi.fn(async () => state.businessId),
+  getCurrentUserBusinessId: vi.fn(async () => state.businessId),
 }));
+vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => {
   const makeClient = () => ({
     from(table: string) {
@@ -65,6 +67,7 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 
+import { createOrder } from "@/lib/actions/order/actions";
 import {
   deleteTable,
   getTableTokenByIds,
@@ -184,5 +187,27 @@ describe("replaceTableQR", () => {
     await replaceTableQR("t1");
 
     expect(await getTableTokenByIds(BUSINESS_A, "t1")).toBeNull();
+  });
+});
+
+describe("createOrder", () => {
+  const order = (tableId: string) => ({
+    table_id: tableId,
+    items: [],
+  }) as unknown as Parameters<typeof createOrder>[0];
+
+  it("rejects an archived table", async () => {
+    await deleteTable("t1");
+
+    expect(await createOrder(order("t1"))).toEqual({
+      success: false,
+      error: "Invalid table",
+    });
+  });
+
+  it("rejects an inactive table", async () => {
+    table("t1").is_active = false;
+
+    expect((await createOrder(order("t1"))).error).toBe("Invalid table");
   });
 });

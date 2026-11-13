@@ -360,7 +360,11 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       .select("id")
       .eq("id", data.table_id)
       .eq("business_id", businessId)
+      .eq("is_active", true)
+      .is("archived_at", null)
       .single();
+    // An inactive or archived table is hidden from the order page, so an order created on it
+    // (stale page, direct call) could not be viewed or paid.
     if (tableError || !tableData)
       return { success: false, error: "Invalid table" };
 
