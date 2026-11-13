@@ -103,11 +103,16 @@ CREATE TABLE public.restaurant_tables (
   table_number text NOT NULL,
   is_active boolean DEFAULT true,
   qr_code_url text,
+  public_token text NOT NULL DEFAULT substr(replace(gen_random_uuid()::text, '-', ''), 1, 12),
+  archived_at timestamp with time zone,
+  legacy_redirect boolean NOT NULL DEFAULT true,
   created_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   updated_at timestamp with time zone NOT NULL DEFAULT timezone('utc'::text, now()),
   CONSTRAINT restaurant_tables_pkey PRIMARY KEY (id),
   CONSTRAINT restaurant_tables_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.business_information(id)
 );
+CREATE UNIQUE INDEX IF NOT EXISTS restaurant_tables_public_token_key
+  ON public.restaurant_tables (public_token);
 CREATE TABLE public.signup_requests (
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   user_id uuid,

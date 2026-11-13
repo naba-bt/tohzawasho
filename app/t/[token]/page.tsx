@@ -1,10 +1,22 @@
 // app/t/[token]/page.tsx
 import { getPublicMenuDataByToken } from "@/lib/actions/table/actions";
 import { notFound } from "next/navigation";
+import { cache } from "react";
 import CustomerMenuClient from "./client";
 
-// Always fetch fresh data — never serve a cached version
-export const dynamic = "force-dynamic";
+// Rendered once per table and served from the CDN, like the legacy menu route. Replace QR,
+// archiving and table edits drop the page by path (see invalidateTableToken); the time is
+// only a safety net.
+export const revalidate = 900;
+
+// No pages are built ahead of time. An empty list (with dynamicParams left on) renders each
+// token on its first scan and caches it from then on.
+export function generateStaticParams() {
+  return [];
+}
+
+// The page and generateMetadata both need the menu: look it up once per render.
+const getMenu = cache(getPublicMenuDataByToken);
 
 interface PublicMenuPageProps {
   params: Promise<{ token: string }>;
@@ -13,7 +25,7 @@ interface PublicMenuPageProps {
 export default async function PublicMenuPage({ params }: PublicMenuPageProps) {
   const { token } = await params;
 
-  const result = await getPublicMenuDataByToken(token);
+  const result = await getMenu(token);
 
   if (!result.success || !result.data) {
     notFound();
@@ -26,7 +38,7 @@ export async function generateMetadata({ params }: PublicMenuPageProps) {
   const { token } = await params;
 
   try {
-    const result = await getPublicMenuDataByToken(token);
+    const result = await getMenu(token);
 
     if (result.success && result.data) {
       const { restaurant, table } = result.data;

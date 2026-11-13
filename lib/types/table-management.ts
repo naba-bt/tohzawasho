@@ -8,6 +8,7 @@ export interface RestaurantTable {
   qr_code_url?: string;
   public_token: string;
   archived_at?: string | null;
+  legacy_redirect?: boolean;
   created_at: string;
   updated_at: string;
 }
