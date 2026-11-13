@@ -18,8 +18,8 @@ share it, and delete it after cutover.
    `createdb tohzawasho_rehearsal`, then `db/local/001_schema.sql`, `003_sessions.sql`,
    `004_table_archive.sql`, `005_order_notify.sql`, `007_on_delete_rules.sql`,
    `008_main_performance.sql` (the `get_peak_hours` function and the performance indexes; without it
-   Peak Hours analytics fails), `009_business_user_unique.sql`, `010_auth_attempts.sql` and
-   `011_table_legacy_redirect.sql` (not `002_seed.sql`, which wipes the database and refuses to run
+   Peak Hours analytics fails), `009_business_user_unique.sql`, `010_auth_attempts.sql`,
+   `011_table_legacy_redirect.sql` and `012_payment_qr.sql` (not `002_seed.sql`, which wipes the database and refuses to run
    unless the database name contains dev, test, rehearsal or scratch). There is no `006`: that number
    was skipped and no file was ever committed under it.
 2. Run `export-supabase.sql` in the Supabase SQL editor. Copy the single `payload` cell (or download the
