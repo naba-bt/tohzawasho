@@ -13,6 +13,7 @@ import {
   UpdateTableDTO,
 } from "@/lib/types/table-management";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 
@@ -23,6 +24,13 @@ import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/busin
 function invalidateCustomerMenu(businessId: string, tableId: string) {
   revalidateTag(`table-${tableId}`, { expire: 0 });
   revalidatePath(`/menu/${businessId}/${tableId}`);
+}
+
+// The token URL has its own cached page and its own cached token lookup. Drop both whenever
+// a table is edited, archived or given a new token.
+function invalidateTableToken(token: string) {
+  revalidateTag(`table-token-${token}`, { expire: 0 });
+  revalidatePath(`/t/${token}`);
 }
 
 // New interface for template-enabled QR generation
@@ -36,6 +44,13 @@ export interface QRCodeTemplateResult {
   gstRate?: number;
   serviceChargeRate?: number;
   error?: string;
+}
+
+// The QR encodes only the table's opaque public_token, never a database id, so renaming,
+// re-importing or re-keying data cannot invalidate a printed QR.
+function buildMenuUrl(publicToken: string): string {
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  return `${baseUrl}/t/${publicToken}`;
 }
 
 // Get all tables for the current restaurant
@@ -52,6 +67,7 @@ export async function getTables(): Promise<TableResponse> {
       .from("restaurant_tables")
       .select("*")
       .eq("business_id", businessId)
+      .is("archived_at", null)
       .order("table_number", { ascending: true });
 
     if (error) throw error;
@@ -83,6 +99,7 @@ export async function createTable(
       .select("id")
       .eq("business_id", businessId)
       .eq("table_number", tableData.table_number)
+      .is("archived_at", null)
       .single();
 
     if (existingTable) {
@@ -131,6 +148,7 @@ export async function updateTable(
         .select("id")
         .eq("business_id", businessId)
         .eq("table_number", updates.table_number)
+        .is("archived_at", null)
         .neq("id", tableId)
         .single();
 
@@ -151,6 +169,7 @@ export async function updateTable(
 
     revalidatePath("/owner-dashboard/tables");
     invalidateCustomerMenu(businessId, tableId);
+    if (table?.public_token) invalidateTableToken(table.public_token);
     return { success: true, table };
   } catch (error) {
     console.error("Error updating table:", error);
@@ -161,7 +180,8 @@ export async function updateTable(
   }
 }
 
-// Delete a table
+// "Delete" archives the table: orders, token and QR are kept and the same QR comes back if
+// the table is ever reactivated. An archived table's QR stops opening the menu.
 export async function deleteTable(tableId: string): Promise<{
   success: boolean;
   error?: string;
@@ -174,22 +194,99 @@ export async function deleteTable(tableId: string): Promise<{
 
     const supabase = await createSupabaseServerClient();
 
-    const { error } = await supabase
+    // The order page only lists active tables, so archiving a table that still has an
+    // unpaid order would hide that order while guests may still be seated.
+    const { data: openOrder, error: openOrderError } = await supabase
+      .from("orders")
+      .select("id")
+      .eq("table_id", tableId)
+      .eq("business_id", businessId)
+      .eq("payment_status", "pending")
+      .limit(1)
+      .maybeSingle();
+
+    if (openOrderError) throw openOrderError;
+    if (openOrder) {
+      return {
+        success: false,
+        error:
+          "This table has an open order. Complete it (take payment) before deleting the table.",
+      };
+    }
+
+    const { data: table, error } = await supabase
       .from("restaurant_tables")
-      .delete()
+      .update({ archived_at: new Date().toISOString(), is_active: false })
       .eq("id", tableId)
-      .eq("business_id", businessId);
+      .eq("business_id", businessId)
+      .select("public_token")
+      .maybeSingle();
 
     if (error) throw error;
+    if (!table) return { success: false, error: "Table not found" };
 
+    revalidateTag(`order-tables-${businessId}`, { expire: 0 });
     revalidatePath("/owner-dashboard/tables");
     invalidateCustomerMenu(businessId, tableId);
+    invalidateTableToken(table.public_token);
     return { success: true };
   } catch (error) {
-    console.error("Error deleting table:", error);
+    console.error("Error archiving table:", error);
     return {
       success: false,
       error: error instanceof Error ? error.message : "Failed to delete table",
+    };
+  }
+}
+
+// Issue a new token for a table (lost or abused sticker). The old QR stops working: both the
+// old /t/<token> URL and the legacy /menu/<businessId>/<tableId> URL printed before tokens.
+export async function replaceTableQR(tableId: string): Promise<{
+  success: boolean;
+  error?: string;
+}> {
+  try {
+    const businessId = await getCurrentUserBusinessId();
+    if (!businessId) {
+      return { success: false, error: "Business not found" };
+    }
+
+    const supabase = await createSupabaseServerClient();
+
+    const { data: current, error: currentError } = await supabase
+      .from("restaurant_tables")
+      .select("public_token")
+      .eq("id", tableId)
+      .eq("business_id", businessId)
+      .maybeSingle();
+
+    if (currentError) throw currentError;
+    if (!current) return { success: false, error: "Table not found" };
+
+    const { data: table, error } = await supabase
+      .from("restaurant_tables")
+      .update({
+        public_token: randomUUID().replace(/-/g, "").slice(0, 12),
+        legacy_redirect: false,
+      })
+      .eq("id", tableId)
+      .eq("business_id", businessId)
+      .select("public_token")
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!table) return { success: false, error: "Table not found" };
+
+    revalidatePath("/owner-dashboard/tables");
+    invalidateCustomerMenu(businessId, tableId);
+    invalidateTableToken(current.public_token);
+    invalidateTableToken(table.public_token);
+    return { success: true };
+  } catch (error) {
+    console.error("Error replacing table QR:", error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to replace QR",
     };
   }
 }
@@ -225,8 +322,7 @@ export async function generateTableQRCode(
       return { success: false, error: "Table not found" };
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-    const menuUrl = `${baseUrl}/menu/${businessId}/${tableId}`;
+    const menuUrl = buildMenuUrl(table.public_token);
 
     // Generate QR code
     const qrCodeDataUrl = await QRCode.toDataURL(menuUrl, {
@@ -239,17 +335,6 @@ export async function generateTableQRCode(
       errorCorrectionLevel: "M",
     });
 
-    // Store QR code URL in database
-    const { error: updateError } = await supabase
-      .from("restaurant_tables")
-      .update({ qr_code_url: menuUrl })
-      .eq("id", tableId)
-      .eq("business_id", businessId);
-
-    if (updateError) {
-      console.error("Error updating QR code URL:", updateError);
-      // Don't fail the entire operation, just log the error
-    }
 
     return {
       success: true,
@@ -314,8 +399,7 @@ export async function generateTableQRCodeWithTemplate(
       return { success: false, error: "Restaurant information not found" };
     }
 
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-    const menuUrl = `${baseUrl}/menu/${businessId}/${tableId}`;
+    const menuUrl = buildMenuUrl(table.public_token);
 
     // Generate QR code with high error correction to support logo overlay
     const qrCodeDataUrl = await QRCode.toDataURL(menuUrl, {
@@ -328,17 +412,6 @@ export async function generateTableQRCodeWithTemplate(
       errorCorrectionLevel: "H",
     });
 
-    // Store QR code URL in database
-    const { error: updateError } = await supabase
-      .from("restaurant_tables")
-      .update({ qr_code_url: menuUrl })
-      .eq("id", tableId)
-      .eq("business_id", businessId);
-
-    if (updateError) {
-      console.error("Error updating QR code URL:", updateError);
-      // Don't fail the entire operation, just log the error
-    }
 
     return {
       success: true,
@@ -357,6 +430,64 @@ export async function generateTableQRCodeWithTemplate(
         error instanceof Error ? error.message : "Failed to generate QR code",
     };
   }
+}
+
+// PUBLIC: resolve a scanned token to its table. Cached under table-token-<token>, which
+// Replace QR, archiving and table edits revalidate, so the change shows up immediately.
+export async function resolveTableToken(
+  token: string,
+): Promise<{ businessId: string; tableId: string } | null> {
+  const lookup = unstable_cache(
+    async () => {
+      const { data, error } = await supabaseAdmin
+        .from("restaurant_tables")
+        .select("id, business_id")
+        .eq("public_token", token)
+        .eq("is_active", true)
+        .is("archived_at", null)
+        .maybeSingle();
+
+      // Throw so a database error is never stored as "not found".
+      if (error) throw error;
+      return data ? { businessId: data.business_id, tableId: data.id } : null;
+    },
+    ["table-token", token],
+    { tags: [`table-token-${token}`], revalidate: 900 },
+  );
+
+  try {
+    return await lookup();
+  } catch (error) {
+    console.error("Error resolving table token:", error);
+    return null;
+  }
+}
+
+// PUBLIC: old QRs printed as /menu/<businessId>/<tableId> keep working until the table's QR is
+// replaced (legacy_redirect = false), so a replaced QR is revoked in the old format too.
+export async function getTableTokenByIds(
+  businessId: string,
+  tableId: string,
+): Promise<string | null> {
+  const { data } = await supabaseAdmin
+    .from("restaurant_tables")
+    .select("public_token")
+    .eq("id", tableId)
+    .eq("business_id", businessId)
+    .eq("is_active", true)
+    .eq("legacy_redirect", true)
+    .is("archived_at", null)
+    .maybeSingle();
+
+  return data?.public_token ?? null;
+}
+
+export async function getPublicMenuDataByToken(
+  token: string,
+): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
+  const ids = await resolveTableToken(token);
+  if (!ids) return { success: false, error: "Table not found or inactive" };
+  return getPublicMenuData(ids.businessId, ids.tableId);
 }
 
 // PUBLIC: Get menu data for customers scanning QR codes - FIXED ORDERING

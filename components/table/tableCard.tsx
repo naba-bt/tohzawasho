@@ -22,6 +22,7 @@ import {
   createTable,
   updateTable,
   deleteTable,
+  replaceTableQR,
   generateTableQRCodeWithTemplate,
 } from "@/lib/actions/table/actions";
 import {
@@ -56,6 +57,7 @@ export default function TableCard({
   const [isPending, startTransition] = useTransition();
   const [isGeneratingQR, setIsGeneratingQR] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showReplaceConfirm, setShowReplaceConfirm] = useState(false);
 
   const handleSave = () => {
     if (!tableNumber.trim()) {
@@ -122,6 +124,20 @@ export default function TableCard({
       } catch (error) {
         console.error("Error deleting table:", error);
         toast.error("Failed to delete table");
+      }
+    });
+  };
+
+  const handleConfirmReplaceQR = () => {
+    if (!table) return;
+    startTransition(async () => {
+      const result = await replaceTableQR(table.id);
+      setShowReplaceConfirm(false);
+      if (result.success) {
+        toast.success("QR replaced. The old QR no longer works.");
+        await handleGenerateQR();
+      } else {
+        toast.error(result.error || "Failed to replace QR");
       }
     });
   };
@@ -295,7 +311,7 @@ export default function TableCard({
       <ConfirmDialog
         open={showDeleteConfirm}
         title={`Delete Table ${table?.table_number}?`}
-        description="This action cannot be undone."
+        description="The table is removed and its QR stops working. Past orders are kept."
         confirmLabel="Delete"
         destructive
         isPending={isPending}
@@ -344,6 +360,41 @@ export default function TableCard({
                     Download Card
                   </Button>
                 </div>
+                {showReplaceConfirm ? (
+                  <div className="w-full rounded-lg border border-destructive/40 p-3 text-center space-y-3">
+                    <p className="text-sm text-muted-foreground">
+                      A new QR is issued and the printed one stops working. Use
+                      this if a sticker was lost or misused.
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        className="flex-1"
+                        onClick={() => setShowReplaceConfirm(false)}
+                        disabled={isPending}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        className="flex-1"
+                        onClick={handleConfirmReplaceQR}
+                        disabled={isPending}
+                      >
+                        {isPending ? "Please wait..." : "Replace QR"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <Button
+                    variant="ghost"
+                    className="text-destructive hover:text-destructive"
+                    onClick={() => setShowReplaceConfirm(true)}
+                    disabled={isPending}
+                  >
+                    Replace QR
+                  </Button>
+                )}
               </>
             ) : (
               <div className="w-64 h-64 bg-muted flex items-center justify-center">

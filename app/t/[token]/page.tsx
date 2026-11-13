@@ -1,0 +1,63 @@
+// app/t/[token]/page.tsx
+import { getPublicMenuDataByToken } from "@/lib/actions/table/actions";
+import { notFound } from "next/navigation";
+import { cache } from "react";
+import CustomerMenuClient from "./client";
+
+// Rendered once per table and served from the CDN, like the legacy menu route. Replace QR,
+// archiving and table edits drop the page by path (see invalidateTableToken); the time is
+// only a safety net.
+export const revalidate = 900;
+
+// No pages are built ahead of time. An empty list (with dynamicParams left on) renders each
+// token on its first scan and caches it from then on.
+export function generateStaticParams() {
+  return [];
+}
+
+// The page and generateMetadata both need the menu: look it up once per render.
+const getMenu = cache(getPublicMenuDataByToken);
+
+interface PublicMenuPageProps {
+  params: Promise<{ token: string }>;
+}
+
+export default async function PublicMenuPage({ params }: PublicMenuPageProps) {
+  const { token } = await params;
+
+  const result = await getMenu(token);
+
+  if (!result.success || !result.data) {
+    notFound();
+  }
+
+  return <CustomerMenuClient menuData={result.data} />;
+}
+
+export async function generateMetadata({ params }: PublicMenuPageProps) {
+  const { token } = await params;
+
+  try {
+    const result = await getMenu(token);
+
+    if (result.success && result.data) {
+      const { restaurant, table } = result.data;
+      return {
+        title: `${restaurant.business_name} - Table ${table.table_number}`,
+        description: `View the menu for ${restaurant.business_name} located in ${restaurant.location}. Currently serving Table ${table.table_number}.`,
+        openGraph: {
+          title: `${restaurant.business_name} Menu`,
+          description: `Scan and order from Table ${table.table_number}`,
+          images: restaurant.logo_url ? [restaurant.logo_url] : [],
+        },
+      };
+    }
+  } catch (error) {
+    console.error("Error generating metadata:", error);
+  }
+
+  return {
+    title: "Restaurant Menu",
+    description: "View our delicious menu",
+  };
+}

@@ -15,6 +15,7 @@ const publicRoutes = [
   "/verify-otp",
   "/reset-password",
   "/menu",
+  "/t",
 ];
 
 // Routes that require super-admin role
@@ -226,10 +227,10 @@ export const config = {
      * - _next/static (static files)
      * - _next/image (image optimization files)
      * - favicon.ico (favicon file)
-     * - menu/ (the public customer menu: it needs no auth check, and skipping the
+     * - menu/ and t/ (the public customer menu: it needs no auth check, and skipping the
      *   proxy lets the CDN serve the cached page without a function call first)
      * And exclude all common static file extensions
      */
-    "/((?!_next/static|_next/image|favicon.ico|menu/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot|json|xml|txt|pdf)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|menu/|t/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot|json|xml|txt|pdf)$).*)",
   ],
 };

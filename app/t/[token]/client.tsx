@@ -1,4 +1,4 @@
-// app/menu/[businessId]/[tableId]/client.tsx
+// app/t/[token]/client.tsx
 "use client";
 
 import { useEffect, useRef, useState } from "react";
