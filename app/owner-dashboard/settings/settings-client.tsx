@@ -13,6 +13,8 @@ import {
   updateTaxSettings,
   type TaxSettings,
 } from "@/lib/actions/settings/actions";
+import PaymentQrCard from "./payment-qr-card";
+import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
 
 const schema = z.object({
@@ -34,9 +36,11 @@ type FormData = z.infer<typeof schema>;
 
 export default function SettingsClient({
   initialSettings,
+  initialPaymentQr,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialSettings: TaxSettings | null;
+  initialPaymentQr: PaymentQrSettings | null;
 }) {
   const [isLoading, setIsLoading] = useState(initialSettings === null);
   const [error, setError] = useState<string | null>(null);
@@ -194,6 +198,8 @@ export default function SettingsClient({
           </div>
         </form>
       </Card>
+
+      <PaymentQrCard initial={initialPaymentQr} />
     </div>
   );
 }

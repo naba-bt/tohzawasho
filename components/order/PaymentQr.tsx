@@ -2,17 +2,22 @@
 
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { STATIC_NQR_PAYLOAD } from "@/lib/constants/payment-qr";
 import { buildDynamicQr } from "@/lib/utils/nqr";
 
-export default function PaymentQr({ amount }: { amount: number }) {
+export default function PaymentQr({
+  payload,
+  amount,
+}: {
+  payload: string;
+  amount: number;
+}) {
   const [src, setSrc] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setSrc(null);
     if (!(amount > 0)) return;
-    QRCode.toDataURL(buildDynamicQr(STATIC_NQR_PAYLOAD, amount), {
+    QRCode.toDataURL(buildDynamicQr(payload, amount), {
       errorCorrectionLevel: "M",
       margin: 1,
       width: 240,
@@ -22,7 +27,7 @@ export default function PaymentQr({ amount }: { amount: number }) {
     return () => {
       cancelled = true;
     };
-  }, [amount]);
+  }, [payload, amount]);
 
   if (!src) return null;
 

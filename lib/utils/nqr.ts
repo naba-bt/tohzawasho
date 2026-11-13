@@ -57,4 +57,39 @@ export function buildDynamicQr(staticPayload: string, amount: number): string {
   return body + crc16(body);
 }
 
+export interface StaticNqrInfo {
+  merchantName: string;
+  city: string;
+}
+
+/**
+ * Validates a merchant QR payload (EMVCo format, CRC, Bhutan country code) and
+ * returns the merchant's display details. Throws with a readable message.
+ */
+export function parseMerchantNqr(payload: string): StaticNqrInfo {
+  const text = payload.trim();
+  let fields: Array<[string, string]>;
+  try {
+    fields = parseTlv(text);
+  } catch {
+    throw new Error("This is not a valid payment QR");
+  }
+  const get = (tag: string) => fields.find(([t]) => t === tag)?.[1];
+  if (get("00") !== "01" || !text.slice(-8).startsWith("6304")) {
+    throw new Error("This is not a valid payment QR");
+  }
+  if (crc16(text.slice(0, -4)) !== text.slice(-4).toUpperCase()) {
+    throw new Error("This payment QR is damaged or has been altered");
+  }
+  if (get("58") !== "BT") {
+    throw new Error("Only Bhutan payment QR codes are supported");
+  }
+  const hasAccount = fields.some(([t]) => Number(t) >= 2 && Number(t) <= 51);
+  if (!hasAccount) throw new Error("This QR has no account details");
+  return {
+    merchantName: (get("59") ?? "").trim(),
+    city: (get("60") ?? "").trim(),
+  };
+}
+
 export { crc16 };
