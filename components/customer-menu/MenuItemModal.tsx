@@ -19,12 +19,15 @@ export default function MenuItemModal({
   const fallbackImage = getDefaultMenuImage();
   const [selectedSize, setSelectedSize] = useState<string>("");
   const [imageSrc, setImageSrc] = useState<string>(fallbackImage);
+  // Tall photos get a taller frame so they are not cut down to a thin slice
+  const [isPortrait, setIsPortrait] = useState(false);
 
   // Reset state when modal opens with new item
   useEffect(() => {
     if (item && isOpen) {
       setSelectedSize(item.sizes[0] || "");
       setImageSrc(item.image || fallbackImage);
+      setIsPortrait(false);
     }
   }, [item, isOpen, fallbackImage]);
 
@@ -99,7 +102,13 @@ export default function MenuItemModal({
         </button>
 
         {/* Food image: shrinks on short screens so the text always has room */}
-        <div className="relative h-[32dvh] max-h-80 min-h-44 w-full shrink-0 overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200 sm:h-64">
+        <div
+          className={`relative w-full shrink-0 overflow-hidden bg-gradient-to-br from-gray-100 to-gray-200 transition-[height] duration-200 ${
+            isPortrait
+              ? "h-[42dvh] max-h-[26rem] min-h-52 sm:h-[22rem]"
+              : "h-[32dvh] max-h-80 min-h-44 sm:h-64"
+          }`}
+        >
           <Image
             src={imageSrc}
             alt={item.name}
@@ -107,6 +116,10 @@ export default function MenuItemModal({
             priority
             className="object-cover"
             sizes="(max-width: 768px) 100vw, 448px"
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              setIsPortrait(naturalHeight > naturalWidth * 1.1);
+            }}
             onError={() => {
               if (imageSrc !== fallbackImage) {
                 setImageSrc(fallbackImage);
