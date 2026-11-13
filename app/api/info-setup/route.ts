@@ -1,6 +1,7 @@
 // app/api/info-setup/route.ts
 import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
+import { requireFirstLoginOwner } from "@/lib/auth/first-login";
 
 // Configuration
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -22,16 +23,19 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY);
 
 export async function POST(request: NextRequest) {
   try {
-    // Parse form data
-    const formData = await request.formData();
-    const userId = formData.get("userId") as string;
-
-    if (!userId) {
+    // Who is calling comes from the session, never from the form: this route writes
+    // with the service-role key, and /api/* skips the proxy.
+    const auth = await requireFirstLoginOwner();
+    if (!auth.ok) {
       return NextResponse.json(
-        { success: false, error: "User ID is required" },
-        { status: 400 }
+        { success: false, error: auth.error },
+        { status: auth.status }
       );
     }
+    const userId = auth.userId;
+
+    // Parse form data
+    const formData = await request.formData();
 
     // Get business information
     const businessType = formData.get("businessType") as string;
@@ -106,18 +110,21 @@ export async function POST(request: NextRequest) {
     }
 
     try {
-      // 1. First update user_profiles to mark first_login as false
-      const { error: profileUpdateError } = await supabase
-        .from("user_profiles")
-        .update({ first_login: false })
-        .eq("id", userId);
+      // Refuse to create a second business for the same owner (e.g. a double submit).
+      const { data: existingBusiness } = await supabase
+        .from("business_information")
+        .select("id")
+        .eq("user_id", userId)
+        .maybeSingle();
 
-      if (profileUpdateError) {
-        console.error("Profile update error:", profileUpdateError);
-        throw new Error("Failed to update user profile");
+      if (existingBusiness) {
+        return NextResponse.json(
+          { success: false, error: "Business information already saved" },
+          { status: 409 }
+        );
       }
 
-      // 2. Insert business information
+      // 1. Insert business information
       const { data: businessInfo, error: businessInfoError } = await supabase
         .from("business_information")
         .insert({
@@ -136,7 +143,7 @@ export async function POST(request: NextRequest) {
         throw new Error("Failed to save business information");
       }
 
-      // 3. Insert business hours for each selected day with proper day format
+      // 2. Insert business hours for each selected day with proper day format
       const businessHoursData = openingDays.map((day) => ({
         business_id: businessInfo.id,
         day_of_week: dayMapping[day] || day.toLowerCase(), // Convert 'Mon' to 'monday' etc.
@@ -151,7 +158,22 @@ export async function POST(request: NextRequest) {
 
       if (hoursError) {
         console.error("Business hours insert error:", hoursError);
+        // Undo the business row so the owner can retry instead of hitting "already saved".
+        await supabase.from("business_information").delete().eq("id", businessInfo.id);
         throw new Error("Failed to save business hours");
+      }
+
+      // 3. Only now mark first login as done. It used to be the first step, but the
+      // route now requires first_login = true, so a failure above must leave the
+      // owner able to retry.
+      const { error: profileUpdateError } = await supabase
+        .from("user_profiles")
+        .update({ first_login: false })
+        .eq("id", userId);
+
+      if (profileUpdateError) {
+        console.error("Profile update error:", profileUpdateError);
+        throw new Error("Failed to update user profile");
       }
 
       return NextResponse.json({
