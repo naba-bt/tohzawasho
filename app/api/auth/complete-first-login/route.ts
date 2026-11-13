@@ -1,19 +1,20 @@
 // app/api/auth/complete-first-login/route.ts
 import { completeFirstLogin } from "@/lib/auth/helpers";
+import { getSessionUser } from "@/lib/auth/session";
 import { NextRequest, NextResponse } from "next/server";
 
-export async function POST(request: NextRequest) {
+export async function POST(_request: NextRequest) {
   try {
-    const { userId } = await request.json();
-
-    if (!userId) {
+    // Only the signed-in user's own flag can be changed, never an id from the request body
+    const user = await getSessionUser();
+    if (!user) {
       return NextResponse.json(
-        { success: false, error: "User ID is required" },
-        { status: 400 }
+        { success: false, error: "Unauthorized" },
+        { status: 401 }
       );
     }
 
-    const result = await completeFirstLogin(userId);
+    const result = await completeFirstLogin(user.id);
 
     if (!result.success) {
       return NextResponse.json(

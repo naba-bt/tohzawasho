@@ -41,3 +41,9 @@ yarn-error.log*
 next-env.d.ts
 
 /lib/generated/prisma
+
+# local file storage
+/storage-data
+
+# real data exports used during migration (contains password hashes and PII)
+/migration-data

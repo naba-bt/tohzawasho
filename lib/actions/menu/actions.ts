@@ -1,5 +1,6 @@
 "use server";
 
+import { extractStoragePath } from "@/lib/storage/local";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
   deleteFileFromSupabase,
@@ -26,27 +27,31 @@ function invalidateMenuCache(businessId: string) {
   revalidateTag(`menu-${businessId}`, { expire: 0 });
 }
 
-// Helper function to extract file path from Supabase Storage URL
+// Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
-  try {
-    // Skip local/default images (they don't exist in Supabase Storage)
-    if (!url || url.startsWith("/") || !url.startsWith("http")) {
-      return null;
-    }
+  return extractStoragePath(url);
+}
 
-    // URL format: https://nvdgfznqtaqgdfeupdhz.supabase.co/storage/v1/object/public/bucket-name/path/to/file.jpg
-    const urlObj = new URL(url);
-    const pathParts = urlObj.pathname.split("/");
-    // Find the bucket name index (after 'public')
-    const publicIndex = pathParts.indexOf("public");
-    if (publicIndex === -1 || publicIndex >= pathParts.length - 1) return null;
-    // Everything after bucket name is the file path
-    const filePath = pathParts.slice(publicIndex + 2).join("/");
-    return filePath || null;
-  } catch (error) {
-    console.error("Error extracting file path from URL:", error);
-    return null;
-  }
+// Tenancy is enforced here now that row-level security is gone: confirm the id belongs to
+// the signed-in user's business before reading or changing it.
+async function ownsCategory(categoryId: string, businessId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin
+    .from("menu_categories")
+    .select("id")
+    .eq("id", categoryId)
+    .eq("business_id", businessId)
+    .maybeSingle();
+  return !!data;
+}
+
+async function ownsItem(itemId: string, businessId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin
+    .from("menu_items")
+    .select("id, menu_categories!inner(business_id)")
+    .eq("id", itemId)
+    .eq("menu_categories.business_id", businessId)
+    .maybeSingle();
+  return !!data;
 }
 
 // Upload menu item image to Supabase Storage
@@ -260,6 +265,11 @@ export async function updateMenuCategory(
   try {
     const supabase = await createSupabaseServerClient();
 
+    const guardBusinessId = await getCurrentUserBusinessId();
+    if (!guardBusinessId || !(await ownsCategory(categoryId, guardBusinessId))) {
+      return { success: false, error: "Category not found" };
+    }
+
     const { data: category, error } = await supabase
       .from("menu_categories")
       .update({
@@ -300,6 +310,11 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
 }> {
   try {
     const supabase = await createSupabaseServerClient();
+
+    const guardBusinessId = await getCurrentUserBusinessId();
+    if (!guardBusinessId || !(await ownsCategory(categoryId, guardBusinessId))) {
+      return { success: false, error: "Category not found" };
+    }
 
     // Get all menu items in this category to delete their images
     const { data: items } = await supabase
@@ -356,6 +371,11 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
 }> {
   try {
     const supabase = await createSupabaseServerClient();
+
+    const guardBusinessId = await getCurrentUserBusinessId();
+    if (!guardBusinessId || !(await ownsCategory(data.category_id, guardBusinessId))) {
+      return { success: false, error: "Category not found" };
+    }
 
     // First create the menu item
     const { data: item, error: itemError } = await supabase
@@ -433,6 +453,11 @@ export async function getMenuItems(categoryId: string): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
+    const guardBusinessId = await getCurrentUserBusinessId();
+    if (!guardBusinessId || !(await ownsCategory(categoryId, guardBusinessId))) {
+      return { success: false, error: "Category not found" };
+    }
+
     const { data: items, error } = await supabase
       .from("menu_items")
       .select("*")
@@ -463,6 +488,11 @@ export async function updateMenuItem(
 }> {
   try {
     const supabase = await createSupabaseServerClient();
+
+    const guardBusinessId = await getCurrentUserBusinessId();
+    if (!guardBusinessId || !(await ownsItem(itemId, guardBusinessId))) {
+      return { success: false, error: "Item not found" };
+    }
 
     // If updating with a new image, delete the old one first
     if (data.image_url) {
@@ -578,6 +608,11 @@ export async function deleteMenuItem(itemId: string): Promise<{
 }> {
   try {
     const supabase = await createSupabaseServerClient();
+
+    const guardBusinessId = await getCurrentUserBusinessId();
+    if (!guardBusinessId || !(await ownsItem(itemId, guardBusinessId))) {
+      return { success: false, error: "Item not found" };
+    }
 
     // Get the item's image URL before deleting
     const { data: item } = await supabase

@@ -1,6 +1,5 @@
 // lib/supabase/storage.ts
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { createClient } from "@supabase/supabase-js";
+import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 
 interface StorageUploadResult {
   success: boolean;
@@ -95,18 +94,7 @@ export async function uploadFileWithServiceRole(
   options?: { cacheControl?: string },
 ): Promise<StorageUploadResult> {
   try {
-    // Create Supabase client with service role key
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
-    const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
-
-    if (!supabaseUrl || !supabaseServiceKey) {
-      return {
-        success: false,
-        error: "Supabase configuration missing",
-      };
-    }
-
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
+    const supabase = supabaseAdmin;
 
     // Generate file path
     const fileName = customFileName || file.name;

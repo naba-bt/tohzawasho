@@ -1,45 +1,12 @@
 // lib/supabase/server.ts
-import { createServerClient } from "@supabase/ssr";
-import { createClient } from "@supabase/supabase-js";
-import { cookies } from "next/headers";
+// Supabase is being replaced by plain Postgres. These exports keep their old names so call
+// sites stay unchanged, but both clients now run on lib/db/pgrest. There is no row-level
+// security any more: every query must scope itself (business_id, user id) explicitly.
+import { createDbClient } from "@/lib/db/pgrest";
 
 export async function createSupabaseServerClient() {
-  const cookieStore = await cookies();
-
-  return createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return cookieStore.getAll();
-        },
-        // The second (cache headers) argument is ignored: cookies() can't set
-        // response headers. proxy.ts applies them when it refreshes the session.
-        setAll(cookiesToSet) {
-          try {
-            cookiesToSet.forEach(({ name, value, options }) =>
-              cookieStore.set(name, value, options)
-            );
-          } catch {
-            // The `setAll` method was called from a Server Component.
-            // This can be ignored if you have middleware refreshing
-            // user sessions.
-          }
-        },
-      },
-    }
-  );
+  return createDbClient();
 }
 
 // For admin operations (server-side only)
-export const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!,
-  {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  }
-);
+export const supabaseAdmin = createDbClient();

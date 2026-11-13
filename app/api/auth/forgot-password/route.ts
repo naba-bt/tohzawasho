@@ -1,4 +1,8 @@
 // app/api/auth/forgot-password/route.ts
+import {
+  recordAttempt,
+  retryAfterSeconds,
+} from "@/lib/auth/rate-limit";
 import { sendPasswordResetOtpEmail } from "@/lib/email/service";
 import PasswordResetService from "@/lib/services/password-reset";
 import { forgotPasswordSchema } from "@/lib/validations/auth/forgot-password";
@@ -78,6 +82,23 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    // Each request mints a new token with its own OTP guesses and sends an email, so cap the
+    // requests per account as well as per IP. Counted whether or not the account exists, so the
+    // response does not reveal which emails are registered.
+    const accountKey = String(email).toLowerCase().trim();
+    const retryAfter = await retryAfterSeconds("reset_account", accountKey);
+    if (retryAfter > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "Too many password reset requests. Please try again later.",
+          rateLimited: true,
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
+      );
+    }
+    await recordAttempt("reset_account", accountKey);
 
     // Create password reset token and OTP
     const resetResult = await PasswordResetService.createPasswordResetToken(

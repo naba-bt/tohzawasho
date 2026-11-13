@@ -1,0 +1,13 @@
+table,rls_enabled,rls_forced
+business_hours,true,false
+business_information,true,false
+menu_categories,true,false
+menu_item_sizes,true,false
+menu_items,true,false
+menu_setup_status,true,false
+orders,true,false
+password_reset_tokens,true,false
+payments,true,false
+restaurant_tables,true,false
+signup_requests,true,false
+user_profiles,true,false

@@ -1,14 +1,34 @@
 // app/api/auth/login/route.ts
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { authenticate, createSession } from "@/lib/auth/session";
+import {
+  clearAttempts,
+  clientIp,
+  recordAttempt,
+  retryAfterSeconds,
+} from "@/lib/auth/rate-limit";
+import { queryOne } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
+
+interface LoginProfile {
+  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen";
+  status: "pending" | "approved" | "rejected";
+  first_login: boolean;
+  business_name: string;
+}
+
+function redirectFor(profile: LoginProfile): string {
+  if (profile.first_login) return "/information-setup";
+  if (profile.role === "super-admin") return "/super-admin-dashboard/dashboard";
+  if (profile.role === "restaurant-owner") return "/owner-dashboard/dashboard";
+  return "/owner-dashboard/order"; // waiter, kitchen
+}
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { emailOrPhone, password } = body;
 
-    // Validate input
     const validationResult = loginSchema.safeParse({ emailOrPhone, password });
     if (!validationResult.success) {
       return NextResponse.json(
@@ -20,84 +40,65 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Create server client with proper Next.js 15 compatibility
-    const supabase = await createSupabaseServerClient();
+    // Staff log in with a username; it maps to an internal email.
+    const raw = emailOrPhone.trim();
+    const email = raw.includes("@") ? raw : `${raw.toLowerCase()}@tzs.internal`;
 
-    // Try to login with email first
-    const email = emailOrPhone;
-
-    // If input doesn't look like email, try to find user by phone
-    if (!emailOrPhone.includes("@")) {
-      const { data: profile } = await supabase
-        .from("user_profiles")
-        .select("id")
-        .eq("phone_number", emailOrPhone)
-        .single();
-
-      if (profile) {
-        // Get user email from Supabase Admin (you'll need to create a separate admin client)
-        // For now, we'll need the user to login with email
-        return NextResponse.json(
-          { success: false, error: "Please login with your email address" },
-          { status: 401 }
-        );
-      }
-    }
-
-    // Sign in with Supabase Auth
-    const { data: authData, error: authError } =
-      await supabase.auth.signInWithPassword({
-        email,
-        password,
-      });
-
-    if (authError || !authData.user) {
+    // Throttle guessing: both the client IP and the account are limited, and the check runs
+    // before the password is looked at, so a locked account refuses even the right password.
+    const ip = clientIp(request.headers);
+    const accountKey = email.toLowerCase();
+    const retryAfter = Math.max(
+      await retryAfterSeconds("login_ip", ip),
+      await retryAfterSeconds("login_account", accountKey)
+    );
+    if (retryAfter > 0) {
       return NextResponse.json(
-        { success: false, error: authError?.message || "Invalid credentials" },
-        { status: 401 }
+        {
+          success: false,
+          error: "Too many failed sign-in attempts. Please try again later.",
+          rateLimited: true,
+        },
+        { status: 429, headers: { "Retry-After": String(retryAfter) } }
       );
     }
 
-    // Use the authenticated user from signInWithPassword (already verified)
-    const userId = authData.user.id;
+    const user = await authenticate(email, password);
+    if (!user) {
+      await recordAttempt("login_ip", ip);
+      await recordAttempt("login_account", accountKey);
+      return NextResponse.json(
+        { success: false, error: "Invalid username / email or password" },
+        { status: 401 }
+      );
+    }
+    await clearAttempts("login_account", accountKey);
 
-    // Get user profile
-    const { data: profile, error: profileError } = await supabase
-      .from("user_profiles")
-      .select("*")
-      .eq("id", userId)
-      .single();
+    const profile = await queryOne<LoginProfile>(
+      "SELECT role, status, first_login, business_name FROM user_profiles WHERE id = $1",
+      [user.id]
+    );
 
-    if (profileError) {
-      await supabase.auth.signOut();
+    if (!profile) {
       return NextResponse.json(
         { success: false, error: "Failed to fetch user profile" },
         { status: 500 }
       );
     }
 
-    // Check if user is approved with specific status messages
     if (profile.status !== "approved") {
-      await supabase.auth.signOut();
-
       let errorMessage: string;
-      const statusCode = 403;
-
       switch (profile.status) {
         case "pending":
           errorMessage =
             "Your account is pending approval. Please wait for admin approval.";
           break;
         case "rejected":
-          // Check if this is a suspended restaurant or actually rejected signup
-          // Suspended restaurants have rejected status but are existing approved users
-          if (profile.role === "restaurant-owner") {
-            errorMessage =
-              "Your restaurant account has been suspended. Please contact support for assistance.";
-          } else {
-            errorMessage =
-              "Your account application has been rejected. Please contact support for more information.";
-          }
+          // Suspended restaurants keep the rejected status
+          errorMessage =
+            profile.role === "restaurant-owner"
+              ? "Your restaurant account has been suspended. Please contact support for assistance."
+              : "Your account application has been rejected. Please contact support for more information.";
           break;
         default:
           errorMessage =
@@ -106,20 +107,19 @@ export async function POST(request: NextRequest) {
       }
 
       return NextResponse.json(
-        {
-          success: false,
-          error: errorMessage,
-          status: profile.status, // Include status for frontend to handle differently
-        },
-        { status: statusCode }
+        { success: false, error: errorMessage, status: profile.status },
+        { status: 403 }
       );
     }
 
+    await createSession(user.id);
+
     return NextResponse.json({
       success: true,
+      redirectUrl: redirectFor(profile),
       user: {
-        id: authData.user.id,
-        email: authData.user.email,
+        id: user.id,
+        email: user.email,
         role: profile.role,
         status: profile.status,
         first_login: profile.first_login,

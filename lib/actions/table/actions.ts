@@ -305,15 +305,7 @@ export async function generateTableQRCode(
 
     const { data: table, error: tableError } = await supabase
       .from("restaurant_tables")
-      .select(
-        `
-        *,
-        business_information:business_id (
-          id,
-          business_name
-        )
-      `,
-      )
+      .select("*")
       .eq("id", tableId)
       .eq("business_id", businessId)
       .single();

@@ -381,7 +381,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       };
     }
 
-    const built = await buildOrderItems(supabase, data.items);
+    const built = await buildOrderItems(supabase, businessId, data.items);
     if (!built.success || !built.items)
       return { success: false, error: built.error };
 
@@ -603,6 +603,7 @@ export async function updateOrder(
         updated_at: new Date().toISOString(),
       })
       .eq("id", orderId)
+      .eq("business_id", businessId)
       .select()
       .single();
 
@@ -790,6 +791,7 @@ export async function completePayment(orderId: string): Promise<{
         updated_at: new Date().toISOString(),
       })
       .eq("id", orderId)
+      .eq("business_id", businessId)
       .select()
       .single();
 
@@ -943,6 +945,7 @@ export async function updateItemStatus(
         updated_at: new Date().toISOString(),
       })
       .eq("id", data.order_id)
+      .eq("business_id", businessId)
       .select()
       .single();
 
@@ -970,8 +973,20 @@ export async function updateItemStatus(
 async function buildOrderItems(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
+  businessId: string,
   items: Array<{ menu_item_id: string; size_id: string; quantity: number }>,
 ): Promise<{ success: boolean; items?: OrderItemDetail[]; error?: string }> {
+  // Every item must be on this business's own menu; sizes are looked up by id below
+  const itemIds = [...new Set(items.map((i) => i.menu_item_id))];
+  const { data: ownItems } = await supabase
+    .from("menu_items")
+    .select("id, menu_categories!inner(business_id)")
+    .in("id", itemIds)
+    .eq("menu_categories.business_id", businessId);
+  if ((ownItems?.length ?? 0) !== itemIds.length) {
+    return { success: false, error: "One or more items are not on your menu" };
+  }
+
   const result: OrderItemDetail[] = [];
   for (const item of items) {
     const { data: sizeData, error: sizeError } = await supabase

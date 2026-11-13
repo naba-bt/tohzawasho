@@ -7,9 +7,10 @@ function ensureHttpsForSupabase(url: string): string {
   return url;
 }
 
-function getSupabaseBaseUrl(): string | null {
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/, "");
-  return supabaseUrl || null;
+// Files are served by this app. Empty means same origin; set NEXT_PUBLIC_STORAGE_BASE_URL
+// only if they are ever moved to a CDN or object-storage host.
+function getStorageBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_STORAGE_BASE_URL || "").replace(/\/$/, "");
 }
 
 function extractBucketPathFromPathname(pathname: string): string | null {
@@ -62,8 +63,7 @@ function extractBucketPathFromAbsoluteUrl(url: string): string | null {
 }
 
 function buildPublicStorageUrl(pathOrBucketPath: string): string | null {
-  const supabaseUrl = getSupabaseBaseUrl();
-  if (!supabaseUrl) return null;
+  const baseUrl = getStorageBaseUrl();
 
   // Accept both forms:
   // 1) "menu-items/file.jpg" (bucket/path)
@@ -78,7 +78,7 @@ function buildPublicStorageUrl(pathOrBucketPath: string): string | null {
     ? normalized
     : `menu-items/${normalized}`;
 
-  return `${supabaseUrl}/storage/v1/object/public/${withBucket}`;
+  return `${baseUrl}/storage/v1/object/public/${withBucket}`;
 }
 
 export function normalizeMenuImageUrl(imageUrl?: string | null): string {

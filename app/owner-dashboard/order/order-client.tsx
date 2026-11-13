@@ -98,6 +98,12 @@ export default function OrderClient({
     orderId: string;
     expiresAt: number;
   } | null>(null);
+  // Same idea for orders this device is placing: its own realtime INSERT must not raise a
+  // "New order" badge and sound for the person who just placed it. Set when the submit starts.
+  const suppressInsertRef = useRef<{
+    tableId: string;
+    expiresAt: number;
+  } | null>(null);
   const suppressSwitchRef = useRef<{
     orderId: string;
     expiresAt: number;
@@ -204,24 +210,35 @@ export default function OrderClient({
       const table = tablesRef.current.find((t) => t.id === newOrder.table_id);
       const tableNum = table?.table_number ?? "?";
 
-      // All roles get notified about new orders.
       // Clear stale notifications from any previous order at this table first.
       setTableNotifications((prev) => {
         const { [newOrder.table_id]: _removed, ...rest } = prev;
         void _removed; // Intentionally unused
         return rest;
       });
-      pushNotification({
-        id: `insert:${newOrder.id}:${Date.now()}`,
-        message: `New order at Table ${tableNum}`,
-        variant: "info" as const,
-        sound: "new-order" as const,
-        tableId: newOrder.table_id,
-      });
-      setUnreadCounts((prev) => ({
-        ...prev,
-        [newOrder.table_id]: (prev[newOrder.table_id] ?? 0) + 1,
-      }));
+
+      // An order placed from this device: the user already knows, so no badge or sound.
+      const selfCreate = suppressInsertRef.current;
+      const isSelfCreate =
+        !!selfCreate &&
+        selfCreate.tableId === newOrder.table_id &&
+        Date.now() < selfCreate.expiresAt;
+      if (isSelfCreate) suppressInsertRef.current = null;
+
+      // Everyone else gets notified about new orders.
+      if (!isSelfCreate) {
+        pushNotification({
+          id: `insert:${newOrder.id}:${Date.now()}`,
+          message: `New order at Table ${tableNum}`,
+          variant: "info" as const,
+          sound: "new-order" as const,
+          tableId: newOrder.table_id,
+        });
+        setUnreadCounts((prev) => ({
+          ...prev,
+          [newOrder.table_id]: (prev[newOrder.table_id] ?? 0) + 1,
+        }));
+      }
 
       setTables((prev) =>
         sortTables(
@@ -579,6 +596,10 @@ export default function OrderClient({
 
   // ── Manual data fetching ──────────────────────────────────────────────────
 
+  const handleOrderSubmitting = useCallback((tableId: string) => {
+    suppressInsertRef.current = { tableId, expiresAt: Date.now() + 8000 };
+  }, []);
+
   const handleOrderPlaced = useCallback(() => {
     setActivePanel(null);
     // Realtime INSERT handles the immediate UI update.
@@ -653,6 +674,7 @@ export default function OrderClient({
             defaultServiceChargeRate={defaultServiceChargeRate}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
+            onOrderSubmitting={handleOrderSubmitting}
             onOrderUpdated={(tableId, orderId) =>
               handleOrderEdited(tableId, orderId)
             }

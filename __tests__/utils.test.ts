@@ -43,7 +43,9 @@ describe("normalizeMenuImageUrl", () => {
     vi.unstubAllEnvs();
   });
 
-  const BASE = "https://proj.supabase.co";
+  // Uploaded files are served by this app, so URLs are relative unless a storage base URL
+  // (CDN, object storage) is configured.
+  const STORAGE_BASE = "https://files.example.com";
 
   it("falls back to the default image for empty values", () => {
     expect(normalizeMenuImageUrl(null)).toBe(getDefaultMenuImage());
@@ -56,37 +58,41 @@ describe("normalizeMenuImageUrl", () => {
     );
   });
 
-  it("rebuilds Supabase storage URLs on the configured project and forces https", () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", `${BASE}/`);
+  it("rewrites old Supabase storage URLs onto this app's storage", () => {
     expect(
       normalizeMenuImageUrl(
         "http://old.supabase.co/storage/v1/object/public/menu-items/a.jpg",
       ),
-    ).toBe(`${BASE}/storage/v1/object/public/menu-items/a.jpg`);
+    ).toBe("/storage/v1/object/public/menu-items/a.jpg");
   });
 
   it("maps bucket-relative and bare paths to public storage URLs", () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", BASE);
     expect(normalizeMenuImageUrl("/menu-items/a.jpg")).toBe(
-      `${BASE}/storage/v1/object/public/menu-items/a.jpg`,
+      "/storage/v1/object/public/menu-items/a.jpg",
     );
     expect(normalizeMenuImageUrl("a.jpg")).toBe(
-      `${BASE}/storage/v1/object/public/menu-items/a.jpg`,
+      "/storage/v1/object/public/menu-items/a.jpg",
+    );
+  });
+
+  it("prefixes the configured storage base URL when one is set", () => {
+    vi.stubEnv("NEXT_PUBLIC_STORAGE_BASE_URL", `${STORAGE_BASE}/`);
+    expect(
+      normalizeMenuImageUrl(
+        "https://old.supabase.co/storage/v1/object/public/menu-items/a.jpg",
+      ),
+    ).toBe(`${STORAGE_BASE}/storage/v1/object/public/menu-items/a.jpg`);
+    expect(normalizeMenuImageUrl("a.jpg")).toBe(
+      `${STORAGE_BASE}/storage/v1/object/public/menu-items/a.jpg`,
     );
   });
 
   it("leaves local public assets and external URLs alone", () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", BASE);
     expect(normalizeMenuImageUrl("/default-food-img.png")).toBe(
       "/default-food-img.png",
     );
     expect(normalizeMenuImageUrl("https://example.com/x.png")).toBe(
       "https://example.com/x.png",
     );
-  });
-
-  it("returns the default image for bare names when Supabase URL is unset", () => {
-    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "");
-    expect(normalizeMenuImageUrl("a.jpg")).toBe(getDefaultMenuImage());
   });
 });

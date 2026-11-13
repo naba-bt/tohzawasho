@@ -8,7 +8,7 @@ import OpeningDaysSelector from "@/components/ui/OpeningDaysSelector";
 import SelectField from "@/components/ui/SelectField";
 import { Button } from "@/components/ui/shadcn-button";
 import TimeSelector from "@/components/ui/TimeSelector";
-import { createSupabaseClient } from "@/lib/supabase/client";
+import { useAuth } from "@/components/AuthProvider";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -26,6 +26,7 @@ const businessTypeOptions = [
 
 export default function InformationSetupPage() {
   const router = useRouter();
+  const { refreshSession } = useAuth();
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -35,9 +36,6 @@ export default function InformationSetupPage() {
   const [fieldErrors, setFieldErrors] = useState<
     Record<string, string | undefined>
   >({});
-
-  // Create Supabase client for client components
-  const supabase = createSupabaseClient();
 
   const [formData, setFormData] = useState({
     businessName: "",
@@ -58,28 +56,16 @@ export default function InformationSetupPage() {
     async function checkAuth() {
       try {
         setLoading(true);
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const { user, profile } = await res.json();
 
-        if (!user) {
+        if (!user || !profile) {
           setError("Not authenticated");
           router.push("/login");
           return;
         }
 
         setUser(user);
-
-        // Check if this is first login
-        const { data: profile, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("*")
-          .eq("id", user.id)
-          .single();
-
-        if (profileError) {
-          throw profileError;
-        }
 
         // If not first login, redirect to appropriate dashboard
         if (!profile.first_login) {
@@ -107,7 +93,7 @@ export default function InformationSetupPage() {
     }
 
     checkAuth();
-  }, [supabase, router]);
+  }, [router]);
 
   // Basic form validation
   const validateForm = () => {
@@ -275,7 +261,6 @@ export default function InformationSetupPage() {
       if (!user) {
         throw new Error("User not authenticated");
       }
-      submitFormData.append("userId", user.id);
       submitFormData.append("businessType", formData.businessType);
       submitFormData.append("location", formData.location);
       formData.openingDays.forEach((day) => {
@@ -328,7 +313,8 @@ export default function InformationSetupPage() {
         return;
       }
 
-      // Redirect to the dashboard page
+      // first_login just flipped; refresh the provider so the route guard does not send us back here
+      await refreshSession();
       router.push("/owner-dashboard/dashboard");
     } catch (err) {
       console.error("Setup submission error:", err);

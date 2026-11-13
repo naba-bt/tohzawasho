@@ -1,0 +1,72 @@
+# Data migration runbook: Supabase to local Postgres
+
+Tools live in `scripts/migrate/`. They were tested end to end on a scratch database built from the seeded
+data (row-for-row identical, failure paths roll back). They have **not** yet run against real Supabase data.
+
+| Step | Tool |
+|---|---|
+| Export all tables from Supabase | `scripts/migrate/export-supabase.sql` (one SELECT in the Supabase SQL editor) |
+| Load and verify | `node scripts/migrate/import.mjs --file migration-data/export.json --db <url> --wipe` |
+| Copy files and rewrite URLs | `node scripts/migrate/copy-storage.mjs --db <url> [--storage-dir dir] [--dry-run]` |
+
+`migration-data/` is gitignored. The export holds password hashes and personal data: do not commit or
+share it, and delete it after cutover.
+
+## Rehearsal (do this first, on your Mac)
+
+1. Create a scratch database and apply the schema in order:
+   `createdb tohzawasho_rehearsal`, then `db/local/001_schema.sql`, `003_sessions.sql`,
+   `004_table_archive.sql`, `005_order_notify.sql`, `007_on_delete_rules.sql`,
+   `008_main_performance.sql` (the `get_peak_hours` function and the performance indexes; without it
+   Peak Hours analytics fails), `009_business_user_unique.sql`, `010_auth_attempts.sql` and
+   `011_table_legacy_redirect.sql` (not `002_seed.sql`, which wipes the database and refuses to run
+   unless the database name contains dev, test, rehearsal or scratch). There is no `006`: that number
+   was skipped and no file was ever committed under it.
+2. Run `export-supabase.sql` in the Supabase SQL editor. Copy the single `payload` cell (or download the
+   CSV) to `migration-data/export.json`. Three shapes are accepted: the bare object, the SQL editor's
+   "Copy as JSON" (`[{"payload": {...}}]`), and the CSV download. If the JSON is on the clipboard,
+   `mkdir -p migration-data && pbpaste > migration-data/export.json` saves it. Copy files with your own
+   terminal; the Claude session cannot read Downloads.
+3. Run the importer against the rehearsal database. It prints exported / in-file / loaded counts per table
+   and stops, rolling back, if anything disagrees. It also checks that every user has a bcrypt hash and a
+   profile, every table has a unique token, and reports schema drift between live and local columns.
+4. `copy-storage.mjs --dry-run` first (counts URLs per bucket and lists non-storage URLs), then for real.
+   Any URL it could not download stays unchanged and is listed; fix or accept those before cutover.
+5. Point `.env.local` at the rehearsal database and `STORAGE_DIR` at the copied folder, start the app, and
+   check: owner login with a real password, staff login, the tables page, a menu with images, an old
+   `/menu/<businessId>/<tableId>` link still opening the menu (and no longer opening it after Replace QR on that table), a licence file visible only to the super-admin, and the
+   live order page.
+
+## Known data quirk: duplicate business hours
+
+Live RLS has no DELETE policy on `business_hours`, so the profile edit (delete old hours, insert new)
+silently kept the old rows and every edit stacked a new full set. The first real export had 14 rows for one
+business: each weekday twice. The importer warns about this, and `--dedupe-hours` keeps the newest row per
+business and day. The local app has no RLS, so the delete works and this cannot recur.
+
+## Things the import does on purpose
+
+- **Sessions are not copied.** Everyone logs in again once.
+- **`public_token` is generated** for every table because live has no such column. A second import
+  regenerates them, which would change QR codes. Import into production **once**, then print QRs from it.
+  Never re-run `--wipe` on production after QRs are printed.
+- Passwords keep working: Supabase `$2a$` bcrypt hashes are compared as they are.
+- `auth.users` rows without an email or hash (OAuth or phone-only accounts) abort the import with their ids.
+- The importer refuses databases whose name does not contain rehearsal, dev, test or scratch, unless
+  `--allow-any-db` is passed. Production needs that flag deliberately.
+
+## Cutover outline
+
+1. Announce a short freeze. Stop new orders: put Supabase in maintenance, or stop the clients' app use.
+2. Run the export again for the final data.
+3. Import into the production database on the VPS (`--allow-any-db`), run `copy-storage.mjs`.
+4. Switch the domain and environment to the new app, smoke test, then print table QRs.
+5. Keep Supabase untouched (read-only) for a week as the rollback, then delete it. Delete `migration-data/`.
+
+Rollback before QRs are printed: point the app back at Supabase. After QRs are printed there is no
+rollback to the old URL scheme without reprinting, so do not print until the smoke test passes.
+
+## Known limits
+
+- Orders placed on Supabase after the final export are not carried over, hence the freeze.
+- Storage files uploaded after the final copy are missed; run `copy-storage.mjs` again after a re-import.

@@ -1,0 +1,49 @@
+proname,definition
+cleanup_expired_reset_tokens,"CREATE OR REPLACE FUNCTION public.cleanup_expired_reset_tokens()
+ RETURNS void
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+    DELETE FROM public.password_reset_tokens 
+    WHERE expires_at < NOW() OR used = TRUE;
+END;
+$function$
+"
+handle_updated_at,"CREATE OR REPLACE FUNCTION public.handle_updated_at()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+  NEW.updated_at = TIMEZONE('utc'::text, NOW());
+  RETURN NEW;
+END;
+$function$
+"
+update_updated_at_column,"CREATE OR REPLACE FUNCTION public.update_updated_at_column()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+BEGIN
+    NEW.updated_at = NOW();
+    RETURN NEW;
+END;
+$function$
+"
+get_peak_hours,"CREATE OR REPLACE FUNCTION public.get_peak_hours(p_business_id uuid, p_start timestamp with time zone, p_end timestamp with time zone, p_tz text DEFAULT 'UTC'::text)
+ RETURNS TABLE(hour integer, order_count bigint, revenue numeric)
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  SELECT
+    extract(hour FROM o.created_at AT TIME ZONE p_tz)::int AS hour,
+    count(*) AS order_count,
+    coalesce(sum(o.total), 0) AS revenue
+  FROM public.orders o
+  WHERE o.business_id = p_business_id
+    AND o.created_at >= p_start
+    AND o.created_at <= p_end
+  GROUP BY 1
+  ORDER BY 1;
+$function$
+"

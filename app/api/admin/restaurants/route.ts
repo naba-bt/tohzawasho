@@ -38,31 +38,30 @@ export async function GET() {
       );
     }
 
-    // Fetch all restaurant owners with their business information
-    const { data: restaurants, error: restaurantsError } = await supabaseAdmin
+    // Fetch all restaurant owners that have completed business setup
+    const { data: profiles, error: restaurantsError } = await supabaseAdmin
       .from("user_profiles")
-      .select(
-        `
-        id,
-        business_name,
-        phone_number,
-        status,
-        created_at,
-        business_information!inner (
-          business_type,
-          location,
-          logo_url,
-          cover_photo_url,
-          description
-        )
-      `
-      )
+      .select("id, business_name, phone_number, status, created_at")
       .eq("role", "restaurant-owner")
       .order("created_at", { ascending: false });
 
     if (restaurantsError) {
       throw new Error("Failed to fetch restaurants data");
     }
+
+    const { data: businessRows, error: businessError } = await supabaseAdmin
+      .from("business_information")
+      .select("user_id, business_type, location, logo_url, cover_photo_url, description")
+      .in("user_id", (profiles ?? []).map((p) => p.id));
+
+    if (businessError) {
+      throw new Error("Failed to fetch restaurants data");
+    }
+
+    const businessByUser = new Map((businessRows ?? []).map((b) => [b.user_id, b]));
+    const restaurants = (profiles ?? [])
+      .filter((p) => businessByUser.has(p.id))
+      .map((p) => ({ ...p, business_information: [businessByUser.get(p.id)] }));
 
     // Get user emails from auth.users table
     const { data: authUsers, error: authError } =
@@ -189,6 +188,15 @@ export async function PATCH(request: NextRequest) {
 
     if (updateError) {
       throw new Error("Failed to update restaurant status");
+    }
+
+    // Suspending a restaurant signs its owner out straight away.
+    if (userStatus !== "approved") {
+      const { error: sessionError } = await supabaseAdmin
+        .from("sessions")
+        .delete()
+        .eq("user_id", restaurantId);
+      if (sessionError) throw new Error("Failed to end the owner's sessions");
     }
 
     return NextResponse.json({

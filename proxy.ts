@@ -1,5 +1,5 @@
-// proxy.ts (Next.js 16 renamed middleware to proxy; runs on the Node.js runtime)
-import { createServerClient } from "@supabase/ssr";
+// proxy.ts (Next.js 16 renamed middleware to proxy; runs on the Node.js runtime, so the pg driver is available)
+import { getContextByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -16,6 +16,7 @@ const publicRoutes = [
   "/reset-password",
   "/menu",
   "/t",
+  "/storage", // file serving; the route itself guards private buckets
 ];
 
 // Routes that require super-admin role
@@ -39,32 +40,6 @@ export async function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next();
-
-  // Create Supabase client for middleware
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet, headers) {
-          cookiesToSet.forEach(({ name, value, options }) =>
-            request.cookies.set(name, value),
-          );
-          cookiesToSet.forEach(({ name, value, options }) =>
-            response.cookies.set(name, value, options),
-          );
-          // Cache-Control/Expires/Pragma from @supabase/ssr so a CDN never
-          // caches a response that carries refreshed auth cookies.
-          Object.entries(headers).forEach(([key, value]) =>
-            response.headers.set(key, value),
-          );
-        },
-      },
-    },
-  );
 
   // Get the pathname from the URL
   const path = request.nextUrl.pathname;
@@ -108,13 +83,12 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  // Get authenticated user (more secure than getSession)
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Look up the session (and profile for role checks) from the session cookie
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  const session = token ? await getContextByToken(token) : null;
 
-  // If no user and trying to access protected route, redirect to login
-  if (!user) {
+  // If no session and trying to access protected route, redirect to login
+  if (!session) {
     // Allow api routes to return their own unauthorized responses
     if (path.startsWith("/api/")) {
       return response;
@@ -124,12 +98,8 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  // Get user profile for role-based authorization
-  const { data: profile } = await supabase
-    .from("user_profiles")
-    .select("role, status, first_login")
-    .eq("id", user.id)
-    .single();
+  // Profile fields for role-based authorization
+  const profile = session;
 
   // Allow information-setup access for all users with first_login=true
   if (path === "/information-setup") {
@@ -229,8 +199,9 @@ export const config = {
      * - favicon.ico (favicon file)
      * - menu/ and t/ (the public customer menu: it needs no auth check, and skipping the
      *   proxy lets the CDN serve the cached page without a function call first)
+     * - storage/ (file serving: public, the route itself guards private buckets)
      * And exclude all common static file extensions
      */
-    "/((?!_next/static|_next/image|favicon.ico|menu/|t/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot|json|xml|txt|pdf)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|menu/|t/|storage/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|css|js|woff|woff2|ttf|eot|json|xml|txt|pdf)$).*)",
   ],
 };

@@ -1,0 +1,123 @@
+// lib/auth/session.ts
+// Custom session auth on plain Postgres (replaces Supabase Auth).
+import bcrypt from "bcryptjs";
+import { createHash, randomBytes } from "crypto";
+import { cookies } from "next/headers";
+import { query, queryOne } from "@/lib/db";
+
+export const SESSION_COOKIE = "tzs_session";
+const SESSION_DAYS = 7;
+
+export interface SessionUser {
+  id: string;
+  email: string;
+}
+
+const hashToken = (token: string) =>
+  createHash("sha256").update(token).digest("hex");
+
+// A valid bcrypt hash (cost 10, 60 chars). A malformed one makes bcrypt return at once, which
+// lets callers tell unknown from known accounts by response time.
+export const DUMMY_PASSWORD_HASH = bcrypt.hashSync("not-a-real-password", 10);
+
+export const hashPassword = (password: string) => bcrypt.hash(password, 10);
+export const verifyPassword = (password: string, hash: string) =>
+  bcrypt.compare(password, hash);
+
+/** Check email + password. Returns the user, or null for any failure. */
+export async function authenticate(
+  email: string,
+  password: string,
+): Promise<SessionUser | null> {
+  const row = await queryOne<{ id: string; email: string; password_hash: string }>(
+    "SELECT id, email, password_hash FROM users WHERE email = $1",
+    [email.toLowerCase().trim()],
+  );
+  // Compare against a real hash when the user is missing so both paths cost the same.
+  const hash = row?.password_hash ?? DUMMY_PASSWORD_HASH;
+  const ok = await verifyPassword(password, hash);
+  return row && ok ? { id: row.id, email: row.email } : null;
+}
+
+/** Create a session row and set the cookie. Call from a route handler or server action. */
+export async function createSession(userId: string): Promise<void> {
+  const token = randomBytes(32).toString("base64url");
+  const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60 * 1000);
+
+  await query(
+    "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES ($1, $2, $3)",
+    [userId, hashToken(token), expiresAt],
+  );
+
+  const cookieStore = await cookies();
+  cookieStore.set(SESSION_COOKIE, token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    expires: expiresAt,
+  });
+}
+
+/** Current user from the session cookie, or null. Safe to call from Server Components. */
+export async function getSessionUser(): Promise<SessionUser | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  return getUserByToken(token);
+}
+
+/** Same lookup for callers that already have the raw token (e.g. middleware-style code). */
+export function getUserByToken(token: string): Promise<SessionUser | null> {
+  // Only approved accounts have a live session: rejecting or suspending an account cuts it off
+  // at once, without waiting for its cookie to expire.
+  return queryOne<SessionUser>(
+    `SELECT u.id, u.email
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN user_profiles p ON p.id = u.id
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND p.status = 'approved'`,
+    [hashToken(token)],
+  );
+}
+
+export interface SessionContext extends SessionUser {
+  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen";
+  status: "pending" | "approved" | "rejected";
+  first_login: boolean;
+  business_name: string;
+  phone_number: string | null;
+  employer_business_id: string | null;
+}
+
+/** Session user plus profile, for role checks (middleware, route guards). */
+export function getContextByToken(token: string): Promise<SessionContext | null> {
+  return queryOne<SessionContext>(
+    `SELECT u.id, u.email, p.role, p.status, p.first_login, p.business_name,
+            p.phone_number, p.employer_business_id
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN user_profiles p ON p.id = u.id
+      WHERE s.token_hash = $1 AND s.expires_at > now() AND p.status = 'approved'`,
+    [hashToken(token)],
+  );
+}
+
+export async function getSessionContext(): Promise<SessionContext | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return token ? getContextByToken(token) : null;
+}
+
+/** Delete the current session and clear the cookie. */
+export async function destroySession(): Promise<void> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE)?.value;
+  if (token) {
+    await query("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]);
+  }
+  cookieStore.delete(SESSION_COOKIE);
+}
+
+/** Remove every session for a user (password change, account deletion). */
+export async function destroyAllSessions(userId: string): Promise<void> {
+  await query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+}
