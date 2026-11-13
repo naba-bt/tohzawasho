@@ -14,6 +14,7 @@ import {
 } from "@/lib/types/order";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
+import { compareTableNumbers } from "@/lib/utils/table-sort";
 import {
   getCurrentUserBusinessId,
   getCurrentUserContext,
@@ -204,10 +205,7 @@ export async function getTablesWithOrderStatus(): Promise<{
           }
           if (aOrder) return -1;
           if (bOrder) return 1;
-          return (
-            Number(a.table_number) - Number(b.table_number) ||
-            String(a.table_number).localeCompare(String(b.table_number))
-          );
+          return compareTableNumbers(a.table_number, b.table_number);
         });
 
         return { success: true, tables: tablesWithOrders };
