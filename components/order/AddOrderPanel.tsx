@@ -20,6 +20,8 @@ interface AddOrderPanelProps {
   onOrderPlaced: () => void;
   /** Called just before a NEW order is sent, so the page can ignore this device's own realtime INSERT. */
   onOrderSubmitting?: (tableId: string) => void;
+  /** Called when a NEW order was not created, so the page stops ignoring realtime INSERTs for the table. */
+  onOrderFailed?: () => void;
   /** Called instead of onOrderPlaced when saving an EDIT (no fetchData - realtime UPDATE handles state). */
   onOrderUpdated?: (tableId: string, orderId: string) => void;
 }
@@ -68,6 +70,7 @@ export default function AddOrderPanel({
   onOrderPlaced,
   onOrderUpdated,
   onOrderSubmitting,
+  onOrderFailed,
 }: AddOrderPanelProps) {
   // Initialise cart from existing order in edit mode (including status)
   const [cartItems, setCartItems] = useState<CartItem[]>(
@@ -230,6 +233,7 @@ export default function AddOrderPanel({
           onOrderPlaced();
         }
       } else {
+        if (!existingOrder) onOrderFailed?.();
         toast.error(result.error ?? "Failed to place order");
       }
     });

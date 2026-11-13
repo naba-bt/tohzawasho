@@ -66,6 +66,16 @@ business and day. The local app has no RLS, so the delete works and this cannot 
 Rollback before QRs are printed: point the app back at Supabase. After QRs are printed there is no
 rollback to the old URL scheme without reprinting, so do not print until the smoke test passes.
 
+## Scheduled housekeeping
+
+`POST /api/auth/cleanup-expired-tokens` deletes expired password-reset tokens, expired sessions and
+login-throttling rows older than a day. It needs the `CRON_SECRET` environment variable and refuses
+every call while it is unset. Run it daily from cron on the VPS:
+
+```
+curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/auth/cleanup-expired-tokens
+```
+
 ## Known limits
 
 - Orders placed on Supabase after the final export are not carried over, hence the freeze.

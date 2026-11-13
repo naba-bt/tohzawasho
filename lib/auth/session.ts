@@ -121,3 +121,37 @@ export async function destroySession(): Promise<void> {
 export async function destroyAllSessions(userId: string): Promise<void> {
   await query("DELETE FROM sessions WHERE user_id = $1", [userId]);
 }
+
+/**
+ * End the user's other sessions but keep the one making this request, so a password change
+ * signs out every other device without logging the person out of the one they are using.
+ */
+export async function destroyOtherSessions(userId: string): Promise<void> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) {
+    await destroyAllSessions(userId);
+    return;
+  }
+  await query("DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2", [
+    userId,
+    hashToken(token),
+  ]);
+}
+
+// Longest rate-limit window in lib/auth/rate-limit.ts is 60 minutes; a day keeps a wide margin.
+const AUTH_ATTEMPT_RETENTION = "1 day";
+
+/** Delete expired sessions and old throttling rows. Called by the cleanup endpoint. */
+export async function pruneStaleAuthData(): Promise<{
+  sessions: number;
+  attempts: number;
+}> {
+  const sessions = await query(
+    "DELETE FROM sessions WHERE expires_at <= now() RETURNING 1",
+  );
+  const attempts = await query(
+    "DELETE FROM auth_attempts WHERE created_at < now() - $1::interval RETURNING 1",
+    [AUTH_ATTEMPT_RETENTION],
+  );
+  return { sessions: sessions.length, attempts: attempts.length };
+}
