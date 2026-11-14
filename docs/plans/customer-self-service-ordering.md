@@ -966,7 +966,7 @@ Order of work: phases 1, 2 and 3 can run in parallel (they touch different files
 | **D5** | Consolidation: notify only, or hold orders | **Answered.** Never delay; combined view and notification only | Owner |
 | **D6** | Batch window | **Answered.** Rolling window, 5 minutes (settable to off, 10, 15) | Owner |
 | D7 | Normalize order lines into a table before the cutover | Proposed: yes (14.2) | Hemanthlepcha |
-| D8 | Idle limit | Proposed: **2 hours** with an open, unpaid tab and no new orders locks ordering until guests check in again (automatic by location). Needs confirming | Owner |
+| **D8** | Idle limit | **Answered.** **2 hours** with an open, unpaid tab and no new orders locks ordering until guests check in again (automatic by location). It never closes the tab or completes the bill. It is a safety net for forgotten tables, and the limit is a setting | Owner |
 | **D9** | Customer cancel window | **Answered.** Until the kitchen starts the line | Owner |
 | **D10** | Sold-out behaviour | **Answered.** Shown as Sold out until the owner sets it back; no automatic reset. Proposed addition to confirm: kitchen and bar may mark an item sold out; only the owner resets it | Owner |
 | D11 | Block ordering outside opening hours | **Dropped.** The location check covers it | none |
