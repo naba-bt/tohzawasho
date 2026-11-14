@@ -1,9 +1,9 @@
 // app/api/auth/complete-first-login/route.ts
 import { completeFirstLogin } from "@/lib/auth/helpers";
 import { getSessionUser } from "@/lib/auth/session";
-import { NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
-export async function POST(_request: NextRequest) {
+export async function POST() {
   try {
     // Only the signed-in user's own flag can be changed, never an id from the request body
     const user = await getSessionUser();

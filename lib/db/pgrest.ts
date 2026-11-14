@@ -6,6 +6,7 @@
 // maybeSingle. Embedded selects (`rel(cols)`) are NOT supported; write those with `query()`.
 import {
   destroyAllSessions,
+  destroyOtherSessions,
   destroySession,
   getSessionUser,
   hashPassword,
@@ -603,7 +604,10 @@ const auth = {
   async updateUser(attrs: { email?: string; password?: string }) {
     const user = await getSessionUser();
     if (!user) return { data: { user: null }, error: authError("Auth session missing!", 401) };
-    return updateAccount(user.id, attrs);
+    const result = await updateAccount(user.id, attrs);
+    // A changed password signs out every other device; this one stays signed in.
+    if (!result.error && attrs.password) await destroyOtherSessions(user.id);
+    return result;
   },
 
   admin: {

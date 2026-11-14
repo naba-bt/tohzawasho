@@ -1,8 +1,9 @@
 // app/api/orders/stream/route.ts
 // Server-sent events for live order changes. The business comes from the session, never from
 // the request, so a client can only ever receive its own business's orders.
+import { cookies } from "next/headers";
 import { queryOne } from "@/lib/db";
-import { getSessionUser } from "@/lib/auth/session";
+import { getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import { subscribeToOrderChanges } from "@/lib/realtime/orderChanges";
 
 export const runtime = "nodejs";
@@ -23,8 +24,9 @@ async function resolveBusinessId(userId: string): Promise<string | null> {
 }
 
 export async function GET(request: Request) {
-  const user = await getSessionUser();
-  if (!user) return new Response("Unauthorized", { status: 401 });
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  const user = token ? await getUserByToken(token) : null;
+  if (!token || !user) return new Response("Unauthorized", { status: 401 });
 
   const businessId = await resolveBusinessId(user.id);
   if (!businessId) return new Response("Unauthorized", { status: 401 });
@@ -45,7 +47,22 @@ export async function GET(request: Request) {
       const unsubscribe = subscribeToOrderChanges(businessId, ({ op, order }) => {
         write(`event: ${op.toLowerCase()}\ndata: ${JSON.stringify(order)}\n\n`);
       });
-      const keepAlive = setInterval(() => write(":keepalive\n\n"), 15000);
+      // The stream outlives the request that authorised it, so check the session again on every
+      // tick: logging out, suspending or rejecting the account, or a password change ends it.
+      const keepAlive = setInterval(async () => {
+        let stillValid = false;
+        try {
+          stillValid = (await getUserByToken(token)) !== null;
+        } catch {
+          // A database error is not a logout: keep the stream and try again next tick.
+          stillValid = true;
+        }
+        if (!stillValid) {
+          cleanup();
+          return;
+        }
+        write(":keepalive\n\n");
+      }, 15000);
 
       cleanup = () => {
         clearInterval(keepAlive);

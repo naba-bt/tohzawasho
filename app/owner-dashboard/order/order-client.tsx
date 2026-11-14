@@ -598,6 +598,11 @@ export default function OrderClient({
     suppressInsertRef.current = { tableId, expiresAt: Date.now() + 8000 };
   }, []);
 
+  // The order was not created, so no INSERT of ours is coming: stop ignoring the next real one.
+  const handleOrderFailed = useCallback(() => {
+    suppressInsertRef.current = null;
+  }, []);
+
   const handleOrderPlaced = useCallback(() => {
     setActivePanel(null);
     // Realtime INSERT handles the immediate UI update.
@@ -673,6 +678,7 @@ export default function OrderClient({
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
             onOrderSubmitting={handleOrderSubmitting}
+            onOrderFailed={handleOrderFailed}
             onOrderUpdated={(tableId, orderId) =>
               handleOrderEdited(tableId, orderId)
             }
