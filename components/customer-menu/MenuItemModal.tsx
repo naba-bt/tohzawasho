@@ -16,21 +16,6 @@ export default function MenuItemModal({
   isOpen,
   onClose,
 }: MenuItemModalProps) {
-  const fallbackImage = getDefaultMenuImage();
-  const [selectedSize, setSelectedSize] = useState<string>("");
-  const [imageSrc, setImageSrc] = useState<string>(fallbackImage);
-  // Tall photos get a taller frame so they are not cut down to a thin slice
-  const [isPortrait, setIsPortrait] = useState(false);
-
-  // Reset state when modal opens with new item
-  useEffect(() => {
-    if (item && isOpen) {
-      setSelectedSize(item.sizes[0] || "");
-      setImageSrc(item.image || fallbackImage);
-      setIsPortrait(false);
-    }
-  }, [item, isOpen, fallbackImage]);
-
   // Scroll lock - prevent background scrolling when modal is open
   useEffect(() => {
     if (isOpen) {
@@ -62,19 +47,37 @@ export default function MenuItemModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
 
-  if (!item) return null;
+  if (!item || !isOpen) return null;
 
+  // Keyed by item, so every item starts from clean state. Nothing from the previously opened
+  // item (its photo, the tall-photo frame) can show while the new item's photo loads.
+  return <ItemSheet key={item.id} item={item} onClose={onClose} />;
+}
+
+function ItemSheet({ item, onClose }: { item: MenuItem; onClose: () => void }) {
+  const fallbackImage = getDefaultMenuImage();
+  // The photo that failed to load, if any; the default image is shown instead
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  // Tall photos get a taller frame so they are not cut down to a thin slice
+  const [isPortrait, setIsPortrait] = useState(false);
+  // The full-size photo fades in over the small one once it has loaded
+  const [fullSizeLoaded, setFullSizeLoaded] = useState(false);
+
+  const imageSrc =
+    item.image && item.image !== failedSrc ? item.image : fallbackImage;
   const hasMultipleSizes = item.sizes.length > 1;
 
+  const handlePhotoSize = (image: HTMLImageElement) => {
+    setIsPortrait(image.naturalHeight > image.naturalWidth * 1.1);
+  };
+
   const getCurrentPrice = () => {
-    if (selectedSize) {
-      const sizeKey = selectedSize.toLowerCase();
-      return item.price[sizeKey] || Object.values(item.price)[0];
+    const firstSize = item.sizes[0];
+    if (firstSize) {
+      return item.price[firstSize.toLowerCase()] || Object.values(item.price)[0];
     }
     return Object.values(item.price)[0];
   };
-
-  if (!isOpen) return null;
 
   return (
     // Bottom sheet on phones, centred card from the sm breakpoint up
@@ -109,22 +112,34 @@ export default function MenuItemModal({
               : "h-[32dvh] max-h-80 min-h-44 sm:h-64"
           }`}
         >
+          {/* Small photo: the same file the menu card already loaded (same size hint, so the
+              browser has it cached), so something shows at once while the big one loads. */}
+          <Image
+            src={imageSrc}
+            alt=""
+            aria-hidden
+            fill
+            className="object-cover"
+            sizes="(max-width: 768px) 50vw, 25vw"
+            onLoad={(event) => handlePhotoSize(event.currentTarget)}
+            onError={() => setFailedSrc(imageSrc)}
+          />
+
+          {/* Full-size photo, fading in over the small one */}
           <Image
             src={imageSrc}
             alt={item.name}
             fill
             priority
-            className="object-cover"
+            className={`object-cover transition-opacity duration-300 ${
+              fullSizeLoaded ? "opacity-100" : "opacity-0"
+            }`}
             sizes="(max-width: 768px) 100vw, 448px"
             onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              setIsPortrait(naturalHeight > naturalWidth * 1.1);
+              handlePhotoSize(event.currentTarget);
+              setFullSizeLoaded(true);
             }}
-            onError={() => {
-              if (imageSrc !== fallbackImage) {
-                setImageSrc(fallbackImage);
-              }
-            }}
+            onError={() => setFailedSrc(imageSrc)}
           />
 
           {/* Grab handle, a hint that this is a sheet (phones only) */}

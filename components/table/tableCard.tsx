@@ -263,47 +263,53 @@ export default function TableCard({
 
   return (
     <>
-      <div className="border rounded-xl overflow-hidden bg-background border-border/60 shadow-sm transition-all duration-200 hover:shadow-md">
-        {/* Card body */}
-        <div className="px-4 py-5 flex flex-col items-center gap-1.5">
-          <span className="font-bold text-base text-center leading-tight">
+      <div className="overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
+        {/* Card body: the table number, kept to one line even for long names */}
+        <div className="px-3 py-3 text-center">
+          <span
+            className="block truncate text-base font-semibold leading-tight"
+            title={`Table ${tableNumber}`}
+          >
             Table {tableNumber}
           </span>
         </div>
         {/* Action row */}
-        <div className="flex">
+        <div className="flex divide-x divide-border/60 border-t border-border/60">
           <button
-            className="flex-1 flex flex-col items-center gap-0.5 h-12 justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
+            className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:bg-primary/10 focus-visible:text-primary focus-visible:outline-none disabled:opacity-50"
             onClick={handleGenerateQR}
             disabled={isGeneratingQR}
+            aria-label={`QR code for table ${tableNumber}`}
+            title="QR code"
           >
             {isGeneratingQR ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <QrCodeIcon className="h-3.5 w-3.5" />
+              <QrCodeIcon className="h-4 w-4" />
             )}
-            <span className="text-[10px]">QR Code</span>
           </button>
           <button
-            className="flex-1 flex flex-col items-center gap-0.5 h-12 justify-center text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors disabled:opacity-50"
+            className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none disabled:opacity-50"
             onClick={() => setIsEditing(true)}
             disabled={isPending}
+            aria-label={`Edit table ${tableNumber}`}
+            title="Edit"
           >
-            <Edit className="h-3.5 w-3.5" />
-            <span className="text-[10px]">Edit</span>
+            <Edit className="h-4 w-4" />
           </button>
           {onDelete && (
             <button
-              className="flex-1 flex flex-col items-center gap-0.5 h-12 justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors disabled:opacity-50"
+              className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-none disabled:opacity-50"
               onClick={handleDelete}
               disabled={isPending}
+              aria-label={`Delete table ${tableNumber}`}
+              title="Delete"
             >
               {isPending ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-4 w-4" />
               )}
-              <span className="text-[10px]">Delete</span>
             </button>
           )}
         </div>
