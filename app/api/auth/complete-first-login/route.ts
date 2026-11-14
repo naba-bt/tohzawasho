@@ -1,19 +1,20 @@
 // app/api/auth/complete-first-login/route.ts
 import { completeFirstLogin } from "@/lib/auth/helpers";
-import { NextRequest, NextResponse } from "next/server";
+import { requireFirstLoginOwner } from "@/lib/auth/first-login";
+import { NextResponse } from "next/server";
 
-export async function POST(request: NextRequest) {
+export async function POST() {
   try {
-    const { userId } = await request.json();
-
-    if (!userId) {
+    // The user comes from the session, not from the request body.
+    const auth = await requireFirstLoginOwner();
+    if (!auth.ok) {
       return NextResponse.json(
-        { success: false, error: "User ID is required" },
-        { status: 400 }
+        { success: false, error: auth.error },
+        { status: auth.status }
       );
     }
 
-    const result = await completeFirstLogin(userId);
+    const result = await completeFirstLogin(auth.userId);
 
     if (!result.success) {
       return NextResponse.json(
