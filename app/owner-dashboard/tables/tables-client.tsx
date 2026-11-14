@@ -186,7 +186,7 @@ export default function TablesClient({
               </span>
             </h2>
           )}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))]">
             {group.items.map((table) => (
               <TableCard
                 key={table.id}

@@ -287,7 +287,6 @@ export default function TableCard({
             ) : (
               <QrCodeIcon className="h-4 w-4" />
             )}
-            <span className="hidden min-[420px]:inline">QR</span>
           </button>
           <button
             className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none disabled:opacity-50"
@@ -297,7 +296,6 @@ export default function TableCard({
             title="Edit"
           >
             <Edit className="h-4 w-4" />
-            <span className="hidden min-[420px]:inline">Edit</span>
           </button>
           {onDelete && (
             <button
@@ -312,7 +310,6 @@ export default function TableCard({
               ) : (
                 <Trash2 className="h-4 w-4" />
               )}
-              <span className="hidden min-[420px]:inline">Delete</span>
             </button>
           )}
         </div>
