@@ -10,8 +10,8 @@ Reviewer: Hemanthlepcha. Decisions are in section 17; the owner's answers so far
 |---|---|---|
 | Who may order | Table session opened by staff, or by staff approving the first order | **The customer checks in by location (once per phone, re-checked at every send).** No routine staff approval. Staff are asked only in exceptions |
 | Groups at a table | Join code for extra phones | **One shared basket per table; one person, the "captain", sends the order.** Everyone else adds items. No join code |
-| Roles | owner, cashier, kitchen, bar | **owner, kitchen, bar.** No cashier. The owner closes tables, handles bills and marks items served |
-| Served | waiter, cashier or customer | **Owner only.** The customer never marks anything |
+| Roles | owner, cashier, kitchen, bar (waiter removed) | **owner, kitchen, bar, and the existing waiter kept as an optional role.** No cashier. The owner closes tables, handles bills and marks items served |
+| Served | waiter, cashier or customer | **Owner, or a waiter where the restaurant has one (as today).** The customer never marks anything |
 | Consolidation | 10-minute window | **5-minute rolling window, notify only, no delay** |
 | Sold out | manual or daily reset | **Sold out until the owner resets it.** No automatic reset |
 | Opening hours check | block outside hours | **Dropped** (the location check covers it) |
@@ -53,7 +53,7 @@ Four requirements, one security concern.
 The design in one paragraph: the public QR link only ever **shows the menu**. To add items and order, a customer **checks in**: the phone shares its location once and the server confirms it is near the restaurant. Everyone at a table shares **one basket**; each item shows who added it. The first person to check in is the table's **captain** and is the only one who presses **Place order**, so a stranger's items never reach the kitchen unless the captain sends them. The location is checked again at every send, so leaving the restaurant ends the ability to order. The owner is asked only in exceptions (location cannot be confirmed, an unusually large order) and can undo a suspicious table with one tap. Each order line is tagged **kitchen** or **bar** when it is placed. A **batch** groups the lines placed in a 5-minute window so the kitchen sees one combined prep list. Everything is **per restaurant, configurable, and off by default**, so existing restaurants see no change until the owner turns it on.
 
 What this plan changes in the existing system:
-- the `waiter` role goes away (it is used in 99 places in 22 files); a new `bar` role is added; there is no cashier,
+- the `waiter` role is **kept** as an optional role and its behaviour does not change (it is used in 99 places in 22 files, so removing it would have been the largest part of the work); a new `bar` role is added; there is no cashier,
 - order lines move from a JSON column into their own table (recommended, section 14.2),
 - customers get public, cookie-authenticated endpoints; every one of them must authenticate itself, because `/api/*` bypasses the proxy,
 - staff screens get push notifications, an installable app mode and an alarm that repeats until someone acknowledges a new order.
@@ -69,7 +69,7 @@ Customer ordering through the QR code; check-in and table sessions; the shared b
 Online payment (payment stays at the counter, recorded by the owner); delivery or take-away flows; kitchen printers; loyalty or customer accounts; multiple languages; set-menu or combo items that span stations; table reservations.
 
 ### Assumptions
-- There is **no waiter and no cashier user**. Staff accounts are: owner, kitchen, bar (optional).
+- **No flow depends on a waiter, and there is no cashier.** Staff accounts are: owner, kitchen, bar (optional), and waiter (optional, kept as it is today).
 - The owner is at or near the counter during service, handles bills and closes tables.
 - The production site is still on Supabase. All of this is built on `development` (plain Postgres). Nothing here reaches production before the cutover.
 - Customers are anonymous. We collect no names, phone numbers or other personal data. An optional first name for the basket is the only text a customer types about themselves.
@@ -137,29 +137,31 @@ Two of these are existing weaknesses that this feature would make worse, so they
 
 ---
 
-## 5. Roles after the waiter is removed
+## 5. Roles
 
-Roles: `restaurant-owner`, `kitchen`, `bar` (new), `super-admin` (unchanged). There is **no cashier**: the owner closes tables, handles bills and marks items served (decision D2, answered).
+Roles: `restaurant-owner`, `kitchen`, `bar` (new), `waiter` (**kept, optional**), `super-admin` (unchanged). There is **no cashier**: the owner closes tables, handles bills and marks items served (decision D2, answered).
 
-| Action | Owner | Kitchen | Bar |
-|---|---|---|---|
-| Answer an "OK or No" request (location not confirmed, large order) | yes | no | no |
-| Undo a suspicious table ("Nobody at this table") | yes | no | no |
-| Reset, close or move a table | yes | no | no |
-| Close a table that has not paid ("walked out") | yes, with reason | no | no |
-| Set a line to preparing or ready | yes | kitchen lines | bar lines |
-| Mark a line served (single, or all ready lines of a table) | yes | no | no |
-| Cancel a line before it is preparing | yes | own station, with reason | own station, with reason |
-| Mark an item sold out | yes | kitchen items (proposed) | bar items (proposed) |
-| Reset an item to available | yes | no | no |
-| Place or edit an order for a table (staff ordering) | yes | no | no |
-| Record payment, print bill | yes | no | no |
-| Restaurant settings (location, stations, window) | yes | no | no |
-| Staff accounts | yes | no | no |
+The waiter role is **not removed** (decision D17, answered). Customer ordering does not need a waiter, and no flow in this plan depends on one. The role stays for restaurants that still want a person taking orders or serving. A waiter keeps what the role does today and gains nothing new: place or edit an order for a table (staff ordering) and mark ready lines served. Waiters cannot answer owner requests, close tables, take payment or change settings. Restaurants that do not use waiters simply have none.
 
-**Existing waiter accounts** (decision D17, open): before the role is removed from the database, the owner chooses for each waiter account to **disable it** (my default) or **convert it to kitchen or bar**. Nothing is deleted. In the cutover import the same choice is applied.
+| Action | Owner | Waiter (optional) | Kitchen | Bar |
+|---|---|---|---|---|
+| Answer an "OK or No" request (location not confirmed, large order) | yes | no | no | no |
+| Undo a suspicious table ("Nobody at this table") | yes | no | no | no |
+| Reset, close or move a table | yes | no | no | no |
+| Close a table that has not paid ("walked out") | yes, with reason | no | no | no |
+| Set a line to preparing or ready | yes | no | kitchen lines | bar lines |
+| Mark a line served (single, or all ready lines of a table) | yes | yes, ready lines only (as today) | no | no |
+| Cancel a line before it is preparing | yes | no | own station, with reason | own station, with reason |
+| Mark an item sold out | yes | no | kitchen items (proposed) | bar items (proposed) |
+| Reset an item to available | yes | no | no | no |
+| Place or edit an order for a table (staff ordering) | yes | yes (as today) | no | no |
+| Record payment, print bill | yes | no | no | no |
+| Restaurant settings (location, stations, window) | yes | no | no | no |
+| Staff accounts | yes | no | no | no |
 
-Staff screens by role after the change: the owner sees Tables, Orders, Payments, Settings; kitchen sees only the kitchen queue; bar sees only the bar queue (the proxy rule in `proxy.ts` L142 to L185 is extended for `bar`).
+Existing waiter accounts keep working unchanged, including in the cutover import. Staff ordering by owner or waiter uses the same shared order service and the same checks (sold out, server-side rates, row locking) as customer ordering.
+
+Staff screens by role: the owner sees Tables, Orders, Payments, Settings; a waiter sees the order page as today; kitchen sees only the kitchen queue; bar sees only the bar queue (the proxy rule in `proxy.ts` L142 to L185 is extended for `bar`; waiter rules do not change).
 
 ---
 
@@ -755,11 +757,10 @@ The "one browser at one table" check reads `table_session_devices` joined to ope
 
 ```sql
 -- 018_roles.sql
--- Existing waiter accounts are handled first, per decision D17 (disable, or convert to kitchen or bar),
--- then the role check is replaced:
+-- The waiter role is kept (decision D17); the role check only gains 'bar':
 ALTER TABLE public.user_profiles DROP CONSTRAINT user_profiles_role_check;
 ALTER TABLE public.user_profiles ADD CONSTRAINT user_profiles_role_check
-  CHECK (role IN ('super-admin','restaurant-owner','kitchen','bar'));
+  CHECK (role IN ('super-admin','restaurant-owner','waiter','kitchen','bar'));
 
 -- 019_rate_limit_kinds.sql   (extends the CHECK in 010_auth_attempts.sql)
 -- add: 'table_checkin_ip', 'customer_send_device'
@@ -900,7 +901,7 @@ Each row is a case we must handle or consciously accept.
 
 | ID | Case | Handling |
 |---|---|---|
-| E44 | Existing waiter accounts | Disabled or converted to kitchen or bar per account, owner's choice (D17); the same in the cutover import |
+| E44 | Existing waiter accounts | Kept and unchanged (D17), including in the cutover import; waiters use the same shared order service, so they also respect sold out and server-side rates |
 | E45 | A restaurant with only an owner and a kitchen | The owner handles OK requests and serving; no extra role is needed |
 | E46 | A shared kitchen tablet stays logged in | Staff sessions last 7 days; the screen reconnects after a drop and shows a banner |
 | E47 | Analytics | Add bar versus kitchen split and customer versus owner source; written-off tabs and cancelled lines shown separately; peak hours unchanged |
@@ -919,7 +920,7 @@ Each phase is one or more small PRs into `development`, each reviewable on its o
 |---|---|---|---|
 | **0** | This plan reviewed; open decisions answered | none | review time |
 | **1. Sold out** | "Sold out" label and wording; server check at submission (owner path too); live availability endpoint; read tax rates on the server | none | 1 to 2 days |
-| **2. Roles** | `bar` role; remove `waiter` (D17); owner-only matrix; proxy and screens | none | 2 days |
+| **2. Roles** | add `bar` role; keep `waiter` unchanged (D17); role matrix in section 5; proxy and screens | none | 1 day |
 | **3. Order lines and service** | `order_items` and `order_submissions`; shared order service; row locking; per-line notes; importer change | 0 | 3 to 4 days |
 | **4. Stations** | `business_settings`; category and item station; line tagging; station screens; owner "All" view and "To serve" list; kitchen and bar sold-out toggle | 2, 3 | 3 days |
 | **5. Check-in, sessions, basket and captain** | restaurant location setup; location check at check-in and send; sessions, devices, basket; captain rules and handover; owner OK exceptions and "Nobody at this table"; unpaid-tab write-off; kill switches; expiry and cleanup | 2, 3 | 5 to 6 days |
@@ -935,7 +936,7 @@ Order of work: phases 1, 2 and 3 can run in parallel (they touch different files
 ### Acceptance criteria (summary)
 
 - **1:** a sold-out item cannot be ordered by any path; the customer sees "Sold out" within 30 seconds of the toggle; staff ordering respects it.
-- **2:** no `waiter` value remains; each role can do exactly what the matrix says and nothing else (tested).
+- **2:** the `bar` role exists and the waiter role behaves exactly as before; each role can do exactly what the matrix in section 5 says and nothing else (tested).
 - **3:** two simultaneous updates to one order never lose a change (tested with parallel requests); receipts and payments give the same totals as before for existing orders.
 - **4:** with the bar off, every line goes to the kitchen; with it on, drinks go to the bar; each screen shows only its lines.
 - **5:** a phone far from the restaurant cannot check in or send; a phone that left after checking in cannot send; only the captain sends; handover works in at most 30 seconds; idle expiry never completes a bill; payment and QR replacement close the session.
@@ -949,7 +950,7 @@ Order of work: phases 1, 2 and 3 can run in parallel (they touch different files
 2. **Pilot** with one restaurant for one week; the owner sets the location and runs the practice table first; a 10-minute walkthrough for owner, kitchen and bar.
 3. Review the audit table, rate-limit events and "Nobody at this table" uses after the pilot; tune the radius and limits.
 4. Offer it to other restaurants one by one. Old Factory and The Basement keep today's behaviour until their owners choose.
-5. Cutover coordination: the Postgres cutover (Hemanthlepcha) happens with or before these migrations; the importer must default every new column, convert lines (14.2) and apply the waiter decision (D17).
+5. Cutover coordination: the Postgres cutover (Hemanthlepcha) happens with or before these migrations; the importer must default every new column, convert lines (14.2); waiter accounts are imported unchanged (D17).
 
 ---
 
@@ -975,7 +976,7 @@ Order of work: phases 1, 2 and 3 can run in parallel (they touch different files
 | **D14** | Staff notifications | **Answered.** Sound and push notifications, and an interface that adds no burden (sections 9.5, 9.6, 10) | Owner |
 | **D15** | Who places the order for a table | **Answered.** The first person at the table (the "captain"); a setting allows "anyone at the table" | Owner |
 | D16 | When a phone's location cannot be confirmed | Proposed: ask the owner (OK or No); a setting can refuse instead. Needs confirming | Owner |
-| D17 | Existing waiter accounts | Open: disable each account (default) or convert it to kitchen or bar | Owner |
+| **D17** | Existing waiter accounts | **Answered (2026-11-14).** Keep the waiter role; do not remove it. It stays optional and unchanged (section 5) | Owner |
 | **D18** | Restaurant Wi-Fi | **Answered.** Optional extra only; many restaurants have none or guests do not use it, so nothing depends on it | Owner |
 
 ---
@@ -1087,7 +1088,7 @@ Recommended considerations: implement session-based access with an expiry time f
 
 Overall concern: ensuring that only customers currently authorised to use a particular table can place orders through its QR code, preventing unauthorised access and misuse.
 
-Additional constraints given with this request: there is no waiter user any more; some owners want drinks routed to a bar and everything else to the kitchen; other restaurants have no separate bar, so food and drinks both go to the kitchen.
+Additional constraints given with this request: there is no waiter user any more (later changed by the owner: the waiter role is kept as optional, see D17); some owners want drinks routed to a bar and everything else to the kitchen; other restaurants have no separate bar, so food and drinks both go to the kitchen.
 
 ## Appendix B. Requirement coverage
 
@@ -1103,7 +1104,7 @@ Additional constraints given with this request: there is no waiter user any more
 | Staff approval or verification | replaced by the location check plus owner OK in exceptions (7.5), D1, D16 |
 | Staff can close or reset a session | 7.4, 7.5, 9.1 |
 | Expiry time per table | 7.4 (idle and empty timeouts) |
-| No waiter | section 5; decisions D2, D3, D17 |
+| No waiter needed | section 5 (the role is kept as optional, but nothing depends on it); decisions D2, D3, D17 |
 | Restaurants without a separate bar | `separate_bar` off sends all lines to the kitchen (12.1) |
 
 ## Appendix C. The owner's answers (2026-11-14)
