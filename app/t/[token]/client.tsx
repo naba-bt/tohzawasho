@@ -73,13 +73,15 @@ export default function CustomerMenuClient({
 
   const isFirstRender = useRef(true);
 
+  // A different category or Veg / Non-veg filter shows a different list, so start it from the
+  // top instead of wherever the previous list was scrolled to.
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
       return;
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [activeCategory]);
+  }, [activeCategory, vegFilter]);
 
   const handleCloseModal = () => {
     setIsModalOpen(false);
