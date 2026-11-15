@@ -1,8 +1,17 @@
 # Plan: customer self-service ordering, kitchen/bar routing, sold-out labels and bulk consolidation
 
-Status: **proposal for review, revision 6 (after the team's review on this PR and the owner's decision). This PR contains no code.**
+Status: **proposal for review, revision 7 (after the team's review on this PR and the owner's decision). This PR contains no code.**
 Base: `development` at `ded9a62` (all line references below are to that commit).
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
+
+### What changed in revision 7
+
+Two points from reviewing the deploy pipeline (PR #28, merged as `f0a6f37`), which changes how this plan's migrations and client IP handling must work.
+
+| Area | Revision 6 | Revision 7 (this file) |
+|---|---|---|
+| Migrations | Assumed any migration could ship in one step | **Expand, then contract** (section 14.9, D29): `deploy.sh` runs forward-only migrations while the old app is still running, and a rollback restores the app, not the schema. Every migration in the plan is classified; the order-lines change is one step **before** go-live and a four-release sequence **after** it; a CI compatibility check (S42) guards the rule |
+| Client IP | Proposed a custom `X-Real-IP` header set by our proxy | The merged Caddy setup (no published app port, plain `reverse_proxy`) means the first `X-Forwarded-For` entry should already be trustworthy. **Documented default, untested**: S24 must confirm it on the real stack. The conditions that keep it true are written down, and a CDN later means re-running S24 (14.8, D21, T20) |
 
 ### What changed in revision 6
 
@@ -81,7 +90,7 @@ Earlier history, for orientation: revision 2 replaced a staff-opened table sessi
 | See how we will test it | section 19 |
 | See how each review comment was handled | Appendix D |
 
-**What I need from the review of revision 6:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D28; D27 and D28 are new), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
+**What I need from the review of revision 7:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D29; D29, the migration policy, is new, and D21 changed after the deploy pipeline merged), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
 
 ---
 
@@ -246,7 +255,7 @@ Two assumptions:
 | T17 | **Captain squatting.** A prankster, or a script, becomes the captain of an empty table and blocks the real guests. | Location mode: the first device to check in becomes captain. (Staff-accept mode: staff choose the captain, so there is nothing to squat.) | A session with no activity closes after **10 minutes**, with a **hard cap of 30 minutes** in total when nothing was sent, so a squatter cannot hold a table by touching the basket. A guest can ask for the role; the captain must Allow, or the owner approves; **no automatic takeover**. The owner can reset the table. Said plainly: **in location mode the first captain is accepted without any in-restaurant proof.** | A short nuisance at worst, until staff reset the table. |
 | T18 | **Browser switching and cleared cookies.** A second browser, an in-app browser (camera scanner, WhatsApp) or a private window on the same phone looks like a new person. | A cookie belongs to one browser. | The design never relies on knowing the phone: duplicates are harmless (two names for one person). A captain who switches browser must be re-admitted: the old browser's Allow, an invite link, or the owner. The "one table per browser" check is a speed bump, not a wall. | A person hopping between browsers. They still need to be admitted to send. |
 | T19 | **Location denied, inaccurate or forged.** | Permission refused, weak signal indoors, mock GPS, or a direct request with copied coordinates. | Staff-accept mode needs no location at all, so a refusal never blocks a customer. Location mode: denied or unknown goes to the owner as an OK or No request (default) or is refused (a setting); inaccurate readings use the reported accuracy and a generous radius; a forged position cannot be detected and is **accepted as a residual risk**, which is why that mode carries the abuse fallback and why it is opt-in. | Forged location in location mode. |
-| T20 | **Forged forwarding headers.** A caller sets `X-Forwarded-For` or `X-Real-IP` to look like another address. | `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry, which the caller can set unless the edge overwrites it. | One canonical client IP, set by our own reverse proxy and **overwritten on every request**; the application is reachable only through that proxy. If the deployment cannot guarantee this, IP-based features (rate limits keyed on IP) are turned off or given a very high ceiling (section 14.8). IP is never used to prove presence. | A deployment that bypasses the proxy; the startup check and test S24 guard against it. |
+| T20 | **Forged forwarding headers.** A caller sets `X-Forwarded-For` or `X-Real-IP` to look like another address. | `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry, which the caller can set unless the edge overwrites it. | One canonical client IP, set by our own reverse proxy and **overwritten on every request**; the application is reachable only through that proxy. The merged deploy (PR #28) already has this shape: Caddy in front, no published app port, and Caddy's default of replacing a client-supplied `X-Forwarded-For` (section 14.8; confirmed only by S24). If the deployment cannot guarantee this, IP-based features (rate limits keyed on IP) are turned off or given a very high ceiling (section 14.8). IP is never used to prove presence. | A deployment that bypasses the proxy; the startup check and test S24 guard against it. |
 | T21 | **Late or replayed approvals.** An owner taps Accept after a request expired, after the order changed, or after the table closed. | Slow owner, two owner devices, stale screen. | Requests expire after 3 minutes; an approval is bound to the request id **and** a hash of the exact content; a closed or paid session cancels its requests; the first answer wins and the second is told so (section 7.5). | None. |
 | T22 | **Invite link forwarded.** The captain's invite link is passed to someone not at the table. | The link grants joining. | It joins only this table's current session, **expires 30 minutes after it was created** (or when the session ends), is swapped for a cookie and removed from the URL on arrival, is sent with `Referrer-Policy: no-referrer` and never written to request logs; the captain can create a new one at any time; every join is announced by name on all phones and any member can be removed; the setting "only the captain sends" limits what a joiner can do. | Whoever the group itself shares the link with. |
 
@@ -898,6 +907,8 @@ CREATE INDEX order_items_order_idx ON public.order_items (order_id);
 
 What it buys: per-line row locking (no lost updates), cheap tenant-scoped station and batch queries, `ready_at` and cancel history, and room for per-line notes and per-line cancellation reasons.
 
+How it ships safely (before and after go-live, and why phase 3 must land before the cutover) is in section 14.9.
+
 What it costs: the roughly 10 files that read the line shape (F16) change; receipts and payment maths must be re-checked; the cutover import converts existing JSON lines into rows. The importer test compares **every historic order's total** before and after the conversion.
 
 **Fallback if rejected:** keep JSON, add `SELECT ... FOR UPDATE` on the order row inside a transaction for every line change, and add `station`, `note`, `ready_at`, `batch_id` to each JSON line. It works but station and batch queries stay awkward and every line change rewrites the whole order.
@@ -1115,14 +1126,47 @@ CREATE TABLE public.notification_outbox (
 - A crash and restart is part of the tests (S29).
 
 **Trusted client IP.** `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry and falls back to `X-Real-IP`. Whether that can be forged depends on what the edge overwrites and whether callers can reach the application directly; some proxy setups append to an incoming value instead of replacing it. Therefore:
-- Define **one canonical header** (`TRUSTED_IP_HEADER`, default `x-real-ip`) that **our own reverse proxy overwrites on every request**, for example `header_up X-Real-IP {remote_host}` in Caddy; behind a CDN, resolve the trusted chain as that CDN documents. The application is reachable **only** through that proxy.
-- Document the real deployment configuration in the runbook. If the setting is missing or the check fails at startup, IP-keyed features are disabled. IP is **never used to prove presence**. Test S24 sends forged forwarding headers through the intended proxy chain.
+- **What the merged deploy (PR #28, `f0a6f37`) gives us.** `deploy/Caddyfile` uses a plain `reverse_proxy app:3000`, and in `deploy/docker-compose.app.yml` only the Caddy container publishes ports; the app container has none and is reachable only through Caddy on the shared `tohzawasho` network. Caddy's documented default (since version 2.5, when no `trusted_proxies` is configured) is to ignore an `X-Forwarded-For` sent by an untrusted client and to set its own to the connecting address. So with this setup **the first `X-Forwarded-For` entry that `clientIp()` already reads should be trustworthy**, and we do not need a custom `X-Real-IP` header on the VPS. **This is a documented default, not something we have tested**: test S24 must confirm it on the real compose stack before any rule relies on it.
+- The conditions that keep it true are written into the runbook and must not change silently: (a) no `trusted_proxies` in the Caddyfile unless a CDN is put in front, (b) no published port on the app container, (c) the app is never reached around Caddy. **If a CDN is added later**, Caddy must trust that CDN's address ranges and the plan must read the client address the way the CDN documents, then S24 is re-run.
+- The setting `TRUSTED_IP_HEADER` stays as a safety switch (default `x-forwarded-for`, first entry, behind our Caddy). If the setting is missing or the startup check fails, IP-keyed features are disabled. IP is **never used to prove presence**. Test S24 sends forged forwarding headers through the intended proxy chain.
 
 **Cutover (production, coordinated with Hemanthlepcha).** A write freeze stops new writes but does not settle unpaid tabs, so a frozen database can still contain open orders.
 - **Decision D23 (proposed): drain before export.** Staff pay or write off every unpaid tab before the export, and a **preflight check** (`pending` orders = 0) must pass. If it fails, **the cutover stops** and the importer refuses to run.
 - **Importer ID mapping (D28).** Existing line ids cannot be reused as primary keys: `createOrderLineId()` returns `line-<timestamp>-<random>`, which is not a UUID, and `line_id` is optional, so older lines may have none. The importer gives **every line a fresh UUID** and stores the old identifier in `legacy_line_id` (null when there was none). Draining unpaid tabs does not remove the historic orders that still need converting, so this applies to all of them. References to old line ids exist only in item status updates and in receipt lines; payments refer to items through `selection_id`, `menu_item_id` and `size_id`, not `line_id`, so there is nothing in `payments.participants_json` to remap, and the importer test checks that.
 - The importer test compares **every historic order's total and line count** before and after, with fixtures that include a current `line-...` id, a missing id and an order with several identical lines, and it verifies that the insert succeeded for each.
 - Waiter accounts are imported unchanged; every new column has a default.
+
+### 14.9 Migrations and deploys (decision D29)
+
+How deploys work now (PR #28): `deploy.sh` takes a database backup, applies each new file in `db/local/` in its own transaction (tracked in `schema_migrations`, **forward only**), and only then starts the new app. That has two consequences for every migration in this plan:
+- **The old app keeps running against the new schema** for the minutes between "migration applied" and "new app healthy".
+- **A rollback restores the old app, not the old schema.** If the new app is unhealthy, the previous app version has to keep working on the schema as it now is.
+
+**The rule: expand, then contract.**
+- **Expand (safe in one release):** add tables, add columns with defaults or nullable, widen a `CHECK` or enum, add indexes. The previous app version must still run correctly after the migration.
+- **Contract (a later release, a separate migration file):** drop or rename a column or table, narrow a constraint, change what a value means. It is only shipped after the new code has been live and stable, and the pre-deploy dump taken by `deploy.sh` is the restore point, because a rollback after a contract step is not possible.
+- Never ship the contract step in the same deploy as the code that stops needing the old shape.
+- Write migrations to be re-runnable where possible (`IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`).
+
+**How each migration in this plan is classified:**
+
+| File | What it does | Class |
+|---|---|---|
+| 013 `business_settings` | New table, new rows with defaults | Expand, safe |
+| 014 menu stations | New columns with defaults | Expand, safe |
+| 015 `order_items`, `order_submissions` | New tables; the JSON `orders.items` column stays | Expand, safe. **Switching reads and writes to the new tables is a code change and follows the sequence below** |
+| 016 sessions, devices, requests, basket | New tables | Expand, safe |
+| 017 batches | New table | Expand, safe |
+| 018 roles | Widens the role `CHECK` with `bar` | Expand, safe. A rolled-back app that meets a `bar` user must **fail closed** (no access), which the unknown-role rule already does |
+| 019 rate-limit kinds | Widens a `CHECK` | Expand, safe |
+| 020 `written_off` | Widens `payment_status`, adds columns | Expand, safe. A rolled-back app could show a written-off tab as unpaid until the next release; accepted and noted |
+| 021 push, 022 outbox | New tables | Expand, safe |
+
+**Order lines (phase 3), before and after go-live.**
+- **Before the production go-live** (the VPS holds test data only and the importer converts the real data once at the cutover): the new tables and the code that uses them can ship together, because there is no live data and no old app to keep running. This is why phase 3 must land **before** the cutover.
+- **After go-live**, a change of the same size follows four releases: (1) **expand**: create the tables and an idempotent backfill, and the new app writes **both** the JSON column and the rows; (2) **verify**: a check compares every order's JSON totals with its rows; (3) **flip**: the app reads from the rows and stops writing JSON; (4) **contract**: a later migration drops or ignores the JSON column. Orders changed by the old app during step 1's short window are caught by running the backfill again before step 3.
+
+**A compatibility test guards the rule** (S42): CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite against it. A migration that breaks the previous app fails the build.
 
 ---
 
@@ -1255,7 +1299,7 @@ Each phase is one or more small PRs into `development`, each reviewable on its o
 | **0** | This plan reviewed; open decisions answered | none | review time |
 | **1. Sold out and server rates** | "Sold out" label and wording; server check at submission (owner path too); live availability endpoint; read tax rates on the server. **Fixes F8 and F10 for everyone.** | none | 1 to 2 days |
 | **2. Roles** | add the `bar` role; keep `waiter` unchanged (D17, D25); role matrix in section 5; proxy and screens | none | 1 day |
-| **3. Order lines and service** | `order_items` and `order_submissions`; shared order service; row locking; short transactions; idempotency scopes; per-line notes; importer change and total comparison. **Fixes F11 for everyone and must land before the production cutover.** | 0 | 4 to 5 days |
+| **3. Order lines and service** | `order_items` and `order_submissions`; shared order service; row locking; short transactions; idempotency scopes; per-line notes; importer change and total comparison. **Fixes F11 for everyone and must land before the production cutover**, when the one-step change is still safe (section 14.9). | 0 | 4 to 5 days |
 | **4. Stations** | `business_settings`; category and item station; line tagging; station screens; owner "All" view and "To serve" list; kitchen and bar sold-out toggle | 2, 3 | 3 days |
 | **5a. Sessions and staff accept** | requests table and the Accept card; sessions, members, invite link and join; shared list with names; captain rules; "Nobody at this table?" undo; unpaid-tab write-off; kill switches; expiry and cleanup | 2, 3 | 5 to 6 days |
 | **5b. Location mode and hint** (opt-in) | restaurant location with map; location check at request and send; unknown-location requests; takeover approval; abuse fallback | 5a and the indoor pilot | 3 days |
@@ -1273,7 +1317,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 
 - **1:** a sold-out item cannot be ordered by any path; the customer sees "Sold out" within 30 seconds of the toggle; staff ordering respects it.
 - **2:** the `bar` role exists and the waiter role behaves exactly as before, including moving a table; each role can do exactly what the matrix in section 5 says and nothing else (tested).
-- **3:** two simultaneous updates to one order never lose a change (tested with parallel requests); receipts and payments give the same totals as before for **every** existing order; no push or network call happens inside a row lock.
+- **3:** two simultaneous updates to one order never lose a change (tested with parallel requests); receipts and payments give the same totals as before for **every** existing order; no push or network call happens inside a row lock; every migration in the phase is classified expand or contract and the compatibility check (S42) passes.
 - **4:** with the bar off, every line goes to the kitchen; with it on, drinks go to the bar; each screen shows only its lines.
 - **5a:** with staff accept, nothing reaches a station until the owner taps Accept (or the table is already open); an expired or changed request cannot be accepted; a joiner needs the captain's Allow or the invite link; payment and QR replacement close the session; every request has its own match phrase and accepting one request never authorizes another browser; a send consumes the shared list once and cancel rights follow who added the line; idle expiry never completes a bill and an idle table can be resumed only with the owner's tap, for the requesting phone only; a session with no live lines closes in every mode; the unsent list survives 30 minutes; a request flood against one table does not affect other tables.
 - **5b:** the documented limits of location are stated in the product's help text; a far position is refused; unknown positions follow the policy with expiry; takeover never happens without approval; the abuse fallback engages.
@@ -1318,7 +1362,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | D18 | Restaurant Wi-Fi | **Dropped from the first release** (shared guest Wi-Fi, carrier addresses and forwarded-header risks). If added later: explicit network confirmation, only resolves "cannot tell", never overrides "away" | none |
 | **D19** | How does a new table start ordering? | **Answered (2026-11-14).** A per-restaurant setting: **staff accept the first order (default)**, automatic by location (opt-in), pay first (reserved). Proposed by KezangLoday and adopted by the owner | Owner |
 | D20 | Pay first | Proposed: do not build until a payment confirmation source exists (a bank or NQR notification). Run a short spike to find out if one exists; until then the value is reserved in the setting but blocked by a database check | Owner, Hemanthlepcha |
-| D21 | Client IP and per-IP limits | Proposed: use one header overwritten by our own proxy, never use IP to prove presence, drop the per-IP check-in limit for a high backstop (14.8, 7.10) | Hemanthlepcha |
+| D21 | Client IP and per-IP limits | Proposed: behind the merged Caddy setup (no published app port, Caddy sets `X-Forwarded-For`) read the first `X-Forwarded-For` entry, confirm it with S24 on the real stack, keep a startup check, never use IP to prove presence, drop the per-IP check-in limit for a high backstop (14.8, 7.10) | Hemanthlepcha |
 | D22 | Scheduler and outbox | Proposed: a VPS timer calling a secret-protected `tick` endpoint every minute with an advisory lock, and a notification outbox written in the same transaction as the state change (14.8) | Hemanthlepcha |
 | D23 | Cutover and unpaid tabs | Proposed: drain unpaid tabs before export and stop the cutover if a preflight check is not zero (14.8, 16) | Hemanthlepcha, Owner |
 | D24 | Large-order rule and abuse fallback | Proposed: held above 15 lines, or total quantity 60, or Nu. 5,000; abuse fallback after 3 undos in 30 minutes; request caps **per table** (5 per 10 minutes) with one merged card, at most 3 alarm repeats and one restaurant-wide notice above 30 requests in 10 minutes (7.5, 7.10) | Owner |
@@ -1326,6 +1370,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | D26 | Order of notification work | Proposed: sound, alarm and installable app first (phase 8a), push later (phase 8b) | Owner |
 | D27 | Matching a request to a person | Proposed: every request carries a match phrase shown on both screens and compared before Accept; one tap approves one request; applies to first orders, joins, resumes and takeovers (7.5) | Owner |
 | D28 | Importer ID mapping | Proposed: fresh UUID for every imported line, old id kept in `legacy_line_id`, importer tests with missing ids (14.2, 14.8) | Hemanthlepcha |
+| D29 | Migration policy | Proposed: every migration is backward compatible with the previous app version (expand), destructive changes ship later in their own migration (contract), and CI runs the previous release's tests against the new schema (14.9, S42) | Hemanthlepcha |
 
 ---
 
@@ -1393,7 +1438,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S21 | The owner taps "Nobody at this table" | Order cancelled, session closed, that browser blocked for the day |
 | S22 | Inspect the database, request logs and error reports after position checks | No coordinates anywhere, only the result and distance bucket |
 | S23 | A practice order | Absent from reports, receipts and bills |
-| S24 | Forged `X-Forwarded-For` and `X-Real-IP` through the intended proxy chain; the trusted header missing in production | The IP used does not change; IP-keyed features are off when the header is untrusted |
+| S24 | Forged `X-Forwarded-For` and `X-Real-IP` sent through **the real compose stack** (Caddy in front, app port unpublished); a direct request to the app container; the trusted header missing in production | The IP the app uses is the connecting address, never the forged one; the app is not reachable around Caddy; IP-keyed features are off when the header is untrusted. This test is what confirms Caddy's documented default |
 | S25 | Location mode: a forged near position at an empty table; a far position | The forged one becomes captain (accepted, documented residual) but caps, the large-order hold and the abuse fallback engage; the far one is refused |
 | S26 | Location mode: checked-in then unknown, owner-approved then unknown, expired request, session closed during approval | Fresh location or owner approval each time (or the bounded grace period); late approvals rejected |
 | S27 | Resume after an idle lock; after payment, removal, an owner reset, QR replacement and "Nobody at this table" | Idle: only through a `resume` request the owner accepts, within 6 hours of the last activity; no resume at all in the other cases |
@@ -1411,6 +1456,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S39 | Two members send the same shared list at the same moment with different request keys; two deliberately added portions of the same dish | The rows are consumed once, so nothing is billed twice and the second send gets "Already sent" with the earlier result; edits made after the review are not included; both portions of the same dish remain valid |
 | S40 | A sends B's list line; C tries to cancel it; two members share a nickname; old devices are pruned | B can cancel it while it is Sent, unrelated C cannot, a shared nickname gives no shared permissions, and pruning devices never deletes billed lines |
 | S41 | Resume with two former devices, one still at the table and one gone | Only the requesting phone is reauthorized; the other must join again (captain's Allow) |
+| S42 | Compatibility check: CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite against it | A migration that breaks the previous app version fails the build; this is what makes the expand step safe to deploy (14.9) |
 
 **Manual QA script** on the seeded dev data: scan, build a list, send, Accept on the owner screen, a friend joins by the invite link and by Allow, items added from both, kitchen and bar progress, sold-out toggle live, owner serves all, bill, pay, re-scan after close, idle lock by shortening the setting, an expired request, two owner devices answering. Location mode: a far position faked in the browser's developer tools, a refused permission. The seed gains a `bar` user and a practice table.
 
