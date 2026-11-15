@@ -1,0 +1,58 @@
+# Application stack: the Next.js app and the Caddy proxy. This is the only stack a deploy touches.
+# deploy.sh sets APP_TAG to the image it just loaded. The database runs in docker-compose.db.yml.
+name: tohzawasho-app
+
+services:
+  app:
+    image: tohzawasho-app:${APP_TAG:-latest}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@tohzawasho-db:5432/${POSTGRES_DB}
+      STORAGE_DIR: /data/storage
+    volumes:
+      - ./data/storage:/data/storage
+    logging: &logging
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+
+  # One-shot: applies db/local/*.sql files that have not run yet. Started by deploy.sh.
+  migrate:
+    image: postgres:18-alpine
+    profiles: ["tools"]
+    environment:
+      PGHOST: tohzawasho-db
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB}
+    volumes:
+      - ./migrations:/migrations:ro
+      - ./migrate.sh:/migrate.sh:ro
+    entrypoint: ["sh", "/migrate.sh"]
+
+volumes:
+  # Holds the TLS certificates; losing it only means they are issued again.
+  caddy_data:
+  caddy_config:
+
+networks:
+  default:
+    name: tohzawasho
+    external: true

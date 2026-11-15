@@ -1,0 +1,7 @@
+{$APP_DOMAIN} {
+	encode zstd gzip
+	# flush_interval -1 sends server-sent events (live orders) straight through instead of buffering them.
+	reverse_proxy app:3000 {
+		flush_interval -1
+	}
+}

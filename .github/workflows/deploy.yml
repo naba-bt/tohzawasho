@@ -1,0 +1,136 @@
+name: Deploy
+
+# Builds the Docker image on GitHub's runner, ships it to the VPS over SSH and restarts the app.
+# Switch it on or off with the repository variable BUILD (Settings > Secrets and variables > Actions >
+# Variables): BUILD=true deploys on every push to development, anything else skips the whole job.
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits instead of cancelling a deploy half way through.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: tohzawasho-app
+  DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/opt/tohzawasho' }}
+
+jobs:
+  deploy:
+    # Also pinned to development so a manual run from another branch can never use the deploy secrets.
+    if: ${{ vars.BUILD == 'true' && github.ref == 'refs/heads/development' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check configuration
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          missing=""
+          [ -n "$SSH_HOST" ] || missing="$missing SSH_HOST"
+          [ -n "$SSH_USER" ] || missing="$missing SSH_USER"
+          [ -n "$SSH_PRIVATE_KEY" ] || missing="$missing SSH_PRIVATE_KEY"
+          [ -n "$SSH_KNOWN_HOSTS" ] || missing="$missing SSH_KNOWN_HOSTS"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+
+      - name: Set up SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vps
+            HostName ${{ secrets.SSH_HOST }}
+            User ${{ secrets.SSH_USER }}
+            Port ${{ vars.SSH_PORT || '22' }}
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+          EOF
+
+      # NEXT_PUBLIC_* values are compiled into the app, so the build needs them. They are read from the
+      # server's .env (the one place they are configured) so GitHub does not hold a second copy.
+      - name: Read public URLs from the server's .env
+        id: urls
+        run: |
+          read_env() {
+            ssh vps "grep -E '^$1=' '$DEPLOY_PATH/.env' | tail -n1 | cut -d= -f2-" | tr -d '\r"' | tr -d "'" | tr -d ' '
+          }
+          app_url=$(read_env NEXT_PUBLIC_APP_URL || true)
+          storage_url=$(read_env NEXT_PUBLIC_STORAGE_BASE_URL || true)
+          cookie_secure=$(read_env COOKIE_SECURE || true)
+          case "$app_url" in
+            https://*) ;;
+            http://*) echo "::warning::NEXT_PUBLIC_APP_URL is plain http: fine for a test server, but use https (and remove COOKIE_SECURE) before real QR codes are printed" ;;
+            *) echo "::error::NEXT_PUBLIC_APP_URL is missing or not a URL in $DEPLOY_PATH/.env on the server"; exit 1 ;;
+          esac
+          case "$app_url" in
+            https://*)
+              if [ "$cookie_secure" = "false" ]; then
+                echo "::error::NEXT_PUBLIC_APP_URL is https but COOKIE_SECURE=false is still set in $DEPLOY_PATH/.env: the session cookie would lose its Secure flag. Remove that line."
+                exit 1
+              fi ;;
+          esac
+          case "$app_url" in
+            *SERVER_IP*|*example.com*) echo "::error::NEXT_PUBLIC_APP_URL in the server's .env is still the placeholder"; exit 1 ;;
+          esac
+          echo "app_url=$app_url" >> "$GITHUB_OUTPUT"
+          echo "storage_url=$storage_url" >> "$GITHUB_OUTPUT"
+          echo "Building for $app_url"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ steps.urls.outputs.app_url }}
+            NEXT_PUBLIC_STORAGE_BASE_URL=${{ steps.urls.outputs.storage_url }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Send deploy files
+        run: |
+          mkdir -p stage/migrations
+          cp deploy/docker-compose.db.yml deploy/docker-compose.app.yml deploy/Caddyfile deploy/deploy.sh deploy/migrate.sh deploy/env.example stage/
+          cp db/local/*.sql stage/migrations/
+          rm -f stage/migrations/002_seed.sql
+          tar -C stage -czf - . | ssh vps "mkdir -p '$DEPLOY_PATH' && tar -xzf - -C '$DEPLOY_PATH'"
+
+      - name: Send image
+        run: |
+          docker save "$IMAGE:${{ github.sha }}" | gzip | ssh vps 'gunzip | docker load'
+
+      - name: Deploy
+        run: ssh vps "cd '$DEPLOY_PATH' && ./deploy.sh '${{ github.sha }}'"
