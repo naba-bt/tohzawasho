@@ -4,7 +4,7 @@
 `deploy.sh` there. The server only needs Docker; nothing is built on it.
 
 Every push to `development` deploys **only when the repository variable `BUILD` is `true`**. Any other value
-(or no variable) skips the job. It can also be started by hand from the Actions tab (same switch applies).
+(or no variable) skips the job. It can also be started by hand from the Actions tab, but only on the `development` branch, and the same switch applies.
 
 ## Two stacks, so a deploy never touches the database
 
@@ -85,6 +85,8 @@ Secrets and variables > Actions:
 | Variable (optional) | `SSH_PORT` | only if SSH listens on a port other than 22. |
 | Variable (optional) | `DEPLOY_PATH` | only if the app directory is not `/opt/tohzawasho`. |
 
+The deploy refuses to run when `NEXT_PUBLIC_APP_URL` is `https://` but `COOKIE_SECURE=false` is still in `.env`.
+
 The public URL is **not** a GitHub setting. The build reads `NEXT_PUBLIC_APP_URL` (and the optional
 `NEXT_PUBLIC_STORAGE_BASE_URL`) from the server's `.env` over SSH, so the server's `.env` is the only place
 it is configured. The value is compiled into the app (and into every QR code), so changing it needs a new
@@ -100,7 +102,7 @@ read. Delete the local `deploy_key` files once they are stored.
 3. Streams the image into the server's Docker.
 4. `deploy.sh`: checks the database is up, dumps it to `backups/` (last 10 kept), applies new migrations
    (each in a transaction, tracked in `schema_migrations`; `002_seed.sql` is never applied), starts the new app,
-   waits for its health check, and if it does not come up healthy switches back to the previous image.
+   waits for its health check (`/api/health`, which runs `SELECT 1`, so a wrong database URL or password fails it), and if it does not come up healthy switches back to the previous image. `latest` is only pointed at the new image after it started healthy.
 
 Migrations only move forward: a rollback restores the old app, not the old schema, so write migrations that
 the previous app version can still run against (add columns, do not drop or rename them in one step).

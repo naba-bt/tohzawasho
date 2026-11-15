@@ -23,7 +23,8 @@ env:
 
 jobs:
   deploy:
-    if: ${{ vars.BUILD == 'true' }}
+    # Also pinned to development so a manual run from another branch can never use the deploy secrets.
+    if: ${{ vars.BUILD == 'true' && github.ref == 'refs/heads/development' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,10 +76,18 @@ jobs:
           }
           app_url=$(read_env NEXT_PUBLIC_APP_URL || true)
           storage_url=$(read_env NEXT_PUBLIC_STORAGE_BASE_URL || true)
+          cookie_secure=$(read_env COOKIE_SECURE || true)
           case "$app_url" in
             https://*) ;;
             http://*) echo "::warning::NEXT_PUBLIC_APP_URL is plain http: fine for a test server, but use https (and remove COOKIE_SECURE) before real QR codes are printed" ;;
             *) echo "::error::NEXT_PUBLIC_APP_URL is missing or not a URL in $DEPLOY_PATH/.env on the server"; exit 1 ;;
+          esac
+          case "$app_url" in
+            https://*)
+              if [ "$cookie_secure" = "false" ]; then
+                echo "::error::NEXT_PUBLIC_APP_URL is https but COOKIE_SECURE=false is still set in $DEPLOY_PATH/.env: the session cookie would lose its Secure flag. Remove that line."
+                exit 1
+              fi ;;
           esac
           case "$app_url" in
             *SERVER_IP*|*example.com*) echo "::error::NEXT_PUBLIC_APP_URL in the server's .env is still the placeholder"; exit 1 ;;
@@ -104,9 +113,7 @@ jobs:
         with:
           context: .
           load: true
-          tags: |
-            ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:latest
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
           build-args: |
             NEXT_PUBLIC_APP_URL=${{ steps.urls.outputs.app_url }}
             NEXT_PUBLIC_STORAGE_BASE_URL=${{ steps.urls.outputs.storage_url }}
@@ -123,7 +130,7 @@ jobs:
 
       - name: Send image
         run: |
-          docker save "$IMAGE:${{ github.sha }}" "$IMAGE:latest" | gzip | ssh vps 'gunzip | docker load'
+          docker save "$IMAGE:${{ github.sha }}" | gzip | ssh vps 'gunzip | docker load'
 
       - name: Deploy
         run: ssh vps "cd '$DEPLOY_PATH' && ./deploy.sh '${{ github.sha }}'"

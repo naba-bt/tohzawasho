@@ -17,6 +17,7 @@ const publicRoutes = [
   "/menu",
   "/t",
   "/storage", // file serving; the route itself guards private buckets
+  "/api/health", // container health check; answers ok/not ok only
 ];
 
 // Routes that require super-admin role

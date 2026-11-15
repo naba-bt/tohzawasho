@@ -13,6 +13,7 @@ if [ "$(docker inspect -f '{{.State.Health.Status}}' tohzawasho-db 2>/dev/null |
   exit 1
 fi
 mkdir -p data/storage backups
+chmod 700 backups
 
 app() { docker compose -f docker-compose.app.yml "$@"; }
 
@@ -23,7 +24,12 @@ fi
 
 backup="backups/pre-${TAG}-$(date +%Y%m%d-%H%M%S).sql.gz"
 echo "backing up database to $backup"
-docker exec tohzawasho-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$backup"
+# Dumps hold every customer's data: owner-only, and no half-written file is left behind if pg_dump fails.
+if ! ( umask 077; docker exec tohzawasho-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$backup" ); then
+  rm -f "$backup"
+  echo "database backup failed; not deploying" >&2
+  exit 1
+fi
 ls -1t backups/pre-*.sql.gz | tail -n +11 | xargs -r rm --
 
 export APP_TAG="$TAG"
@@ -43,5 +49,6 @@ else
   exit 1
 fi
 
-# Keep the three newest image tags for quick rollbacks, drop the rest.
+# Keep the three newest image tags for quick rollbacks, drop the rest (and any untagged leftovers).
+docker image prune -f >/dev/null || true
 docker image ls tohzawasho-app --format '{{.ID}} {{.Tag}}' | grep -v ' latest$' | tail -n +4 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
