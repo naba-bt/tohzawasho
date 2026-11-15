@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Runs on the server (from the CI workflow): ./deploy.sh <image-tag>
+# The image tohzawasho-app:<image-tag> must already be loaded into Docker.
+# Order: back up the database, apply new migrations, start the new app, roll back if it is unhealthy.
+# Only the app stack is touched; the database container is never started, stopped or recreated here.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+TAG="${1:?usage: deploy.sh <image-tag>}"
+[ -f .env ] || { echo "missing .env: copy env.example to .env and fill it in first" >&2; exit 1; }
+if [ "$(docker inspect -f '{{.State.Health.Status}}' tohzawasho-db 2>/dev/null || true)" != "healthy" ]; then
+  echo "database is not running: start it once with 'docker compose -f docker-compose.db.yml up -d' (see README)" >&2
+  exit 1
+fi
+mkdir -p data/storage backups
+
+app() { docker compose -f docker-compose.app.yml "$@"; }
+
+PREV=""
+if [ -n "$(app ps --status running -q app)" ]; then
+  PREV=$(app ps -q app | xargs docker inspect -f '{{.Config.Image}}' | sed 's/.*://')
+fi
+
+backup="backups/pre-${TAG}-$(date +%Y%m%d-%H%M%S).sql.gz"
+echo "backing up database to $backup"
+docker exec tohzawasho-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$backup"
+ls -1t backups/pre-*.sql.gz | tail -n +11 | xargs -r rm --
+
+export APP_TAG="$TAG"
+app --profile tools run --rm migrate
+
+if app up -d --wait --wait-timeout 120 app caddy; then
+  docker tag "tohzawasho-app:$TAG" tohzawasho-app:latest
+  echo "deployed $TAG"
+else
+  echo "new version did not become healthy" >&2
+  app logs --tail 60 app >&2 || true
+  if [ -n "$PREV" ] && [ "$PREV" != "$TAG" ]; then
+    echo "rolling back to $PREV" >&2
+    docker tag "tohzawasho-app:$PREV" tohzawasho-app:latest
+    APP_TAG="$PREV" app up -d --wait app caddy
+  fi
+  exit 1
+fi
+
+# Keep the three newest image tags for quick rollbacks, drop the rest.
+docker image ls tohzawasho-app --format '{{.ID}} {{.Tag}}' | grep -v ' latest$' | tail -n +4 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true

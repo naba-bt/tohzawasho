@@ -1,0 +1,39 @@
+# Database stack. Started once by hand (see README) and then left alone: deploys never touch it, so
+# redeploying the app cannot restart, recreate or wipe the database.
+# Lives in /opt/tohzawasho next to the app stack and the shared .env file (see env.example).
+name: tohzawasho-db
+
+services:
+  db:
+    image: postgres:18-alpine
+    container_name: tohzawasho-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    # Sized for a 1 GB server; raise with the RAM.
+    command: >
+      postgres
+      -c shared_buffers=128MB
+      -c effective_cache_size=256MB
+      -c work_mem=4MB
+      -c max_connections=30
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+    # Loopback only: reachable through an SSH tunnel (pgAdmin, the one-off data import), never from outside.
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+# The app stack joins this network to reach the database as tohzawasho-db.
+networks:
+  default:
+    name: tohzawasho
