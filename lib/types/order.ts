@@ -55,8 +55,8 @@ export interface CreateOrderDTO {
     quantity: number;
   }>;
   special_note?: string;
-  gst_rate?: number;
-  service_charge_rate?: number;
+  // GST and service charge are not part of the request: the server reads them from the
+  // restaurant's settings.
 }
 
 export interface UpdateOrderDTO {
@@ -66,8 +66,6 @@ export interface UpdateOrderDTO {
     quantity: number;
   }>;
   special_note?: string;
-  gst_rate?: number;
-  service_charge_rate?: number;
 }
 
 // Menu item search result (for the order search bar)

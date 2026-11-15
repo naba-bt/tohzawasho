@@ -1,7 +1,7 @@
 // app/t/[token]/client.tsx
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Search, UtensilsCrossed, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import {
@@ -19,14 +19,78 @@ import { transformDatabaseToCustomerMenu } from "@/lib/utils/menu-transform";
 
 interface CustomerMenuClientProps {
   menuData: PublicMenuData;
+  /** The table's public token. When given, the menu checks for sold-out dishes while it is open. */
+  token?: string;
 }
+
+// How often an open menu asks which dishes are sold out. The page itself is cached for 15
+// minutes, so without this a "Sold out" change could take that long to show.
+const AVAILABILITY_POLL_MS = 20_000;
 
 export default function CustomerMenuClient({
   menuData,
+  token,
 }: CustomerMenuClientProps) {
   // Transform database format to your existing component format
-  const { restaurant, categories, menuItems } =
-    transformDatabaseToCustomerMenu(menuData);
+  const transformed = useMemo(
+    () => transformDatabaseToCustomerMenu(menuData),
+    [menuData],
+  );
+  const { restaurant, categories } = transformed;
+  const cachedMenuItems = transformed.menuItems;
+
+  // Sold-out ids from the live endpoint; null until the first answer, so the cached page is
+  // what shows meanwhile (and what keeps showing if the endpoint cannot be reached).
+  const [soldOutIds, setSoldOutIds] = useState<Set<string> | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+
+    const load = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch(
+          `/api/t/${encodeURIComponent(token)}/availability`,
+          { cache: "no-store" },
+        );
+        if (!response.ok) return;
+        const body = (await response.json()) as { soldOut?: unknown };
+        if (!cancelled && Array.isArray(body.soldOut)) {
+          setSoldOutIds(new Set(body.soldOut.map(String)));
+        }
+      } catch {
+        // Keep what is already on screen.
+      }
+    };
+
+    load();
+    const timer = setInterval(load, AVAILABILITY_POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [token]);
+
+  // Live answer wins over the cached page; sold-out dishes are listed after the available ones.
+  const menuItems = useMemo(() => {
+    const live = soldOutIds
+      ? cachedMenuItems.map((item) => ({
+          ...item,
+          isAvailable: !soldOutIds.has(item.id),
+        }))
+      : cachedMenuItems;
+    return [
+      ...live.filter((item) => item.isAvailable !== false),
+      ...live.filter((item) => item.isAvailable === false),
+    ];
+  }, [cachedMenuItems, soldOutIds]);
 
   const [searchTerm, setSearchTerm] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");

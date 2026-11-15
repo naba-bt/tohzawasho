@@ -24,26 +24,28 @@ interface LegacyMenuPageProps {
 }
 
 const getMenu = cache(async (businessId: string, tableId: string) => {
-  if (!(await getTableTokenByIds(businessId, tableId))) return null;
+  const token = await getTableTokenByIds(businessId, tableId);
+  if (!token) return null;
   const result = await getPublicMenuData(businessId, tableId);
-  return result.success && result.data ? result.data : null;
+  return result.success && result.data ? { menuData: result.data, token } : null;
 });
 
 export default async function LegacyMenuPage({ params }: LegacyMenuPageProps) {
   const { businessId, tableId } = await params;
 
-  const menuData = await getMenu(businessId, tableId);
-  if (!menuData) notFound();
+  const menu = await getMenu(businessId, tableId);
+  if (!menu) notFound();
 
-  return <CustomerMenuClient menuData={menuData} />;
+  // The token only lets the open menu ask which dishes are sold out; it grants nothing else.
+  return <CustomerMenuClient menuData={menu.menuData} token={menu.token} />;
 }
 
 export async function generateMetadata({ params }: LegacyMenuPageProps) {
   const { businessId, tableId } = await params;
 
-  const menuData = await getMenu(businessId, tableId).catch(() => null);
-  if (menuData) {
-    const { restaurant, table } = menuData;
+  const menu = await getMenu(businessId, tableId).catch(() => null);
+  if (menu) {
+    const { restaurant, table } = menu.menuData;
     return {
       title: `${restaurant.business_name} - Table ${table.table_number}`,
       description: `View the menu for ${restaurant.business_name} located in ${restaurant.location}. Currently serving Table ${table.table_number}.`,

@@ -1,0 +1,89 @@
+// lib/menu/availability.ts
+// Which dishes are sold out right now. The customer menu page is cached for 15 minutes, so a
+// small uncached endpoint (app/api/t/[token]/availability) tells open menus what changed. This
+// module is the shared piece: a very short per-restaurant cache that every menu change drops.
+import { revalidateTag, unstable_cache } from "next/cache";
+import { supabaseAdmin } from "@/lib/supabase/server";
+
+// Short on purpose: the owner's toggle also drops it at once, so this only bounds how often many
+// open menus can reach the database (about once per restaurant every few seconds).
+const SOLD_OUT_CACHE_SECONDS = 5;
+
+export const availabilityTag = (businessId: string) =>
+  `availability-${businessId}`;
+
+/** Drop the cached sold-out list so the next poll sees the owner's change straight away. */
+export function invalidateAvailability(businessId: string) {
+  revalidateTag(availabilityTag(businessId), { expire: 0 });
+}
+
+/** Ids of the restaurant's menu items that are marked sold out (not available). */
+export async function getSoldOutItemIds(businessId: string): Promise<string[]> {
+  const lookup = unstable_cache(
+    async () => {
+      const { data, error } = await supabaseAdmin
+        .from("menu_items")
+        .select("id, menu_categories!inner(business_id)")
+        .eq("menu_categories.business_id", businessId)
+        .eq("is_available", false);
+
+      // Throw so a database error is never stored as "nothing is sold out".
+      if (error) throw error;
+      return (data ?? []).map((row: { id: string }) => row.id);
+    },
+    ["sold-out-items", businessId],
+    {
+      tags: [availabilityTag(businessId)],
+      revalidate: SOLD_OUT_CACHE_SECONDS,
+    },
+  );
+
+  return lookup();
+}
+
+/**
+ * Menu items that cannot be ordered. This is the authoritative, uncached check used when an order
+ * is placed: every id must belong to this business, and none may be sold out.
+ */
+export async function checkItemsOrderable(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  businessId: string,
+  itemIds: string[],
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const ids = [...new Set(itemIds)];
+  if (ids.length === 0) return { ok: true };
+
+  const { data, error } = await supabase
+    .from("menu_items")
+    .select("id, name, is_available, menu_categories!inner(business_id)")
+    .in("id", ids)
+    .eq("menu_categories.business_id", businessId);
+
+  if (error) return { ok: false, error: "Failed to validate order items" };
+
+  const rows = (data ?? []) as Array<{
+    id: string;
+    name: string | null;
+    is_available: boolean | null;
+  }>;
+
+  // Every item must be on this business's own menu
+  if (rows.length !== ids.length) {
+    return { ok: false, error: "One or more items are not on your menu" };
+  }
+
+  const soldOut = rows
+    .filter((row) => row.is_available === false)
+    .map((row) => row.name || "An item");
+  if (soldOut.length > 0) return { ok: false, error: soldOutMessage(soldOut) };
+
+  return { ok: true };
+}
+
+export function soldOutMessage(names: string[]): string {
+  const list = names.join(", ");
+  return names.length === 1
+    ? `${list} is sold out. Please remove it and try again.`
+    : `${list} are sold out. Please remove them and try again.`;
+}
