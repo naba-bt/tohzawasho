@@ -1,8 +1,22 @@
 # Plan: customer self-service ordering, kitchen/bar routing, sold-out labels and bulk consolidation
 
-Status: **proposal for review, revision 4 (after the team's review on this PR and the owner's decision). This PR contains no code.**
+Status: **proposal for review, revision 5 (after the team's review on this PR and the owner's decision). This PR contains no code.**
 Base: `development` at `ded9a62` (all line references below are to that commit).
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
+
+### What changed in revision 5
+
+Smaller points from Hemanthlepcha's follow-up and KezangLoday's re-review (Appendix D lists each).
+
+| Area | Revision 4 | Revision 5 (this file) |
+|---|---|---|
+| Outbox worker | Claimed rows with `FOR UPDATE SKIP LOCKED`, sent, then marked them sent, which could hold a row lock during the push call | A **lease**: one short statement claims rows by moving `next_attempt_at` forward, the send happens **outside any transaction**, then the row is marked sent. The tick uses `pg_try_advisory_xact_lock` only for the short claim step (section 14.8, S36) |
+| Estimate | "5 to 6 weeks" with no scope | **About 7 weeks for everything (34 to 37 days); 5 to 6 weeks (28 to 31 days) for the core without location mode 5b and push 8b** (section 16) |
+| Joining a table | Described two ways (Send in the flowchart, Add in the text) | **Tapping Send is the one trigger.** After the captain allows, the friend's My list merges into Our order and nothing is sent automatically (7.3, 8.1, E69, E83) |
+| Invite link | A secret in a URL, against T9 | Swapped for a cookie and the URL stripped on arrival, `Referrer-Policy: no-referrer`, token kept out of logs, and it **expires after 30 minutes** with a new one on demand (7.7, T9, T22) |
+| Decline | Blocked that browser for the day at once | A **5-second Undo on Decline** (7.2, E72) |
+| Waiting screen | Plain "Staff will confirm" text | Shows the **table number large** and "Show this screen to any staff member" (8.1) |
+| Decisions | D20 to D26 proposed | **KezangLoday agrees with D20 to D26** (section 17) |
 
 ### What changed in revision 4
 
@@ -53,7 +67,7 @@ Earlier history, for orientation: revision 2 replaced a staff-opened table sessi
 | See how we will test it | section 19 |
 | See how each review comment was handled | Appendix D |
 
-**What I need from the review of revision 4:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D26), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
+**What I need from the review of revision 5:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D26), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
 
 ---
 
@@ -207,7 +221,7 @@ Two assumptions:
 | T6 | **Price or id tampering.** Edited requests change prices or tax. | Browser sends numbers. | The browser sends only ids, quantities and notes. Prices, tax and service charge are read from the database. This also fixes F10 for staff ordering. | None. |
 | T7 | **Ordering sold-out items.** A stale page or a script orders an unavailable item. | F8: no server check. | Every submission is validated against live availability; sold-out lines are rejected with a clear message (section 11). | None. |
 | T8 | **Double submission.** A retry or double tap creates two orders. | Slow network. | A required, client-generated request id per submission, unique within its scope (customer device, or staff user and restaurant), with a hash of the content so reusing a key for a different order is refused (section 14.2). | None. |
-| T9 | **Session theft or fixation.** Someone takes or plants a session token. | Token in a URL, or guessable. | 256-bit random token, only its hash is stored (like staff sessions), `HttpOnly`, `Secure`, `SameSite=Lax`, never put in a URL, a new token for every session. | Malware on the customer's phone. |
+| T9 | **Session theft or fixation.** Someone takes or plants a session token. | Token in a URL, or guessable. | 256-bit random token, only its hash is stored (like staff sessions), `HttpOnly`, `Secure`, `SameSite=Lax`, **the session cookie token is never put in a URL**, a new token for every session. The one token that does travel in a URL is the captain's short-lived **invite link**; it is swapped for a cookie on arrival and handled as described in section 7.7 and T22. | Malware on the customer's phone. |
 | T10 | **Cross-table or cross-business access.** A session for table 5 orders for table 6 or another restaurant. | Tampered ids. | The table and business are taken only from the session record, never from the request. Every query is scoped by them and every table that holds restaurant data carries `business_id` (section 14.2). Tests try to cross over (section 19). | None if tests stay in place. |
 | T11 | **Staff misuse.** Lines deleted after serving, orders quietly changed. | Insider. | Audit table for session and line events; cancelling needs a reason; served lines cannot be deleted. | An owner changing their own records. |
 | T12 | **Walk-out.** Without waiters, nobody notices a table that left. | No one watching. | Open tables older than a threshold are highlighted; closing an unpaid table needs a reason, writes the tab off and is reported. | Customers can still leave; this only makes it visible. |
@@ -220,7 +234,7 @@ Two assumptions:
 | T19 | **Location denied, inaccurate or forged.** | Permission refused, weak signal indoors, mock GPS, or a direct request with copied coordinates. | Staff-accept mode needs no location at all, so a refusal never blocks a customer. Location mode: denied or unknown goes to the owner as an OK or No request (default) or is refused (a setting); inaccurate readings use the reported accuracy and a generous radius; a forged position cannot be detected and is **accepted as a residual risk**, which is why that mode carries the abuse fallback and why it is opt-in. | Forged location in location mode. |
 | T20 | **Forged forwarding headers.** A caller sets `X-Forwarded-For` or `X-Real-IP` to look like another address. | `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry, which the caller can set unless the edge overwrites it. | One canonical client IP, set by our own reverse proxy and **overwritten on every request**; the application is reachable only through that proxy. If the deployment cannot guarantee this, IP-based features (rate limits keyed on IP) are turned off or given a very high ceiling (section 14.8). IP is never used to prove presence. | A deployment that bypasses the proxy; the startup check and test S24 guard against it. |
 | T21 | **Late or replayed approvals.** An owner taps Accept after a request expired, after the order changed, or after the table closed. | Slow owner, two owner devices, stale screen. | Requests expire after 3 minutes; an approval is bound to the request id **and** a hash of the exact content; a closed or paid session cancels its requests; the first answer wins and the second is told so (section 7.5). | None. |
-| T22 | **Invite link forwarded.** The captain's invite link is passed to someone not at the table. | The link grants joining. | It joins only this table's current session, expires when the session ends, and the captain can reset it at any time; every join is announced by name on all phones and any member can be removed; the setting "only the captain sends" limits what a joiner can do. | Whoever the group itself shares the link with. |
+| T22 | **Invite link forwarded.** The captain's invite link is passed to someone not at the table. | The link grants joining. | It joins only this table's current session, **expires 30 minutes after it was created** (or when the session ends), is swapped for a cookie and removed from the URL on arrival, is sent with `Referrer-Policy: no-referrer` and never written to request logs; the captain can create a new one at any time; every join is announced by name on all phones and any member can be removed; the setting "only the captain sends" limits what a joiner can do. | Whoever the group itself shares the link with. |
 
 ---
 
@@ -264,7 +278,7 @@ In steps:
 2. On the first **Send** at a table with no open session, the phone sends a request. The customer sees "Staff will confirm your table in a moment. Your order is saved."
 3. The owner's screen shows an orange card: table number, the items and total, and how long ago. **Accept** or **Decline**, one tap.
 4. **Accept does two things at once**: it opens the table with this phone as the **captain**, and it sends the order to the stations. There is no second tap.
-5. **Decline** closes the request. The phone sees "We could not confirm your table. Please ask the owner." and that browser cannot ask again for the rest of the day (the owner can undo this with Reset).
+5. **Decline** shows a **5-second Undo** on the owner's screen, so a misclick is caught before a real table is locked out. After that it closes the request. The phone sees "We could not confirm your table. Please ask the owner." and that browser cannot ask again for the rest of the day (the owner can undo this later with Reset).
 6. Friends join through the captain (section 7.3). Once admitted, **anyone in the table can send** with no more staff taps (setting "Who can send", default "anyone in the table").
 7. Payment, an owner action or 2 idle hours ends the table (section 7.4). Every phone is back to browse-only, and a link saved from yesterday shows the menu only.
 
@@ -307,7 +321,8 @@ The customer pays by Bhutan QR before the first order is accepted. We already ha
 - **The captain** is the first member: the phone the owner accepted, or in location mode the first phone to check in. The captain admits and removes people and holds the invite link.
 - **Who can send** (setting): **anyone in the table** (default in staff-accept mode, because a person admitted each member) or **only the captain** (suggested for location mode). Guests who cannot send see "Pema is placing the order" and a button **Ask Pema to send**.
 - **Joining.**
-  - Staff accept: the captain's phone has **Invite friends**, a QR code and a **Share** button for WhatsApp. The link works only for this table's current session, stops working when the session ends, and the captain can reset it. A friend can also scan the table QR and tap Add; the captain's phone shows "Karma wants to join. **Allow** / No". If the captain does not answer in 60 seconds the owner gets the request (section 7.5). **Joining is never automatic.**
+  - Staff accept: the captain's phone has **Invite friends**, a QR code and a **Share** button for WhatsApp. The link works only for this table's current session, **expires 30 minutes after it was created**, stops working when the session ends, and the captain can create a new one at any time (section 7.7 describes how the link is handled). A friend who scans the table QR instead can add items to **My list** as usual; **the one trigger for joining is tapping Send** at a table that already has an open session. The captain's phone then shows "Karma wants to join. **Allow** / No". If the captain does not answer in 60 seconds the owner gets the request (section 7.5). **Joining is never automatic.**
+  - **What happens to the friend's My list.** When the captain taps Allow (or the friend arrives through the invite), the friend's My list **merges into Our order straight away** as unsent lines that show the friend's name. **Nothing is sent automatically**: the friend (or anyone, per the setting) reviews the shared list and taps Send. The friend sees "You joined Table 5. Your items are in Our order, check them and send."
   - Location mode: a phone that checks in near the restaurant at a table that has members asks to join, and the captain taps Allow.
 - **Removing someone.** The captain removes a member with one tap; their unsent items leave the basket and that browser is blocked from the table for the session. A member who was admitted by the owner or by an earlier captain can be removed only by the owner, so a newcomer cannot push out the people who were there first.
 - **Takeover (when only the captain sends).** A guest taps "I'll place the order". The captain's phone shows Allow or No. **No answer is not a yes**: after 60 seconds the owner is asked "Pema wants to place the orders for Table 5 and the captain is not answering. Allow / No". The owner can also assign the captain at any time. If the captain's phone dies, the owner assigns a new one.
@@ -391,6 +406,12 @@ New requests, held orders and bill requests raise sound, the repeating alarm and
 | Flags | `HttpOnly`, `Secure` (production), `SameSite=Lax`, path `/` |
 | Lifetime | until the session ends; the server decides, not the cookie |
 | Scope | maps to exactly one member in exactly one session (or to a pending request). A new session issues a new token. |
+
+**The invite link is a secret in a URL, so it has its own handling rules** (this is the only token that is ever in a URL, T9):
+- **Swapped for a cookie on arrival.** `POST /api/join/[inviteToken]` admits the browser, sets `tzs_table`, and redirects to a clean URL, so the token is not left in the address bar, history or a screenshot.
+- **`Referrer-Policy: no-referrer`** is sent on the join page and on the redirect, so the token cannot leak through a referrer header.
+- **Kept out of logs.** Request logging, error reports and the audit table record the route without the token (the path segment is redacted before logging).
+- **Short-lived.** It expires **30 minutes after it was created** (setting `invite_expiry_minutes`), works only for this session, and the captain can create a new one at any time, which also invalidates the old one. A group that is still at the table loses nothing; a forwarded link goes stale (T22).
 
 **A cookie belongs to one browser, not to one phone.** Chrome and Safari on the same phone have separate cookies, so do the in-app browsers that camera scanners, WhatsApp and Facebook open, and so does a private window. Consequences, all accepted and designed for:
 - The **same person can appear twice** ("Guest 2" and "Guest 3"). Harmless.
@@ -476,7 +497,9 @@ sequenceDiagram
 |---|---|---|
 | Menu, feature off for this restaurant | The menu as today | Browse only |
 | Menu, not yet at a table | The menu with **Add** buttons; items go into **My list**, which stays on the phone | Browse, build a list |
-| First Send, waiting for staff | "Staff will confirm your table in a moment. Your order is saved." | Wait, or cancel the request |
+| First Send, waiting for staff | The **table number in large type** and "Staff will confirm your table in a moment. Your order is saved." with "Show this screen to any staff member", so a missed alarm becomes a quick check at the counter | Wait, or cancel the request |
+| Send at a table that already has an open session | "Asking to join Table 5..." (the captain sees Allow or No) | Wait |
+| Allowed to join | "You joined Table 5. Your items are in Our order, check them and send." | Review the shared list, send |
 | Staff declined, or the request expired | "We could not confirm your table. Please ask the owner." (expired: "Please ask at the counter") | Back to the menu |
 | At the table, captain | **Our order**: items grouped by person, your own items first, one total, **Send to kitchen**, **Invite friends** | Add, change, send, invite, remove a member, allow a join |
 | At the table, joined friend | The same list with each line showing who added it | Add, change own items, send (if "anyone can send") |
@@ -556,7 +579,7 @@ One screen with one big card per table. The card colour says what to do:
 |---|---|---|
 | Grey | Empty | none |
 | Green | Ordering (shows number of people and the captain's name) | none |
-| Orange | **Needs you**: a request (a table wants to order, a join, a large order, and so on). The card shows the items and total. | **Accept** or **Decline**, one tap each |
+| Orange | **Needs you**: a request (a table wants to order, a join, a large order, and so on). The card shows the items and total. | **Accept** or **Decline**, one tap each (Decline keeps a 5-second Undo) |
 | Blue | Bill asked for | Take payment, close table |
 | Small badge "To serve" | Items are Ready | **Serve all** |
 
@@ -757,6 +780,7 @@ CREATE TABLE public.business_settings (
     CHECK (unknown_location_policy IN ('ask_owner','block')),
   unknown_location_grace_minutes integer NOT NULL DEFAULT 0 CHECK (unknown_location_grace_minutes BETWEEN 0 AND 30),
   request_expiry_minutes integer NOT NULL DEFAULT 3,
+  invite_expiry_minutes integer NOT NULL DEFAULT 30,
   session_idle_minutes integer NOT NULL DEFAULT 120,
   empty_session_minutes integer NOT NULL DEFAULT 10,       -- "empty" = no non-cancelled lines, in every mode
   empty_session_max_minutes integer NOT NULL DEFAULT 30,
@@ -871,7 +895,8 @@ CREATE TABLE public.table_sessions (
   status text NOT NULL CHECK (status IN ('open','closed')),
   start_mode text NOT NULL CHECK (start_mode IN ('staff_accept','location_auto')),
   captain_device_id uuid,
-  invite_token_hash text,                          -- the captain's invite link; reset by replacing it
+  invite_token_hash text,                          -- the captain's invite link; a new one replaces the old
+  invite_expires_at timestamptz,                   -- created at + invite_expiry_minutes (30)
   bill_requested_at timestamptz,
   first_sent_at timestamptz,
   is_test boolean NOT NULL DEFAULT false,          -- practice table
@@ -1001,7 +1026,7 @@ Push needs three new server settings (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `
 |---|---|
 | `POST /api/t/[token]/request` | Staff accept: first Send of a new table (items, `client_request_id`, optional position when the hint is on). Returns "waiting for staff" or the result. |
 | `POST /api/t/[token]/checkin` | Location mode: check in with the optional position and accuracy; returns the role (captain, waiting to join, waiting for owner, refused). |
-| `POST /api/t/[token]/join` and `POST /api/join/[inviteToken]` | Ask to join (captain taps Allow) or join through the captain's invite link. |
+| `POST /api/t/[token]/join` and `POST /api/join/[inviteToken]` | Ask to join (captain taps Allow; triggered by Send, section 7.3) or join through the captain's invite link. The invite endpoint sets the cookie and redirects to a clean URL, sends `Referrer-Policy: no-referrer` and redacts the token from logs (section 7.7). |
 | `GET  /api/table-session` | State: role, members, the shared list, the table's lines and statuses. |
 | `PUT  /api/table-session/basket` | Add, change or remove list lines. A member may change only their own lines; the captain any. |
 | `POST /api/table-session/send` | Place the order (anyone, or only the captain, per the setting). Required `client_request_id`; atomic. |
@@ -1032,7 +1057,7 @@ Owner actions are server actions in the existing style (return `{ success, data?
 
 **A scheduler is needed.** Database timestamps decide *what is due*, but nothing executes work when no request arrives. Batch close, request expiry, basket-waiting and unattended-bar warnings (E30, E56), alarm repeats and push delivery need a runner. The existing cleanup schedule (`docs/data-migration-runbook.md`) is daily, which is far too slow.
 
-- **Runner:** a timer on the VPS (cron or a systemd timer) calls `POST /api/internal/tick` every minute with `Authorization: Bearer $CRON_SECRET`. The endpoint compares the secret in constant time, is not exposed to the public internet beyond that secret (or is bound to localhost), and takes a Postgres **advisory lock** so overlapping ticks skip instead of running twice.
+- **Runner:** a timer on the VPS (cron or a systemd timer) calls `POST /api/internal/tick` every minute with `Authorization: Bearer $CRON_SECRET`. The endpoint compares the secret in constant time, is not exposed to the public internet beyond that secret (or is bound to localhost). Overlapping ticks must not run the same work twice: the tick uses **`pg_try_advisory_xact_lock`** (a transaction-level lock, because a session-level advisory lock on a pooled connection can leak or be released from a different connection), and only for the **short claim step** below. The actual work and any network call happen outside that transaction.
 - **Jobs in a tick** (each idempotent): close due batches, expire requests, expire sessions (idle, empty), raise reminders, deliver the outbox. The daily cleanup stays separate. A failed job is logged and retried on the next tick.
 - Decisions stay in SQL, as before; the tick only triggers them.
 
@@ -1056,7 +1081,7 @@ CREATE TABLE public.notification_outbox (
 ```
 
 - The row is **written in the same transaction** as the state change (the batch close, the new request, the new order).
-- The worker claims due rows with `FOR UPDATE SKIP LOCKED`, sends (screen broadcast and push), marks them sent, and retries with backoff on failure.
+- **The worker uses a lease, not a long lock.** One short statement claims due rows and pushes their `next_attempt_at` into the future: `UPDATE notification_outbox SET next_attempt_at = now() + interval '1 minute', attempts = attempts + 1 WHERE id IN (SELECT id FROM notification_outbox WHERE status = 'pending' AND next_attempt_at <= now() ORDER BY id LIMIT 50 FOR UPDATE SKIP LOCKED) RETURNING *`. The row lock lives only for that statement. The worker then **sends (screen broadcast and push) outside any transaction**, and afterwards marks the row `sent`. If the process crashes after claiming, the lease simply runs out and the row is picked up again, so the push call never happens inside a row lock and never holds one of the 10 pool connections while it waits. Failures retry with backoff.
 - Screens **deduplicate visible events by `dedupe_key`**. Push is described as **best effort**: at least once to our own screens, and no promise of exactly-once delivery to an external push service.
 - A crash and restart is part of the tests (S29).
 
@@ -1111,10 +1136,11 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E66 | The customer edits the order while the request is pending | The approval is bound to the exact content, so the edit needs a new request |
 | E67 | Two owner devices answer the same request | The first answer wins; the other sees "Already answered" |
 | E68 | The invite link is forwarded, or the invite QR is photographed | It works only for this table's current session, the captain can reset it, joins are announced by name and members can be removed (T22) |
-| E69 | A friend scans the table QR instead of using the invite | The captain gets Allow or No; if the captain is silent for 60 seconds the owner can allow |
+| E69 | A friend scans the table QR instead of using the invite | Their My list stays private until they tap Send; that Send is the one trigger and asks the captain Allow or No. If the captain is silent for 60 seconds the owner can allow |
 | E70 | A customer refuses location while the optional hint is on | The card shows "Not shared"; ordering continues |
 | E71 | One person or script floods requests, with or without cookies | Per-table caps (1 open per device, 3 open per table, 5 per 10 minutes); repeat requests merge into one card; the alarm repeats at most 3 times per card; a restaurant-wide flood raises one notice offering "Pause customer ordering" and never blocks other tables. **Residual:** a script that knows a table's token can keep that one table from getting a request through (T5) |
-| E72 | A genuine customer was declined by mistake | The owner clears the block with Reset; the customer asks at the counter |
+| E72 | A genuine customer was declined by mistake | A 5-second Undo on Decline catches a misclick; later the owner clears the block with Reset and the customer asks at the counter. The waiting screen shows the table number large so staff can recognise the table |
+| E83 | A friend who joined has items in My list | When allowed (or invited) the list merges into Our order as unsent lines with the friend's name; nothing is sent automatically (section 7.3) |
 | E73 | The idle lock happened and a different party sits at the table with the old unpaid tab | New phones need the owner's choice (E51); members of the old session can only send a `resume` request, accepted for up to 6 hours after the last activity |
 | E81 | A former member asks to resume after an idle lock from far away | The request reaches the owner, who sees the table and the tab and can decline; nothing reaches a station and nothing is added to the tab until the owner accepts (T1, S3, S27) |
 | E82 | A staff-accept session ends up with no live lines (5-second Undo, customer cancel, kitchen cancel) | It is "empty" in every mode: it closes after 10 minutes without activity or 30 in total, and its tab is closed at Nu. 0 so it never blocks the next party (section 7.4, S35) |
@@ -1205,7 +1231,7 @@ Each phase is one or more small PRs into `development`, each reviewable on its o
 | **8b. Push notifications** | service worker; subscriptions; sending through the outbox | 7, 8a | 3 days |
 | **9. Polish** | analytics split; accessibility; docs | 6, 7, 8a | 2 days |
 
-Rough total: **5 to 6 weeks** of focused work for one developer. A reviewer called the earlier 4 to 5 weeks tight, and this is still an estimate to be corrected by whoever builds it. Dropping the captain's automatic takeover, the Wi-Fi match and the per-IP limit removed work, and adding the scheduler, the outbox and the request mechanism added some back.
+Rough total: the phases above add up to **34 to 37 working days, about 7 weeks** for one developer, **including** location mode (5b, 3 days) and push (8b, 3 days). The **core without 5b and 8b is 28 to 31 days, about 5 to 6 weeks**, which is what a first release needs (staff accept, sound and the repeating alarm). A reviewer called the earlier 4 to 5 weeks tight, and this is still an estimate to be corrected by whoever builds it. Dropping the captain's automatic takeover, the Wi-Fi match and the per-IP limit removed work, and adding the scheduler, the outbox and the request mechanism added some back.
 
 Order of work: phases 1, 2 and 3 first and in parallel (they touch different files, and 1 and 3 fix bugs that exist today for every restaurant); then 4 and 5a in parallel; then 6, 7 and 8a in parallel; then 5b after the pilot, then 8b and 9. Sound and the repeating alarm ship **before** push because push is best effort and iPhones need a Home Screen install.
 
@@ -1234,7 +1260,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 
 ## 17. Decisions
 
-"Answered" items come from the owner's walkthrough and replies on 2026-11-14 (Appendix C). "Agreed" means the reviewers on this PR agreed. The rest have a recommendation, so a plain "agreed" is a valid answer.
+"Answered" items come from the owner's walkthrough and replies on 2026-11-14 (Appendix C). "Agreed" means the reviewers on this PR agreed. KezangLoday has agreed with D20 to D26 (re-review of revisions 3 and 4). The rest have a recommendation, so a plain "agreed" is a valid answer.
 
 | ID | Question | Status and answer | Who decides |
 |---|---|---|---|
@@ -1343,6 +1369,8 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S33 | A resume request from a former member after an idle lock, and from a different phone | Former member: owner card with the tab; nothing is added until Accept. Different phone: the unpaid-tab choice applies |
 | S34 | A cookie-less flood of requests against one table, and against all tables the script knows | Per-table cap (5 per 10 minutes); one merged card; the alarm repeats at most 3 times; other tables are unaffected; one restaurant-wide notice, no block |
 | S35 | A staff-accept session emptied by the 5-second Undo, a customer cancel or a kitchen cancel | Closes after 10 minutes without activity or 30 in total; the tab is closed at Nu. 0 and excluded from reports; the next party is not blocked |
+| S36 | The outbox worker and the tick under load; a crash after claiming | No push or network call runs inside a transaction or a row lock (a test hook asserts there is no open transaction during send); an unsent row is retried after its lease; overlapping ticks never process the same row twice |
+| S37 | The invite link: used twice, after 30 minutes, after the captain made a new one, and in the logs | Swapped for a cookie and redirected to a clean URL; refused when expired or replaced; `Referrer-Policy: no-referrer` present; the token never appears in request logs or error reports |
 
 **Manual QA script** on the seeded dev data: scan, build a list, send, Accept on the owner screen, a friend joins by the invite link and by Allow, items added from both, kitchen and bar progress, sold-out toggle live, owner serves all, bill, pay, re-scan after close, idle lock by shortening the setting, an expired request, two owner devices answering. Location mode: a far position faked in the browser's developer tools, a refused permission. The seed gains a `bar` user and a practice table.
 
@@ -1452,6 +1480,24 @@ This table lists every point from the three reviews of revision 2 and where revi
 | The 10-minute "nothing sent" timeout and the lost basket | Basket edits count as activity, there is a 30-minute hard cap, and unsent lines are kept for 30 minutes (7.4) |
 | A first captain is accepted without in-restaurant proof | Said plainly (T17, 7.2). In the default staff-accept mode a person chooses the first captain |
 | D7, D13, D16 | Agreed; D16 needs a waiting message and a timeout, now in 7.5 and 8.1 |
+
+### Hemanthlepcha, follow-up (smaller points, of revision 3)
+
+| Point | Handling |
+|---|---|
+| 4. The outbox worker breaks the plan's own lock rule; use a lease; the tick should use `pg_try_advisory_xact_lock` | Lease-based claiming with the send outside any transaction, and a transaction-level advisory lock only for the short claim step (14.8, S36) |
+| 5. The estimate does not match the phase table (34 to 37 days) | The estimate now says about 7 weeks for everything and 5 to 6 weeks for the core without 5b and 8b (section 16) |
+| 6. Joining is described two ways; what happens to a friend's My list | Send is the one trigger; on Allow the My list merges into Our order and nothing is sent automatically (7.3, 8.1, E69, E83) |
+| 7. The invite link is a secret in a URL (against T9) | Swapped for a cookie and redirected to a clean URL, `Referrer-Policy: no-referrer`, token kept out of logs, 30-minute expiry (7.7, T9, T22, S37) |
+
+### KezangLoday, re-review of revisions 3 and 4
+
+| Point | Handling |
+|---|---|
+| Every point handled; agrees with D20 to D26 | Recorded in section 17 |
+| A 5-second Undo on Decline | Added (7.2, E72) |
+| The waiting screen: table number large and "Show this screen to any staff member" | Added (8.1) |
+| Optional: invite links expire after about 30 minutes, captain can create a new one | Adopted (7.3, 7.7, 14.3, T22) |
 
 ### Hemanthlepcha, second review (of revision 3, commit 606986e)
 
