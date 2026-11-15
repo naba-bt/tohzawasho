@@ -61,6 +61,7 @@ export default function MenuItemCard({
           : "cursor-default opacity-60"
       }`}
       onClick={isAvailable ? onClick : undefined}
+      aria-disabled={!isAvailable}
     >
       <div className="relative">
         {/* Food Image with improved fallback */}
@@ -125,11 +126,11 @@ export default function MenuItemCard({
             )}
           </div>
 
-          {/* Unavailable overlay */}
+          {/* Sold out overlay: big and plain, so nobody has to guess why a dish can't be opened */}
           {!isAvailable && (
-            <div className="absolute inset-0 bg-black/40 flex items-center justify-center z-20">
-              <span className="bg-black/70 text-white text-[10px] font-semibold px-2 py-1 rounded-full tracking-wide">
-                Currently Unavailable
+            <div className="absolute inset-0 bg-black/45 flex items-center justify-center z-20">
+              <span className="bg-white text-red-700 text-sm font-bold px-3 py-1.5 rounded-full tracking-wide shadow">
+                Sold out
               </span>
             </div>
           )}

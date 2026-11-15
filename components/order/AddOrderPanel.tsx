@@ -14,8 +14,6 @@ interface AddOrderPanelProps {
   tableId: string;
   tableNumber: string;
   existingOrder?: Order | null; // provided in edit mode
-  defaultGstRate: number;
-  defaultServiceChargeRate: number;
   onBack: () => void;
   onOrderPlaced: () => void;
   /** Called just before a NEW order is sent, so the page can ignore this device's own realtime INSERT. */
@@ -64,8 +62,6 @@ export default function AddOrderPanel({
   tableId,
   tableNumber,
   existingOrder,
-  defaultGstRate,
-  defaultServiceChargeRate,
   onBack,
   onOrderPlaced,
   onOrderUpdated,
@@ -210,8 +206,6 @@ export default function AddOrderPanel({
         result = await updateOrder(existingOrder.id, {
           items,
           special_note: specialNote,
-          gst_rate: defaultGstRate,
-          service_charge_rate: defaultServiceChargeRate,
         });
       } else {
         // The realtime INSERT can arrive before this request resolves, so flag it first
@@ -220,8 +214,6 @@ export default function AddOrderPanel({
           table_id: tableId,
           items,
           special_note: specialNote,
-          gst_rate: defaultGstRate,
-          service_charge_rate: defaultServiceChargeRate,
         });
       }
 

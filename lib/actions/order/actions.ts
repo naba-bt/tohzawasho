@@ -13,8 +13,8 @@ import {
   UpdateOrderDTO,
 } from "@/lib/types/order";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
+import { checkItemsOrderable } from "@/lib/menu/availability";
 import {
   getCurrentUserBusinessId,
   getCurrentUserContext,
@@ -42,6 +42,39 @@ function makeOrderItemKey(menuItemId: string, sizeId: string): string {
 
 function createOrderLineId(): string {
   return `line-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function clampRate(value: unknown): number {
+  const rate = Number(value ?? 0);
+  if (!Number.isFinite(rate)) return 0;
+  return Math.min(100, Math.max(0, rate));
+}
+
+// GST and service charge always come from the restaurant's own settings, never from the caller:
+// a request body (or a stale page) must not be able to change what an order is charged.
+async function getBusinessTaxRates(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  supabase: any,
+  businessId: string,
+): Promise<
+  | { success: true; gstRate: number; serviceChargeRate: number }
+  | { success: false; error: string }
+> {
+  const { data, error } = await supabase
+    .from("business_information")
+    .select("gst_rate, service_charge_rate")
+    .eq("id", businessId)
+    .single();
+
+  // Fail closed: without the settings we do not guess a rate.
+  if (error || !data) {
+    return { success: false, error: "Could not read the restaurant's tax settings" };
+  }
+  return {
+    success: true,
+    gstRate: clampRate(data.gst_rate),
+    serviceChargeRate: clampRate(data.service_charge_rate),
+  };
 }
 
 function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] {
@@ -233,14 +266,12 @@ export async function getBusinessIdForClient(): Promise<string | null> {
 export async function getOrderPageBootstrap(): Promise<{
   success: boolean;
   tables?: TableWithOrder[];
-  taxSettings?: TaxSettings;
   error?: string;
 }> {
   try {
-    const [tablesResult, taxResult] = await Promise.all([
-      getTablesWithOrderStatus(),
-      getTaxSettings(),
-    ]);
+    // Only the tables: GST and service charge are read from the restaurant's settings on the
+    // server when an order is saved, so the page no longer needs them.
+    const tablesResult = await getTablesWithOrderStatus();
 
     if (!tablesResult.success) {
       return {
@@ -249,17 +280,9 @@ export async function getOrderPageBootstrap(): Promise<{
       };
     }
 
-    if (!taxResult.success) {
-      return {
-        success: false,
-        error: taxResult.error || "Failed to fetch tax settings",
-      };
-    }
-
     return {
       success: true,
       tables: tablesResult.tables || [],
-      taxSettings: taxResult.data,
     };
   } catch (error) {
     console.error("Error fetching order bootstrap data:", error);
@@ -383,9 +406,12 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (!built.success || !built.items)
       return { success: false, error: built.error };
 
+    const rates = await getBusinessTaxRates(supabase, businessId);
+    if (!rates.success) return { success: false, error: rates.error };
+
     const subtotal = built.items.reduce((sum, i) => sum + i.subtotal, 0);
-    const gstRate = data.gst_rate ?? 0;
-    const serviceChargeRate = data.service_charge_rate ?? 0;
+    const gstRate = rates.gstRate;
+    const serviceChargeRate = rates.serviceChargeRate;
     const total =
       subtotal +
       subtotal * (gstRate / 100) +
@@ -483,6 +509,29 @@ export async function updateOrder(
         }
       }
 
+      // New demand (a new line, or a higher quantity than the order already holds) must be an
+      // item on this menu that is not sold out. Lines the order already holds can stay as they
+      // are, so an item that sold out after it was ordered does not block editing the rest.
+      const oldQtyByKey = new Map<string, number>();
+      for (const oldItem of oldItems) {
+        const key = makeOrderItemKey(oldItem.menu_item_id, oldItem.size_id);
+        oldQtyByKey.set(key, (oldQtyByKey.get(key) ?? 0) + oldItem.quantity);
+      }
+      const newDemandItemIds = requestedItems
+        .filter(
+          (req) =>
+            req.quantity >
+            (oldQtyByKey.get(makeOrderItemKey(req.menu_item_id, req.size_id)) ??
+              0),
+        )
+        .map((req) => req.menu_item_id);
+      const orderable = await checkItemsOrderable(
+        supabase,
+        businessId,
+        newDemandItemIds,
+      );
+      if (!orderable.ok) return { success: false, error: orderable.error };
+
       const oldSnapshotByKey = new Map<
         string,
         { item_name: string; size_name: string; unit_price: number }
@@ -577,10 +626,18 @@ export async function updateOrder(
       items = nextItems;
     }
 
+    // An edit of the lines is priced at the restaurant's current rates (as the order page always
+    // did); a note-only edit keeps the rates the order already has. The caller's values are ignored.
+    let gstRate: number = existingOrder.gst_rate ?? 0;
+    let serviceChargeRate: number = existingOrder.service_charge_rate ?? 0;
+    if (data.items) {
+      const rates = await getBusinessTaxRates(supabase, businessId);
+      if (!rates.success) return { success: false, error: rates.error };
+      gstRate = rates.gstRate;
+      serviceChargeRate = rates.serviceChargeRate;
+    }
+
     const subtotal = items.reduce((sum, i) => sum + i.subtotal, 0);
-    const gstRate = data.gst_rate ?? existingOrder.gst_rate ?? 0;
-    const serviceChargeRate =
-      data.service_charge_rate ?? existingOrder.service_charge_rate ?? 0;
     const total =
       subtotal +
       subtotal * (gstRate / 100) +
@@ -619,21 +676,6 @@ export async function updateOrder(
       error: error instanceof Error ? error.message : "Failed to update order",
     };
   }
-}
-
-// ---------------------------------------------------------------------------
-// Update only tax rates (owner adjusts GST / service charge in summary view)
-// ---------------------------------------------------------------------------
-
-export async function updateOrderTaxRates(
-  orderId: string,
-  gstRate: number,
-  serviceChargeRate: number,
-): Promise<{ success: boolean; order?: Order; error?: string }> {
-  return updateOrder(orderId, {
-    gst_rate: gstRate,
-    service_charge_rate: serviceChargeRate,
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -974,16 +1016,14 @@ async function buildOrderItems(
   businessId: string,
   items: Array<{ menu_item_id: string; size_id: string; quantity: number }>,
 ): Promise<{ success: boolean; items?: OrderItemDetail[]; error?: string }> {
-  // Every item must be on this business's own menu; sizes are looked up by id below
-  const itemIds = [...new Set(items.map((i) => i.menu_item_id))];
-  const { data: ownItems } = await supabase
-    .from("menu_items")
-    .select("id, menu_categories!inner(business_id)")
-    .in("id", itemIds)
-    .eq("menu_categories.business_id", businessId);
-  if ((ownItems?.length ?? 0) !== itemIds.length) {
-    return { success: false, error: "One or more items are not on your menu" };
-  }
+  // Every item must be on this business's own menu and not sold out; sizes are looked up by id
+  // below. This is the authoritative check: the customer and staff screens only mirror it.
+  const orderable = await checkItemsOrderable(
+    supabase,
+    businessId,
+    items.map((i) => i.menu_item_id),
+  );
+  if (!orderable.ok) return { success: false, error: orderable.error };
 
   const result: OrderItemDetail[] = [];
   for (const item of items) {

@@ -936,8 +936,8 @@ export default function CategoryCard({
                             {item.name}
                           </h4>
                           {!item.is_available && (
-                            <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-muted text-muted-foreground shrink-0">
-                              Unavailable
+                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700 shrink-0">
+                              Sold out
                             </span>
                           )}
                         </div>
@@ -999,8 +999,8 @@ export default function CategoryCard({
                           }
                           title={
                             item.is_available
-                              ? "Mark as unavailable"
-                              : "Mark as available"
+                              ? "Mark as sold out"
+                              : "Mark as available again"
                           }
                           className={
                             item.is_available

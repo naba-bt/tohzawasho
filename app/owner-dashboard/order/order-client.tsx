@@ -47,8 +47,6 @@ type ActivePanel = {
 
 export type OrderPageInitialData = {
   tables: TableWithOrder[];
-  gstRate: number;
-  serviceChargeRate: number;
 };
 
 export default function OrderClient({
@@ -73,12 +71,6 @@ export default function OrderClient({
   const [isLoading, setIsLoading] = useState(initialData === null);
   const [error, setError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
-  const [defaultGstRate, setDefaultGstRate] = useState(
-    initialData?.gstRate ?? 0,
-  );
-  const [defaultServiceChargeRate, setDefaultServiceChargeRate] = useState(
-    initialData?.serviceChargeRate ?? 0,
-  );
   // Per-table unread count — incremented on new events, cleared when the user opens the table
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   // Per-table notification history — populated alongside the top banner so
@@ -143,10 +135,6 @@ export default function OrderClient({
 
       if (result.success) {
         setTables(result.tables || []);
-        setDefaultGstRate(result.taxSettings?.gst_rate ?? 0);
-        setDefaultServiceChargeRate(
-          result.taxSettings?.service_charge_rate ?? 0,
-        );
       } else {
         setError(result.error ?? "Failed to fetch order page data");
       }
@@ -673,8 +661,6 @@ export default function OrderClient({
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
             existingOrder={activePanel.existingOrder}
-            defaultGstRate={defaultGstRate}
-            defaultServiceChargeRate={defaultServiceChargeRate}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
             onOrderSubmitting={handleOrderSubmitting}

@@ -22,9 +22,13 @@ import {
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
+import { invalidateAvailability } from "@/lib/menu/availability";
 
 function invalidateMenuCache(businessId: string) {
   revalidateTag(`menu-${businessId}`, { expire: 0 });
+  // Open customer menus poll the sold-out list; a menu change (including the sold-out toggle)
+  // must reach them on the next poll, not after the short cache expires.
+  invalidateAvailability(businessId);
 }
 
 // Bucket-relative file path from a stored storage URL
