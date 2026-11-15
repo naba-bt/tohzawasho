@@ -21,6 +21,12 @@ vi.mock("next/cache", () => ({
 vi.mock("@/lib/auth/business", () => ({
   getOwnedBusinessId: vi.fn(async () => state.businessId),
   getCurrentUserBusinessId: vi.fn(async () => state.businessId),
+  // createOrder checks the caller's role (owner or waiter) through this.
+  getCurrentUserContext: vi.fn(async () =>
+    state.businessId
+      ? { userId: "u1", role: "restaurant-owner", businessId: state.businessId }
+      : null,
+  ),
 }));
 vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => {

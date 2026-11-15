@@ -1,6 +1,7 @@
 "use server";
 
 import { getCurrentUserBusinessId } from "@/lib/auth/business";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
@@ -96,8 +97,11 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Taking payment is the owner's job. Allowlist: kitchen, waiter and any unknown or future
+    // role are refused, as is a caller with no readable role.
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -126,6 +130,10 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       return { success: false, error: "Order not found" };
     if (order.payment_status === "completed")
       return { success: false, error: "Payment already completed" };
+    // Only an open (pending) order can be paid. Any other state, such as a written-off tab, is
+    // refused rather than quietly turned into "completed".
+    if (order.payment_status !== "pending")
+      return { success: false, error: "This order is not open for payment" };
 
     const { data: existingPayment, error: existingPaymentError } =
       existingPaymentResult;
@@ -250,24 +258,29 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       throw insertError;
     }
 
-    // 2) Mark order as paid after payment record is successfully created
-    const { error: updateError } = await supabase
+    // 2) Mark order as paid after payment record is successfully created. The update only
+    // applies to an order that is still pending, so a change made in between (another device,
+    // a state this code does not know) cannot be overwritten with "completed".
+    const { data: paidRows, error: updateError } = await supabase
       .from("orders")
       .update({
         payment_status: "completed",
         updated_at: new Date().toISOString(),
       })
       .eq("id", dto.order_id)
-      .eq("business_id", businessId);
+      .eq("business_id", businessId)
+      .eq("payment_status", "pending")
+      .select("id");
 
-    if (updateError) {
+    if (updateError || !paidRows || paidRows.length === 0) {
       // Best-effort compensation to avoid half-written state (payment row exists while order stays pending).
       await supabase
         .from("payments")
         .delete()
         .eq("id", payment.id)
         .eq("business_id", businessId);
-      throw updateError;
+      if (updateError) throw updateError;
+      return { success: false, error: "This order is not open for payment" };
     }
 
     revalidatePath("/owner-dashboard/order");
@@ -302,8 +315,9 @@ export async function updatePayment(
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -366,8 +380,9 @@ export async function updatePaymentParticipant(
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 

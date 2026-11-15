@@ -19,6 +19,7 @@ import {
   getCurrentUserBusinessId,
   getCurrentUserContext,
 } from "@/lib/auth/business";
+import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -371,8 +372,11 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Staff ordering: the owner, or a waiter where the restaurant has one. Never kitchen, never an
+    // unknown or future role.
+    const access = await requireRole(OWNER_OR_WAITER);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -458,8 +462,9 @@ export async function updateOrder(
   data: UpdateOrderDTO,
 ): Promise<{ success: boolean; order?: Order; error?: string }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await requireRole(OWNER_OR_WAITER);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
     const { data: existingOrder, error: fetchError } = await supabase
@@ -691,28 +696,12 @@ export async function switchOrderTable(
       return { success: false, error: "Order and target table are required" };
     }
 
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // An allowlist, not "anyone but kitchen": an unknown or future role is refused too.
+    const access = await requireRole(OWNER_OR_WAITER);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
-
-    const userContext = await getCurrentUserContext();
-    if (!userContext) return { success: false, error: "User not authenticated" };
-    if (!userContext.role) {
-      return { success: false, error: "Unable to resolve user role" };
-    }
-
-    const userRole = userContext.role as
-      | "restaurant-owner"
-      | "waiter"
-      | "kitchen";
-
-    if (userRole === "kitchen") {
-      return {
-        success: false,
-        error: "Kitchen staff cannot switch tables",
-      };
-    }
 
     const { data: existingOrder, error: orderError } = await supabase
       .from("orders")
@@ -798,59 +787,10 @@ export async function switchOrderTable(
 }
 
 // ---------------------------------------------------------------------------
-// Complete payment
+// (There used to be a completePayment action here and a POST route for it. It marked an order
+// "completed" without recording any payment, checked no role, and nothing in the app called it,
+// so it was removed. Payments are recorded only by recordPayment, which is owner-only.)
 // ---------------------------------------------------------------------------
-
-export async function completePayment(orderId: string): Promise<{
-  success: boolean;
-  order?: Order;
-  error?: string;
-}> {
-  try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
-
-    const supabase = await createSupabaseServerClient();
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !existingOrder)
-      return { success: false, error: "Order not found" };
-    if (existingOrder.payment_status === "completed") {
-      return { success: false, error: "Payment already completed" };
-    }
-
-    const { data: completedOrder, error: updateError } = await supabase
-      .from("orders")
-      .update({
-        payment_status: "completed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
-
-    revalidatePath("/owner-dashboard/order");
-    invalidateOrderTablesCache(businessId);
-    invalidateAnalyticsCache(businessId);
-    notifyAnalyticsUpdate(businessId);
-    return { success: true, order: completedOrder as Order };
-  } catch (error) {
-    console.error("Error completing payment:", error);
-    return {
-      success: false,
-      error:
-        error instanceof Error ? error.message : "Failed to complete payment",
-    };
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Update item status (pending → preparing → served)

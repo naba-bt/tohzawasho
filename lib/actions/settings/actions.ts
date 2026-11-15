@@ -7,6 +7,7 @@ import {
   getCurrentUserBusinessId,
   getOwnedBusinessId,
 } from "@/lib/auth/business";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 
 export interface TaxSettings {
@@ -65,8 +66,10 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Changing what every order is charged is the owner's decision alone.
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     if (settings.gst_rate < 0 || settings.gst_rate > 100) {
       return { success: false, error: "GST rate must be between 0 and 100" };

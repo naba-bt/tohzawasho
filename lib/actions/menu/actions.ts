@@ -23,6 +23,7 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 import { invalidateAvailability } from "@/lib/menu/availability";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 
 function invalidateMenuCache(businessId: string) {
   revalidateTag(`menu-${businessId}`, { expire: 0 });
@@ -63,16 +64,11 @@ export async function uploadMenuItemImage(
   file: File,
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
-    const supabase = await createSupabaseServerClient();
-
-    // Get current user from server-side auth
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return { success: false, error: "User not authenticated" };
-    }
+    // Menu photos are the owner's to upload (the menu setup page is owner-only); a kitchen, waiter
+    // or unknown role may not put files in the menu-items bucket.
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const user = { id: access.userId };
 
     // Validate menu item image
     const validation = validateMenuItemImage(file);
