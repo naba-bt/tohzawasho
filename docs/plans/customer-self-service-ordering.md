@@ -1,8 +1,23 @@
 # Plan: customer self-service ordering, kitchen/bar routing, sold-out labels and bulk consolidation
 
-Status: **proposal for review, revision 7 (after the team's review on this PR and the owner's decision). This PR contains no code.**
-Base: `development` at `ded9a62` (all line references below are to that commit).
+Status: **proposal for review, revision 8 (after the team's review on this PR and the owner's decision). This PR contains no code.**
+Base: `development` at `ded9a62` (line references are to that commit, except where F18 and section 14.9 cite the later merge `f0a6f37`).
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
+
+### What changed in revision 8
+
+Hemanthlepcha's and dnamgyal00's reviews of revisions 6 and 7 (Appendix D lists each point). Most of it is about what happens when a deploy has to be rolled back.
+
+| Area | Revision 7 | Revision 8 (this file) |
+|---|---|---|
+| Order lines after go-live | Release 3 switched reads to the rows **and** stopped writing JSON, so a rollback to release 2 would read stale JSON | **Keep writing both while reads switch**, and stop JSON writes only once the rollback target also reads the rows (14.9). The compatibility test (S42) now runs the previous version against data the new version created and edited |
+| The `bar` role and `written_off` | Classified "expand, safe", assuming the old app fails closed | **Wrong**: the current `completePayment` and `recordPayment` have no role check and reject only `completed`, so a written-off order could become completed and a `bar` user is not universally denied. **Schema first, activation later**: a compatibility release (new **phase 2a**) guards every mutation by role and payment state; `bar` users and `written_off` are created only once it is the rollback target (14.9, F18, D30) |
+| Existing weakness found | Not in the plan | **F18**: today a kitchen or waiter login can complete or record a payment. Phase 2a fixes it for everyone; S14 would fail on today's code |
+| Match phrase | Staff compare a phrase on the card with the phone, which nothing forced | **The card shows three phrases and the owner taps the one seen on the phone.** Still one tap, and the match becomes mandatory. The "one tap" cost wording is corrected and the pilot measures the whole time to accept (7.2, 7.5, D27) |
+| Request expiry | 3 minutes | **5 minutes**, to allow for walking to a table |
+| Undo and consumed list rows | Not specified | **The 5-second Undo returns the rows to Our order** with a version bump; cancelling a single sent line does not (8.2, 14.3, E88, S43) |
+| Client IP test | S24 checked forged headers | S24 also checks the **real client address, IPv4 and IPv6, through Docker's published ports** (a gateway address for everyone would make the IP backstop throttle the whole restaurant), and condition (c) now says **no other container may join the shared `tohzawasho` network** (14.8, D21) |
+| Estimate | 34 to 37 days in full; 28 to 31 for the core | **35 to 39 days in full (about 7 to 8 weeks); 29 to 33 for the core (about 6 to 7 weeks)**, because of phase 2a (section 16) |
 
 ### What changed in revision 7
 
@@ -90,7 +105,7 @@ Earlier history, for orientation: revision 2 replaced a staff-opened table sessi
 | See how we will test it | section 19 |
 | See how each review comment was handled | Appendix D |
 
-**What I need from the review of revision 7:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D29; D29, the migration policy, is new, and D21 changed after the deploy pipeline merged), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
+**What I need from the review of revision 8:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D30; D29 changed and D30, the compatibility release before new roles and states, is new), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
 
 ---
 
@@ -138,7 +153,7 @@ Online payment (payment stays at the counter, recorded by the owner); delivery o
 | **Table** | A physical table with a QR sticker. Row in `restaurant_tables`. |
 | **Tab** | The open `orders` row of a table. Today at most one per table (unique index), completed by payment. |
 | **Start mode** | The per-restaurant setting for how a new table starts ordering: staff accept (default), automatic by location, or pay first (reserved). Section 7.1. |
-| **Request** | A question to the owner (or the captain): a table wants to order, a join, a large order, and so on. It expires after 3 minutes. Section 7.5. |
+| **Request** | A question to the owner (or the captain): a table wants to order, a join, a large order, and so on. It expires after 5 minutes. Section 7.5. |
 | **Check-in** | Location mode only: the location check that lets a phone start or join a table. Repeated at every send. |
 | **Table session** | The period during which people at a table may order. One open session per table. |
 | **Device / member** | One browser on one phone inside a session. (A different browser on the same phone is a different device, section 7.7.) Once admitted it is a member. |
@@ -174,8 +189,9 @@ Online payment (payment stays at the counter, recorded by the owner); delivery o
 | F15 | `/api/*` bypasses the proxy: unauthenticated `/api/*` requests are passed through, so every API handler must authenticate and authorize its callers itself. | `proxy.ts` L90 to L95 |
 | F16 | About 10 files read the order-line shape: `lib/types/order.ts`, order actions, payment actions, analytics actions, the receipt page, `OrderSummary`, `PaymentDialog`, `TableGridView`, `AddOrderPanel`, `order-client`. | grep for `OrderItemDetail` and `.items` on orders |
 | F17 | The business has no stored location and no stored network information. The page is served over HTTPS in production, which browsers require for location. | `business_information` has no coordinates; deployment plan |
+| F18 | **Payment actions have no role check and look only for `completed`.** `completePayment` finds the business through `getCurrentUserContext()`, which resolves a business for any role, rejects only an order that is already `completed`, and is reachable by POST at `/api/order/complete-payment` (the UI does not use it). `recordPayment` has the same two gaps and is what the payment dialog calls. So today a kitchen or waiter login can complete a payment, and an order in any other state (such as the planned `written_off`) could be completed. | `lib/actions/order/actions.ts` L762; `lib/actions/payment/actions.ts` L93; `app/api/order/complete-payment/route.ts` (all at `f0a6f37`) |
 
-Two of these are existing weaknesses that this feature would make worse, so they are part of the plan: **F8** (no availability check on the server) and **F11** (lost updates when two people change the same order).
+Three of these are existing weaknesses that this feature would make worse, so they are part of the plan: **F8** (no availability check on the server), **F11** (lost updates when two people change the same order) and **F18** (payment actions with no role check that accept any state but `completed`).
 
 ---
 
@@ -184,7 +200,7 @@ Two of these are existing weaknesses that this feature would make worse, so they
 1. **The server never trusts the browser.** Prices, tax rates, business, table and station always come from the database or the session. The browser sends only item id, size id, quantity and a note.
 2. **Viewing is public, ordering needs a table that a person admitted.** The QR link and the legacy `/menu/<business>/<table>` link only ever show the menu. In the default mode a staff tap opens the table; in location mode a location claim does.
 3. **Nothing reaches the kitchen from a stranger.** A new table needs staff to accept it (default); later orders come only from admitted members. A phone that is not admitted can build a private list and nothing else.
-4. **One human tap where proof is needed, automatic after that.** The first order of a table gets one tap; after that the table runs itself.
+4. **One human check where proof is needed, automatic after that.** The first order of a table gets one tap on the phrase the phone shows, after a glance at the table; after that the table runs itself.
 5. **We never rely on identifying a phone.** A cookie identifies a browser. The design must work when one person appears twice or hops between browsers.
 6. **One tab per table stays.** Customers add lines to the table's open order. Bill splitting keeps working as it does today.
 7. **Stations are views over lines, not separate orders.** One order, many lines, each line tagged with its station.
@@ -238,7 +254,7 @@ Two assumptions:
 |---|---|---|---|---|
 | T1 | **Old scan.** A customer scanned the table yesterday and orders again from home. | Phone still has the page or cookie. | Browsing is open but sending needs an open session. Starting a new session needs a staff Accept (default mode), so an old scan cannot start a table. An old session ends on payment, owner action, idle expiry (2 hours without orders), the empty timeout or QR replacement, after which the old cookie is useless on its own: a former member who wants to continue after an idle lock sends a **resume request** that the owner answers with one tap (section 7.4), so there is no silent recovery from home. In location mode the location is also checked at every send; that stops honest remote use but can be forged (T19). | A member of a session that is **still open** can keep sending until it ends, even after leaving the restaurant, because a person admitted them. The captain's remove button, the owner's undo and the optional "away" hold (section 7.2) limit this. |
 | T2 | **Shared link.** A customer forwards the link; a remote person opens it. | The link has no secret. | The link only shows the menu. A remote person cannot start a table (needs Accept) or join one (needs the captain's Allow or the invite link, T22). In location mode a forged location is the weak point (T19). | Location mode only discourages remote use. |
-| T3 | **Outsider at another table or in the building.** Someone nearby scans table 5's QR (or a photo of it). | The link is public and nothing in the phone tells table 5 from table 6. | Staff accept: the owner sees the table number, the items, the total and the request's **match phrase**, compares the phrase with the phone at the table (section 7.5) and can decline; a decline blocks that browser for the day. A remote browser that asks for the same occupied table gets its own phrase and its own card row, and accepting the genuine one never authorizes it. An outsider cannot join a real group without the captain's Allow. Location mode: nothing reaches the kitchen unless the captain sends it. In every mode the first order of a session has a **2-minute "Nobody at this table?" undo** after it is sent. | An outsider accepted by a busy owner who did not look; the undo covers the first minutes. In location mode location cannot separate neighbouring tables. |
+| T3 | **Outsider at another table or in the building.** Someone nearby scans table 5's QR (or a photo of it). | The link is public and nothing in the phone tells table 5 from table 6. | Staff accept: the owner sees the table number, the items, the total and **three match phrases**, taps the one the phone at the table shows (section 7.5) and can decline; a decline blocks that browser for the day. A remote browser that asks for the same occupied table gets its own phrase and its own card row, and accepting the genuine one never authorizes it. An outsider cannot join a real group without the captain's Allow. Location mode: nothing reaches the kitchen unless the captain sends it. In every mode the first order of a session has a **2-minute "Nobody at this table?" undo** after it is sent. | An outsider accepted by a busy owner who did not look; the undo covers the first minutes. In location mode location cannot separate neighbouring tables. |
 | T4 | **Fake or swapped sticker.** Someone covers table 5's QR with a link to another site or another table. | Physical access. | Tokens are random (12 hex characters, so they cannot be guessed); the page header always shows restaurant name and table number so a wrong table is obvious; "Replace QR" already exists and now also closes live sessions; staff check stickers daily. | A sticker pointing to a different website cannot be prevented by software. |
 | T5 | **Spam or bots.** A script submits many requests or orders. | Public endpoint. | Staff accept: nothing reaches the kitchen without an Accept. Requests are limited **per table**, because the QR token is public and a script can send requests without cookies: 1 open request per device, 3 open per table, 5 per table per 10 minutes. Requests from one table are grouped on **one card but stay separate rows, each with its own match phrase and Accept**, the request alarm repeats at most 3 times per card, and a restaurant-wide flood raises one notice offering "Pause customer ordering" rather than blocking everyone. Location mode: a script can supply the restaurant's coordinates, become captain of an empty table and send; the limits, the large-order hold, the first-order caps and the **abuse fallback** (section 7.5) bound the damage but **do not authenticate presence**. Owner kill switch "Pause customer ordering". | **Availability:** a script that knows a table's token can keep **that table** from getting a request through (the per-table cap), and costs the owner a few alarms and one notice; other tables are unaffected. The owner's "Pause customer ordering" and a decline that blocks the browser limit it, and staff ordering still works. In location mode a determined script can also cause a bounded nuisance until staff notice. |
 | T6 | **Price or id tampering.** Edited requests change prices or tax. | Browser sends numbers. | The browser sends only ids, quantities and notes. Prices, tax and service charge are read from the database. This also fixes F10 for staff ordering. | None. |
@@ -256,7 +272,7 @@ Two assumptions:
 | T18 | **Browser switching and cleared cookies.** A second browser, an in-app browser (camera scanner, WhatsApp) or a private window on the same phone looks like a new person. | A cookie belongs to one browser. | The design never relies on knowing the phone: duplicates are harmless (two names for one person). A captain who switches browser must be re-admitted: the old browser's Allow, an invite link, or the owner. The "one table per browser" check is a speed bump, not a wall. | A person hopping between browsers. They still need to be admitted to send. |
 | T19 | **Location denied, inaccurate or forged.** | Permission refused, weak signal indoors, mock GPS, or a direct request with copied coordinates. | Staff-accept mode needs no location at all, so a refusal never blocks a customer. Location mode: denied or unknown goes to the owner as an OK or No request (default) or is refused (a setting); inaccurate readings use the reported accuracy and a generous radius; a forged position cannot be detected and is **accepted as a residual risk**, which is why that mode carries the abuse fallback and why it is opt-in. | Forged location in location mode. |
 | T20 | **Forged forwarding headers.** A caller sets `X-Forwarded-For` or `X-Real-IP` to look like another address. | `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry, which the caller can set unless the edge overwrites it. | One canonical client IP, set by our own reverse proxy and **overwritten on every request**; the application is reachable only through that proxy. The merged deploy (PR #28) already has this shape: Caddy in front, no published app port, and Caddy's default of replacing a client-supplied `X-Forwarded-For` (section 14.8; confirmed only by S24). If the deployment cannot guarantee this, IP-based features (rate limits keyed on IP) are turned off or given a very high ceiling (section 14.8). IP is never used to prove presence. | A deployment that bypasses the proxy; the startup check and test S24 guard against it. |
-| T21 | **Late or replayed approvals.** An owner taps Accept after a request expired, after the order changed, or after the table closed. | Slow owner, two owner devices, stale screen. | Requests expire after 3 minutes; an approval is bound to the request id **and** a hash of the exact content; a closed or paid session cancels its requests; the first answer wins and the second is told so (section 7.5). | None. |
+| T21 | **Late or replayed approvals.** An owner taps Accept after a request expired, after the order changed, or after the table closed. | Slow owner, two owner devices, stale screen. | Requests expire after 5 minutes; an approval is bound to the request id **and** a hash of the exact content; a closed or paid session cancels its requests; the first answer wins and the second is told so (section 7.5). | None. |
 | T22 | **Invite link forwarded.** The captain's invite link is passed to someone not at the table. | The link grants joining. | It joins only this table's current session, **expires 30 minutes after it was created** (or when the session ends), is swapped for a cookie and removed from the URL on arrival, is sent with `Referrer-Policy: no-referrer` and never written to request logs; the captain can create a new one at any time; every join is announced by name on all phones and any member can be removed; the setting "only the captain sends" limits what a joiner can do. | Whoever the group itself shares the link with. |
 
 ---
@@ -275,7 +291,7 @@ A **table session** is a server-side record: this table, this restaurant, a stat
 | **Automatic by location** | The phone checks in by location; the first phone becomes the captain; the owner is asked only in exceptions | Normally none | Required, with honest limits (T19) | Opt-in, after the indoor pilot (section 16) |
 | **Pay first** | The customer pays by Bhutan QR before the first order | None | None | **Later.** Needs a way to confirm payment (D20) |
 
-Why staff accept is the default: no phone signal (location, cookie, printed code) can prove that a person is sitting at table 5 right now. Only a person in the room can, or a payment. One tap per group is far less work than writing every order by hand, and after that tap everything is effortless for the table.
+Why staff accept is the default: no phone signal (location, cookie, printed code) can prove that a person is sitting at table 5 right now. Only a person in the room can, or a payment. One tap on the right phrase per group, after a glance at the table (which can mean a short walk), is far less work than writing every order by hand, and after that tap everything is effortless for the table.
 
 ### 7.2 How a table starts
 
@@ -292,7 +308,7 @@ flowchart TD
     F -->|Yes| G["Ask to join: the captain taps Allow, or use the invite link"]
     F -->|No| H["Request to the owner: Table 5 wants to order, with the items and total"]
     H -->|Accept| I["Table opens, this phone is the captain, the order goes to the stations"]
-    H -->|Decline or no answer in 3 minutes| J["Show: we could not confirm your table, please ask the owner"]
+    H -->|Decline or no answer in 5 minutes| J["Show: we could not confirm your table, please ask the owner"]
     G -->|Allowed| K["Your list merges into Our order: review it and tap Send"]
     K --> B
 ```
@@ -300,8 +316,8 @@ flowchart TD
 In steps:
 1. **Browsing is always open.** Anyone who scans can read the menu and build **My list** on their own phone. Nothing is sent and the list lives only in that browser, so this is harmless.
 2. On the first **Send** at a table with no open session, the phone sends a request. The customer sees "Staff will confirm your table in a moment. Your order is saved."
-3. The owner's screen shows an orange card for **this one request**: table number, the items and total, how long ago, and a **match phrase** (two short words such as "Blue tiger") that is also shown in large type on the requesting phone's waiting screen. **Accept** or **Decline**, one tap, after staff glance at the table and see the same phrase on the phone that is asking (section 7.5, "matching the request to a person").
-4. **Accept does two things at once**: it opens the table with **the phone that showed that phrase** as the **captain**, and it sends the order to the stations. There is no second tap, and Accept never authorizes any other phone that asked for the same table.
+3. The owner's screen shows an orange card for **this one request**: table number, the items and total, how long ago, and **three match phrases** (two short words each, such as "Blue tiger", "Red otter", "Green crane"). The requesting phone's waiting screen shows **one** of them in large type. Staff glance at the table, see which phrase the phone shows, and **tap that phrase**. A tap on a phrase that is not the phone's is a mismatch: the request is not accepted and the owner is told to look again. **Decline** is a separate button (section 7.5, "matching the request to a person").
+4. **Tapping the right phrase does two things at once**: it opens the table with **the phone that showed that phrase** as the **captain**, and it sends the order to the stations. There is no second tap, and it never authorizes any other phone that asked for the same table.
 5. **Decline** shows a **5-second Undo** on the owner's screen, so a misclick is caught before a real table is locked out. After that it closes the request. The phone sees "We could not confirm your table. Please ask the owner." and that browser cannot ask again for the rest of the day (the owner can undo this later with Reset).
 6. Friends join through the captain (section 7.3). Once admitted, **anyone in the table can send** with no more staff taps (setting "Who can send", default "anyone in the table").
 7. Payment, an owner action or 2 idle hours ends the table (section 7.4). Every phone is back to browse-only, and a link saved from yesterday shows the menu only.
@@ -321,7 +337,7 @@ flowchart TD
     C -->|No| D{"Where does the phone say it is?"}
     D -->|Away from the restaurant| D1["Show: you seem to be away from the restaurant"]
     D -->|Near the restaurant| E{"Does the table already have members?"}
-    D -->|Cannot tell| F["Request to the owner: OK or No, expires in 3 minutes"]
+    D -->|Cannot tell| F["Request to the owner: OK or No, expires in 5 minutes"]
     F -->|OK| E
     F -->|No or expired| F1["Show: the owner could not confirm you"]
     E -->|No| G["This phone becomes the captain"]
@@ -359,7 +375,7 @@ stateDiagram-v2
     [*] --> Closed
     Closed --> Requested: first order request from a phone
     Requested --> Open: owner accepts, or the location check passes
-    Requested --> Closed: owner declines, or no answer in 3 minutes
+    Requested --> Closed: owner declines, or no answer in 5 minutes
     Open --> Open: members join and orders are sent
     Open --> Closed: payment is recorded
     Open --> Closed: owner closes or resets the table
@@ -407,13 +423,13 @@ Every question to the owner uses **one mechanism**, a request, so expiry, cancel
 | `resume` | A former member asks to continue after an idle lock (section 7.4) | "The owner will confirm in a moment" |
 
 Rules for every request:
-- It **expires after 3 minutes** (setting). The customer then sees "Please ask at the counter" and the owner's card disappears. An approval that arrives for an expired request is **rejected** with a short message to the owner.
+- It **expires after 5 minutes** (setting). The customer then sees "Please ask at the counter" and the owner's card disappears. An approval that arrives for an expired request is **rejected** with a short message to the owner.
 - An approval is bound to the **request id and a hash of the exact content** (items, quantities, table). If the customer edits the order, a new request is needed.
 - A closed or paid session, or a decline, cancels its pending requests.
 - **If two owner devices answer at the same moment, the first answer wins**; the other is told "Already answered".
 - Held lines are not visible to the kitchen and not in the bill until accepted.
-- **Matching the request to a person.** Showing "Table 5" does not tell a genuine request from a remote one: a person with a saved table QR can send a first request while the real party is seated but has not opened a session, and an occupied table would look right on the card. So **every request carries its own match phrase** (two short words from a fixed list, for example colour and animal, unique among the pending requests of the restaurant), shown in large type on the requester's waiting screen and on the owner's card. Staff **compare the two before tapping Accept** (a glance at the phone at the table; no typing). If nobody at the table shows that phrase, the request is declined. The comparison is part of the acceptance workflow, not optional help. The rule is the same for first orders, **joins** (the captain's Allow card shows the friend's phrase and the friend's screen shows it too), **resumes**, takeovers and the other kinds in the table above.
-- **Requests from one table are grouped on one card but stay separate.** The card lists each request on its own row with its own phrase, items and Accept/Decline. **One tap approves exactly one request; there is no "accept all"**, so approving the genuine request can never authorize a remote browser that asked for the same table. The alarm for a request card **repeats at most 3 times**, after which a silent badge stays until someone answers. A restaurant-wide flood (more than 30 requests in 10 minutes) raises **one notice** offering "Pause customer ordering"; it never blocks tables by itself.
+- **Matching the request to a person.** Showing "Table 5" does not tell a genuine request from a remote one: a person with a saved table QR can send a first request while the real party is seated but has not opened a session, and an occupied table would look right on the card. So **every request carries its own match phrase** (two short words from a fixed list, for example colour and animal, unique among the pending requests of the restaurant). The requester's waiting screen shows its phrase in large type. The owner's card shows **three phrases, the right one among two decoys, and the owner taps the one seen on the phone** at the table. That makes the comparison **mandatory**: an Accept is the tap on a phrase, so a reflex tap on "Accept" cannot defeat it, and a wrong phrase is refused (no typing, still one tap). If nobody at the table shows any of the three, the request is declined. The decoys are drawn from the same list and fixed per request, so a guess has a one-in-three chance and a wrong tap is recorded in the audit table. **This costs a glance at the table, which can mean walking there; that is why the request expiry is 5 minutes, and the pilot measures the full time from request to accepted tap, not only the tap.** The rule is the same for first orders, **joins** (the captain's Allow card shows the friend's phrase and the friend's screen shows it too), **resumes**, takeovers and the other kinds in the table above.
+- **Requests from one table are grouped on one card but stay separate.** The card lists each request on its own row with its own three phrases, items and Decline. **One tap on a phrase approves exactly one request; there is no "accept all"**, so approving the genuine request can never authorize a remote browser that asked for the same table. The alarm for a request card **repeats at most 3 times**, after which a silent badge stays until someone answers. A restaurant-wide flood (more than 30 requests in 10 minutes) raises **one notice** offering "Pause customer ordering"; it never blocks tables by itself.
 
 **The undo that is always there.** After the **first order of any session** is sent, that table's card shows **"Nobody at this table?"** for 2 minutes. One tap cancels the order, closes the session and blocks that browser for the day. The kitchen has already been told, so a fake order may start being cooked; the kitchen's "Start" is a deliberate tap, which usually leaves time to undo.
 
@@ -522,7 +538,7 @@ sequenceDiagram
 |---|---|---|
 | Menu, feature off for this restaurant | The menu as today | Browse only |
 | Menu, not yet at a table | The menu with **Add** buttons; items go into **My list**, which stays on the phone | Browse, build a list |
-| First Send, waiting for staff | The **table number and a match phrase (for example "Blue tiger") in large type**, and "Staff will confirm your table in a moment. Your order is saved." with "Show this screen to any staff member". Staff compare the phrase with the one on their card before accepting; a missed alarm becomes a quick check at the counter | Wait, or cancel the request |
+| First Send, waiting for staff | The **table number and a match phrase (for example "Blue tiger") in large type**, and "Staff will confirm your table in a moment. Your order is saved." with "Show this screen to any staff member". Staff look for this phrase among the three on their card and tap it; a missed alarm becomes a quick check at the counter | Wait, or cancel the request |
 | Send at a table that already has an open session | "Asking to join Table 5..." with a match phrase in large type (the captain sees the same phrase with Allow or No) | Wait |
 | Allowed to join | "You joined Table 5. Your items are in Our order, check them and send." | Review the shared list, send |
 | Staff declined, or the request expired | "We could not confirm your table. Please ask the owner." (expired: "Please ask at the counter") | Back to the menu |
@@ -536,7 +552,7 @@ sequenceDiagram
 | Bill asked for | "The owner is coming with your bill" | Ordering more cancels the request |
 | Paused | "Ordering is paused, please ask the owner" | Browse only |
 | Table locked after 2 idle hours | "Tap Add to ask the owner to reopen your table" | Tap Add; the owner confirms with one tap (section 7.4) |
-| Waiting for the owner to reopen | "The owner will confirm in a moment" (after 3 minutes: "Please ask at the counter") | Wait |
+| Waiting for the owner to reopen | "The owner will confirm in a moment" (after 5 minutes: "Please ask at the counter") | Wait |
 | Location mode: checking | "Checking that you are at the restaurant..." | Wait |
 | Location mode: far away | "You seem to be away from the restaurant. Ordering works only at the restaurant." | Browse only |
 | Offline or slow | The list is kept; Send retries safely (same request id) | Wait |
@@ -565,6 +581,7 @@ Pema          Momo x1          Nu. 180
 - **A send consumes the shared list exactly once.** Pressing Send names the exact list rows and versions the customer reviewed, and the server takes those rows and creates their order lines in one atomic statement (14.3). If a second member sends the same rows a moment later, they are already consumed, so nothing is billed twice: the second phone gets "Already sent" and the earlier result (or "The order changed, please check it" if rows changed). Lines added or edited after the screen was reviewed are **not** included in that send; they stay in Our order for the next one. Two portions of the same dish that were deliberately added as two list rows are both valid; this rule is about consuming the same row twice, never about rejecting matching dishes.
 - A submission is **atomic**: all lines are accepted or none. If one line is invalid (sold out, removed from the menu), the server answers with the list of bad lines and nothing is saved; the list marks them and the customer fixes it and sends again.
 - The customer sees the **total** (items, tax and service charge) before sending; the bill is final at the counter (decision D12, answered).
+- **What Undo and cancel do to the shared list.** The **5-second Undo** cancels the whole submission and **returns its rows to Our order**: their `consumed_by_submission_id` is cleared and their version is bumped, so nobody has to re-add everything and no other member's pending send can mistake them for the old rows. **Cancelling a single sent line** cancels that line only; its list row stays consumed and does not come back (the customer adds the dish again if they want it).
 - After sending, the button turns into the status ("Sent, Preparing") with a **5-second Undo**, so nobody sends twice out of doubt. A customer can **cancel a line only while it is still Sent** (not yet Preparing; decision D9, answered). If the kitchen starts it at the same moment, whoever commits first wins and the other gets a clear message. Cancel rights follow **who added the line** (`added_by_device_id`), not who pressed Send and not the display name: if A sends B's line, B can still cancel it while it is Sent, unrelated C cannot, and two people with the same nickname do not share permissions. The captain can cancel any line.
 - A line the kitchen cannot make is cancelled by the kitchen with a reason, the item can be marked sold out in the same tap, the table sees a message, and the bill adjusts.
 - Notes are per **line** (allergies, "no onions") and the order-level note stays as well (F3). The screen says notes are requests, not guarantees.
@@ -605,7 +622,7 @@ One screen with one big card per table. The card colour says what to do:
 |---|---|---|
 | Grey | Empty | none |
 | Green | Ordering (shows number of people and the captain's name) | none |
-| Orange | **Needs you**: a request (a table wants to order, a join, a large order, and so on). Each request has its own row with its **match phrase**, items and total; compare the phrase with the phone at the table. | **Accept** or **Decline** for that request, one tap each (Decline keeps a 5-second Undo). There is no "accept all" |
+| Orange | **Needs you**: a request (a table wants to order, a join, a large order, and so on). Each request has its own row with **three match phrases**, items and total; look at the phone at the table and tap the phrase it shows. | **Tap the phrase** (that is the Accept) or **Decline** for that request (Decline keeps a 5-second Undo). There is no "accept all" |
 | Blue | Bill asked for | Take payment, close table |
 | Small badge "To serve" | Items are Ready | **Serve all** |
 
@@ -805,7 +822,7 @@ CREATE TABLE public.business_settings (
   unknown_location_policy text NOT NULL DEFAULT 'ask_owner'
     CHECK (unknown_location_policy IN ('ask_owner','block')),
   unknown_location_grace_minutes integer NOT NULL DEFAULT 0 CHECK (unknown_location_grace_minutes BETWEEN 0 AND 30),
-  request_expiry_minutes integer NOT NULL DEFAULT 3,
+  request_expiry_minutes integer NOT NULL DEFAULT 5,
   invite_expiry_minutes integer NOT NULL DEFAULT 30,
   session_idle_minutes integer NOT NULL DEFAULT 120,
   empty_session_minutes integer NOT NULL DEFAULT 10,       -- "empty" = no non-cancelled lines, in every mode
@@ -966,7 +983,9 @@ CREATE TABLE public.table_access_requests (        -- every question to the owne
   kind text NOT NULL CHECK (kind IN
     ('first_order','join','unknown_location','large_order','far_send','takeover','resume')),
   submission_id uuid,                              -- the held order, if any
-  match_phrase text NOT NULL,                      -- two short words, unique among pending requests of the business; shown on both screens
+  match_phrase text NOT NULL,                      -- two short words, unique among pending requests of the business; shown on the requester's screen
+  decoy_phrases text[] NOT NULL DEFAULT '{}',      -- two decoys shown on the owner's card beside match_phrase; Accept = tapping match_phrase
+  CONSTRAINT two_decoys CHECK (cardinality(decoy_phrases) = 2),
   payload_hash text NOT NULL,                      -- an approval applies to exactly this content
   status text NOT NULL CHECK (status IN ('pending','approved','declined','expired','cancelled')),
   expires_at timestamptz NOT NULL,                 -- now() + request_expiry_minutes
@@ -996,6 +1015,8 @@ CREATE TABLE public.basket_items (                 -- the shared, unsent list
 );
 -- Unsent lines stay 30 minutes after a session closes without sending and return to the same device;
 -- the cleanup job removes them after that. Consumed rows are kept until then only for the "already sent" answer.
+-- The 5-second Undo of a submission returns its rows: consumed_by_submission_id = NULL, consumed_at = NULL,
+-- version = version + 1 (so a stale send naming the old version is refused). Cancelling one sent line does not.
 -- A send names the exact rows and versions the customer reviewed and consumes them in one statement:
 --   UPDATE basket_items SET consumed_by_submission_id = $s, consumed_at = now()
 --   WHERE session_id = $session AND consumed_by_submission_id IS NULL AND (id, version) IN (...reviewed pairs...)
@@ -1029,7 +1050,9 @@ The "one browser at one table" check reads `table_session_devices` joined to ope
 
 ```sql
 -- 018_roles.sql
--- The waiter role is kept (decision D17); the role check only gains 'bar':
+-- The waiter role is kept (decision D17); the role check only gains 'bar'.
+-- The migration may be applied early, but NO 'bar' user may be created until phase 2a is live and is the
+-- rollback target (section 14.9, D30): the old code does not deny an unknown role everywhere (F18).
 ALTER TABLE public.user_profiles DROP CONSTRAINT user_profiles_role_check;
 ALTER TABLE public.user_profiles ADD CONSTRAINT user_profiles_role_check
   CHECK (role IN ('super-admin','restaurant-owner','waiter','kitchen','bar'));
@@ -1038,6 +1061,8 @@ ALTER TABLE public.user_profiles ADD CONSTRAINT user_profiles_role_check
 -- add: 'table_request_device', 'table_request_business', 'customer_send_device', 'ip_backstop'
 
 -- 020_order_write_off.sql   (lets the owner clear an unpaid tab so the next party can order, section 7.4)
+-- Apply early if wanted, but write 'written_off' only once phase 2a is live and is the rollback target:
+-- the old payment actions refuse only 'completed' and could complete a written-off order (F18, D30).
 -- orders.payment_status: ('pending','completed')  ->  ('pending','completed','written_off')
 -- plus written_off_at, written_off_by, write_off_reason on orders
 -- (an empty tab, section 7.4, is closed as written_off with reason 'empty' and total 0)
@@ -1127,7 +1152,7 @@ CREATE TABLE public.notification_outbox (
 
 **Trusted client IP.** `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry and falls back to `X-Real-IP`. Whether that can be forged depends on what the edge overwrites and whether callers can reach the application directly; some proxy setups append to an incoming value instead of replacing it. Therefore:
 - **What the merged deploy (PR #28, `f0a6f37`) gives us.** `deploy/Caddyfile` uses a plain `reverse_proxy app:3000`, and in `deploy/docker-compose.app.yml` only the Caddy container publishes ports; the app container has none and is reachable only through Caddy on the shared `tohzawasho` network. Caddy's documented default (since version 2.5, when no `trusted_proxies` is configured) is to ignore an `X-Forwarded-For` sent by an untrusted client and to set its own to the connecting address. So with this setup **the first `X-Forwarded-For` entry that `clientIp()` already reads should be trustworthy**, and we do not need a custom `X-Real-IP` header on the VPS. **This is a documented default, not something we have tested**: test S24 must confirm it on the real compose stack before any rule relies on it.
-- The conditions that keep it true are written into the runbook and must not change silently: (a) no `trusted_proxies` in the Caddyfile unless a CDN is put in front, (b) no published port on the app container, (c) the app is never reached around Caddy. **If a CDN is added later**, Caddy must trust that CDN's address ranges and the plan must read the client address the way the CDN documents, then S24 is re-run.
+- The conditions that keep it true are written into the runbook and must not change silently: (a) no `trusted_proxies` in the Caddyfile unless a CDN is put in front, (b) no published port on the app container, (c) the app is never reached around Caddy, **and no other container ever joins the shared external `tohzawasho` network**, because a container on it could reach `app:3000` directly and forge the header, (d) the app sees the **real client address**, which Docker's port publishing can hide in some setups (S24 checks IPv4 and IPv6). If every client appeared as the Docker gateway address, the per-restaurant IP backstop would throttle the whole restaurant, so the startup check also refuses to enable IP-keyed limits when the address it sees is the gateway's. **If a CDN is added later**, Caddy must trust that CDN's address ranges and the plan must read the client address the way the CDN documents, then S24 is re-run.
 - The setting `TRUSTED_IP_HEADER` stays as a safety switch (default `x-forwarded-for`, first entry, behind our Caddy). If the setting is missing or the startup check fails, IP-keyed features are disabled. IP is **never used to prove presence**. Test S24 sends forged forwarding headers through the intended proxy chain.
 
 **Cutover (production, coordinated with Hemanthlepcha).** A write freeze stops new writes but does not settle unpaid tabs, so a frozen database can still contain open orders.
@@ -1157,16 +1182,23 @@ How deploys work now (PR #28): `deploy.sh` takes a database backup, applies each
 | 015 `order_items`, `order_submissions` | New tables; the JSON `orders.items` column stays | Expand, safe. **Switching reads and writes to the new tables is a code change and follows the sequence below** |
 | 016 sessions, devices, requests, basket | New tables | Expand, safe |
 | 017 batches | New table | Expand, safe |
-| 018 roles | Widens the role `CHECK` with `bar` | Expand, safe. A rolled-back app that meets a `bar` user must **fail closed** (no access), which the unknown-role rule already does |
+| 018 roles | Widens the role `CHECK` with `bar` | **Schema expand is safe; creating `bar` users is not, until phase 2a is live.** The old code does not fail closed for an unknown role: `getCurrentUserContext()` resolves a business for any role and `completePayment` and `recordPayment` have no role check (F18). Only `updateItemStatus` has a strict guard |
 | 019 rate-limit kinds | Widens a `CHECK` | Expand, safe |
-| 020 `written_off` | Widens `payment_status`, adds columns | Expand, safe. A rolled-back app could show a written-off tab as unpaid until the next release; accepted and noted |
+| 020 `written_off` | Widens `payment_status`, adds columns | **Schema expand is safe; writing `written_off` is not, until phase 2a is live.** The old `completePayment` and `recordPayment` refuse only `completed`, so after a rollback they could turn a written-off order into `completed`, a change to financial state and not only a wrong display |
 | 021 push, 022 outbox | New tables | Expand, safe |
 
 **Order lines (phase 3), before and after go-live.**
 - **Before the production go-live** (the VPS holds test data only and the importer converts the real data once at the cutover): the new tables and the code that uses them can ship together, because there is no live data and no old app to keep running. This is why phase 3 must land **before** the cutover.
-- **After go-live**, a change of the same size follows four releases: (1) **expand**: create the tables and an idempotent backfill, and the new app writes **both** the JSON column and the rows; (2) **verify**: a check compares every order's JSON totals with its rows; (3) **flip**: the app reads from the rows and stops writing JSON; (4) **contract**: a later migration drops or ignores the JSON column. Orders changed by the old app during step 1's short window are caught by running the backfill again before step 3.
+- **After go-live**, a change of the same size follows four releases, and **both representations stay in step until the release that is the rollback target also reads the rows**: (1) **expand and dual-write**: create the tables, run an idempotent backfill, and the new app writes **both** the JSON column and the rows, still reading JSON; (2) **verify and switch reads**: a check compares every order's JSON totals with its rows, then the app reads from the rows **while still writing both**; (3) **stop JSON writes** only once the release it would roll back to also reads the rows; (4) **contract**: a later migration drops or ignores the JSON column once no rollback target uses it. Why: `deploy.sh` rolls back only the app image, so if a release that had stopped writing JSON were rolled back, the previous app would read a JSON column that stopped receiving changes, show stale lines and could recalculate totals from them. Orders changed by the old app during release 1's short window are caught by running the backfill again before release 2.
 
-**A compatibility test guards the rule** (S42): CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite against it. A migration that breaks the previous app fails the build.
+**New roles and states: schema first, activation later (D30).** Widening a `CHECK` is safe, but the *records* it allows are not safe for a rollback app unless that app handles them. So:
+- A **compatibility release (phase 2a)** goes first: every server mutation checks the caller's role against an allowlist (an unknown role gets nothing), and the payment actions accept only a `pending` order (`completed`, `written_off` and any future state are refused).
+- **Only after phase 2a is live and is the rollback target** may the system create `bar` users (018) or write `written_off` (020). Until then the migrations may be applied, but nothing in the app uses the new values.
+- The alternative, if phase 2a cannot come first, is to document that a rollback past the activating release is not allowed and to restore from the pre-deploy dump instead.
+
+**Rollback target** means the release `deploy.sh` would restore if the new one is unhealthy (the previous image).
+
+**A compatibility test guards the rule** (S42), at the **data** level and not only the schema: CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite against it; then the **new version creates and edits orders** (and, from phase 2a, creates `bar` users and written-off orders), and the **previous version runs against that resulting data** and must show the same lines and totals and accept a following edit, a payment attempt and a role check. A migration, or a release, that breaks the previous app fails the build.
 
 ---
 
@@ -1184,7 +1216,7 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E4 | A member leaves the restaurant but the table stays open | They were admitted by a person, so they can still send until the session ends (T1); the captain can remove them; the optional "away" hold and location-mode checks limit it |
 | E5 | The owner forgets to close a table | Idle lock stops ordering after 2 hours; the tab stays open; long-open tables are highlighted |
 | E6 | Customers leave without paying | The owner closes with reason "walked out" and writes the tab off (E51); it is reported as a loss, not as revenue |
-| E7 | A customer pays, then wants dessert | Payment closes the session; the next Send is a new request (one tap) and the Accept card says "Table 5 paid 10 minutes ago" (E74) |
+| E7 | A customer pays, then wants dessert | Payment closes the session; the next Send is a new request (one tap on the phrase) and the Accept card says "Table 5 paid 10 minutes ago" (E74) |
 | E8 | The owner (or a waiter) moves the table (`switchOrderTable`) | Session and members follow the tab; the header shows the new number |
 | E9 | The QR is replaced or the table is archived during a session | Session closes (`table_replaced`); the tab stays |
 | E10 | Location is unavailable (location mode: GPS off, deep indoors, no signal) | Goes to the owner as a request (default) or is refused (setting); the screen explains in one line how to turn location on. Staff-accept mode never needs location |
@@ -1204,7 +1236,7 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E59 | The restaurant location was set wrongly or the restaurant moves (location features) | The owner confirms the pin again on the map; takes effect at the next check |
 | E60 | Multi-storey building or shared courtyard | Location cannot tell floors apart; accepted; staff accept covers it |
 | E61 | Guests on a terrace at the edge of the radius (location mode) | The "Large" area preset; the check allows for the phone's reported accuracy |
-| E62 | The owner is away from the counter while a request waits | The request expires after 3 minutes; the customer sees "Please ask at the counter"; the owner's alarm repeats; a late tap is rejected (E65); restaurants can choose "Do not allow" for location requests so nothing waits |
+| E62 | The owner is away from the counter while a request waits | The request expires after 5 minutes; the customer sees "Please ask at the counter"; the owner's alarm repeats; a late tap is rejected (E65); restaurants can choose "Do not allow" for location requests so nothing waits |
 | E63 | The owner's phone is asleep or offline | The alarm repeats when the app is opened; push covers a locked phone once it exists; a second owner device can be registered |
 | E65 | Accept is tapped after the request expired | Rejected with a short message; the customer is asked to send again (T21) |
 | E66 | The customer edits the order while the request is pending | The approval is bound to the exact content, so the edit needs a new request |
@@ -1223,7 +1255,10 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E76 | The owner removes or replaces a captain who holds the invite link | The invite link is reset at the same time |
 | E77 | A customer has no smartphone or no data | Staff ordering stays as today |
 | E78 | Two members send the same shared list at the same moment | Each send names the reviewed rows and versions and consumes them once, atomically (8.2, 14.3). The first send wins; the second gets "Already sent" with the earlier result, and nothing is billed twice. Edits made after the review stay in Our order. Two members who each add a portion of the same dish still get both portions |
-| E84 | A remote browser asks for the same occupied table as the real party | Each request has its own match phrase and its own row; staff compare the phrase with the phone at the table; accepting the genuine request never authorizes the remote one (7.5, S38) |
+| E84 | A remote browser asks for the same occupied table as the real party | Each request has its own match phrase and its own row; the owner taps, among three phrases, the one the phone at the table shows (so the match is mandatory); accepting the genuine request never authorizes the remote one (7.5, S38) |
+| E88 | A member undoes a send within 5 seconds, or cancels one sent line | Undo returns the submission's rows to Our order with a version bump, so nothing has to be re-added; a single-line cancel does not return its row (8.2, 14.3, S43) |
+| E89 | The new release is rolled back after it created `bar` users or written-off orders | Not allowed until phase 2a is live and is the rollback target; otherwise restore from the pre-deploy dump (14.9, D30, S42) |
+| E90 | The owner taps a phrase that is not the phone's | The request is not accepted, the owner is told to look again, and the wrong tap is recorded in the audit table (7.5, S38) |
 | E85 | A member who added a line is not the one who sent it | Cancel rights follow `added_by_device_id`, not the submitter or the nickname (8.2, S40) |
 | E86 | A resume is accepted while other former members are still at the table or have left | Only the requesting phone is reauthorized; the others join again like anyone else (7.4, S41) |
 | E87 | An outbox worker is slow, or crashes, while its lease runs out | A small batch and a 10-second send timeout; completion is conditioned on the claim generation; delivery is at least once and duplicates are hidden (14.8, S36) |
@@ -1298,10 +1333,11 @@ Each phase is one or more small PRs into `development`, each reviewable on its o
 |---|---|---|---|
 | **0** | This plan reviewed; open decisions answered | none | review time |
 | **1. Sold out and server rates** | "Sold out" label and wording; server check at submission (owner path too); live availability endpoint; read tax rates on the server. **Fixes F8 and F10 for everyone.** | none | 1 to 2 days |
-| **2. Roles** | add the `bar` role; keep `waiter` unchanged (D17, D25); role matrix in section 5; proxy and screens | none | 1 day |
+| **2a. Guards on every mutation** (compatibility release) | an allowlist of roles on **every** server mutation and API route (an unknown role gets nothing); the payment actions accept only a `pending` order (`completed`, `written_off` and any other state refused); `completePayment`'s route is removed or guarded. **Fixes F18 for everyone and is the rollback target the `bar` role and `written_off` need** | none | 1 to 2 days |
+| **2. Roles** | add the `bar` role (schema only until 2a is live); keep `waiter` unchanged (D17, D25); role matrix in section 5; proxy and screens | 2a for creating `bar` users | 1 day |
 | **3. Order lines and service** | `order_items` and `order_submissions`; shared order service; row locking; short transactions; idempotency scopes; per-line notes; importer change and total comparison. **Fixes F11 for everyone and must land before the production cutover**, when the one-step change is still safe (section 14.9). | 0 | 4 to 5 days |
 | **4. Stations** | `business_settings`; category and item station; line tagging; station screens; owner "All" view and "To serve" list; kitchen and bar sold-out toggle | 2, 3 | 3 days |
-| **5a. Sessions and staff accept** | requests table and the Accept card; sessions, members, invite link and join; shared list with names; captain rules; "Nobody at this table?" undo; unpaid-tab write-off; kill switches; expiry and cleanup | 2, 3 | 5 to 6 days |
+| **5a. Sessions and staff accept** | requests table and the Accept card; sessions, members, invite link and join; shared list with names; captain rules; "Nobody at this table?" undo; unpaid-tab write-off (writing `written_off` only once 2a is live and is the rollback target); kill switches; expiry and cleanup | 2, 2a, 3 | 5 to 6 days |
 | **5b. Location mode and hint** (opt-in) | restaurant location with map; location check at request and send; unknown-location requests; takeover approval; abuse fallback | 5a and the indoor pilot | 3 days |
 | **6. Customer ordering** | public endpoints; My list and Our order UI in plain words; customer live stream; 5-second undo; behind the flag | 3, 4, 5a | 5 days |
 | **7. Consolidation, scheduler and outbox** | batches; prep list view; bulk actions; `tick` endpoint and VPS timer; notification outbox | 4 | 4 days |
@@ -1309,13 +1345,14 @@ Each phase is one or more small PRs into `development`, each reviewable on its o
 | **8b. Push notifications** | service worker; subscriptions; sending through the outbox | 7, 8a | 3 days |
 | **9. Polish** | analytics split; accessibility; docs | 6, 7, 8a | 2 days |
 
-Rough total: the phases above add up to **34 to 37 working days, about 7 weeks** for one developer, **including** location mode (5b, 3 days) and push (8b, 3 days). The **core without 5b and 8b is 28 to 31 days, about 5 to 6 weeks**, which is what a first release needs (staff accept, sound and the repeating alarm). A reviewer called the earlier 4 to 5 weeks tight, and this is still an estimate to be corrected by whoever builds it. Dropping the captain's automatic takeover, the Wi-Fi match and the per-IP limit removed work, and adding the scheduler, the outbox and the request mechanism added some back.
+Rough total: the phases above add up to **35 to 39 working days, about 7 to 8 weeks** for one developer, **including** location mode (5b, 3 days) and push (8b, 3 days). The **core without 5b and 8b is 29 to 33 days, about 6 to 7 weeks**, which is what a first release needs (staff accept, sound and the repeating alarm). A reviewer called the earlier 4 to 5 weeks tight, and this is still an estimate to be corrected by whoever builds it. Dropping the captain's automatic takeover, the Wi-Fi match and the per-IP limit removed work, and adding the scheduler, the outbox and the request mechanism added some back.
 
-Order of work: phases 1, 2 and 3 first and in parallel (they touch different files, and 1 and 3 fix bugs that exist today for every restaurant); then 4 and 5a in parallel; then 6, 7 and 8a in parallel; then 5b after the pilot, then 8b and 9. Sound and the repeating alarm ship **before** push because push is best effort and iPhones need a Home Screen install.
+Order of work: phases 1, 2a and 3 first and in parallel (they touch different files, and 1, 2a and 3 fix bugs that exist today for every restaurant), then phase 2 once 2a is live (2a is also the first thing worth hotfixing on `main`, which has the same payment actions); then 4 and 5a in parallel; then 6, 7 and 8a in parallel; then 5b after the pilot, then 8b and 9. Sound and the repeating alarm ship **before** push because push is best effort and iPhones need a Home Screen install.
 
 ### Acceptance criteria (summary)
 
 - **1:** a sold-out item cannot be ordered by any path; the customer sees "Sold out" within 30 seconds of the toggle; staff ordering respects it.
+- **2a:** no server mutation or API route runs for a role that is not on its allowlist (a kitchen, waiter, unknown or future `bar` login cannot complete or record a payment); a payment can be recorded or completed only on a `pending` order; the previous release's tests and the new release's data pass the S42 data-level check.
 - **2:** the `bar` role exists and the waiter role behaves exactly as before, including moving a table; each role can do exactly what the matrix in section 5 says and nothing else (tested).
 - **3:** two simultaneous updates to one order never lose a change (tested with parallel requests); receipts and payments give the same totals as before for **every** existing order; no push or network call happens inside a row lock; every migration in the phase is classified expand or contract and the compatibility check (S42) passes.
 - **4:** with the bar off, every line goes to the kitchen; with it on, drinks go to the bar; each screen shows only its lines.
@@ -1357,20 +1394,21 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | D13 | Per-line notes (and keep the order-level note) | **Agreed** by all three reviewers (200 characters, rendered as text) | Hemanthlepcha |
 | **D14** | Staff notifications | **Answered.** Sound and push, and an interface that adds no burden. Revised order: sound and the repeating alarm first, push after (D26) | Owner |
 | D15 | Who can send for a table | **Revised by D19.** A setting: anyone in the table (default with staff accept) or only the captain (suggested for location mode) | Owner |
-| D16 | When a phone's location cannot be confirmed (location mode) | **Agreed** by all reviewers, with a waiting message and a 3-minute expiry (now in 7.5 and 8.1). Applies only to location mode | Owner |
+| D16 | When a phone's location cannot be confirmed (location mode) | **Agreed** by all reviewers, with a waiting message and a 5-minute expiry (now in 7.5 and 8.1). Applies only to location mode | Owner |
 | **D17** | Existing waiter accounts | **Answered.** Keep the waiter role; it stays optional and unchanged (section 5) | Owner |
 | D18 | Restaurant Wi-Fi | **Dropped from the first release** (shared guest Wi-Fi, carrier addresses and forwarded-header risks). If added later: explicit network confirmation, only resolves "cannot tell", never overrides "away" | none |
 | **D19** | How does a new table start ordering? | **Answered (2026-11-14).** A per-restaurant setting: **staff accept the first order (default)**, automatic by location (opt-in), pay first (reserved). Proposed by KezangLoday and adopted by the owner | Owner |
 | D20 | Pay first | Proposed: do not build until a payment confirmation source exists (a bank or NQR notification). Run a short spike to find out if one exists; until then the value is reserved in the setting but blocked by a database check | Owner, Hemanthlepcha |
-| D21 | Client IP and per-IP limits | Proposed: behind the merged Caddy setup (no published app port, Caddy sets `X-Forwarded-For`) read the first `X-Forwarded-For` entry, confirm it with S24 on the real stack, keep a startup check, never use IP to prove presence, drop the per-IP check-in limit for a high backstop (14.8, 7.10) | Hemanthlepcha |
+| D21 | Client IP and per-IP limits | **Confirmed by Hemanthlepcha, with two additions to S24** (the real client address over IPv4 and IPv6 through Docker's published ports; no other container on the shared network). Behind the merged Caddy setup (no published app port, Caddy sets `X-Forwarded-For`) read the first `X-Forwarded-For` entry, confirm it with S24 on the real stack, keep a startup check, never use IP to prove presence, drop the per-IP check-in limit for a high backstop (14.8, 7.10) | Hemanthlepcha |
 | D22 | Scheduler and outbox | Proposed: a VPS timer calling a secret-protected `tick` endpoint every minute with an advisory lock, and a notification outbox written in the same transaction as the state change (14.8) | Hemanthlepcha |
 | D23 | Cutover and unpaid tabs | Proposed: drain unpaid tabs before export and stop the cutover if a preflight check is not zero (14.8, 16) | Hemanthlepcha, Owner |
 | D24 | Large-order rule and abuse fallback | Proposed: held above 15 lines, or total quantity 60, or Nu. 5,000; abuse fallback after 3 undos in 30 minutes; request caps **per table** (5 per 10 minutes) with one merged card, at most 3 alarm repeats and one restaurant-wide notice above 30 requests in 10 minutes (7.5, 7.10) | Owner |
 | D25 | Waiters and moving a table | Proposed: keep the waiter's ability to move a table, as today (section 5) | Owner |
 | D26 | Order of notification work | Proposed: sound, alarm and installable app first (phase 8a), push later (phase 8b) | Owner |
-| D27 | Matching a request to a person | Proposed: every request carries a match phrase shown on both screens and compared before Accept; one tap approves one request; applies to first orders, joins, resumes and takeovers (7.5) | Owner |
+| D27 | Matching a request to a person | Proposed (agreed in principle by dnamgyal00 and Hemanthlepcha): every request carries a match phrase shown on the requester's screen; the owner's card shows **three phrases and the owner taps the one the phone shows**, so the match is mandatory and still one tap; one tap approves one request; applies to first orders, joins, resumes and takeovers (7.5). Costs a glance at the table, measured in the pilot | Owner |
 | D28 | Importer ID mapping | Proposed: fresh UUID for every imported line, old id kept in `legacy_line_id`, importer tests with missing ids (14.2, 14.8) | Hemanthlepcha |
-| D29 | Migration policy | Proposed: every migration is backward compatible with the previous app version (expand), destructive changes ship later in their own migration (contract), and CI runs the previous release's tests against the new schema (14.9, S42) | Hemanthlepcha |
+| D29 | Migration policy | Proposed, **revised after Hemanthlepcha and dnamgyal00 held it**: every migration is backward compatible with the previous app version (expand); destructive changes ship later in their own migration (contract); after go-live both representations are written until the rollback target also reads the new one; CI runs the previous release's tests against the new schema **and against data the new release created and edited** (14.9, S42) | Hemanthlepcha |
+| D30 | New roles and states: schema first, activation later | Proposed: ship phase 2a first (role allowlist on every mutation; payment actions accept only a `pending` order) and create `bar` users or write `written_off` only once it is live and is the rollback target; otherwise document that rollback past the activating release is not allowed (14.9, F18) | Hemanthlepcha, Owner |
 
 ---
 
@@ -1379,7 +1417,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | Alternative | Why not (or why only as a setting) |
 |---|---|
 | **Location as the only proof (revision 2's default)** | Location is a claim made by the browser. Anyone can send the restaurant's coordinates to the endpoint, and it does nothing against someone who is inside the restaurant. Kept as an opt-in mode with honest limits (section 7.2). |
-| **Staff approve every order, not just the first** | Too much work at the busiest moment. One tap per table visit is the compromise. |
+| **Staff approve every order, not just the first** | Too much work at the busiest moment. One tap per table visit, on the phrase the phone shows, is the compromise. |
 | **A join code for extra phones** | Friction for every group and a typing step. Replaced by the captain's invite link or an Allow tap. |
 | **Everyone orders for themselves with no shared list** | A stranger's order would go straight to the kitchen, and the group cannot see the whole order. |
 | **Only the captain can send** | Simpler to reason about but makes the group wait for one person. Kept as a setting (suggested in location mode). |
@@ -1428,7 +1466,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S11 | Note or name with markup | Stored and shown as text |
 | S12 | Customer stream asks for another table | Only its own table's events |
 | S13 | Spam beyond caps | 429 and no new rows |
-| S14 | Kitchen, bar or waiter calls an action outside the matrix (a waiter answering a request, closing a table, or taking payment) | 403 |
+| S14 | Kitchen, bar or waiter calls an action outside the matrix (a waiter answering a request, closing a table, or taking payment), through the server action **and** through the API route (including `/api/order/complete-payment`) | 403. **Fails on today's code (F18); fixed by phase 2a** |
 | S15 | Staff accept: Send from a phone with no session and no Accept | Lines are held; nothing reaches a station; nothing in the bill |
 | S16 | Accept after the request expired, with changed content, or after the session closed | Rejected; nothing reaches a station |
 | S17 | Two owner devices answer one request | The first wins; the second is told |
@@ -1438,7 +1476,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S21 | The owner taps "Nobody at this table" | Order cancelled, session closed, that browser blocked for the day |
 | S22 | Inspect the database, request logs and error reports after position checks | No coordinates anywhere, only the result and distance bucket |
 | S23 | A practice order | Absent from reports, receipts and bills |
-| S24 | Forged `X-Forwarded-For` and `X-Real-IP` sent through **the real compose stack** (Caddy in front, app port unpublished); a direct request to the app container; the trusted header missing in production | The IP the app uses is the connecting address, never the forged one; the app is not reachable around Caddy; IP-keyed features are off when the header is untrusted. This test is what confirms Caddy's documented default |
+| S24 | Forged `X-Forwarded-For` and `X-Real-IP` sent through **the real compose stack** (Caddy in front, app port unpublished); a direct request to the app container; the trusted header missing in production; **a request from a real client over IPv4 and over IPv6 through Docker's published ports**; a check that no other container is on the shared `tohzawasho` network | The IP the app uses is the **real client address** for both IPv4 and IPv6 (not the Docker gateway), never the forged one; the app is not reachable around Caddy; IP-keyed limits are off when the header is untrusted or every client looks like the gateway. This test is what confirms Caddy's documented default |
 | S25 | Location mode: a forged near position at an empty table; a far position | The forged one becomes captain (accepted, documented residual) but caps, the large-order hold and the abuse fallback engage; the far one is refused |
 | S26 | Location mode: checked-in then unknown, owner-approved then unknown, expired request, session closed during approval | Fresh location or owner approval each time (or the bounded grace period); late approvals rejected |
 | S27 | Resume after an idle lock; after payment, removal, an owner reset, QR replacement and "Nobody at this table" | Idle: only through a `resume` request the owner accepts, within 6 hours of the last activity; no resume at all in the other cases |
@@ -1452,11 +1490,12 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S35 | A staff-accept session emptied by the 5-second Undo, a customer cancel or a kitchen cancel | Closes after 10 minutes without activity or 30 in total; the tab is closed at Nu. 0 and excluded from reports; the next party is not blocked |
 | S36 | The outbox worker and the tick under load; a crash after claiming | No push or network call runs inside a transaction or a row lock (a test hook asserts there is no open transaction during send); an unsent row is retried after its lease. A **live slow worker** that outlives its lease and a **crashed worker** both end in at-least-once delivery: the duplicate is hidden by event id and the late completion of a stale claim is ignored (conditioned on the claim generation); the test no longer promises "never twice" |
 | S37 | The invite link: used twice, after 30 minutes, after the captain made a new one, and in the logs | Swapped for a cookie and redirected to a clean URL; refused when expired or replaced; `Referrer-Policy: no-referrer` present; the token never appears in request logs or error reports |
-| S38 | A remote request and a genuine request for the same occupied table; also a join and a resume request | Each has its own phrase and row; accepting the genuine request never authorizes the remote browser; there is no "accept all"; the same rule holds for joins and resumes |
+| S38 | A remote request and a genuine request for the same occupied table; also a join and a resume request; the owner taps a decoy phrase | Each has its own phrase and row; tapping the genuine request's phrase never authorizes the remote browser; a decoy tap is refused and recorded; there is no "accept all"; the same rule holds for joins and resumes |
 | S39 | Two members send the same shared list at the same moment with different request keys; two deliberately added portions of the same dish | The rows are consumed once, so nothing is billed twice and the second send gets "Already sent" with the earlier result; edits made after the review are not included; both portions of the same dish remain valid |
 | S40 | A sends B's list line; C tries to cancel it; two members share a nickname; old devices are pruned | B can cancel it while it is Sent, unrelated C cannot, a shared nickname gives no shared permissions, and pruning devices never deletes billed lines |
 | S41 | Resume with two former devices, one still at the table and one gone | Only the requesting phone is reauthorized; the other must join again (captain's Allow) |
-| S42 | Compatibility check: CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite against it | A migration that breaks the previous app version fails the build; this is what makes the expand step safe to deploy (14.9) |
+| S42 | Compatibility check at the **data** level: CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite; then the **new version creates and edits orders** (and, from phase 2a, creates `bar` users and written-off orders), and the **previous version runs against that data** | The previous version shows the same lines and totals and accepts a following edit, a payment attempt and a role check; a written-off order cannot be completed and a `bar` user is denied by the previous version's guards. A migration or release that breaks this fails the build (14.9) |
+| S43 | A member presses Undo within 5 seconds of a send, and another member cancels one sent line | Undo returns the submission's rows to Our order with a version bump (nothing to re-add; a stale send naming the old version is refused); the single-line cancel does not return its row |
 
 **Manual QA script** on the seeded dev data: scan, build a list, send, Accept on the owner screen, a friend joins by the invite link and by Allow, items added from both, kitchen and bar progress, sold-out toggle live, owner serves all, bill, pay, re-scan after close, idle lock by shortening the setting, an expired request, two owner devices answering. Location mode: a far position faked in the browser's developer tools, a refused permission. The seed gains a `bar` user and a practice table.
 
@@ -1473,7 +1512,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | Risk | Mitigation |
 |---|---|
 | Scope is large | Phased PRs, each useful alone; flag off by default; fixes for existing bugs ship first |
-| Staff accept adds one tap per table visit | The card shows the items and total and one tap both opens the table and sends the order; measured in the pilot; location mode is available for restaurants that prefer no tap |
+| Staff accept adds a check per table visit | The card shows the items and total; one tap on the phrase the phone shows both opens the table and sends the order, but it needs a glance at the table, which can mean walking there. The pilot measures the **whole time from request to accepted tap**, not only the tap; the request expiry is 5 minutes; location mode is available for restaurants that prefer no check |
 | The owner is too busy to answer requests | Requests have a clear expiry and customers see "Please ask at the counter"; the alarm repeats; a waiter or second device can be present but only the owner answers (D25 keeps move-table only) |
 | Location is forgeable in location mode | It is opt-in, labelled honestly, and has caps, a large-order hold, an undo and an abuse fallback; staff accept is the default |
 | Location is refused or inaccurate for many customers | The default mode needs no location; in location mode, a plain permission message, accuracy-aware check and an owner fallback; measured in the indoor pilot |
@@ -1487,7 +1526,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | Owners disagree on routing defaults | Per-category and per-item settings; one-time setup prompt |
 | Realtime misses an event | Refetch on reconnect and every 30 seconds |
 
-Success measures (compared before and after in the pilot restaurant): time from order to the first tap on the station screen; taps per order for the owner and the kitchen; time an Accept takes; number of orders the owner typed by hand; share of requests declined, expired or undone; customer complaints about a wrong table or wrong order; kitchen screen response time.
+Success measures (compared before and after in the pilot restaurant): time from order to the first tap on the station screen; taps per order for the owner and the kitchen; the **full time from request to accepted tap, including walking to the table**; wrong-phrase taps; number of orders the owner typed by hand; share of requests declined, expired or undone; customer complaints about a wrong table or wrong order; kitchen screen response time.
 
 ---
 
@@ -1566,6 +1605,27 @@ This table lists every point from the three reviews of revision 2 and where revi
 | The 10-minute "nothing sent" timeout and the lost basket | Basket edits count as activity, there is a 30-minute hard cap, and unsent lines are kept for 30 minutes (7.4) |
 | A first captain is accepted without in-restaurant proof | Said plainly (T17, 7.2). In the default staff-accept mode a person chooses the first captain |
 | D7, D13, D16 | Agreed; D16 needs a waiting message and a timeout, now in 7.5 and 8.1 |
+
+### Hemanthlepcha, review of revisions 6 and 7 (commit ad59260)
+
+| Point | Handling |
+|---|---|
+| D29 1. Stopping JSON writes in the same release that switches reads breaks rollback; extend S42 with data created by the new version | Dual-write continues through the read switch and stops only when the rollback target also reads the rows; S42 now runs the previous version against data the new version created and edited (14.9, S42, D29) |
+| D29 2. Migrations 018 and 020 are classified wrongly; `completePayment` and `recordPayment` check only `completed` and have no role check; separate schema from activation; this is an existing weakness for phase 1 or 2 | Verified in the code (F18). Phase 2a (guards on every mutation) ships first; `bar` users and `written_off` are created only once it is the rollback target; S14 and S42 updated; E89 (14.9, F18, D30, section 16) |
+| D21 confirmed, with a real-client-IP check for IPv4 and IPv6 through Docker's published ports in S24 | Added to S24; the startup check refuses IP-keyed limits when every client looks like the gateway (14.8, S24) |
+| D21: condition (c) should say no other container may join the shared `tohzawasho` network | Added to condition (c) (14.8) |
+| 3. The match phrase turns the first order into more than one tap; nothing forces the comparison; the cost wording and the 3-minute expiry do not allow for walking | The card shows three phrases and the owner taps the one the phone shows (mandatory, one tap); the cost wording is corrected throughout; expiry is now 5 minutes; the pilot measures the full time to accept (7.2, 7.5, D27, E90, section 20) |
+| 4. Say what the 5-second Undo or a line cancel does to rows already consumed | Undo returns the rows with a version bump; a single-line cancel does not (8.2, 14.3, E88, S43) |
+| D28 confirmed; added_by_device_id, resuming only the requesting phone and the join flowchart look right | No change needed |
+
+### dnamgyal00, re-review of revision 7 (commit ad59260)
+
+| Point | Handling |
+|---|---|
+| Caddy and IP description matches the checked configuration; S24 stays a real-stack requirement | No change needed (kept as is) |
+| 1. [P1] Keep JSON writes through the release that switches reads to rows; extend S42 beyond a schema check | Same fix as above (14.9, S42) |
+| 2. [P1] Widening an enum does not make its new records safe for the rollback app (`bar` user, `written_off`); ship a compatibility release first; S42 fixtures with those records | Phase 2a and D30; S42 includes `bar` users and written-off orders and exercises the previous version's real guards (14.9, section 16, S42) |
+| Agrees with D27 and D28; not approving the whole plan until the D29 rollback paths are covered | Both rollback paths are now covered; please confirm |
 
 ### dnamgyal00, re-review of revision 5 (commit 0a4830d)
 
