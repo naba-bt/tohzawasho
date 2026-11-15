@@ -1,12 +1,22 @@
 # Plan: customer self-service ordering, kitchen/bar routing, sold-out labels and bulk consolidation
 
-Status: **proposal for review, revision 3 (after the team's review on this PR and the owner's decision). This PR contains no code.**
+Status: **proposal for review, revision 4 (after the team's review on this PR and the owner's decision). This PR contains no code.**
 Base: `development` at `ded9a62` (all line references below are to that commit).
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
 
+### What changed in revision 4
+
+Hemanthlepcha's review of revision 3 found three weak spots; all three are fixed (Appendix D lists each).
+
+| Area | Revision 3 | Revision 4 (this file) |
+|---|---|---|
+| Resuming after an idle lock | A former member resumed silently within 6 hours, so someone at home could add to an old tab | **Resume is a request that needs one owner tap** (kind `resume`, sections 7.4 and 7.5). No silent recovery |
+| Request flood | A cap of 10 new tables per 10 minutes per restaurant, which a cookie-less script could use up so every real table was refused | The cap is **per table** (5 requests per 10 minutes); repeat requests merge into **one card**; the request alarm repeats at most 3 times per card; a restaurant-wide flood raises **one notice**, never a block. The remaining risk is listed in T5 and E71 |
+| "Empty" sessions | Only location mode had an empty timeout, and staff-accept sessions were wrongly called "never empty" | **"Empty" means no non-cancelled lines, in every mode**, with its own expiry (10 minutes without activity, 30 in total). The empty tab is closed at Nu. 0 |
+
 ### What changed in revision 3
 
-| Area | Revision 2 | Revision 3 (this file) |
+| Area | Revision 2 | Revision 3 |
 |---|---|---|
 | How a table starts ordering | Automatic by location only; the first phone becomes captain | **A per-restaurant setting** (section 7.1): staff accept the first order of a new table (**default**), automatic by location (opt-in), or pay first (later, needs a way to confirm payment) |
 | What location means | Required, treated as proof that someone is at the table | **An optional hint, and weak**: it is a claim made by the browser and anyone can forge it. It is needed only in the location mode, and the threat model now says so (T19) |
@@ -43,7 +53,7 @@ Earlier history, for orientation: revision 2 replaced a staff-opened table sessi
 | See how we will test it | section 19 |
 | See how each review comment was handled | Appendix D |
 
-**What I need from the review of revision 3:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D26), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
+**What I need from the review of revision 4:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D26), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
 
 ---
 
@@ -189,11 +199,11 @@ Two assumptions:
 
 | ID | Threat | How it happens | Mitigation | Residual risk |
 |---|---|---|---|---|
-| T1 | **Old scan.** A customer scanned the table yesterday and orders again from home. | Phone still has the page or cookie. | Browsing is open but sending needs an open session. Starting a new session needs a staff Accept (default mode), so an old scan cannot start a table. An old session ends on payment, owner action, idle expiry (2 hours without orders) or QR replacement, after which the old cookie is useless. In location mode the location is also checked at every send; that stops honest remote use but can be forged (T19). | A member of a session that is **still open** can keep sending until it ends, even after leaving the restaurant, because a person admitted them. The captain's remove button, the owner's undo and the optional "away" hold (section 7.2) limit this. |
+| T1 | **Old scan.** A customer scanned the table yesterday and orders again from home. | Phone still has the page or cookie. | Browsing is open but sending needs an open session. Starting a new session needs a staff Accept (default mode), so an old scan cannot start a table. An old session ends on payment, owner action, idle expiry (2 hours without orders), the empty timeout or QR replacement, after which the old cookie is useless on its own: a former member who wants to continue after an idle lock sends a **resume request** that the owner answers with one tap (section 7.4), so there is no silent recovery from home. In location mode the location is also checked at every send; that stops honest remote use but can be forged (T19). | A member of a session that is **still open** can keep sending until it ends, even after leaving the restaurant, because a person admitted them. The captain's remove button, the owner's undo and the optional "away" hold (section 7.2) limit this. |
 | T2 | **Shared link.** A customer forwards the link; a remote person opens it. | The link has no secret. | The link only shows the menu. A remote person cannot start a table (needs Accept) or join one (needs the captain's Allow or the invite link, T22). In location mode a forged location is the weak point (T19). | Location mode only discourages remote use. |
 | T3 | **Outsider at another table or in the building.** Someone nearby scans table 5's QR (or a photo of it). | The link is public and nothing in the phone tells table 5 from table 6. | Staff accept: the owner sees the table number, the items and the total on the card and can decline; a decline blocks that browser for the day. An outsider cannot join a real group without the captain's Allow. Location mode: nothing reaches the kitchen unless the captain sends it. In every mode the first order of a session has a **2-minute "Nobody at this table?" undo** after it is sent. | An outsider accepted by a busy owner who did not look; the undo covers the first minutes. In location mode location cannot separate neighbouring tables. |
 | T4 | **Fake or swapped sticker.** Someone covers table 5's QR with a link to another site or another table. | Physical access. | Tokens are random (12 hex characters, so they cannot be guessed); the page header always shows restaurant name and table number so a wrong table is obvious; "Replace QR" already exists and now also closes live sessions; staff check stickers daily. | A sticker pointing to a different website cannot be prevented by software. |
-| T5 | **Spam or bots.** A script submits many requests or orders. | Public endpoint. | Staff accept: nothing reaches the kitchen without an Accept, and requests are limited (1 open request per device, 3 per table, 10 new tables per 10 minutes per restaurant; beyond that customers see "Please ask at the counter"). Location mode: a script can supply the restaurant's coordinates, become captain of an empty table and send; the limits, the large-order hold, the first-order caps and the **abuse fallback** (section 7.5) bound the damage but **do not authenticate presence**. Owner kill switch "Pause customer ordering". | In location mode a determined script can cause a bounded nuisance until staff notice. |
+| T5 | **Spam or bots.** A script submits many requests or orders. | Public endpoint. | Staff accept: nothing reaches the kitchen without an Accept. Requests are limited **per table**, because the QR token is public and a script can send requests without cookies: 1 open request per device, 3 open per table, 5 per table per 10 minutes. Repeat requests from one table merge into **one card**, the request alarm repeats at most 3 times per card, and a restaurant-wide flood raises one notice offering "Pause customer ordering" rather than blocking everyone. Location mode: a script can supply the restaurant's coordinates, become captain of an empty table and send; the limits, the large-order hold, the first-order caps and the **abuse fallback** (section 7.5) bound the damage but **do not authenticate presence**. Owner kill switch "Pause customer ordering". | **Availability:** a script that knows a table's token can keep **that table** from getting a request through (the per-table cap), and costs the owner a few alarms and one notice; other tables are unaffected. The owner's "Pause customer ordering" and a decline that blocks the browser limit it, and staff ordering still works. In location mode a determined script can also cause a bounded nuisance until staff notice. |
 | T6 | **Price or id tampering.** Edited requests change prices or tax. | Browser sends numbers. | The browser sends only ids, quantities and notes. Prices, tax and service charge are read from the database. This also fixes F10 for staff ordering. | None. |
 | T7 | **Ordering sold-out items.** A stale page or a script orders an unavailable item. | F8: no server check. | Every submission is validated against live availability; sold-out lines are rejected with a clear message (section 11). | None. |
 | T8 | **Double submission.** A retry or double tap creates two orders. | Slow network. | A required, client-generated request id per submission, unique within its scope (customer device, or staff user and restaurant), with a hash of the content so reusing a key for a different order is refused (section 14.2). | None. |
@@ -315,7 +325,7 @@ stateDiagram-v2
     Open --> Closed: payment is recorded
     Open --> Closed: owner closes or resets the table
     Open --> Closed: nobody orders for 2 hours
-    Open --> Closed: empty timeout in location mode
+    Open --> Closed: no live lines for too long
     Open --> Closed: the table QR is replaced
 ```
 
@@ -323,15 +333,15 @@ Rules:
 - **One open session per table**, enforced by a unique partial index. Several requests may be pending, but a session opens only when one is accepted.
 - **Closing a session never completes the bill.** Idle expiry or an owner reset only stops ordering. The tab stays open until payment, so no revenue is lost. Recording the payment closes the session with reason `paid`.
 - **"Idle" means:** the table has an open, unpaid tab and nobody has sent an order, changed the basket, asked for the bill or answered a request for **2 hours** (decision D8, answered). Having a page open, and a page's own live updates, do **not** count; otherwise a forgotten open phone would keep the session alive for ever.
-- **Empty timeout (location mode only).** A session in which nothing was sent closes after **10 minutes without activity** (basket edits, joins and answers count as activity) **or 30 minutes in total**, whichever comes first. The hard cap stops a squatter from holding a table by touching the basket (T17). In staff-accept mode a session opens together with an order, so it is never empty.
+- **Empty timeout (every mode).** A session is **empty** when it has **no non-cancelled lines**: nothing was sent yet, or everything that was sent was cancelled or undone (the 5-second Undo, a customer's line cancel, a kitchen cancel). An empty session closes after **10 minutes without activity** (basket edits, joins and answers count as activity) **or 30 minutes in total since it became empty**, whichever comes first. The hard cap stops a squatter from holding a table by touching the basket (T17). Staff-accept sessions open together with an order but can become empty afterwards, so they need this rule too. Once a live line exists, the idle rule takes over. When an empty session closes, its tab has nothing to pay and is closed at **Nu. 0** (`written_off` with reason `empty`, excluded from reports), so it never blocks the next party.
 - **The basket is kept.** Unsent lines stay for 30 minutes after a session closes without sending, and come back to the person who added them if they return with the same browser. A group that takes a long time to decide does not lose its list.
 - **What recovery is allowed after each closure:**
 
 | Closed because | What can happen next |
 |---|---|
 | Payment recorded, or the owner closed the table | Menu only. A new party starts a new request (or check-in). |
-| 2 idle hours with an open tab | **Bounded recovery:** a phone that was a member of that session can resume by tapping Add, within 6 hours of the session's last activity. The proof is its own member record. In location mode the location check repeats. New phones over the same tab need the owner (see the next rule). |
-| Empty timeout (location mode) | Nothing was sent, so there is no tab. The basket is kept as described above. |
+| 2 idle hours with an open tab | **Resume needs one owner tap.** A phone that was a member of that session taps Add and sends a `resume` request (section 7.5). The owner's card says "Table 5 is back, tab Nu. 480" and shows the items waiting; **Accept** reopens the table for the phones that were members. There is **no silent recovery**, so nobody at home can add to an old tab. A resume request is accepted for up to 6 hours after the session's last activity; later than that the table is treated as a new party. In location mode the location check repeats as well. New phones over the same tab need the owner's choice (see the unpaid-tab rule below). |
+| Empty timeout (any mode) | No live lines, so nothing to pay. The empty tab is closed at Nu. 0 and the unsent list is kept as described above. |
 | Owner reset | Intended to revoke access: **no recovery.** Everyone is admitted again; blocked phones stay blocked unless the owner clears them. |
 | Table QR replaced | Members are cleared; the tab stays. |
 | "Nobody at this table?" undo, or a Decline | **No recovery.** That browser is blocked for the day. |
@@ -355,6 +365,7 @@ Every question to the owner uses **one mechanism**, a request, so expiry, cancel
 | `large_order` | A submission is over the limits in 7.10 | "The owner will confirm in a moment" |
 | `far_send` | The optional hint is on and the phone is clearly away | "The owner will confirm in a moment" |
 | `takeover` | Only the captain sends, and the captain did not answer | "Waiting for the owner" |
+| `resume` | A former member asks to continue after an idle lock (section 7.4) | "The owner will confirm in a moment" |
 
 Rules for every request:
 - It **expires after 3 minutes** (setting). The customer then sees "Please ask at the counter" and the owner's card disappears. An approval that arrives for an expired request is **rejected** with a short message to the owner.
@@ -362,10 +373,11 @@ Rules for every request:
 - A closed or paid session, or a decline, cancels its pending requests.
 - **If two owner devices answer at the same moment, the first answer wins**; the other is told "Already answered".
 - Held lines are not visible to the kitchen and not in the bill until accepted.
+- **Requests from one table merge into one card** with a count, so a flood does not fill the owner's screen. The alarm for a request card **repeats at most 3 times**, after which a silent badge stays until someone answers. A restaurant-wide flood (more than 30 requests in 10 minutes) raises **one notice** offering "Pause customer ordering"; it never blocks tables by itself.
 
 **The undo that is always there.** After the **first order of any session** is sent, that table's card shows **"Nobody at this table?"** for 2 minutes. One tap cancels the order, closes the session and blocks that browser for the day. The kitchen has already been told, so a fake order may start being cooked; the kitchen's "Start" is a deliberate tap, which usually leaves time to undo.
 
-**Abuse fallback (location mode).** If the undo or Decline is used 3 times in 30 minutes, the restaurant **switches to staff accept for 1 hour**, the owner is notified, and the owner can end the fallback early. A restaurant-wide cap (10 new tables sending a first order in 10 minutes) shows "Please ask at the counter" beyond that and notifies the owner. These reduce harm. They do not prove presence.
+**Abuse fallback (location mode).** If the undo or Decline is used 3 times in 30 minutes, the restaurant **switches to staff accept for 1 hour**, the owner is notified, and the owner can end the fallback early. The per-table request cap and the one-notice rule above apply in every mode. These reduce harm. They do not prove presence.
 
 ### 7.6 Notifications for these events
 New requests, held orders and bill requests raise sound, the repeating alarm and (once push exists) a push notification to the owner (section 10). A new order raises them to its station.
@@ -409,7 +421,9 @@ New requests, held orders and bill requests raise sound, the repeating alarm and
 | Name length | 20 characters |
 | Submissions per device | 6 per 10 minutes; at least 10 seconds apart |
 | Open requests | 1 per device, 3 per table |
-| New tables asking to order, per restaurant | 10 per 10 minutes |
+| New requests per table | **5 per 10 minutes** (the QR token is public, so a cookie-less script is limited by table, not by device). Members of an open session are not requests and are not affected |
+| Restaurant-wide requests | **No blocking cap.** More than 30 in 10 minutes raises one owner notice offering "Pause customer ordering" |
+| Request alarm | repeats at most 3 times per card, then a silent badge |
 | Submissions per table | 40 per hour |
 | Per IP address | **No small allowance.** A high backstop only (for example 300 requests per hour per restaurant and IP), and only when the IP is trusted; tuned from pilot traffic. Limits are mainly per restaurant, table, session and device. |
 | Bigger orders than the caps | placed by the owner |
@@ -473,7 +487,8 @@ sequenceDiagram
 | Item sold out while ordering | The item is greyed with a **Sold out** badge and listed last; a line already in the list is flagged | Remove it; send the rest |
 | Bill asked for | "The owner is coming with your bill" | Ordering more cancels the request |
 | Paused | "Ordering is paused, please ask the owner" | Browse only |
-| Table locked after 2 idle hours | "Tap Add to order again" | Tap Add; a phone that was at the table resumes (section 7.4) |
+| Table locked after 2 idle hours | "Tap Add to ask the owner to reopen your table" | Tap Add; the owner confirms with one tap (section 7.4) |
+| Waiting for the owner to reopen | "The owner will confirm in a moment" (after 3 minutes: "Please ask at the counter") | Wait |
 | Location mode: checking | "Checking that you are at the restaurant..." | Wait |
 | Location mode: far away | "You seem to be away from the restaurant. Ordering works only at the restaurant." | Browse only |
 | Offline or slow | The list is kept; Send retries safely (same request id) | Wait |
@@ -587,7 +602,7 @@ The staff screens must remove work, not add it. These are requirements, not sugg
 2. **Three colours for status, used everywhere:** grey nothing to do, green fine, orange needs you. No other colour carries meaning.
 3. **Sorted by age.** The oldest waiting item is always first; nothing jumps around under the finger. New items appear at the end of their column with a short highlight.
 4. **Undo instead of "Are you sure".** Actions apply at once and show an Undo for 5 seconds. Confirmations are only for destructive steps (close unpaid, cancel a started line).
-5. **Sound, vibration and an alarm that repeats until acknowledged**, and later push as well. A new order, a request and a bill request each have a different sound. If nobody taps within 60 seconds the alarm repeats, so a missed notification is not lost. A visible badge counts unacknowledged items.
+5. **Sound, vibration and an alarm that repeats until acknowledged**, and later push as well. A new order, a request and a bill request each have a different sound. If nobody taps within 60 seconds the alarm repeats, so a missed notification is not lost. A visible badge counts unacknowledged items. **Request alarms repeat at most 3 times per card**, then a silent badge stays, so a flood cannot keep the owner's phone ringing (section 7.5).
 6. **Always on.** The staff screen can be installed on the phone's home screen, keeps the screen awake while open, and shows a clear banner when the connection drops and when it returns. Missed items are reloaded on reconnect.
 7. **Short words and icons.** No acronyms. The same words as the customer sees ("Sent", "Preparing", "Ready", "Served").
 8. **Never block service.** If the live connection fails, the screen falls back to refreshing every 10 seconds rather than showing an error.
@@ -743,7 +758,7 @@ CREATE TABLE public.business_settings (
   unknown_location_grace_minutes integer NOT NULL DEFAULT 0 CHECK (unknown_location_grace_minutes BETWEEN 0 AND 30),
   request_expiry_minutes integer NOT NULL DEFAULT 3,
   session_idle_minutes integer NOT NULL DEFAULT 120,
-  empty_session_minutes integer NOT NULL DEFAULT 10,
+  empty_session_minutes integer NOT NULL DEFAULT 10,       -- "empty" = no non-cancelled lines, in every mode
   empty_session_max_minutes integer NOT NULL DEFAULT 30,
   large_order_lines integer NOT NULL DEFAULT 15,
   large_order_quantity integer NOT NULL DEFAULT 60,
@@ -893,7 +908,7 @@ CREATE TABLE public.table_access_requests (        -- every question to the owne
   session_id uuid REFERENCES public.table_sessions(id) ON DELETE CASCADE,
   device_id uuid NOT NULL REFERENCES public.table_session_devices(id) ON DELETE CASCADE,
   kind text NOT NULL CHECK (kind IN
-    ('first_order','join','unknown_location','large_order','far_send','takeover')),
+    ('first_order','join','unknown_location','large_order','far_send','takeover','resume')),
   submission_id uuid,                              -- the held order, if any
   payload_hash text NOT NULL,                      -- an approval applies to exactly this content
   status text NOT NULL CHECK (status IN ('pending','approved','declined','expired','cancelled')),
@@ -961,6 +976,7 @@ ALTER TABLE public.user_profiles ADD CONSTRAINT user_profiles_role_check
 -- 020_order_write_off.sql   (lets the owner clear an unpaid tab so the next party can order, section 7.4)
 -- orders.payment_status: ('pending','completed')  ->  ('pending','completed','written_off')
 -- plus written_off_at, written_off_by, write_off_reason on orders
+-- (an empty tab, section 7.4, is closed as written_off with reason 'empty' and total 0)
 
 -- 021_push_subscriptions.sql   (phase 8b, after sound and alarm have shipped)
 CREATE TABLE public.push_subscriptions (
@@ -1078,7 +1094,7 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E13 | The legacy `/menu/<business>/<table>` link | Shows the menu only; ordering never works there |
 | E14 | Same phone, two tabs of the same browser | One cookie; one device; request ids prevent duplicates |
 | E15 | Server restarts | No in-memory state; sessions, requests, expiry and batches come from the database; the outbox retries pending notifications |
-| E51 | An earlier party left an unpaid tab and a new party sits down | Before a **new** phone can open a session over the old tab, the owner pays it, writes it off, or deliberately continues it; the Accept card shows "Table 5 still has an unpaid tab of Nu. 480". Phones that were members of that session resume without this question (section 7.4) |
+| E51 | An earlier party left an unpaid tab and a new party sits down | Before a **new** phone can open a session over the old tab, the owner pays it, writes it off, or deliberately continues it; the Accept card shows "Table 5 still has an unpaid tab of Nu. 480". Former members who return after an idle lock send a `resume` request, and the same card shows the unpaid tab so one tap settles both (section 7.4) |
 | E52 | Payment is recorded while a request is still pending | The pending request is cancelled with the session and the customer is told |
 | E53 | A customer scanned the neighbouring table's sticker | The Accept card and the confirm screen name the table in large type; "move table" exists (E8) |
 | E54 | A prankster checks in first at an empty table | Staff accept: the owner sees nobody there and declines. Location mode: the 10-minute and 30-minute timeouts, a guest's request, and the owner's reset (T17) |
@@ -1097,9 +1113,11 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E68 | The invite link is forwarded, or the invite QR is photographed | It works only for this table's current session, the captain can reset it, joins are announced by name and members can be removed (T22) |
 | E69 | A friend scans the table QR instead of using the invite | The captain gets Allow or No; if the captain is silent for 60 seconds the owner can allow |
 | E70 | A customer refuses location while the optional hint is on | The card shows "Not shared"; ordering continues |
-| E71 | One person floods requests | 1 open request per device, 3 per table, 10 new tables per 10 minutes per restaurant; beyond that "Please ask at the counter" |
+| E71 | One person or script floods requests, with or without cookies | Per-table caps (1 open per device, 3 open per table, 5 per 10 minutes); repeat requests merge into one card; the alarm repeats at most 3 times per card; a restaurant-wide flood raises one notice offering "Pause customer ordering" and never blocks other tables. **Residual:** a script that knows a table's token can keep that one table from getting a request through (T5) |
 | E72 | A genuine customer was declined by mistake | The owner clears the block with Reset; the customer asks at the counter |
-| E73 | The idle lock happened and a different party sits at the table with the old unpaid tab | New phones need the owner's choice (E51); members of the old session resume within 6 hours |
+| E73 | The idle lock happened and a different party sits at the table with the old unpaid tab | New phones need the owner's choice (E51); members of the old session can only send a `resume` request, accepted for up to 6 hours after the last activity |
+| E81 | A former member asks to resume after an idle lock from far away | The request reaches the owner, who sees the table and the tab and can decline; nothing reaches a station and nothing is added to the tab until the owner accepts (T1, S3, S27) |
+| E82 | A staff-accept session ends up with no live lines (5-second Undo, customer cancel, kitchen cancel) | It is "empty" in every mode: it closes after 10 minutes without activity or 30 in total, and its tab is closed at Nu. 0 so it never blocks the next party (section 7.4, S35) |
 | E74 | The same party orders again soon after paying | A new request; the card shows how long ago the table paid so the owner can accept at a glance |
 | E75 | The start mode or the abuse fallback changes while sessions are open | Open sessions keep the mode they started with; only new tables use the new mode |
 | E76 | The owner removes or replaces a captain who holds the invite link | The invite link is reset at the same time |
@@ -1197,7 +1215,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 - **2:** the `bar` role exists and the waiter role behaves exactly as before, including moving a table; each role can do exactly what the matrix in section 5 says and nothing else (tested).
 - **3:** two simultaneous updates to one order never lose a change (tested with parallel requests); receipts and payments give the same totals as before for **every** existing order; no push or network call happens inside a row lock.
 - **4:** with the bar off, every line goes to the kitchen; with it on, drinks go to the bar; each screen shows only its lines.
-- **5a:** with staff accept, nothing reaches a station until the owner taps Accept (or the table is already open); an expired or changed request cannot be accepted; a joiner needs the captain's Allow or the invite link; payment and QR replacement close the session; idle expiry never completes a bill; the unsent list survives 30 minutes.
+- **5a:** with staff accept, nothing reaches a station until the owner taps Accept (or the table is already open); an expired or changed request cannot be accepted; a joiner needs the captain's Allow or the invite link; payment and QR replacement close the session; idle expiry never completes a bill and an idle table can be resumed only with the owner's tap; a session with no live lines closes in every mode; the unsent list survives 30 minutes; a request flood against one table does not affect other tables.
 - **5b:** the documented limits of location are stated in the product's help text; a far position is refused; unknown positions follow the policy with expiry; takeover never happens without approval; the abuse fallback engages.
 - **6:** every security test in section 19 passes; a full order from scan to served works on a phone in two taps from the menu (after the table is open).
 - **7:** counts in the prep list match the tickets exactly; a batch notifies once, also with two server instances and after a crash; a missed tick is caught up on the next one.
@@ -1227,7 +1245,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | **D5** | Consolidation: notify only, or hold orders | **Answered.** Never delay; combined view and notification only | Owner |
 | **D6** | Batch window | **Answered.** Rolling window, 5 minutes (settable to off, 10, 15) | Owner |
 | D7 | Normalize order lines into a table before the cutover | **Agreed** by Hemanthlepcha, dnamgyal00 and KezangLoday (14.2). Phases 1 and 3 ship first | Hemanthlepcha |
-| **D8** | Idle limit | **Answered.** 2 hours with an open, unpaid tab and no new orders locks ordering. It never closes the tab or completes the bill, and the limit is a setting | Owner |
+| **D8** | Idle limit | **Answered.** 2 hours with an open, unpaid tab and no new orders locks ordering. It never closes the tab or completes the bill, and the limit is a setting. Resuming after the lock needs one owner tap (7.4) | Owner |
 | **D9** | Customer cancel window | **Answered.** Until the kitchen starts the line | Owner |
 | D10 | Sold-out behaviour | Answered: sold out until the owner resets it, no automatic reset. Addition: kitchen and bar may mark an item sold out, only the owner resets it. **Agreed** by KezangLoday; owner to confirm | Owner |
 | D11 | Block ordering outside opening hours | **Dropped** | none |
@@ -1243,7 +1261,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | D21 | Client IP and per-IP limits | Proposed: use one header overwritten by our own proxy, never use IP to prove presence, drop the per-IP check-in limit for a high backstop (14.8, 7.10) | Hemanthlepcha |
 | D22 | Scheduler and outbox | Proposed: a VPS timer calling a secret-protected `tick` endpoint every minute with an advisory lock, and a notification outbox written in the same transaction as the state change (14.8) | Hemanthlepcha |
 | D23 | Cutover and unpaid tabs | Proposed: drain unpaid tabs before export and stop the cutover if a preflight check is not zero (14.8, 16) | Hemanthlepcha, Owner |
-| D24 | Large-order rule and abuse fallback | Proposed: held above 15 lines, or total quantity 60, or Nu. 5,000; abuse fallback after 3 undos in 30 minutes; 10 new tables per 10 minutes (7.5, 7.10) | Owner |
+| D24 | Large-order rule and abuse fallback | Proposed: held above 15 lines, or total quantity 60, or Nu. 5,000; abuse fallback after 3 undos in 30 minutes; request caps **per table** (5 per 10 minutes) with one merged card, at most 3 alarm repeats and one restaurant-wide notice above 30 requests in 10 minutes (7.5, 7.10) | Owner |
 | D25 | Waiters and moving a table | Proposed: keep the waiter's ability to move a table, as today (section 5) | Owner |
 | D26 | Order of notification work | Proposed: sound, alarm and installable app first (phase 8a), push later (phase 8b) | Owner |
 
@@ -1277,7 +1295,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 **Unit and integration tests** (the repo has Vitest; database-touching tests use the Docker dev database, not mocks, because the important rules live in SQL: unique indexes, row locks, expiry queries, request answers):
 
 - station tagging: every combination of `separate_bar`, category station, item override;
-- session lifecycle and expiry: every transition in 7.4, idle expiry, the empty timeout and its hard cap, the "closing never completes the bill" rule, bounded recovery for each closure reason;
+- session lifecycle and expiry: every transition in 7.4, idle expiry, the empty timeout and its hard cap, the "closing never completes the bill" rule, resume requests and the closure table, emptied sessions;
 - requests: expiry, content binding, first-answer-wins, cancellation when a session closes;
 - captain: invite link and reset, join with Allow, removal rules, takeover needing approval, two simultaneous requests;
 - location (location mode): distance and accuracy cases at the edge of the radius, missing position, very poor accuracy, the optional grace period;
@@ -1292,7 +1310,7 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 |---|---|---|
 | S1 | Order with no cookie | 401 |
 | S2 | Order with a cookie from a closed session | 401 |
-| S3 | Order with an idle-expired session | 401 and the session is marked closed; only a former member can resume, within 6 hours (S27) |
+| S3 | Order with an idle-expired session | 401 and the session is marked closed; a former member can only send a `resume` request, and nothing reaches a station until the owner accepts (S27) |
 | S4 | Table 5's cookie, body names table 6 or another business | The body is ignored; the order lands on table 5 only |
 | S5 | Prices, tax rate or station sent in the body | Ignored; server values used |
 | S6 | Sold-out item in a submission | 409, nothing saved |
@@ -1316,12 +1334,15 @@ Order of work: phases 1, 2 and 3 first and in parallel (they touch different fil
 | S24 | Forged `X-Forwarded-For` and `X-Real-IP` through the intended proxy chain; the trusted header missing in production | The IP used does not change; IP-keyed features are off when the header is untrusted |
 | S25 | Location mode: a forged near position at an empty table; a far position | The forged one becomes captain (accepted, documented residual) but caps, the large-order hold and the abuse fallback engage; the far one is refused |
 | S26 | Location mode: checked-in then unknown, owner-approved then unknown, expired request, session closed during approval | Fresh location or owner approval each time (or the bounded grace period); late approvals rejected |
-| S27 | Idle recovery after payment, removal, an owner reset, QR replacement and "Nobody at this table" | No recovery in any of these cases |
+| S27 | Resume after an idle lock; after payment, removal, an owner reset, QR replacement and "Nobody at this table" | Idle: only through a `resume` request the owner accepts, within 6 hours of the last activity; no resume at all in the other cases |
 | S28 | Staff or customer reads station queues of another restaurant; a line points at another restaurant's order | Scoped by `business_id`; the composite keys refuse the row |
 | S29 | A crash after committing a state change and before sending its notification; a crash after sending and before recording it | Sent after restart; a duplicate is hidden by event id |
 | S30 | Two staff users, or two restaurants, use the same request key | No collision; a conflicting payload with one key is refused |
 | S31 | Cutover preflight with a pending order, then with none | The importer refuses with a pending order; with none it converts and every historic order's total matches |
 | S32 | Three "Nobody at this table" undos in 30 minutes in location mode | The restaurant switches to staff accept for 1 hour and the owner is notified |
+| S33 | A resume request from a former member after an idle lock, and from a different phone | Former member: owner card with the tab; nothing is added until Accept. Different phone: the unpaid-tab choice applies |
+| S34 | A cookie-less flood of requests against one table, and against all tables the script knows | Per-table cap (5 per 10 minutes); one merged card; the alarm repeats at most 3 times; other tables are unaffected; one restaurant-wide notice, no block |
+| S35 | A staff-accept session emptied by the 5-second Undo, a customer cancel or a kitchen cancel | Closes after 10 minutes without activity or 30 in total; the tab is closed at Nu. 0 and excluded from reports; the next party is not blocked |
 
 **Manual QA script** on the seeded dev data: scan, build a list, send, Accept on the owner screen, a friend joins by the invite link and by Allow, items added from both, kitchen and bar progress, sold-out toggle live, owner serves all, bill, pay, re-scan after close, idle lock by shortening the setting, an expired request, two owner devices answering. Location mode: a far position faked in the browser's developer tools, a refused permission. The seed gains a `bar` user and a practice table.
 
@@ -1431,6 +1452,14 @@ This table lists every point from the three reviews of revision 2 and where revi
 | The 10-minute "nothing sent" timeout and the lost basket | Basket edits count as activity, there is a 30-minute hard cap, and unsent lines are kept for 30 minutes (7.4) |
 | A first captain is accepted without in-restaurant proof | Said plainly (T17, 7.2). In the default staff-accept mode a person chooses the first captain |
 | D7, D13, D16 | Agreed; D16 needs a waiting message and a timeout, now in 7.5 and 8.1 |
+
+### Hemanthlepcha, second review (of revision 3, commit 606986e)
+
+| Point | Handling |
+|---|---|
+| 1. After an idle close, a former member can resume from anywhere; T1 says "the old cookie is useless" | Resume is now a `resume` request that needs one owner tap; no silent recovery; T1, 7.4, 7.5, 8.1, E51, E73, E81, S3, S27 and S33 updated |
+| 2. A cookie-less request flood bypasses the per-device limit, uses up the restaurant-wide cap, blocks every real table and keeps the alarm going | Caps are per table (5 per 10 minutes); repeat requests merge into one card; request alarms repeat at most 3 times; a restaurant-wide flood raises one notice and never blocks; the remaining risk (one table can still be kept from getting through) is listed in T5 and E71; S34 added |
+| 3. "Staff-accept sessions are never empty" is not true after an Undo or a cancel | "Empty" means no non-cancelled lines in every mode, with its own expiry (10 minutes of inactivity, 30 in total); the empty tab is closed at Nu. 0; 7.4, 14.1, E82 and S35 added |
 
 ### dnamgyal00
 
