@@ -65,7 +65,7 @@ const call = (token: string) =>
   });
 
 beforeEach(() => {
-  state.tokens = { tok123456: { businessId: "biz-1", tableId: "t1" } };
+  state.tokens = { tok123456789: { businessId: "biz-1", tableId: "t1" } };
   state.menuItems = [
     { id: "momo", business_id: "biz-1", is_available: true },
     { id: "thukpa", business_id: "biz-1", is_available: false },
@@ -78,7 +78,7 @@ beforeEach(() => {
 
 describe("GET /api/t/[token]/availability", () => {
   it("lists only this restaurant's sold-out dish ids, uncached", async () => {
-    const response = await call("tok123456");
+    const response = await call("tok123456789");
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -88,18 +88,33 @@ describe("GET /api/t/[token]/availability", () => {
   it("answers an empty list when nothing is sold out", async () => {
     state.menuItems.forEach((row) => (row.is_available = true));
 
-    expect(await (await call("tok123456")).json()).toEqual({ soldOut: [] });
+    expect(await (await call("tok123456789")).json()).toEqual({ soldOut: [] });
   });
 
-  it("returns 404 for a token that does not exist", async () => {
-    const response = await call("nope123456");
+  it("returns 404 for a well-formed token that does not exist", async () => {
+    const response = await call("nope12345678");
 
     expect(response.status).toBe(404);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(state.tokenLookups).toBe(1);
   });
 
-  it("rejects a malformed token without even looking it up", async () => {
-    for (const token of ["a", "has space", "x".repeat(200), "../../etc"]) {
+  it("takes the dev seed's token shape (12 letters and digits)", async () => {
+    state.tokens["devtoken0001"] = { businessId: "biz-1", tableId: "t2" };
+
+    expect((await call("devtoken0001")).status).toBe(200);
+  });
+
+  it("rejects anything that is not exactly 12 letters and digits without looking it up", async () => {
+    for (const token of [
+      "a",
+      "tok12345678", // 11 characters
+      "tok1234567890", // 13 characters
+      "tok 12345678",
+      "tok-12345678",
+      "x".repeat(200),
+      "../../etc/pw",
+    ]) {
       expect((await call(token)).status).toBe(404);
     }
     expect(state.tokenLookups).toBe(0);
@@ -108,7 +123,7 @@ describe("GET /api/t/[token]/availability", () => {
   it("returns 503, not an empty list, when the database cannot be read", async () => {
     state.failQuery = true;
 
-    const response = await call("tok123456");
+    const response = await call("tok123456789");
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "Unavailable" });

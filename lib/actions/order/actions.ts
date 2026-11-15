@@ -13,7 +13,6 @@ import {
   UpdateOrderDTO,
 } from "@/lib/types/order";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import { getTaxSettings, TaxSettings } from "@/lib/actions/settings/actions";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { checkItemsOrderable } from "@/lib/menu/availability";
 import {
@@ -267,14 +266,12 @@ export async function getBusinessIdForClient(): Promise<string | null> {
 export async function getOrderPageBootstrap(): Promise<{
   success: boolean;
   tables?: TableWithOrder[];
-  taxSettings?: TaxSettings;
   error?: string;
 }> {
   try {
-    const [tablesResult, taxResult] = await Promise.all([
-      getTablesWithOrderStatus(),
-      getTaxSettings(),
-    ]);
+    // Only the tables: GST and service charge are read from the restaurant's settings on the
+    // server when an order is saved, so the page no longer needs them.
+    const tablesResult = await getTablesWithOrderStatus();
 
     if (!tablesResult.success) {
       return {
@@ -283,17 +280,9 @@ export async function getOrderPageBootstrap(): Promise<{
       };
     }
 
-    if (!taxResult.success) {
-      return {
-        success: false,
-        error: taxResult.error || "Failed to fetch tax settings",
-      };
-    }
-
     return {
       success: true,
       tables: tablesResult.tables || [],
-      taxSettings: taxResult.data,
     };
   } catch (error) {
     console.error("Error fetching order bootstrap data:", error);

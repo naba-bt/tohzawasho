@@ -47,8 +47,6 @@ type ActivePanel = {
 
 export type OrderPageInitialData = {
   tables: TableWithOrder[];
-  gstRate: number;
-  serviceChargeRate: number;
 };
 
 export default function OrderClient({

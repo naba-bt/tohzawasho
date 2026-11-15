@@ -12,9 +12,10 @@ export const dynamic = "force-dynamic";
 // Never cached by a browser or a proxy: the answer is tiny and has to be fresh.
 const NO_STORE = { "Cache-Control": "no-store" };
 
-// Table tokens are short letters and digits. Rejecting anything else up front keeps junk from
-// creating cache entries for tokens that can never exist.
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{6,64}$/;
+// Table tokens are exactly 12 letters and digits (the database default and Replace QR both make
+// 12 characters of a UUID; the dev seed uses the same length). Rejecting anything else up front
+// keeps junk from costing a database lookup and a cache entry for a token that cannot exist.
+const TOKEN_PATTERN = /^[A-Za-z0-9]{12}$/;
 
 export async function GET(
   _request: Request,
