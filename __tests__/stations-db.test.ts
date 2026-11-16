@@ -1,0 +1,259 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import pg from "pg";
+
+// Stations against a REAL Postgres: the settings row, its trigger, and effective_station() live in
+// SQL (migrations 015 and 016), and the service copies the station onto each line inside its insert
+// statement, so a fake would prove nothing. Same harness as order-lines-db.test.ts: the test creates
+// its own empty database, applies db/local/*.sql (without the dev seed), and drops it afterwards.
+//
+// It runs only when TEST_DATABASE_ADMIN_URL points at a Postgres server it may create databases on
+// (`npm run test:db`). Without the variable the whole file is skipped.
+
+const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
+const suite = ADMIN_URL ? describe : describe.skip;
+
+type Service = typeof import("@/lib/orders/service");
+
+const BIZ_A = "22222222-0000-0000-0000-00000000000a";
+const BIZ_B = "22222222-0000-0000-0000-00000000000b";
+const USER_A = "11111111-0000-0000-0000-00000000000a";
+const USER_B = "11111111-0000-0000-0000-00000000000b";
+const TABLES = ["t1", "t2", "t3", "t4"].map((_, i) => `33333333-1111-0000-0000-00000000000${i + 1}`);
+
+suite("stations (real database)", () => {
+  let dbName = "";
+  let admin: pg.Client;
+  let db: pg.Client;
+  let service: Service;
+  let closePool: () => Promise<void>;
+
+  const migrationFiles = () =>
+    readdirSync(path.join(process.cwd(), "db", "local"))
+      .filter((f) => f.endsWith(".sql") && f !== "002_seed.sql")
+      .sort();
+
+  beforeAll(async () => {
+    dbName = `tzs_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    admin = new pg.Client({ connectionString: ADMIN_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${dbName}`);
+
+    const url = new URL(ADMIN_URL!);
+    url.pathname = `/${dbName}`;
+    process.env.DATABASE_URL = url.toString();
+
+    db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    for (const file of migrationFiles()) {
+      await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
+    }
+
+    // The service reads DATABASE_URL when it is first imported, so import it only now.
+    service = await import("@/lib/orders/service");
+    const dbModule = await import("@/lib/db");
+    closePool = () => dbModule.pool.end();
+  }, 120_000);
+
+  afterAll(async () => {
+    await closePool?.();
+    await db?.end();
+    if (admin) {
+      await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+
+  // One food and one drinks category with one dish each, plus a dish whose item overrides its
+  // category. The ids are fixed so the helpers below can name them.
+  const CAT_FOOD = "66666666-0000-0000-0000-000000000001";
+  const CAT_DRINKS = "66666666-0000-0000-0000-000000000002";
+  const MOMO = "44444444-1111-0000-0000-000000000001";
+  const MOMO_R = "55555555-1111-0000-0000-000000000001";
+  const BEER = "44444444-1111-0000-0000-000000000002";
+  const BEER_R = "55555555-1111-0000-0000-000000000002";
+  const IRISH_COFFEE = "44444444-1111-0000-0000-000000000003"; // on the food category, made by the bar
+  const IRISH_R = "55555555-1111-0000-0000-000000000003";
+
+  beforeEach(async () => {
+    await db.query(
+      `TRUNCATE public.order_items, public.order_submissions, public.payments, public.orders,
+                public.restaurant_tables, public.menu_items, public.menu_categories,
+                public.business_information, public.user_profiles, public.users CASCADE`,
+    );
+    for (const [user, name] of [
+      [USER_A, "a"],
+      [USER_B, "b"],
+    ]) {
+      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, $2, 'x')`, [
+        user,
+        `${name}@example.test`,
+      ]);
+      await db.query(
+        `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login)
+         VALUES ($1, $2, '17000000', 'restaurant-owner', 'approved', false)`,
+        [user, `Cafe ${name}`],
+      );
+    }
+    await db.query(
+      `INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate)
+       VALUES ($1, $2, 'cafe', 'Thimphu', 5, 10), ($3, $4, 'cafe', 'Paro', 0, 0)`,
+      [BIZ_A, USER_A, BIZ_B, USER_B],
+    );
+    for (const [i, id] of TABLES.entries()) {
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, $3)`, [
+        id,
+        BIZ_A,
+        `T${i + 1}`,
+      ]);
+    }
+    await db.query(
+      `INSERT INTO public.menu_categories (id, business_id, name, station)
+       VALUES ($1, $3, 'Food', 'kitchen'), ($2, $3, 'Drinks', 'bar')`,
+      [CAT_FOOD, CAT_DRINKS, BIZ_A],
+    );
+    await db.query(
+      `INSERT INTO public.menu_items (id, category_id, name, station)
+       VALUES ($1, $4, 'Pork Momo', NULL), ($2, $5, 'Red Panda', NULL), ($3, $4, 'Irish Coffee', 'bar')`,
+      [MOMO, BEER, IRISH_COFFEE, CAT_FOOD, CAT_DRINKS],
+    );
+  });
+
+  const separateBar = (on: boolean) =>
+    db.query(`UPDATE public.business_settings SET separate_bar = $1 WHERE business_id = $2`, [on, BIZ_A]);
+
+  const snap = (menu_item_id: string, size_id: string, item_name: string) => ({
+    menu_item_id,
+    size_id,
+    item_name,
+    size_name: "Regular",
+    unit_price: 100,
+  });
+  const line = (menu_item_id: string, size_id: string, item_name: string, quantity = 1) => ({
+    ...snap(menu_item_id, size_id, item_name),
+    quantity,
+  });
+
+  async function placed(lines: ReturnType<typeof line>[], table = TABLES[0]) {
+    const result = await service.placeStaffOrder({
+      businessId: BIZ_A,
+      userId: USER_A,
+      tableId: table,
+      lines,
+      specialNote: null,
+      gstRate: 5,
+      serviceChargeRate: 10,
+      clientRequestId: `req-${randomUUID()}`,
+    });
+    if (!result.ok) throw new Error(`place failed: ${result.error}`);
+    return result.order;
+  }
+
+  const stations = async (orderId: string) =>
+    (
+      await db.query(
+        `SELECT menu_item_id, station FROM public.order_items WHERE order_id = $1 ORDER BY seq`,
+        [orderId],
+      )
+    ).rows as { menu_item_id: string; station: string }[];
+
+  describe("the settings row", () => {
+    it("exists with the defaults for every business, created by the trigger", async () => {
+      const { rows } = await db.query(
+        `SELECT customer_ordering_enabled, separate_bar, batch_window_minutes, undo_seconds
+           FROM public.business_settings WHERE business_id = $1`,
+        [BIZ_A],
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toEqual({
+        customer_ordering_enabled: false,
+        separate_bar: false,
+        batch_window_minutes: 5,
+        undo_seconds: 10,
+      });
+    });
+
+    it("refuses a location feature until the location is set, and pay_first entirely", async () => {
+      await expect(
+        db.query(
+          `UPDATE public.business_settings
+              SET customer_ordering_enabled = true, table_start_mode = 'location_auto'
+            WHERE business_id = $1`,
+          [BIZ_A],
+        ),
+      ).rejects.toThrow(/location_features_need_location/);
+      await expect(
+        db.query(`UPDATE public.business_settings SET table_start_mode = 'pay_first' WHERE business_id = $1`, [
+          BIZ_A,
+        ]),
+      ).rejects.toThrow(/pay_first_not_available/);
+    });
+  });
+
+  describe("the station of a placed line", () => {
+    it("is kitchen for everything while separate bar is off, drinks categories included", async () => {
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);
+      expect((await stations(order.id)).map((l) => l.station)).toEqual(["kitchen", "kitchen"]);
+    });
+
+    it("follows the category when separate bar is on, and the item's override over that", async () => {
+      await separateBar(true);
+      const order = await placed([
+        line(MOMO, MOMO_R, "Pork Momo"),
+        line(BEER, BEER_R, "Red Panda"),
+        line(IRISH_COFFEE, IRISH_R, "Irish Coffee"),
+      ]);
+      expect(await stations(order.id)).toEqual([
+        { menu_item_id: MOMO, station: "kitchen" },
+        { menu_item_id: BEER, station: "bar" },
+        { menu_item_id: IRISH_COFFEE, station: "bar" },
+      ]);
+    });
+
+    it("falls back to the kitchen for a dish that is not on this restaurant's menu", async () => {
+      await separateBar(true);
+      const order = await placed([line(randomUUID(), randomUUID(), "Gone Dish")]);
+      expect((await stations(order.id)).map((l) => l.station)).toEqual(["kitchen"]);
+    });
+
+    it("stays on the line once placed: a later menu change moves only new lines", async () => {
+      await separateBar(true);
+      const order = await placed([line(BEER, BEER_R, "Red Panda")]);
+      await db.query(`UPDATE public.menu_categories SET station = 'kitchen' WHERE id = $1`, [CAT_DRINKS]);
+
+      const edited = await service.editStaffOrder({
+        businessId: BIZ_A,
+        userId: USER_A,
+        orderId: order.id,
+        requested: [
+          { menu_item_id: BEER, size_id: BEER_R, quantity: 1 },
+          { menu_item_id: MOMO, size_id: MOMO_R, quantity: 1 },
+        ],
+        verifiedDemandKeys: new Set([service.lineKey(BEER, BEER_R), service.lineKey(MOMO, MOMO_R)]),
+        snapshots: new Map([
+          [service.lineKey(BEER, BEER_R), snap(BEER, BEER_R, "Red Panda")],
+          [service.lineKey(MOMO, MOMO_R), snap(MOMO, MOMO_R, "Pork Momo")],
+        ]),
+        rates: { gstRate: 5, serviceChargeRate: 10 },
+      });
+      expect(edited.ok).toBe(true);
+
+      expect(await stations(order.id)).toEqual([
+        { menu_item_id: BEER, station: "bar" }, // placed before the change, stays where it was
+        { menu_item_id: MOMO, station: "kitchen" },
+      ]);
+    });
+  });
+
+  describe("the migrations", () => {
+    it("015 and 016 are safe to run again", async () => {
+      for (const file of ["015_business_settings.sql", "016_menu_stations.sql"]) {
+        await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
+      }
+      const { rows } = await db.query(`SELECT count(*)::int AS n FROM public.business_settings`);
+      expect(rows[0].n).toBe(2);
+    });
+  });
+});

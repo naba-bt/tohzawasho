@@ -419,12 +419,14 @@ async function insertLines(
       l.note ?? null,
     );
     const slots = Array.from({ length: 10 }, (_, k) => `$${base + k + 1}`);
-    return `(${slots.join(", ")}, 'pending')`;
+    // The station is decided now, when the line is placed, and copied onto it like the name and
+    // price snapshot: a later menu change never moves work that is already in a queue (plan 12).
+    return `(${slots.join(", ")}, 'pending', public.effective_station($${base + 1}, $${base + 4}))`;
   });
   await client.query(
     `INSERT INTO public.order_items
        (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
-        unit_price, quantity, note, status)
+        unit_price, quantity, note, status, station)
      VALUES ${tuples.join(", ")}`,
     values,
   );
