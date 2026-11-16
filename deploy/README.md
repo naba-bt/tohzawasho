@@ -8,15 +8,28 @@ Every push to `development` deploys **only when the repository variable `BUILD` 
 
 ## Two stacks, so a deploy never touches the database
 
-| File | Contains | Who runs it |
-|---|---|---|
-| `docker-compose.db.yml` | Postgres | You, once (and only when you change database settings) |
-| `docker-compose.app.yml` | the app, Caddy, the migration job | `deploy.sh`, on every deploy |
+Each stack has its own folder with its own compose file and its own `.env`. On the server (`<deploy path>` is
+`/opt/tohzawasho` unless you set the `DEPLOY_PATH` variable, `/home/deploy/tohzawasho` on the current server):
 
-`deploy.sh` never starts, stops or recreates the database container. The two stacks share a Docker network
-(`tohzawasho`); the app reaches the database as `tohzawasho-db`. Data lives in `data/postgres` and
-`data/storage` on the server's disk, outside any container. `data/image-cache` holds the resized copies of
-menu photos that next/image makes; it only saves work, so it needs no backup and can be deleted at any time.
+```
+<deploy path>/
+  app/   docker-compose.yml  .env  Caddyfile  deploy.sh  migrate.sh  warm-images.*  migrations/   <- the app, Caddy, migration job
+  db/    docker-compose.yml  .env                                                                 <- Postgres
+  data/  postgres/  storage/  image-cache/                                                        <- shared, outside any container
+  backups/                                                                                        <- pre-deploy database dumps
+```
+
+| Folder | Contains | Who runs it |
+|---|---|---|
+| `db/` | Postgres | You, once (and only when you change database settings): `cd db && docker compose up -d` |
+| `app/` | the app, Caddy, the migration job | `deploy.sh`, on every deploy. By hand: `cd app && docker compose up -d` |
+
+Because the compose file is named `docker-compose.yml`, plain `docker compose ...` works inside each folder, and
+it reads that folder's `.env` for the `${...}` values. `deploy.sh` never starts, stops or recreates the database
+container. The two stacks share a Docker network (`tohzawasho`); the app reaches the database as `tohzawasho-db`.
+The database user, password and name must be the same in `app/.env` and `db/.env` (the app builds its database
+URL from them). `data/image-cache` holds the resized copies of menu photos that next/image makes; it only saves
+work, so it needs no backup and can be deleted at any time.
 
 ## One-time server setup
 
@@ -32,8 +45,9 @@ usermod -aG docker deploy
 install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 # put the deploy PUBLIC key in /home/deploy/.ssh/authorized_keys (chmod 600, owner deploy)
 
-# App directory. data/storage must be writable by uid 1000 (the "node" user inside the image)
-install -d -o deploy -g deploy /opt/tohzawasho /opt/tohzawasho/data
+# App directory. Everything is owned by deploy, because the pipeline logs in as deploy and writes into app/ and db/.
+# data/storage and data/image-cache must be writable by uid 1000 (the "node" user inside the image)
+install -d -o deploy -g deploy /opt/tohzawasho /opt/tohzawasho/app /opt/tohzawasho/db /opt/tohzawasho/data
 install -d -o 1000 -g 1000 /opt/tohzawasho/data/storage /opt/tohzawasho/data/image-cache
 
 # Firewall: allow SSH BEFORE enabling it
@@ -46,21 +60,24 @@ Then turn off password logins (`PasswordAuthentication no` and `PermitRootLogin 
 
 ### Start the database (once)
 
-From your Mac, send the two files the database needs, then start it on the server:
+From your Mac, send the database's files, then start it on the server. Also send the app's `env.example`, which
+the first deploy needs a filled-in copy of:
 
 ```bash
-scp deploy/docker-compose.db.yml deploy/env.example deploy@<server>:/opt/tohzawasho/
+scp deploy/db/docker-compose.yml deploy/db/env.example deploy@<server>:/opt/tohzawasho/db/
+scp deploy/app/env.example deploy@<server>:/opt/tohzawasho/app/
 ssh deploy@<server>
-cd /opt/tohzawasho && cp env.example .env && chmod 600 .env && nano .env   # fill in the values
-docker compose -f docker-compose.db.yml up -d
+cd /opt/tohzawasho/db  && cp env.example .env && chmod 600 .env && nano .env   # database name, user, password
+cd /opt/tohzawasho/app && cp env.example .env && chmod 600 .env && nano .env   # the app's settings; same database values
+cd /opt/tohzawasho/db && docker compose up -d
 ```
 
-`.env` holds the database password and SMTP settings and stays on the server only. For a test server with no
-domain, keep the first block of `env.example` (`APP_DOMAIN=:80`, `COOKIE_SECURE=false`,
-`NEXT_PUBLIC_APP_URL=http://<server-ip>`, no trailing slash). Plain HTTP is for testing only; the session cookie is only marked
-`Secure` once `COOKIE_SECURE` is removed.
+Each `.env` stays on the server only (`app/.env` holds the database password and SMTP settings, `db/.env` only the
+database's). For a test server with no domain, keep the first block of `app/env.example` (`APP_DOMAIN=:80`,
+`COOKIE_SECURE=false`, `NEXT_PUBLIC_APP_URL=http://<server-ip>`, no trailing slash). Plain HTTP is for testing only;
+the session cookie is only marked `Secure` once `COOKIE_SECURE` is removed.
 
-For production: point an `A` record for your domain at the server, use the production lines in `env.example`
+For production: point an `A` record for your domain at the server, use the production lines in `app/env.example`
 (Caddy then fetches the HTTPS certificate on first start; ports 80 and 443 must be reachable) and delete
 `COOKIE_SECURE`.
 
@@ -86,22 +103,22 @@ Secrets and variables > Actions:
 | Variable (optional) | `SSH_PORT` | only if SSH listens on a port other than 22. |
 | Variable (optional) | `DEPLOY_PATH` | only if the app directory is not `/opt/tohzawasho`. |
 
-The deploy refuses to run when `NEXT_PUBLIC_APP_URL` is `https://` but `COOKIE_SECURE=false` is still in `.env`.
+The deploy refuses to run when `NEXT_PUBLIC_APP_URL` is `https://` but `COOKIE_SECURE=false` is still in `app/.env`.
 
 The public URL is **not** a GitHub setting. The build reads `NEXT_PUBLIC_APP_URL` (and the optional
-`NEXT_PUBLIC_STORAGE_BASE_URL`) from the server's `.env` over SSH, so the server's `.env` is the only place
+`NEXT_PUBLIC_STORAGE_BASE_URL`) from the server's `app/.env` over SSH, so that file is the only place
 it is configured. The value is compiled into the app (and into every QR code), so changing it needs a new
-build: edit `.env` on the server, then run the workflow again.
+build: edit `app/.env` on the server, then run the workflow again.
 
 Put the private key in a **secret**, not a variable: variables are plain text that anyone with repo access can
 read. Delete the local `deploy_key` files once they are stored.
 
 ## What a deploy does
 
-1. Reads the public URL from the server's `.env`, runs the tests, then builds the image (layer-cached) on the runner.
-2. Copies the compose files, `Caddyfile`, the scripts and `db/local/*.sql` to the server (never `.env` or data).
+1. Reads the public URL from the server's `app/.env`, runs the tests, then builds the image (layer-cached) on the runner.
+2. Copies the compose files, `Caddyfile`, the scripts and `db/local/*.sql` into `app/` and `db/` on the server (never `.env` or data).
 3. Streams the image into the server's Docker.
-4. `deploy.sh`: checks the database is up, dumps it to `backups/` (last 10 kept), applies new migrations
+4. `app/deploy.sh`: checks the database is up, dumps it to `backups/` (last 10 kept), applies new migrations
    (each in a transaction, tracked in `schema_migrations`; `002_seed.sql` is never applied), starts the new app,
    waits for its health check (`/api/health`, which runs `SELECT 1`, so a wrong database URL or password fails it), and if it does not come up healthy switches back to the previous image. `latest` is only pointed at the new image after it started healthy.
 5. `warm-images.sh` (best effort, never fails a deploy): asks the new app for the resized menu photos phones request
@@ -126,6 +143,27 @@ node scripts/migrate/import.mjs --file migration-data/export.json \
 
 Run the import **once**, before any QR is printed (QR tokens are generated during the import). `--wipe` empties the
 database: never run it again after go-live. The same tunnel works for pgAdmin.
+
+## Moving a server from the old single-folder layout
+
+Earlier deploys kept `docker-compose.app.yml`, `docker-compose.db.yml`, `Caddyfile`, the scripts and one shared
+`.env` directly in `<deploy path>`. To switch (the database and the app keep running; nothing here restarts them):
+
+```bash
+# as root on the server
+cd <deploy path>
+chown -R deploy:deploy app db                    # the pipeline writes into these as deploy
+cp -n .env app/.env                              # skip if app/.env is already filled in
+grep -E '^POSTGRES_(USER|PASSWORD|DB)=' app/.env > db/.env
+chown deploy:deploy app/.env db/.env && chmod 600 app/.env db/.env
+```
+
+Then merge, or run the workflow. The first deploy puts the new files into `app/` and `db/`, and the app comes up
+from `app/docker-compose.yml` (same project name, so it replaces the old app containers). Afterwards delete the
+leftovers in `<deploy path>`: `Caddyfile deploy.sh migrate.sh warm-images.js warm-images.sh env.example migrations .env`
+and any `docker-compose.app.yml` or `docker-compose.db.yml`. Do **not** run `docker compose up` in `db/` unless you
+mean to: the running database was started from the old location, and Compose may recreate the container once
+(its data is in `data/postgres` and is not touched, but the site is down for a few seconds).
 
 ## Backups
 

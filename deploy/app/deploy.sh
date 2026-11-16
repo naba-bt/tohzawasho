@@ -9,20 +9,21 @@ cd "$(dirname "$0")"
 TAG="${1:?usage: deploy.sh <image-tag>}"
 [ -f .env ] || { echo "missing .env: copy env.example to .env and fill it in first" >&2; exit 1; }
 if [ "$(docker inspect -f '{{.State.Health.Status}}' tohzawasho-db 2>/dev/null || true)" != "healthy" ]; then
-  echo "database is not running: start it once with 'docker compose -f docker-compose.db.yml up -d' (see README)" >&2
+  echo "database is not running: start it once with 'cd ../db && docker compose up -d' (see README)" >&2
   exit 1
 fi
-mkdir -p data/storage data/image-cache backups
-chmod 700 backups
+# Data and backups sit next to the app/ and db/ folders, shared by both stacks.
+mkdir -p ../data/storage ../data/image-cache ../backups
+chmod 700 ../backups
 
-app() { docker compose -f docker-compose.app.yml "$@"; }
+app() { docker compose "$@"; }
 
 PREV=""
 if [ -n "$(app ps --status running -q app)" ]; then
   PREV=$(app ps -q app | xargs docker inspect -f '{{.Config.Image}}' | sed 's/.*://')
 fi
 
-backup="backups/pre-${TAG}-$(date +%Y%m%d-%H%M%S).sql.gz"
+backup="../backups/pre-${TAG}-$(date +%Y%m%d-%H%M%S).sql.gz"
 echo "backing up database to $backup"
 # Dumps hold every customer's data: owner-only, and no half-written file is left behind if pg_dump fails.
 if ! ( umask 077; docker exec tohzawasho-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip > "$backup" ); then
@@ -30,7 +31,7 @@ if ! ( umask 077; docker exec tohzawasho-db sh -c 'pg_dump -U "$POSTGRES_USER" "
   echo "database backup failed; not deploying" >&2
   exit 1
 fi
-ls -1t backups/pre-*.sql.gz | tail -n +11 | xargs -r rm --
+ls -1t ../backups/pre-*.sql.gz | tail -n +11 | xargs -r rm --
 
 export APP_TAG="$TAG"
 app --profile tools run --rm migrate

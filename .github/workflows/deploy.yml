@@ -67,12 +67,12 @@ jobs:
           EOF
 
       # NEXT_PUBLIC_* values are compiled into the app, so the build needs them. They are read from the
-      # server's .env (the one place they are configured) so GitHub does not hold a second copy.
-      - name: Read public URLs from the server's .env
+      # app's .env on the server (the one place they are configured) so GitHub does not hold a second copy.
+      - name: Read public URLs from the server's app/.env
         id: urls
         run: |
           read_env() {
-            ssh vps "grep -E '^$1=' '$DEPLOY_PATH/.env' | tail -n1 | cut -d= -f2-" | tr -d '\r"' | tr -d "'" | tr -d ' '
+            ssh vps "grep -E '^$1=' '$DEPLOY_PATH/app/.env' | tail -n1 | cut -d= -f2-" | tr -d '\r"' | tr -d "'" | tr -d ' '
           }
           app_url=$(read_env NEXT_PUBLIC_APP_URL || true)
           storage_url=$(read_env NEXT_PUBLIC_STORAGE_BASE_URL || true)
@@ -80,17 +80,17 @@ jobs:
           case "$app_url" in
             https://*) ;;
             http://*) echo "::warning::NEXT_PUBLIC_APP_URL is plain http: fine for a test server, but use https (and remove COOKIE_SECURE) before real QR codes are printed" ;;
-            *) echo "::error::NEXT_PUBLIC_APP_URL is missing or not a URL in $DEPLOY_PATH/.env on the server"; exit 1 ;;
+            *) echo "::error::NEXT_PUBLIC_APP_URL is missing or not a URL in $DEPLOY_PATH/app/.env on the server"; exit 1 ;;
           esac
           case "$app_url" in
             https://*)
               if [ "$cookie_secure" = "false" ]; then
-                echo "::error::NEXT_PUBLIC_APP_URL is https but COOKIE_SECURE=false is still set in $DEPLOY_PATH/.env: the session cookie would lose its Secure flag. Remove that line."
+                echo "::error::NEXT_PUBLIC_APP_URL is https but COOKIE_SECURE=false is still set in $DEPLOY_PATH/app/.env: the session cookie would lose its Secure flag. Remove that line."
                 exit 1
               fi ;;
           esac
           case "$app_url" in
-            *SERVER_IP*|*example.com*) echo "::error::NEXT_PUBLIC_APP_URL in the server's .env is still the placeholder"; exit 1 ;;
+            *SERVER_IP*|*example.com*) echo "::error::NEXT_PUBLIC_APP_URL in the server's app/.env is still the placeholder"; exit 1 ;;
           esac
           echo "app_url=$app_url" >> "$GITHUB_OUTPUT"
           echo "storage_url=$storage_url" >> "$GITHUB_OUTPUT"
@@ -122,10 +122,12 @@ jobs:
 
       - name: Send deploy files
         run: |
-          mkdir -p stage/migrations
-          cp deploy/docker-compose.db.yml deploy/docker-compose.app.yml deploy/Caddyfile deploy/deploy.sh deploy/migrate.sh deploy/warm-images.sh deploy/warm-images.js deploy/env.example stage/
-          cp db/local/*.sql stage/migrations/
-          rm -f stage/migrations/002_seed.sql
+          # app/ and db/ mirror the folders on the server. The db files are only kept in sync: deploy.sh never starts the database.
+          mkdir -p stage/app/migrations stage/db
+          cp deploy/app/docker-compose.yml deploy/app/Caddyfile deploy/app/deploy.sh deploy/app/migrate.sh deploy/app/warm-images.sh deploy/app/warm-images.js deploy/app/env.example stage/app/
+          cp deploy/db/docker-compose.yml deploy/db/env.example stage/db/
+          cp db/local/*.sql stage/app/migrations/
+          rm -f stage/app/migrations/002_seed.sql
           tar -C stage -czf - . | ssh vps "mkdir -p '$DEPLOY_PATH' && tar -xzf - -C '$DEPLOY_PATH'"
 
       - name: Send image
@@ -133,4 +135,4 @@ jobs:
           docker save "$IMAGE:${{ github.sha }}" | gzip | ssh vps 'gunzip | docker load'
 
       - name: Deploy
-        run: ssh vps "cd '$DEPLOY_PATH' && ./deploy.sh '${{ github.sha }}'"
+        run: ssh vps "cd '$DEPLOY_PATH/app' && ./deploy.sh '${{ github.sha }}'"
