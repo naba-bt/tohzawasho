@@ -1,0 +1,654 @@
+// lib/orders/service.ts
+//
+// The one place that changes an order's lines (plan 14.2). Server actions call it after they have
+// checked who is asking; it never checks roles itself except the status rules in `checkStatusChange`.
+//
+// How it works:
+//  - The lines are rows in order_items. Every change runs in ONE short transaction that first locks
+//    the order row (SELECT ... FOR UPDATE), so two people changing the same order wait for each other
+//    instead of overwriting each other (the lost update in F11).
+//  - Inside the transaction there are only database statements: no network call, no push, no cache
+//    refresh. The pool has 10 connections and a held lock makes everyone else wait. Slow work, such as
+//    the sold-out check, is done by the caller BEFORE it calls in here.
+//  - orders.items (the old JSON array) is rewritten from the rows in the same transaction, and
+//    subtotal and total with it, so receipts, payments, analytics and the order screens keep reading
+//    what they always read, and the previous app version keeps working (plan 14.9, D29).
+import { createHash, randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import { pool, withTransaction } from "@/lib/db";
+import type { ItemStatus, Order } from "@/lib/types/order";
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export type LineSnapshot = {
+  menu_item_id: string;
+  size_id: string;
+  item_name: string;
+  size_name: string;
+  unit_price: number;
+};
+
+export type NewLine = LineSnapshot & {
+  quantity: number;
+  note?: string | null;
+};
+
+export type LineRow = LineSnapshot & {
+  id: string;
+  legacy_line_id: string | null;
+  quantity: number;
+  status: "pending" | "preparing" | "ready" | "served";
+  note: string | null;
+};
+
+export type RequestedQuantity = {
+  menu_item_id: string;
+  size_id: string;
+  quantity: number;
+};
+
+export type ServiceError = {
+  ok: false;
+  error: string;
+  code?: "conflict" | "busy" | "key_reused" | "not_pending" | "not_found";
+};
+
+export const lineKey = (menuItemId: string, sizeId: string) => `${menuItemId}::${sizeId}`;
+
+const STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
+const MAX_NOTE_LENGTH = 200;
+
+// ---------------------------------------------------------------------------
+// Small pure helpers (unit tested without a database)
+// ---------------------------------------------------------------------------
+
+// A note is text for a person to read: control characters are removed, it is trimmed and limited to
+// 200 characters. It is only ever rendered as text, never as markup.
+export function cleanNote(
+  note: string | null | undefined,
+): { ok: true; note: string | null } | { ok: false; error: string } {
+  if (note === undefined || note === null) return { ok: true, note: null };
+  const cleaned = note.replace(/[\u0000-\u001F\u007F]/g, " ").trim();
+  if (cleaned.length === 0) return { ok: true, note: null };
+  if (cleaned.length > MAX_NOTE_LENGTH) {
+    return { ok: false, error: `A note can be at most ${MAX_NOTE_LENGTH} characters` };
+  }
+  return { ok: true, note: cleaned };
+}
+
+// Same key with a different body is refused, so the hash covers everything that makes up the order.
+export function hashPlacement(input: {
+  tableId: string;
+  specialNote: string | null;
+  lines: NewLine[];
+}): string {
+  const canonical = JSON.stringify({
+    t: input.tableId,
+    n: input.specialNote ?? null,
+    l: input.lines.map((l) => [l.menu_item_id, l.size_id, l.quantity, l.note ?? null]),
+  });
+  return createHash("sha256").update(canonical).digest("hex");
+}
+
+// Who may move a line to which status (unchanged from the JSON version).
+export function checkStatusChange(
+  role: "restaurant-owner" | "waiter" | "kitchen",
+  currentStatus: string,
+  nextStatus: string,
+): string | null {
+  if (role === "kitchen") {
+    if (!["preparing", "ready"].includes(nextStatus)) {
+      return "Kitchen staff can only set items to preparing or ready";
+    }
+  } else if (role === "waiter") {
+    // Waiters can only mark an item as served, and only once it is ready.
+    if (nextStatus !== "served") return "Waiters can only mark items as served";
+    if (currentStatus !== "ready") {
+      return "Item must be marked ready by the kitchen before serving";
+    }
+  }
+  return null; // the owner has no restrictions
+}
+
+// Which line a status change means. Prefers the stable line id (the row id, or the id the line had
+// before it became a row), then the legacy lookup older screens used: the dish and size in the
+// status that comes just before the requested one, then any line of that dish and size.
+export function findLine(
+  lines: LineRow[],
+  target: { lineId?: string; menuItemId: string; sizeId: string; status: string },
+): LineRow | null {
+  if (target.lineId) {
+    const byId = lines.find((l) => l.id === target.lineId || l.legacy_line_id === target.lineId);
+    if (byId) return byId;
+  }
+  const preferredCurrent =
+    target.status === "preparing"
+      ? "pending"
+      : target.status === "ready"
+        ? "preparing"
+        : target.status === "served"
+          ? "ready"
+          : null;
+  if (preferredCurrent) {
+    const hit = lines.find(
+      (l) =>
+        l.menu_item_id === target.menuItemId &&
+        l.size_id === target.sizeId &&
+        l.status === preferredCurrent,
+    );
+    if (hit) return hit;
+  }
+  return (
+    lines.find((l) => l.menu_item_id === target.menuItemId && l.size_id === target.sizeId) ?? null
+  );
+}
+
+export type EditPlan = {
+  cancelIds: string[];
+  updates: Array<{ id: string; quantity: number } & LineSnapshot>;
+  inserts: NewLine[];
+};
+
+// The staff "edit order" screen sends the quantity it wants for each dish and size. Lines that are
+// already preparing, ready or served are history and cannot shrink; the rest is pending work that is
+// rebuilt to match. This is the rule the JSON version had, now applied to the rows read under the lock.
+export function planLineEdit(
+  current: LineRow[],
+  requested: RequestedQuantity[],
+  freshSnapshots: Map<string, LineSnapshot>,
+): { ok: true; plan: EditPlan } | { ok: false; error: string } {
+  const locked = current.filter((l) => l.status !== "pending");
+  const pending = current.filter((l) => l.status === "pending");
+
+  const lockedQty = new Map<string, number>();
+  for (const l of locked) {
+    const key = lineKey(l.menu_item_id, l.size_id);
+    lockedQty.set(key, (lockedQty.get(key) ?? 0) + l.quantity);
+  }
+  const wanted = new Map<string, number>();
+  const order: string[] = [];
+  for (const r of requested) {
+    const key = lineKey(r.menu_item_id, r.size_id);
+    wanted.set(key, r.quantity);
+    order.push(key);
+  }
+
+  for (const [key, qty] of lockedQty) {
+    if ((wanted.get(key) ?? 0) < qty) {
+      return {
+        ok: false,
+        error: "Cannot remove items that are already preparing, ready, or served.",
+      };
+    }
+  }
+
+  const pendingByKey = new Map<string, LineRow[]>();
+  for (const l of pending) {
+    const key = lineKey(l.menu_item_id, l.size_id);
+    pendingByKey.set(key, [...(pendingByKey.get(key) ?? []), l]);
+  }
+  const knownSnapshot = new Map<string, LineSnapshot>();
+  for (const l of current) {
+    const key = lineKey(l.menu_item_id, l.size_id);
+    if (!knownSnapshot.has(key)) knownSnapshot.set(key, l);
+  }
+
+  const plan: EditPlan = { cancelIds: [], updates: [], inserts: [] };
+  const handled = new Set<string>();
+
+  for (const key of order) {
+    if (handled.has(key)) continue;
+    handled.add(key);
+    const pendingQty = (wanted.get(key) ?? 0) - (lockedQty.get(key) ?? 0);
+    const existing = pendingByKey.get(key) ?? [];
+    if (pendingQty <= 0) {
+      plan.cancelIds.push(...existing.map((l) => l.id));
+      continue;
+    }
+    const snap = freshSnapshots.get(key) ?? knownSnapshot.get(key);
+    if (!snap) {
+      return { ok: false, error: "One or more selected items are no longer available." };
+    }
+    const [menu_item_id, size_id] = key.split("::");
+    const snapshot: LineSnapshot = {
+      menu_item_id,
+      size_id,
+      item_name: snap.item_name,
+      size_name: snap.size_name,
+      unit_price: snap.unit_price,
+    };
+    if (existing.length > 0) {
+      // Keep the first pending line (and its id), refresh its price, merge the rest into it.
+      plan.updates.push({ id: existing[0].id, quantity: pendingQty, ...snapshot });
+      plan.cancelIds.push(...existing.slice(1).map((l) => l.id));
+    } else {
+      plan.inserts.push({ ...snapshot, quantity: pendingQty });
+    }
+  }
+
+  // Pending lines for dishes that are no longer in the request are removed.
+  for (const [key, rows] of pendingByKey) {
+    if (!handled.has(key)) plan.cancelIds.push(...rows.map((l) => l.id));
+  }
+  return { ok: true, plan };
+}
+
+// ---------------------------------------------------------------------------
+// SQL
+// ---------------------------------------------------------------------------
+
+const LINE_COLUMNS = `i.id, i.legacy_line_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
+  i.unit_price, i.quantity, i.status, i.note`;
+
+async function readLines(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string,
+): Promise<LineRow[]> {
+  const { rows } = await client.query<LineRow>(
+    `SELECT ${LINE_COLUMNS}
+       FROM public.order_items i
+      WHERE i.order_id = $1 AND i.business_id = $2 AND i.status NOT IN ('held','cancelled')
+      ORDER BY i.seq`,
+    [orderId, businessId],
+  );
+  return rows;
+}
+
+// Lines of an order as they are now, without a lock. Callers use it to decide which slow checks to
+// do before they call a change in here; the change itself re-reads the lines under the lock.
+export async function readOrderLines(businessId: string, orderId: string): Promise<LineRow[]> {
+  return readLines(pool, businessId, orderId);
+}
+
+// Lock the order row for the rest of the transaction.
+async function lockOrder(
+  client: PoolClient,
+  businessId: string,
+  orderId: string,
+): Promise<{ payment_status: string; special_note: string | null } | null> {
+  const { rows } = await client.query<{ payment_status: string; special_note: string | null }>(
+    `SELECT payment_status, special_note FROM public.orders
+      WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+    [orderId, businessId],
+  );
+  return rows[0] ?? null;
+}
+
+// Rewrite orders.items, subtotal and total from the live rows (held and cancelled lines are not in
+// the bill). The rates stay the ones stored on the order. This is the "derived copy" of plan 14.9.
+async function refreshOrder(
+  client: PoolClient,
+  businessId: string,
+  orderId: string,
+): Promise<Order> {
+  const { rows } = await client.query<Order>(
+    `UPDATE public.orders o
+        SET items = coalesce(l.items, '[]'::jsonb),
+            subtotal = coalesce(l.subtotal, 0),
+            total = coalesce(l.subtotal, 0)
+                    + coalesce(l.subtotal, 0) * o.gst_rate / 100
+                    + coalesce(l.subtotal, 0) * o.service_charge_rate / 100,
+            updated_at = now()
+       FROM (
+         SELECT jsonb_agg(
+                  jsonb_strip_nulls(jsonb_build_object(
+                    'line_id', i.id::text,
+                    'menu_item_id', i.menu_item_id,
+                    'size_id', i.size_id,
+                    'item_name', i.item_name,
+                    'size_name', i.size_name,
+                    'unit_price', i.unit_price,
+                    'quantity', i.quantity,
+                    'subtotal', i.subtotal,
+                    'status', i.status,
+                    'preparing_started_at', i.preparing_started_at,
+                    'ready_at', i.ready_at,
+                    'served_at', i.served_at,
+                    'note', i.note))
+                  ORDER BY i.seq) AS items,
+                sum(i.subtotal) AS subtotal
+           FROM public.order_items i
+          WHERE i.order_id = $1 AND i.business_id = $2 AND i.status NOT IN ('held','cancelled')
+       ) l
+      WHERE o.id = $1 AND o.business_id = $2
+      RETURNING o.*`,
+    [orderId, businessId],
+  );
+  return rows[0];
+}
+
+async function insertSubmission(
+  client: PoolClient,
+  args: {
+    businessId: string;
+    orderId: string;
+    userId: string;
+    clientRequestId: string;
+    payloadHash: string;
+  },
+): Promise<string> {
+  const { rows } = await client.query<{ id: string }>(
+    `INSERT INTO public.order_submissions
+       (business_id, order_id, actor_user_id, source, status, client_request_id, payload_hash, decided_at)
+     VALUES ($1, $2, $3, 'staff', 'accepted', $4, $5, now())
+     RETURNING id`,
+    [args.businessId, args.orderId, args.userId, args.clientRequestId, args.payloadHash],
+  );
+  return rows[0].id;
+}
+
+async function insertLines(
+  client: PoolClient,
+  args: { businessId: string; orderId: string; submissionId: string; lines: NewLine[] },
+): Promise<void> {
+  if (args.lines.length === 0) return;
+  const values: unknown[] = [];
+  const tuples = args.lines.map((l, i) => {
+    const base = i * 10;
+    values.push(
+      args.businessId,
+      args.orderId,
+      args.submissionId,
+      l.menu_item_id,
+      l.size_id,
+      l.item_name,
+      l.size_name,
+      l.unit_price,
+      l.quantity,
+      l.note ?? null,
+    );
+    const slots = Array.from({ length: 10 }, (_, k) => `$${base + k + 1}`);
+    return `(${slots.join(", ")}, 'pending')`;
+  });
+  await client.query(
+    `INSERT INTO public.order_items
+       (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
+        unit_price, quantity, note, status)
+     VALUES ${tuples.join(", ")}`,
+    values,
+  );
+}
+
+// pg errors that have a plain-words answer.
+function describeDbError(error: unknown): ServiceError | null {
+  const code = (error as { code?: string } | null)?.code;
+  if (code === "55P03") {
+    return {
+      ok: false,
+      code: "busy",
+      error: "This order is being changed by someone else. Please try again.",
+    };
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Place a new order (staff)
+// ---------------------------------------------------------------------------
+
+export async function placeStaffOrder(input: {
+  businessId: string;
+  userId: string;
+  tableId: string;
+  lines: NewLine[];
+  specialNote: string | null;
+  gstRate: number;
+  serviceChargeRate: number;
+  clientRequestId: string;
+}): Promise<{ ok: true; order: Order; replayed: boolean } | ServiceError> {
+  const payloadHash = hashPlacement({
+    tableId: input.tableId,
+    specialNote: input.specialNote,
+    lines: input.lines,
+  });
+
+  try {
+    return await withTransaction(async (client) => {
+      // A repeat of the same request (a retry after a lost answer) returns the first result.
+      const previous = await client.query<{ order_id: string; payload_hash: string }>(
+        `SELECT order_id, payload_hash FROM public.order_submissions
+          WHERE business_id = $1 AND actor_user_id = $2 AND client_request_id = $3`,
+        [input.businessId, input.userId, input.clientRequestId],
+      );
+      if (previous.rows[0]) {
+        if (previous.rows[0].payload_hash !== payloadHash) {
+          return {
+            ok: false as const,
+            code: "key_reused" as const,
+            error: "That request was already used for a different order. Please try again.",
+          };
+        }
+        const { rows } = await client.query<Order>(
+          `SELECT * FROM public.orders WHERE id = $1 AND business_id = $2`,
+          [previous.rows[0].order_id, input.businessId],
+        );
+        return { ok: true as const, order: rows[0], replayed: true };
+      }
+
+      let orderId: string;
+      try {
+        // A savepoint, so the unique-index violation below does not poison the whole transaction.
+        await client.query("SAVEPOINT place_order");
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO public.orders
+             (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+           VALUES ($1, $2, '[]'::jsonb, $3, 0, $4, $5, 0, 'pending')
+           RETURNING id`,
+          [
+            input.businessId,
+            input.tableId,
+            input.specialNote,
+            input.gstRate,
+            input.serviceChargeRate,
+          ],
+        );
+        orderId = inserted.rows[0].id;
+      } catch (error) {
+        if ((error as { code?: string }).code === "23505") {
+          await client.query("ROLLBACK TO SAVEPOINT place_order");
+          return {
+            ok: false as const,
+            code: "conflict" as const,
+            error: "This table already has an active order. Use edit instead.",
+          };
+        }
+        throw error;
+      }
+
+      const submissionId = await insertSubmission(client, {
+        businessId: input.businessId,
+        orderId,
+        userId: input.userId,
+        clientRequestId: input.clientRequestId,
+        payloadHash,
+      });
+      await insertLines(client, {
+        businessId: input.businessId,
+        orderId,
+        submissionId,
+        lines: input.lines,
+      });
+      const order = await refreshOrder(client, input.businessId, orderId);
+      return { ok: true as const, order, replayed: false };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Edit a pending order (staff): quantities per dish and size, and the order note
+// ---------------------------------------------------------------------------
+
+export async function editStaffOrder(input: {
+  businessId: string;
+  userId: string;
+  orderId: string;
+  // Present when the lines are edited; absent for a note-only edit.
+  requested?: RequestedQuantity[];
+  // Fresh menu snapshots for the requested dishes (read by the caller before calling in).
+  snapshots?: Map<string, LineSnapshot>;
+  // Dishes whose extra quantity the caller already checked is on the menu and not sold out. If the
+  // order changed meanwhile and more demand is new, the edit is refused instead of skipping the check.
+  verifiedDemandKeys?: Set<string>;
+  // New rates, set only when the lines are edited (the order is then priced at the current rates).
+  rates?: { gstRate: number; serviceChargeRate: number };
+  specialNote?: string;
+}): Promise<{ ok: true; order: Order } | ServiceError> {
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update a completed order",
+        };
+      }
+
+      if (input.requested) {
+        const current = await readLines(client, input.businessId, input.orderId);
+
+        // Any dish asked for in a larger quantity than the order holds now must have been checked.
+        const heldQty = new Map<string, number>();
+        for (const l of current) {
+          const key = lineKey(l.menu_item_id, l.size_id);
+          heldQty.set(key, (heldQty.get(key) ?? 0) + l.quantity);
+        }
+        for (const r of input.requested) {
+          const key = lineKey(r.menu_item_id, r.size_id);
+          if (r.quantity > (heldQty.get(key) ?? 0) && !input.verifiedDemandKeys?.has(key)) {
+            return {
+              ok: false as const,
+              code: "conflict" as const,
+              error: "The order changed while you were editing it. Please check it and try again.",
+            };
+          }
+        }
+
+        const planned = planLineEdit(current, input.requested, input.snapshots ?? new Map());
+        if (!planned.ok) return { ok: false as const, error: planned.error };
+        const { plan } = planned;
+
+        const now = new Date().toISOString();
+        if (plan.cancelIds.length > 0) {
+          await client.query(
+            `UPDATE public.order_items
+                SET status = 'cancelled', cancelled_at = $3, cancelled_by = $4, cancel_reason = 'edited'
+              WHERE business_id = $1 AND id = ANY($2::uuid[]) AND status = 'pending'`,
+            [input.businessId, plan.cancelIds, now, input.userId],
+          );
+        }
+        for (const u of plan.updates) {
+          await client.query(
+            `UPDATE public.order_items
+                SET quantity = $3, item_name = $4, size_name = $5, unit_price = $6
+              WHERE business_id = $1 AND id = $2 AND status = 'pending'`,
+            [input.businessId, u.id, u.quantity, u.item_name, u.size_name, u.unit_price],
+          );
+        }
+        if (plan.inserts.length > 0) {
+          const submissionId = await insertSubmission(client, {
+            businessId: input.businessId,
+            orderId: input.orderId,
+            userId: input.userId,
+            clientRequestId: `edit-${randomUUID()}`,
+            payloadHash: createHash("sha256").update(JSON.stringify(plan.inserts)).digest("hex"),
+          });
+          await insertLines(client, {
+            businessId: input.businessId,
+            orderId: input.orderId,
+            submissionId,
+            lines: plan.inserts,
+          });
+        }
+      }
+
+      const setters: string[] = [];
+      const params: unknown[] = [input.orderId, input.businessId];
+      if (input.rates) {
+        params.push(input.rates.gstRate, input.rates.serviceChargeRate);
+        setters.push(`gst_rate = $${params.length - 1}`, `service_charge_rate = $${params.length}`);
+      }
+      if (input.specialNote !== undefined) {
+        params.push(input.specialNote);
+        setters.push(`special_note = $${params.length}`);
+      }
+      if (setters.length > 0) {
+        await client.query(
+          `UPDATE public.orders SET ${setters.join(", ")} WHERE id = $1 AND business_id = $2`,
+          params,
+        );
+      }
+      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Move a line to another status (kitchen, waiter, owner)
+// ---------------------------------------------------------------------------
+
+export async function setLineStatus(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | "waiter" | "kitchen";
+  lineId?: string;
+  menuItemId: string;
+  sizeId: string;
+  status: string;
+}): Promise<{ ok: true; order: Order } | ServiceError> {
+  if (!STATUSES.includes(input.status as ItemStatus)) {
+    return { ok: false, error: "Invalid item status" };
+  }
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update item status on a completed order",
+        };
+      }
+
+      const lines = await readLines(client, input.businessId, input.orderId);
+      const line = findLine(lines, {
+        lineId: input.lineId,
+        menuItemId: input.menuItemId,
+        sizeId: input.sizeId,
+        status: input.status,
+      });
+      if (!line) return { ok: false as const, error: "Item not found in order" };
+
+      const refused = checkStatusChange(input.role, line.status, input.status);
+      if (refused) return { ok: false as const, error: refused };
+
+      await client.query(
+        `UPDATE public.order_items
+            SET status = $3,
+                preparing_started_at = CASE WHEN $3 = 'preparing' THEN now() ELSE preparing_started_at END,
+                ready_at = CASE WHEN $3 = 'ready' THEN now() ELSE ready_at END,
+                served_at = CASE WHEN $3 = 'served' THEN now() ELSE served_at END
+          WHERE business_id = $1 AND id = $2`,
+        [input.businessId, line.id, input.status],
+      );
+      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}

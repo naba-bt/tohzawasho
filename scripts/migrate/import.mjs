@@ -123,6 +123,23 @@ try {
   }
 
   const q = async (sql) => (await client.query(sql)).rows[0];
+
+  // Order lines: the export carries them as a JSON array on each order. Convert them into rows
+  // (migration 013) and check, order by order, that nothing was lost or changed. A line count or a
+  // sum of unit price x quantity that differs is a problem and stops the import. A stored subtotal
+  // that never matched its own lines is old data: it is listed here and left as it was.
+  if (localCols.order_items) {
+    const converted = (await client.query("select * from public.backfill_order_items()")).rows[0];
+    const checked = (await client.query("select * from public.verify_order_items()")).rows;
+    const errors = checked.filter((r) => r.kind === "error");
+    const oldGaps = checked.filter((r) => r.kind === "warning");
+    console.log(`
+order lines: converted ${converted.orders_converted} order(s) into ${converted.lines_created} line row(s)`);
+    for (const r of oldGaps.slice(0, 10)) console.warn(`WARN  order ${r.order_id}: ${r.problem} (stored ${r.expected}, lines ${r.found})`);
+    if (oldGaps.length > 10) console.warn(`WARN  ... and ${oldGaps.length - 10} more`);
+    for (const r of errors.slice(0, 10)) problems.push(`order ${r.order_id}: ${r.problem} (expected ${r.expected}, found ${r.found})`);
+    if (errors.length > 10) problems.push(`... and ${errors.length - 10} more orders that did not convert equally`);
+  }
   const hashes = await q(`select count(*) filter (where password_hash ~ '^\\$2[aby]\\$') as bcrypt, count(*) as total from public.users`);
   if (hashes.bcrypt !== hashes.total) problems.push(`${hashes.total - hashes.bcrypt} user(s) have a non-bcrypt hash and cannot log in`);
   const tokens = await q(`select count(*) filter (where public_token is null or public_token = '') as missing, count(*) as total, count(distinct public_token) as distinct_tokens from public.restaurant_tables`);

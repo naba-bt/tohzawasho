@@ -259,8 +259,9 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     }
 
     // 2) Mark order as paid after payment record is successfully created. The update only
-    // applies to an order that is still pending, so a change made in between (another device,
-    // a state this code does not know) cannot be overwritten with "completed".
+    // applies to an order that is still pending AND still has the total this payment was worked out
+    // for, so a change made in between (another device adding or removing a line, a state this code
+    // does not know) cannot be overwritten with "completed" or paid at the wrong amount.
     const { data: paidRows, error: updateError } = await supabase
       .from("orders")
       .update({
@@ -270,6 +271,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       .eq("id", dto.order_id)
       .eq("business_id", businessId)
       .eq("payment_status", "pending")
+      .eq("total", order.total)
       .select("id");
 
     if (updateError || !paidRows || paidRows.length === 0) {
@@ -280,6 +282,21 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
         .eq("id", payment.id)
         .eq("business_id", businessId);
       if (updateError) throw updateError;
+
+      // Say which of the two happened: the order is no longer open, or its lines changed.
+      const { data: nowOrder } = await supabase
+        .from("orders")
+        .select("payment_status")
+        .eq("id", dto.order_id)
+        .eq("business_id", businessId)
+        .maybeSingle();
+      if (nowOrder && nowOrder.payment_status === "pending") {
+        return {
+          success: false,
+          error:
+            "The order changed while the payment was being recorded. Please check the bill and try again.",
+        };
+      }
       return { success: false, error: "This order is not open for payment" };
     }
 

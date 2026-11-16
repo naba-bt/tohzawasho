@@ -95,6 +95,68 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 
+// Writing the order is the order service's job and needs a real database; it is tested in
+// order-lines-db.test.ts. Here the service only records what the action asks of it (the rates, the
+// lines, the checks that came first), which is what these tests are about.
+vi.mock("@/lib/orders/service", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/orders/service")>();
+  return {
+    ...real,
+    readOrderLines: vi.fn(async (_businessId: string, orderId: string) => {
+      const order = state.tables.orders.find((row) => row.id === orderId);
+      return ((order?.items as Row[]) ?? []).map((line) => ({ id: line.line_id, ...line }));
+    }),
+    placeStaffOrder: vi.fn(
+      async (args: {
+        businessId: string;
+        tableId: string;
+        lines: Array<{ unit_price: number; quantity: number }>;
+        specialNote: string | null;
+        gstRate: number;
+        serviceChargeRate: number;
+      }) => {
+        const subtotal = args.lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
+        const row = {
+          id: "new-order",
+          business_id: args.businessId,
+          table_id: args.tableId,
+          special_note: args.specialNote,
+          gst_rate: args.gstRate,
+          service_charge_rate: args.serviceChargeRate,
+          subtotal,
+          total:
+            subtotal + (subtotal * args.gstRate) / 100 + (subtotal * args.serviceChargeRate) / 100,
+          items: args.lines,
+        };
+        state.inserted.push(row);
+        return { ok: true, order: row, replayed: false };
+      },
+    ),
+    editStaffOrder: vi.fn(
+      async (args: {
+        orderId: string;
+        requested?: Array<{ menu_item_id: string; size_id: string; quantity: number }>;
+        rates?: { gstRate: number; serviceChargeRate: number };
+        specialNote?: string;
+      }) => {
+        const existing = state.tables.orders.find((row) => row.id === args.orderId)!;
+        const saved = {
+          ...existing,
+          // No rates in the call means the order keeps the ones it has.
+          gst_rate: args.rates ? args.rates.gstRate : existing.gst_rate,
+          service_charge_rate: args.rates
+            ? args.rates.serviceChargeRate
+            : existing.service_charge_rate,
+          items: args.requested ?? existing.items,
+          special_note: args.specialNote ?? existing.special_note,
+        };
+        state.updated.push(saved);
+        return { ok: true, order: saved };
+      },
+    ),
+  };
+});
+
 import { createOrder, updateOrder } from "@/lib/actions/order/actions";
 
 const BIZ = "biz-1";

@@ -73,6 +73,19 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 
+// The order service talks to Postgres; these tests must never reach a database, so its writes are
+// stubbed. (Its behaviour is tested in order-lines.test.ts and order-lines-db.test.ts.)
+vi.mock("@/lib/orders/service", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/orders/service")>();
+  return {
+    ...real,
+    readOrderLines: vi.fn(async () => []),
+    placeStaffOrder: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+    editStaffOrder: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+    setLineStatus: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+  };
+});
+
 import { createOrder } from "@/lib/actions/order/actions";
 import {
   deleteTable,

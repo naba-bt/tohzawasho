@@ -97,6 +97,14 @@ export default function AddOrderPanel({
   const [lastAddedLineId, setLastAddedLineId] = useState<string | null>(null);
   const cartScrollRef = useRef<HTMLDivElement>(null);
 
+  // One key per place-order attempt. If the answer is lost and the button is pressed again, the same
+  // key makes the server return the first order instead of failing or creating a second one. Changing
+  // the cart or the note is a different order, so it gets a new key.
+  const requestIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    requestIdRef.current = null;
+  }, [cartItems, specialNote]);
+
   useEffect(() => {
     if (!lastAddedLineId || !cartScrollRef.current) return;
     const el = cartScrollRef.current.querySelector(
@@ -210,14 +218,17 @@ export default function AddOrderPanel({
       } else {
         // The realtime INSERT can arrive before this request resolves, so flag it first
         onOrderSubmitting?.(tableId);
+        requestIdRef.current ??= crypto.randomUUID();
         result = await createOrder({
           table_id: tableId,
           items,
           special_note: specialNote,
+          client_request_id: requestIdRef.current,
         });
       }
 
       if (result.success) {
+        requestIdRef.current = null;
         toast.success(existingOrder ? "Order updated!" : "Order placed!");
         if (existingOrder && onOrderUpdated) {
           onOrderUpdated(tableId, existingOrder.id);

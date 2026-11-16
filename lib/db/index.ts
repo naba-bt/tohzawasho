@@ -1,5 +1,5 @@
 // lib/db/index.ts
-import { Pool, QueryResultRow, types } from "pg";
+import { Pool, PoolClient, QueryResultRow, types } from "pg";
 
 // Return the same JS types the Supabase client did, so existing code keeps working:
 // numeric/bigint as numbers (pg defaults to strings), timestamptz as ISO strings.
@@ -41,4 +41,29 @@ export async function queryOne<T extends QueryResultRow = QueryResultRow>(
 ): Promise<T | null> {
   const rows = await query<T>(text, params);
   return rows[0] ?? null;
+}
+
+// Run `fn` in one transaction on one connection: COMMIT when it returns, ROLLBACK when it throws.
+//
+// Keep `fn` short and database-only. The pool has 10 connections, so nothing slow (a network call, a
+// push, another pool query) may run while a transaction is open, and a row lock held here makes every
+// other change to that row wait. A wait longer than `lockTimeoutMs` fails with Postgres error 55P03
+// instead of queueing without limit.
+export async function withTransaction<T>(
+  fn: (client: PoolClient) => Promise<T>,
+  options: { lockTimeoutMs?: number } = {},
+): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SET LOCAL lock_timeout = ${Math.trunc(options.lockTimeoutMs ?? 5000)}`);
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

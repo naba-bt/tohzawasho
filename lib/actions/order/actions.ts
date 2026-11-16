@@ -7,7 +7,6 @@ import {
   CreateOrderDTO,
   MenuSearchResult,
   Order,
-  OrderItemDetail,
   TableWithOrder,
   UpdateItemStatusDTO,
   UpdateOrderDTO,
@@ -20,6 +19,17 @@ import {
   getCurrentUserContext,
 } from "@/lib/auth/business";
 import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
+import {
+  cleanNote,
+  editStaffOrder,
+  lineKey,
+  placeStaffOrder,
+  readOrderLines,
+  setLineStatus,
+  type LineSnapshot,
+  type NewLine,
+} from "@/lib/orders/service";
+import { randomUUID } from "node:crypto";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -41,8 +51,12 @@ function makeOrderItemKey(menuItemId: string, sizeId: string): string {
   return `${menuItemId}::${sizeId}`;
 }
 
-function createOrderLineId(): string {
-  return `line-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+// The screen sends a key with each place-order press so a retry after a lost answer returns the first
+// order instead of failing or creating a second one. Without a usable key the server makes one.
+function usableRequestId(value: unknown): string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(value)
+    ? value
+    : `staff-${randomUUID()}`;
 }
 
 function clampRate(value: unknown): number {
@@ -407,37 +421,26 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     }
 
     const built = await buildOrderItems(supabase, businessId, data.items);
-    if (!built.success || !built.items)
+    if (!built.success || !built.lines)
       return { success: false, error: built.error };
 
     const rates = await getBusinessTaxRates(supabase, businessId);
     if (!rates.success) return { success: false, error: rates.error };
 
-    const subtotal = built.items.reduce((sum, i) => sum + i.subtotal, 0);
-    const gstRate = rates.gstRate;
-    const serviceChargeRate = rates.serviceChargeRate;
-    const total =
-      subtotal +
-      subtotal * (gstRate / 100) +
-      subtotal * (serviceChargeRate / 100);
-
-    const { data: order, error: orderError } = await supabase
-      .from("orders")
-      .insert({
-        business_id: businessId,
-        table_id: data.table_id,
-        items: built.items,
-        special_note: data.special_note || null,
-        subtotal,
-        gst_rate: gstRate,
-        service_charge_rate: serviceChargeRate,
-        total,
-        payment_status: "pending",
-      })
-      .select()
-      .single();
-
-    if (orderError) throw orderError;
+    // The order and its lines are written in one short transaction (lib/orders/service.ts).
+    // Nothing slow happens inside it.
+    const placed = await placeStaffOrder({
+      businessId,
+      userId: access.userId,
+      tableId: data.table_id,
+      lines: built.lines,
+      specialNote: data.special_note || null,
+      gstRate: rates.gstRate,
+      serviceChargeRate: rates.serviceChargeRate,
+      clientRequestId: usableRequestId(data.client_request_id),
+    });
+    if (!placed.ok) return { success: false, error: placed.error };
+    const order = placed.order;
 
     revalidatePath("/owner-dashboard/order");
     invalidateOrderTablesCache(businessId);
@@ -469,7 +472,7 @@ export async function updateOrder(
     const supabase = await createSupabaseServerClient();
     const { data: existingOrder, error: fetchError } = await supabase
       .from("orders")
-      .select("*")
+      .select("id, payment_status")
       .eq("id", orderId)
       .eq("business_id", businessId)
       .single();
@@ -480,114 +483,59 @@ export async function updateOrder(
       return { success: false, error: "Cannot update a completed order" };
     }
 
-    let items = existingOrder.items as OrderItemDetail[];
+    // Everything slow happens here, BEFORE the order is locked: the sold-out check, the current menu
+    // prices and the restaurant's rates. The change itself (lib/orders/service.ts) then re-reads the
+    // lines under the lock, so an edit never overwrites a status the kitchen set in the meantime.
+    let requested: GroupedQuantity[] | undefined;
+    let snapshots: Map<string, LineSnapshot> | undefined;
+    let verifiedDemandKeys: Set<string> | undefined;
+    let rates: { gstRate: number; serviceChargeRate: number } | undefined;
+
     if (data.items) {
-      const requestedItems = groupInputQuantities(data.items);
-      const oldItems = existingOrder.items as OrderItemDetail[];
+      requested = groupInputQuantities(data.items);
 
-      // Non-pending lines are immutable order history. They cannot be removed
-      // or reduced via edit mode; new demand should appear as new pending work.
-      const lockedItems = oldItems.filter((item) => item.status !== "pending");
-      const lockedQtyByKey = new Map<string, number>();
-      for (const locked of lockedItems) {
-        const key = makeOrderItemKey(locked.menu_item_id, locked.size_id);
-        lockedQtyByKey.set(key, (lockedQtyByKey.get(key) ?? 0) + locked.quantity);
+      // New demand (a new line, or a higher quantity than the order already holds) must be an item
+      // on this menu that is not sold out. Lines the order already holds can stay as they are, so an
+      // item that sold out after it was ordered does not block editing the rest.
+      const heldQty = new Map<string, number>();
+      for (const line of await readOrderLines(businessId, orderId)) {
+        const key = lineKey(line.menu_item_id, line.size_id);
+        heldQty.set(key, (heldQty.get(key) ?? 0) + line.quantity);
       }
-
-      const requestedQtyByKey = new Map<string, number>();
-      const requestedOrderKeys: string[] = [];
-      for (const req of requestedItems) {
-        const key = makeOrderItemKey(req.menu_item_id, req.size_id);
-        requestedQtyByKey.set(key, req.quantity);
-        requestedOrderKeys.push(key);
-      }
-
-      // Server-side guard: progressed items cannot be cancelled/reduced.
-      for (const [key, lockedQty] of lockedQtyByKey.entries()) {
-        const desiredQty = requestedQtyByKey.get(key) ?? 0;
-        if (desiredQty < lockedQty) {
-          return {
-            success: false,
-            error:
-              "Cannot remove items that are already preparing, ready, or served.",
-          };
-        }
-      }
-
-      // New demand (a new line, or a higher quantity than the order already holds) must be an
-      // item on this menu that is not sold out. Lines the order already holds can stay as they
-      // are, so an item that sold out after it was ordered does not block editing the rest.
-      const oldQtyByKey = new Map<string, number>();
-      for (const oldItem of oldItems) {
-        const key = makeOrderItemKey(oldItem.menu_item_id, oldItem.size_id);
-        oldQtyByKey.set(key, (oldQtyByKey.get(key) ?? 0) + oldItem.quantity);
-      }
-      const newDemandItemIds = requestedItems
-        .filter(
-          (req) =>
-            req.quantity >
-            (oldQtyByKey.get(makeOrderItemKey(req.menu_item_id, req.size_id)) ??
-              0),
-        )
-        .map((req) => req.menu_item_id);
+      const newDemand = requested.filter(
+        (req) =>
+          req.quantity > (heldQty.get(lineKey(req.menu_item_id, req.size_id)) ?? 0),
+      );
       const orderable = await checkItemsOrderable(
         supabase,
         businessId,
-        newDemandItemIds,
+        newDemand.map((req) => req.menu_item_id),
       );
       if (!orderable.ok) return { success: false, error: orderable.error };
+      verifiedDemandKeys = new Set(
+        newDemand.map((req) => lineKey(req.menu_item_id, req.size_id)),
+      );
 
-      const oldSnapshotByKey = new Map<
-        string,
-        { item_name: string; size_name: string; unit_price: number }
-      >();
-      const oldPendingLineIdByKey = new Map<string, string>();
-      for (const oldItem of oldItems) {
-        const key = makeOrderItemKey(oldItem.menu_item_id, oldItem.size_id);
-        if (!oldSnapshotByKey.has(key)) {
-          oldSnapshotByKey.set(key, {
-            item_name: oldItem.item_name,
-            size_name: oldItem.size_name,
-            unit_price: oldItem.unit_price,
-          });
-        }
-        if (
-          oldItem.status === "pending" &&
-          oldItem.line_id &&
-          !oldPendingLineIdByKey.has(key)
-        ) {
-          oldPendingLineIdByKey.set(key, oldItem.line_id);
-        }
-      }
-
-      // Fetch current menu snapshots for requested keys so newly-added pending
-      // lines use up-to-date display data and pricing.
-      const uniqueSizeIds = [...new Set(requestedItems.map((i) => i.size_id))];
-      const uniqueItemIds = [
-        ...new Set(requestedItems.map((i) => i.menu_item_id)),
-      ];
-
-      const snapshotByKey = new Map<
-        string,
-        { item_name: string; size_name: string; unit_price: number }
-      >();
-
+      // Current menu snapshots for the requested dishes, so new pending lines use up-to-date
+      // display data and pricing.
+      snapshots = new Map();
+      const uniqueSizeIds = [...new Set(requested.map((i) => i.size_id))];
+      const uniqueItemIds = [...new Set(requested.map((i) => i.menu_item_id))];
       if (uniqueSizeIds.length > 0) {
         const { data: sizeRows, error: sizeError } = await supabase
           .from("menu_item_sizes")
           .select("id, item_id, size_name, price, menu_items(name)")
           .in("id", uniqueSizeIds)
           .in("item_id", uniqueItemIds);
-
         if (sizeError) {
           return { success: false, error: "Failed to validate order items" };
         }
-
         for (const row of (sizeRows ?? []) as Array<Record<string, unknown>>) {
           const menuItemId = row.item_id as string;
           const sizeId = row.id as string;
-          const key = makeOrderItemKey(menuItemId, sizeId);
-          snapshotByKey.set(key, {
+          snapshots.set(lineKey(menuItemId, sizeId), {
+            menu_item_id: menuItemId,
+            size_id: sizeId,
             item_name:
               ((row.menu_items as Record<string, unknown> | null)?.name as
                 | string
@@ -598,76 +546,28 @@ export async function updateOrder(
         }
       }
 
-      // Keep all progressed lines unchanged, then append editable pending lines.
-      const nextItems: OrderItemDetail[] = lockedItems.map((item) => ({ ...item }));
-      for (const key of requestedOrderKeys) {
-        const desiredQty = requestedQtyByKey.get(key) ?? 0;
-        const lockedQty = lockedQtyByKey.get(key) ?? 0;
-        const pendingQty = desiredQty - lockedQty;
-        if (pendingQty <= 0) continue;
-
-        const snapshot = snapshotByKey.get(key) ?? oldSnapshotByKey.get(key);
-        if (!snapshot) {
-          return {
-            success: false,
-            error: "One or more selected items are no longer available.",
-          };
-        }
-
-        const [menu_item_id, size_id] = key.split("::");
-        nextItems.push({
-          line_id: oldPendingLineIdByKey.get(key) ?? createOrderLineId(),
-          menu_item_id,
-          size_id,
-          item_name: snapshot.item_name,
-          size_name: snapshot.size_name,
-          unit_price: snapshot.unit_price,
-          quantity: pendingQty,
-          subtotal: snapshot.unit_price * pendingQty,
-          status: "pending",
-        });
-      }
-
-      items = nextItems;
+      // An edit of the lines is priced at the restaurant's current rates (as the order page always
+      // did); a note-only edit keeps the rates the order already has. The caller's values are ignored.
+      const taxRates = await getBusinessTaxRates(supabase, businessId);
+      if (!taxRates.success) return { success: false, error: taxRates.error };
+      rates = {
+        gstRate: taxRates.gstRate,
+        serviceChargeRate: taxRates.serviceChargeRate,
+      };
     }
 
-    // An edit of the lines is priced at the restaurant's current rates (as the order page always
-    // did); a note-only edit keeps the rates the order already has. The caller's values are ignored.
-    let gstRate: number = existingOrder.gst_rate ?? 0;
-    let serviceChargeRate: number = existingOrder.service_charge_rate ?? 0;
-    if (data.items) {
-      const rates = await getBusinessTaxRates(supabase, businessId);
-      if (!rates.success) return { success: false, error: rates.error };
-      gstRate = rates.gstRate;
-      serviceChargeRate = rates.serviceChargeRate;
-    }
-
-    const subtotal = items.reduce((sum, i) => sum + i.subtotal, 0);
-    const total =
-      subtotal +
-      subtotal * (gstRate / 100) +
-      subtotal * (serviceChargeRate / 100);
-
-    const { data: updatedOrder, error: updateError } = await supabase
-      .from("orders")
-      .update({
-        items,
-        special_note:
-          data.special_note !== undefined
-            ? data.special_note
-            : existingOrder.special_note,
-        subtotal,
-        gst_rate: gstRate,
-        service_charge_rate: serviceChargeRate,
-        total,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
+    const edited = await editStaffOrder({
+      businessId,
+      userId: access.userId,
+      orderId,
+      requested,
+      snapshots,
+      verifiedDemandKeys,
+      rates,
+      specialNote: data.special_note,
+    });
+    if (!edited.ok) return { success: false, error: edited.error };
+    const updatedOrder = edited.order;
 
     revalidatePath("/owner-dashboard/order");
     invalidateOrderTablesCache(businessId);
@@ -803,27 +703,6 @@ export async function updateItemStatus(
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
-    const supabase = await createSupabaseServerClient();
-
-    // Fetch the order
-    const { data: existingOrder, error: fetchError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("id", data.order_id)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !existingOrder)
-      return { success: false, error: "Order not found" };
-
-    // Only allow status updates on pending orders
-    if (existingOrder.payment_status !== "pending") {
-      return {
-        success: false,
-        error: "Cannot update item status on a completed order",
-      };
-    }
-
     // The role comes from the per-request user context (no extra auth round trip).
     // A role that cannot be read, or that this flow does not know, gets no
     // permissions at all rather than being treated as the owner.
@@ -836,100 +715,20 @@ export async function updateItemStatus(
       return { success: false, error: "Unable to resolve user role" };
     }
 
-    // Find the item first so we can check its current status.
-    // Prefer stable line_id (supports multiple lines for the same item/size).
-    const items = existingOrder.items as OrderItemDetail[];
-    let itemIndex = -1;
-
-    if (data.line_id) {
-      itemIndex = items.findIndex((item) => item.line_id === data.line_id);
-    }
-
-    if (itemIndex === -1) {
-      // Legacy fallback for older clients/orders that do not pass line_id.
-      const preferredCurrentStatus =
-        data.status === "preparing"
-          ? "pending"
-          : data.status === "ready"
-            ? "preparing"
-            : data.status === "served"
-              ? "ready"
-              : null;
-
-      if (preferredCurrentStatus) {
-        itemIndex = items.findIndex(
-          (item) =>
-            item.menu_item_id === data.menu_item_id &&
-            item.size_id === data.size_id &&
-            item.status === preferredCurrentStatus,
-        );
-      }
-    }
-
-    if (itemIndex === -1) {
-      itemIndex = items.findIndex(
-        (item) =>
-          item.menu_item_id === data.menu_item_id &&
-          item.size_id === data.size_id,
-      );
-    }
-
-    if (itemIndex === -1) {
-      return { success: false, error: "Item not found in order" };
-    }
-
-    const currentStatus = items[itemIndex].status;
-
-    // ── Role enforcement ─────────────────────────────────────────────────────
-    if (userRole === "kitchen") {
-      // Kitchen can only advance items to preparing or ready
-      if (!["preparing", "ready"].includes(data.status)) {
-        return {
-          success: false,
-          error: "Kitchen staff can only set items to preparing or ready",
-        };
-      }
-    } else if (userRole === "waiter") {
-      // Waiters can only mark an item as served, and only once it is ready
-      if (data.status !== "served") {
-        return {
-          success: false,
-          error: "Waiters can only mark items as served",
-        };
-      }
-      if (currentStatus !== "ready") {
-        return {
-          success: false,
-          error: "Item must be marked ready by the kitchen before serving",
-        };
-      }
-    }
-    // Owner: no restrictions
-
-    // Update the status
-    const now = new Date().toISOString();
-    items[itemIndex].status = data.status;
-
-    // Track timestamps for status changes
-    if (data.status === "preparing") {
-      items[itemIndex].preparing_started_at = now;
-    } else if (data.status === "served") {
-      items[itemIndex].served_at = now;
-    }
-
-    // Save back to database
-    const { data: updatedOrder, error: updateError } = await supabase
-      .from("orders")
-      .update({
-        items,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", data.order_id)
-      .eq("business_id", businessId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
+    // The line is found, checked against the role rules and changed in one short transaction that
+    // locks the order (lib/orders/service.ts), so two people changing lines of one order cannot
+    // overwrite each other.
+    const changed = await setLineStatus({
+      businessId,
+      orderId: data.order_id,
+      role: userRole,
+      lineId: data.line_id,
+      menuItemId: data.menu_item_id,
+      sizeId: data.size_id,
+      status: data.status,
+    });
+    if (!changed.ok) return { success: false, error: changed.error };
+    const updatedOrder = changed.order;
 
     revalidatePath("/owner-dashboard/order");
     invalidateOrderTablesCache(businessId);
@@ -954,8 +753,13 @@ async function buildOrderItems(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: any,
   businessId: string,
-  items: Array<{ menu_item_id: string; size_id: string; quantity: number }>,
-): Promise<{ success: boolean; items?: OrderItemDetail[]; error?: string }> {
+  items: Array<{
+    menu_item_id: string;
+    size_id: string;
+    quantity: number;
+    note?: string | null;
+  }>,
+): Promise<{ success: boolean; lines?: NewLine[]; error?: string }> {
   // Every item must be on this business's own menu and not sold out; sizes are looked up by id
   // below. This is the authoritative check: the customer and staff screens only mirror it.
   const orderable = await checkItemsOrderable(
@@ -965,8 +769,11 @@ async function buildOrderItems(
   );
   if (!orderable.ok) return { success: false, error: orderable.error };
 
-  const result: OrderItemDetail[] = [];
+  const result: NewLine[] = [];
   for (const item of items) {
+    const note = cleanNote(item.note);
+    if (!note.ok) return { success: false, error: note.error };
+
     const { data: sizeData, error: sizeError } = await supabase
       .from("menu_item_sizes")
       .select("id, size_name, price, menu_items(id, name)")
@@ -981,20 +788,17 @@ async function buildOrderItems(
       };
     }
 
-    const unitPrice = Number(sizeData.price);
     result.push({
-      line_id: createOrderLineId(),
       menu_item_id: item.menu_item_id,
       size_id: item.size_id,
       item_name:
         ((sizeData.menu_items as Record<string, unknown>)?.name as string) ??
         "Unknown",
       size_name: sizeData.size_name,
-      unit_price: unitPrice,
+      unit_price: Number(sizeData.price),
       quantity: item.quantity,
-      subtotal: unitPrice * item.quantity,
-      status: "pending", // Initial status
+      note: note.note,
     });
   }
-  return { success: true, items: result };
+  return { success: true, lines: result };
 }
