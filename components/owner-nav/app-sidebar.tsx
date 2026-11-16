@@ -47,7 +47,9 @@ export async function AppSidebar({
     : fallbackData;
 
   const isStaff =
-    sidebarData.role === "waiter" || sidebarData.role === "kitchen";
+    sidebarData.role === "waiter" ||
+    sidebarData.role === "kitchen" ||
+    sidebarData.role === "bar";
   const navItems = isStaff ? staffNavItems : ownerNavItems;
 
   const formatBusinessType = (type: string): string =>

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Users, Trash2, Pencil } from "lucide-react";
-import { Waiter } from "@/lib/types/employee";
+import { StaffRole, Waiter } from "@/lib/types/employee";
 import { getWaiters, deleteWaiter } from "@/lib/actions/employee/actions";
 import EditEmployeeModal from "@/components/employee/EditEmployeeModal";
 import { EmployeeLoading } from "@/components/ui/dashboard-loading";
@@ -16,6 +16,7 @@ import toast from "react-hot-toast";
 const ROLE_LABELS: Record<string, string> = {
   waiter: "Waiter",
   kitchen: "Kitchen",
+  bar: "Bar",
 };
 
 const ROLE_BADGE_CLASS: Record<string, string> = {
@@ -23,6 +24,8 @@ const ROLE_BADGE_CLASS: Record<string, string> = {
     "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-900/30 dark:text-sky-400 dark:border-sky-800",
   kitchen:
     "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800",
+  bar:
+    "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:border-violet-800",
 };
 
 function formatDate(dateStr: string) {
@@ -35,9 +38,12 @@ function formatDate(dateStr: string) {
 
 export default function EmployeeClient({
   initialWaiters,
+  creatableRoles,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialWaiters: Waiter[] | null;
+  /** The roles the owner can give right now (the server decides; `bar` is off until it is safe). */
+  creatableRoles: StaffRole[];
 }) {
   const [waiters, setWaiters] = useState<Waiter[]>(initialWaiters ?? []);
   const [isLoading, setIsLoading] = useState(initialWaiters === null);
@@ -107,7 +113,7 @@ export default function EmployeeClient({
             <Users className="h-3.5 w-3.5" />
             {waiters.length} {waiters.length !== 1 ? "accounts" : "account"}
           </div>
-          <AddRoleButton onCreated={fetchWaiters} />
+          <AddRoleButton onCreated={fetchWaiters} roles={creatableRoles} />
         </div>
       </div>
 
@@ -194,7 +200,7 @@ export default function EmployeeClient({
           <p className="text-sm text-muted-foreground mb-4">
             Add a waiter or kitchen account to get started.
           </p>
-          <AddRoleButton onCreated={fetchWaiters} />
+          <AddRoleButton onCreated={fetchWaiters} roles={creatableRoles} />
         </div>
       )}
 

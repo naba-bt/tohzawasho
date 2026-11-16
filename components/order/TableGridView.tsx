@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
 import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
-import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   Tooltip,
   TooltipContent,
@@ -120,7 +120,7 @@ export default function TableGridView({
                 </span>
 
                 {/* Switch icon near table number (owner/waiter only) */}
-                {hasOrder && role !== "kitchen" && (
+                {hasOrder && !isStationRole(role) && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span
@@ -205,7 +205,7 @@ export default function TableGridView({
                 <span className="text-xs text-muted-foreground">
                   {itemCount} item{itemCount !== 1 ? "s" : ""}
                 </span>
-                {role !== "kitchen" && (
+                {!isStationRole(role) && (
                   <span className="text-sm font-semibold tabular-nums">
                     Nu. {table.active_order!.total.toFixed(2)}
                   </span>
@@ -216,7 +216,7 @@ export default function TableGridView({
             {/* Collapsed actions for empty tables */}
             {!isOpen && !hasOrder && (
               <div className="px-4 pb-4">
-                {role !== "kitchen" ? (
+                {!isStationRole(role) ? (
                   <Button
                     variant="outline"
                     size="sm"
@@ -291,7 +291,7 @@ export default function TableGridView({
                     }
                     onPaid={onTablePaid}
                   />
-                ) : role !== "kitchen" ? (
+                ) : !isStationRole(role) ? (
                   <div className="flex gap-3 pt-4">
                     <Button
                       variant="outline"

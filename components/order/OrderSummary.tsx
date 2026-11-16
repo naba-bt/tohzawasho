@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { Edit, CheckCircle } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
-import { Order, OrderRole, ItemStatus } from "@/lib/types/order";
+import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
 import { cn } from "@/lib/utils";
@@ -52,7 +52,7 @@ export default function OrderSummary({
     served: 3,
   };
   const sortedItems = useMemo(() => {
-    if (role === "kitchen") {
+    if (isStationRole(role)) {
       return [...order.items].sort(
         (a, b) =>
           STATUS_KITCHEN_ORDER[a.status] - STATUS_KITCHEN_ORDER[b.status],

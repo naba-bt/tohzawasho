@@ -11,7 +11,7 @@ import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
 
 interface LoginProfile {
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen";
+  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;
@@ -21,7 +21,7 @@ function redirectFor(profile: LoginProfile): string {
   if (profile.first_login) return "/information-setup";
   if (profile.role === "super-admin") return "/super-admin-dashboard/dashboard";
   if (profile.role === "restaurant-owner") return "/owner-dashboard/dashboard";
-  return "/owner-dashboard/order"; // waiter, kitchen
+  return "/owner-dashboard/order"; // waiter, kitchen, bar
 }
 
 export async function POST(request: NextRequest) {

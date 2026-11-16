@@ -1,6 +1,6 @@
 // lib/types/employee.ts
 
-export type StaffRole = "waiter" | "kitchen";
+export type StaffRole = "waiter" | "kitchen" | "bar";
 
 export interface Waiter {
   id: string;

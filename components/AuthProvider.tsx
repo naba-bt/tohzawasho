@@ -12,7 +12,7 @@ import {
 interface UserProfile {
   id: string;
   business_name: string;
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen";
+  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   employer_business_id?: string;

@@ -82,7 +82,7 @@ export function getUserByToken(token: string): Promise<SessionUser | null> {
 }
 
 export interface SessionContext extends SessionUser {
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen";
+  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;
