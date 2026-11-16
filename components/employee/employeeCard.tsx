@@ -12,12 +12,14 @@ import toast from "react-hot-toast";
 const ROLE_LABELS: Record<string, string> = {
   waiter: "Waiter",
   kitchen: "Kitchen",
+  bar: "Bar",
 };
 
 const ROLE_BADGE_VARIANT: Record<string, "default" | "secondary" | "outline"> =
   {
     waiter: "default",
     kitchen: "secondary",
+    bar: "outline",
   };
 
 // â”€â”€ Existing staff display card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

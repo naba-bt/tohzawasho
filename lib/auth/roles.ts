@@ -13,6 +13,24 @@ export const OWNER_OR_WAITER = ["restaurant-owner", "waiter"] as const;
 
 export const FORBIDDEN_MESSAGE = "You do not have permission to do this";
 
+/** The staff roles an owner can give to an employee. The waiter role is optional and unchanged. */
+export type StaffRoleName = "waiter" | "kitchen" | "bar";
+
+/**
+ * Creating `bar` accounts is switched off until the release with phase 2a (a role allowlist on every
+ * server action) is live and is the rollback target (plan 14.9, D30): an older app version does not
+ * refuse an unfamiliar role everywhere, so a `bar` user must not exist before that. Set
+ * BAR_ROLE_ENABLED=true on the server when it is true. Existing `bar` users are never affected by it.
+ */
+export function isBarRoleEnabled(): boolean {
+  return process.env.BAR_ROLE_ENABLED === "true";
+}
+
+/** The staff roles an owner can create right now. */
+export function creatableStaffRoles(): StaffRoleName[] {
+  return isBarRoleEnabled() ? ["waiter", "kitchen", "bar"] : ["waiter", "kitchen"];
+}
+
 export type RoleCheck =
   | { ok: true; userId: string; businessId: string; role: string }
   | { ok: false; error: string };

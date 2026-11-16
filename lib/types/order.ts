@@ -85,7 +85,13 @@ export interface MenuSearchResult {
 }
 
 // Role scope for the order page — derived from UserProfile.role
-export type OrderRole = "restaurant-owner" | "waiter" | "kitchen";
+export type OrderRole = "restaurant-owner" | "waiter" | "kitchen" | "bar";
+
+// Kitchen and bar staff see the preparation view: no adding orders, no payment, no bills. Until the
+// stations arrive (plan phase 4) a bar user sees the same orders as the kitchen and cannot change them.
+export function isStationRole(role: string | null | undefined): role is "kitchen" | "bar" {
+  return role === "kitchen" || role === "bar";
+}
 
 // DTO for updating item status
 export interface UpdateItemStatusDTO {

@@ -9,7 +9,7 @@ import { OrderError } from "@/components/ui/dashboard-error";
 import { OrderLoading } from "@/components/ui/dashboard-loading";
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
-import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   playItemReadySound,
   playNewOrderSound,
@@ -436,7 +436,7 @@ export default function OrderClient({
       // this order (INSERT was silently dropped by Supabase for non-owner users),
       // show a "new order" notification so kitchen knows to start preparing.
       if (
-        (role === "kitchen" || role === "waiter") &&
+        (isStationRole(role) || role === "waiter") &&
         !existingOrder &&
         updatedOrder.payment_status !== "completed"
       ) {
@@ -504,7 +504,7 @@ export default function OrderClient({
         existingOrder?.payment_status !== "completed" &&
         updatedOrder.payment_status === "completed";
 
-      if (justPaid && (role === "kitchen" || role === "waiter")) {
+      if (justPaid && (isStationRole(role) || role === "waiter")) {
         pushNotification({
           id: `paid:${updatedOrder.id}:${Date.now()}`,
           message: `Table ${tableNum}: payment received`,
@@ -656,7 +656,7 @@ export default function OrderClient({
 
       {/* Content */}
       <div className={activePanel ? "max-w-2xl mx-auto" : ""}>
-        {activePanel && role !== "kitchen" ? (
+        {activePanel && !isStationRole(role) ? (
           <AddOrderPanel
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}

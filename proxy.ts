@@ -20,6 +20,10 @@ const publicRoutes = [
   "/api/health", // container health check; answers ok/not ok only
 ];
 
+// Staff roles. Waiter, kitchen and bar staff only ever reach the order page.
+const STAFF_ROLES = new Set(["waiter", "kitchen", "bar"]);
+const isStaffRole = (role: string | null | undefined) => !!role && STAFF_ROLES.has(role);
+
 // Routes that require super-admin role
 const superAdminRoutes = ["/super-admin-dashboard", "/api/admin"];
 
@@ -122,8 +126,7 @@ export async function proxy(request: NextRequest) {
   // Waiters skip this — they never have first_login=true
   if (
     profile?.first_login &&
-    profile?.role !== "waiter" &&
-    profile?.role !== "kitchen" &&
+    !isStaffRole(profile?.role) &&
     path !== "/information-setup" &&
     !path.startsWith("/api/")
   ) {
@@ -142,7 +145,7 @@ export async function proxy(request: NextRequest) {
         new URL("/owner-dashboard/dashboard", request.url),
       );
     }
-    if (profile?.role === "waiter" || profile?.role === "kitchen") {
+    if (isStaffRole(profile?.role)) {
       return NextResponse.redirect(
         new URL("/owner-dashboard/order", request.url),
       );
@@ -154,8 +157,7 @@ export async function proxy(request: NextRequest) {
   if (
     restaurantOwnerRoutes.some((route) => path.startsWith(route)) &&
     profile?.role !== "restaurant-owner" &&
-    profile?.role !== "waiter" &&
-    profile?.role !== "kitchen" &&
+    !isStaffRole(profile?.role) &&
     !path.startsWith("/api/")
   ) {
     if (profile?.role === "super-admin") {
@@ -166,9 +168,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
-  // Waiters/kitchen can ONLY access the order page — redirect everything else to it
+  // Waiters/kitchen/bar can ONLY access the order page — redirect everything else to it
   if (
-    (profile?.role === "waiter" || profile?.role === "kitchen") &&
+    isStaffRole(profile?.role) &&
     restaurantOwnerRoutes.some((route) => path.startsWith(route)) &&
     !path.startsWith("/owner-dashboard/order") &&
     !path.startsWith("/api/")
@@ -178,11 +180,11 @@ export async function proxy(request: NextRequest) {
     );
   }
 
-  // Bills (/receipt/*) are for owners and waiters. Kitchen staff only handle
+  // Bills (/receipt/*) are for owners and waiters. Kitchen and bar staff only handle
   // preparation, so send them back to the order page. getReceiptData enforces
   // the same rule server-side; this is defense in depth.
   if (
-    profile?.role === "kitchen" &&
+    (profile?.role === "kitchen" || profile?.role === "bar") &&
     (path === "/receipt" || path.startsWith("/receipt/"))
   ) {
     return NextResponse.redirect(new URL("/owner-dashboard/order", request.url));

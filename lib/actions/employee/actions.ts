@@ -6,6 +6,7 @@ import {
   supabaseAdmin,
 } from "@/lib/supabase/server";
 import { authenticate } from "@/lib/auth/session";
+import { creatableStaffRoles } from "@/lib/auth/roles";
 import { CreateWaiterDTO, Waiter, WaiterResponse } from "@/lib/types/employee";
 import { revalidatePath } from "next/cache";
 
@@ -50,7 +51,7 @@ async function getOwnerBusinessId(): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// Fetch all staff (waiter + kitchen) for the current restaurant
+// Fetch all staff (waiter, kitchen, bar) for the current restaurant
 // ---------------------------------------------------------------------------
 export async function getWaiters(): Promise<WaiterResponse> {
   try {
@@ -64,7 +65,7 @@ export async function getWaiters(): Promise<WaiterResponse> {
         "id, username, role, status, employer_business_id, first_login, created_at, updated_at",
       )
       .eq("employer_business_id", businessId)
-      .in("role", ["waiter", "kitchen"])
+      .in("role", ["waiter", "kitchen", "bar"])
       .order("created_at", { ascending: false });
 
     if (error) throw error;
@@ -72,7 +73,7 @@ export async function getWaiters(): Promise<WaiterResponse> {
     const waiters: Waiter[] = (profiles || []).map((p) => ({
       id: p.id,
       username: p.username ?? "",
-      role: p.role as "waiter" | "kitchen",
+      role: p.role as "waiter" | "kitchen" | "bar",
       status: p.status as "pending" | "approved" | "rejected",
       employer_business_id: p.employer_business_id,
       first_login: p.first_login,
@@ -92,7 +93,7 @@ export async function getWaiters(): Promise<WaiterResponse> {
 }
 
 // ---------------------------------------------------------------------------
-// Create a new staff account (waiter or kitchen)
+// Create a new staff account (waiter or kitchen; bar once BAR_ROLE_ENABLED is on)
 // ---------------------------------------------------------------------------
 export async function createWaiter(
   data: CreateWaiterDTO,
@@ -101,6 +102,19 @@ export async function createWaiter(
     const { businessId, error: authError } = await getOwnerBusinessId();
     if (!businessId)
       return { success: false, error: authError ?? "Business not found" };
+
+    // The role must be one this restaurant may create right now. The check is here and not only in
+    // the form, because the form is only a picture of the rules. `bar` is off until phase 2a is the
+    // rollback target (D30, lib/auth/roles.ts).
+    if (!(creatableStaffRoles() as string[]).includes(data.role)) {
+      return {
+        success: false,
+        error:
+          data.role === "bar"
+            ? "Bar accounts are not available yet"
+            : "Choose a valid role for this account",
+      };
+    }
 
     const normalizedUsername = data.username.toLowerCase().trim();
 

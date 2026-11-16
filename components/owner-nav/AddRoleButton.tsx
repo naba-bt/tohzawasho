@@ -20,7 +20,7 @@ import toast from "react-hot-toast";
 
 const schema = z
   .object({
-    role: z.enum(["waiter", "kitchen"], {
+    role: z.enum(["waiter", "kitchen", "bar"], {
       required_error: "Please select a role",
     }),
     username: z
@@ -50,13 +50,23 @@ const ROLE_OPTIONS: { value: StaffRole; label: string; description: string }[] =
       label: "Kitchen",
       description: "Views and prepares orders",
     },
+    {
+      value: "bar",
+      label: "Bar",
+      description: "Views the drinks orders",
+    },
   ];
 
 interface AddRoleButtonProps {
   onCreated?: () => void;
+  /** The roles that can be chosen. The server decides which (the bar role can be switched off). */
+  roles?: StaffRole[];
 }
 
-export function AddRoleButton({ onCreated }: AddRoleButtonProps) {
+export function AddRoleButton({
+  onCreated,
+  roles = ["waiter", "kitchen"],
+}: AddRoleButtonProps) {
   const [open, setOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
@@ -87,7 +97,7 @@ export function AddRoleButton({ onCreated }: AddRoleButtonProps) {
 
       if (result.success) {
         toast.success(
-          `@${data.username} added as ${data.role === "kitchen" ? "Kitchen staff" : "Waiter"}`,
+          `@${data.username} added as ${data.role === "kitchen" ? "Kitchen staff" : data.role === "bar" ? "Bar staff" : "Waiter"}`,
         );
         reset();
         setOpen(false);
@@ -123,7 +133,7 @@ export function AddRoleButton({ onCreated }: AddRoleButtonProps) {
           <div className="space-y-2">
             <p className="text-sm font-medium">Role</p>
             <div className="grid grid-cols-2 gap-2">
-              {ROLE_OPTIONS.map((opt) => (
+              {ROLE_OPTIONS.filter((opt) => roles.includes(opt.value)).map((opt) => (
                 <button
                   key={opt.value}
                   type="button"

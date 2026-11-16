@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
 import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
-import { Order, OrderRole, TableWithOrder } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   Tooltip,
   TooltipContent,
@@ -115,7 +115,7 @@ export default function TableAccordionList({
                 <span className="font-semibold text-sm">
                   Table {table.table_number}
                 </span>
-                {hasOrder && role !== "kitchen" && (
+                {hasOrder && !isStationRole(role) && (
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span
@@ -241,7 +241,7 @@ export default function TableAccordionList({
               ) : (
                 /* ── Empty table: show Add Order only for non-kitchen ── */
                 <div className="flex gap-3 pt-1">
-                  {role !== "kitchen" ? (
+                  {!isStationRole(role) ? (
                     <Button
                       variant="outline"
                       className="w-full border-primary text-primary"

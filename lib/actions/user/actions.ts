@@ -65,7 +65,10 @@ export const getSidebarData = cache(async (): Promise<SidebarData> => {
       return { success: false, error: "Failed to fetch user profile" };
     }
 
-    const isStaff = profile.role === "waiter" || profile.role === "kitchen";
+    const isStaff =
+      profile.role === "waiter" ||
+      profile.role === "kitchen" ||
+      profile.role === "bar";
 
     // ── Staff path ──────────────────────────────────────────────────────────
     if (isStaff) {

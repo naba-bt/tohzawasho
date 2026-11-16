@@ -38,7 +38,7 @@ export function StaffLogoutButton({ username, role }: StaffLogoutButtonProps) {
   const { signOut } = useAuth();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const roleLabel = role === "kitchen" ? "Kitchen" : "Waiter";
+  const roleLabel = role === "kitchen" ? "Kitchen" : role === "bar" ? "Bar" : "Waiter";
   const displayName = username ? `@${username}` : roleLabel;
   const initials = username
     ? username.substring(0, 2).toUpperCase()
