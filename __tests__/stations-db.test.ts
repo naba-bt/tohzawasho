@@ -517,6 +517,71 @@ suite("stations (real database)", () => {
     });
   });
 
+  describe("what the owner's views read first", () => {
+    it("a ready line of an order the old app wrote during the deploy window appears in To serve", async () => {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO public.orders (id, business_id, table_id, items, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, $3, $4::jsonb, 100, 5, 10, 115, 'pending')`,
+        [
+          id,
+          BIZ_A,
+          TABLES[2],
+          JSON.stringify([
+            {
+              line_id: "line-1700000000000-abc12345",
+              menu_item_id: MOMO,
+              size_id: MOMO_R,
+              item_name: "Pork Momo",
+              size_name: "Regular",
+              unit_price: 100,
+              quantity: 1,
+              subtotal: 100,
+              status: "ready",
+            },
+          ]),
+        ],
+      );
+      const ready = await service.readReadyLines(BIZ_A);
+      expect(ready.map((t) => t.order_id)).toEqual([id]);
+      expect(ready[0].lines[0]).toMatchObject({ item_name: "Pork Momo", station: "kitchen" });
+    });
+
+    it("counts tickets waiting and open per station, and says whether the bar exists", async () => {
+      expect(await service.readStationCounts(BIZ_A)).toEqual({
+        separate_bar: false,
+        kitchen: { new: 0, open: 0 },
+        bar: { new: 0, open: 0 },
+      });
+
+      await separateBar(true);
+      const first = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")], TABLES[0]);
+      await placed([line(BEER, BEER_R, "Red Panda")], TABLES[1]);
+      // The first table's bar line is started: still open at the bar, no longer waiting there.
+      const started = await service.advanceStationTicket({
+        businessId: BIZ_A,
+        orderId: first.id,
+        role: "bar",
+        station: "bar",
+        to: "preparing",
+      });
+      if (!started.ok) throw new Error(started.error);
+
+      expect(await service.readStationCounts(BIZ_A)).toEqual({
+        separate_bar: true,
+        kitchen: { new: 1, open: 1 },
+        bar: { new: 1, open: 2 },
+      });
+
+      // Turning the bar off keeps its open tickets visible: lines keep the station they were placed with.
+      await separateBar(false);
+      expect(await service.readStationCounts(BIZ_A)).toMatchObject({
+        separate_bar: false,
+        bar: { new: 1, open: 2 },
+      });
+    });
+  });
+
   describe("the migrations", () => {
     it("015 and 016 are safe to run again", async () => {
       for (const file of ["015_business_settings.sql", "016_menu_stations.sql"]) {

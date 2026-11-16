@@ -788,15 +788,13 @@ export type StationTicket = {
   lines: StationTicketLine[];
 };
 
-// Everything a station screen shows, read in one query. Before reading, any active order whose JSON
-// disagrees with its rows is brought up to date (an order the previous app version created or edited
-// during the deploy window): the screen is the first reader, and a mutation may never come, so the
-// read does what the mutations do. Fingerprints agree for every order the new app wrote, so this
-// costs one cheap comparison per active order and locks nothing when nothing differs.
-export async function readStationQueue(
-  businessId: string,
-  station: Station,
-): Promise<StationTicket[]> {
+// Every screen that READS lines (the station queues, the To serve list, the ticket counts) first
+// brings any active order whose JSON disagrees with its rows up to date: an order the previous app
+// version created or edited during the deploy window. A reader may be the first to see it and a
+// mutation may never come, so the read does what the mutations do. Fingerprints agree for every
+// order the new app wrote, so this costs one cheap comparison per active order and locks nothing
+// when nothing differs.
+async function resyncStaleOrders(businessId: string): Promise<void> {
   const stale = await pool.query<{ id: string }>(
     `SELECT o.id FROM public.orders o
       WHERE o.business_id = $1 AND o.payment_status = 'pending'
@@ -806,6 +804,14 @@ export async function readStationQueue(
   for (const row of stale.rows) {
     await pool.query("SELECT public.sync_order_from_json($1)", [row.id]);
   }
+}
+
+// Everything a station screen shows, read in one query (after the re-sync above).
+export async function readStationQueue(
+  businessId: string,
+  station: Station,
+): Promise<StationTicket[]> {
+  await resyncStaleOrders(businessId);
 
   const { rows } = await pool.query<StationTicketLine & {
     order_id: string;
@@ -1035,6 +1041,7 @@ export type ReadyTable = {
 };
 
 export async function readReadyLines(businessId: string): Promise<ReadyTable[]> {
+  await resyncStaleOrders(businessId);
   const { rows } = await pool.query<{
     id: string;
     order_id: string;
@@ -1160,4 +1167,46 @@ export async function unserveLines(input: {
     if (known) return known;
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// The owner's Kitchen | Bar tabs: what each station has waiting, and whether the bar exists
+// ---------------------------------------------------------------------------
+
+export type StationCounts = {
+  separate_bar: boolean;
+  // new: tickets with at least one line not started yet; open: tickets with any live line.
+  kitchen: { new: number; open: number };
+  bar: { new: number; open: number };
+};
+
+export async function readStationCounts(businessId: string): Promise<StationCounts> {
+  await resyncStaleOrders(businessId);
+  const [settings, counts] = await Promise.all([
+    pool.query<{ separate_bar: boolean }>(
+      `SELECT separate_bar FROM public.business_settings WHERE business_id = $1`,
+      [businessId],
+    ),
+    pool.query<{ station: Station; new_tickets: string; open_tickets: string }>(
+      `SELECT i.station,
+              count(DISTINCT i.order_id) FILTER (WHERE i.status = 'pending') AS new_tickets,
+              count(DISTINCT i.order_id) AS open_tickets
+         FROM public.order_items i
+         JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+        WHERE i.business_id = $1 AND i.status IN ('pending','preparing','ready')
+          AND o.payment_status = 'pending'
+        GROUP BY i.station`,
+      [businessId],
+    ),
+  ]);
+  const result: StationCounts = {
+    // A missing settings row means "all defaults" (migration 015).
+    separate_bar: settings.rows[0]?.separate_bar ?? false,
+    kitchen: { new: 0, open: 0 },
+    bar: { new: 0, open: 0 },
+  };
+  for (const row of counts.rows) {
+    result[row.station] = { new: Number(row.new_tickets), open: Number(row.open_tickets) };
+  }
+  return result;
 }

@@ -2,7 +2,7 @@
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
-import StationScreen from "@/components/station/StationScreen";
+import OwnerStations from "@/components/station/OwnerStations";
 import ToServeList from "@/components/station/ToServeList";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -681,10 +681,7 @@ export default function OrderClient({
       </div>
 
       {role === "restaurant-owner" && !activePanel && view === "stations" && (
-        <div className="grid gap-4 xl:grid-cols-2">
-          <StationScreen station="kitchen" businessId={businessId} />
-          <StationScreen station="bar" businessId={businessId} />
-        </div>
+        <OwnerStations businessId={businessId} />
       )}
       {role === "restaurant-owner" && !activePanel && view === "serve" && (
         <ToServeList businessId={businessId} />
