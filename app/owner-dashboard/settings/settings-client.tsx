@@ -14,6 +14,7 @@ import {
   type TaxSettings,
 } from "@/lib/actions/settings/actions";
 import PaymentQrCard from "./payment-qr-card";
+import SeparateBarCard from "./separate-bar-card";
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
 
@@ -198,6 +199,8 @@ export default function SettingsClient({
           </div>
         </form>
       </Card>
+
+      <SeparateBarCard />
 
       <PaymentQrCard initial={initialPaymentQr} />
     </div>

@@ -461,6 +461,62 @@ suite("stations (real database)", () => {
     });
   });
 
+  describe("the To serve list (plan 9.2)", () => {
+    const toReady = async (orderId: string, station: "kitchen" | "bar") => {
+      for (const to of ["preparing", "ready"] as const) {
+        const moved = await service.advanceStationTicket({
+          businessId: BIZ_A,
+          orderId,
+          role: "restaurant-owner",
+          station,
+          to,
+        });
+        if (!moved.ok) throw new Error(moved.error);
+      }
+    };
+
+    it("lists ready lines of both stations per table, Served moves them all, Undo brings them back", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);
+      await toReady(order.id, "kitchen");
+      expect(await service.readReadyLines(BIZ_A)).toHaveLength(1); // kitchen ready, bar still pending
+      await toReady(order.id, "bar");
+
+      const ready = await service.readReadyLines(BIZ_A);
+      expect(ready).toHaveLength(1);
+      expect(ready[0].table_number).toBe("T1");
+      expect(ready[0].lines.map((l) => l.station).sort()).toEqual(["bar", "kitchen"]);
+
+      const served = await service.serveReadyLines({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "waiter",
+      });
+      if (!served.ok) throw new Error(served.error);
+      expect(served.movedLineIds).toHaveLength(2);
+      expect(await service.readReadyLines(BIZ_A)).toHaveLength(0);
+      expect(served.order.items.every((i: { status: string }) => i.status === "served")).toBe(true);
+
+      const again = await service.serveReadyLines({ businessId: BIZ_A, orderId: order.id, role: "waiter" });
+      expect(again).toMatchObject({ ok: false, error: "Already done" });
+
+      const undone = await service.unserveLines({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "waiter",
+        lineIds: served.movedLineIds,
+      });
+      expect(undone.ok).toBe(true);
+      const back = await service.readReadyLines(BIZ_A);
+      expect(back).toHaveLength(1);
+      expect(back[0].lines).toHaveLength(2);
+      const servedAt = (
+        await db.query(`SELECT served_at FROM public.order_items WHERE order_id = $1`, [order.id])
+      ).rows;
+      expect(servedAt.every((r) => r.served_at === null)).toBe(true);
+    });
+  });
+
   describe("the migrations", () => {
     it("015 and 016 are safe to run again", async () => {
       for (const file of ["015_business_settings.sql", "016_menu_stations.sql"]) {

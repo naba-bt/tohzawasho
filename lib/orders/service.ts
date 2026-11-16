@@ -1015,3 +1015,149 @@ export async function cancelPendingLine(input: {
     throw error;
   }
 }
+
+// ---------------------------------------------------------------------------
+// The owner's "To serve" list (plan 9.2): ready lines across all tables and both stations
+// ---------------------------------------------------------------------------
+
+export type ReadyTable = {
+  order_id: string;
+  table_id: string;
+  table_number: string;
+  lines: Array<{
+    id: string;
+    item_name: string;
+    size_name: string;
+    quantity: number;
+    note: string | null;
+    station: Station;
+  }>;
+};
+
+export async function readReadyLines(businessId: string): Promise<ReadyTable[]> {
+  const { rows } = await pool.query<{
+    id: string;
+    order_id: string;
+    table_id: string;
+    table_number: string;
+    item_name: string;
+    size_name: string;
+    quantity: number;
+    note: string | null;
+    station: Station;
+  }>(
+    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station,
+            o.table_id, coalesce(t.table_number, '?') AS table_number
+       FROM public.order_items i
+       JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+      WHERE i.business_id = $1 AND i.status = 'ready' AND o.payment_status = 'pending'
+      ORDER BY min(i.ready_at) OVER (PARTITION BY i.order_id), i.order_id, i.seq`,
+    [businessId],
+  );
+  const tables: ReadyTable[] = [];
+  for (const row of rows) {
+    const last = tables[tables.length - 1];
+    const table =
+      last && last.order_id === row.order_id
+        ? last
+        : (tables.push({
+            order_id: row.order_id,
+            table_id: row.table_id,
+            table_number: row.table_number,
+            lines: [],
+          }),
+          tables[tables.length - 1]);
+    table.lines.push({
+      id: row.id,
+      item_name: row.item_name,
+      size_name: row.size_name,
+      quantity: row.quantity,
+      note: row.note,
+      station: row.station,
+    });
+  }
+  return tables;
+}
+
+// "Served" on a table's card: every ready line of the order, both stations, becomes served at once.
+// Pressed twice (two staff carrying plates), the second press finds nothing and is told so.
+export async function serveReadyLines(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | "waiter";
+}): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      const { rows } = await client.query<{ id: string }>(
+        `UPDATE public.order_items
+            SET status = 'served', served_at = now()
+          WHERE business_id = $1 AND order_id = $2 AND status = 'ready'
+          RETURNING id`,
+        [input.businessId, input.orderId],
+      );
+      if (rows.length === 0) {
+        return { ok: false as const, code: "conflict" as const, error: "Already done" };
+      }
+      return {
+        ok: true as const,
+        order: await refreshOrder(client, input.businessId, input.orderId),
+        movedLineIds: rows.map((r) => r.id),
+      };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// The 10-second Undo of a Served press: exactly those lines go back to ready, and only if they are
+// still served (nothing else moves a served line, but the guard costs nothing).
+export async function unserveLines(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | "waiter";
+  lineIds: string[];
+}): Promise<{ ok: true; order: Order } | ServiceError> {
+  if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      await client.query(
+        `UPDATE public.order_items
+            SET status = 'ready', served_at = NULL
+          WHERE business_id = $1 AND order_id = $2 AND id = ANY($3::uuid[]) AND status = 'served'`,
+        [input.businessId, input.orderId, input.lineIds],
+      );
+      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}

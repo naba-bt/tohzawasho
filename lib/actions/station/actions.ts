@@ -9,14 +9,18 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
-import { requireRole } from "@/lib/auth/roles";
+import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import type { Order } from "@/lib/types/order";
 import {
   advanceStationTicket,
   cancelPendingLine,
+  readReadyLines,
   readStationQueue,
+  serveReadyLines,
   undoStationTicket,
+  unserveLines,
+  type ReadyTable,
   type Station,
   type StationTicket,
 } from "@/lib/orders/service";
@@ -185,6 +189,65 @@ export async function undoItemSoldOut(data: {
     return { success: true };
   } catch (error) {
     console.error("Error undoing sold out:", error);
+    return { success: false, error: "Failed to undo" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The "To serve" list (owner and waiter): ready lines across all tables and both stations
+// ---------------------------------------------------------------------------
+
+export async function getToServe(): Promise<
+  { success: true; tables: ReadyTable[] } | { success: false; error: string }
+> {
+  try {
+    const check = await requireRole(OWNER_OR_WAITER);
+    if (!check.ok) return { success: false, error: check.error };
+    return { success: true, tables: await readReadyLines(check.businessId) };
+  } catch (error) {
+    console.error("Error reading the to-serve list:", error);
+    return { success: false, error: "Failed to load the list" };
+  }
+}
+
+export async function serveTable(data: {
+  order_id: string;
+}): Promise<{ success: true; movedLineIds: string[] } | { success: false; error: string }> {
+  try {
+    const check = await requireRole(OWNER_OR_WAITER);
+    if (!check.ok) return { success: false, error: check.error };
+    const served = await serveReadyLines({
+      businessId: check.businessId,
+      orderId: data.order_id,
+      role: check.role as "restaurant-owner" | "waiter",
+    });
+    if (!served.ok) return { success: false, error: served.error };
+    invalidate(check.businessId);
+    return { success: true, movedLineIds: served.movedLineIds };
+  } catch (error) {
+    console.error("Error serving the table:", error);
+    return { success: false, error: "Failed to mark the table served" };
+  }
+}
+
+export async function undoServe(data: {
+  order_id: string;
+  line_ids: string[];
+}): Promise<{ success: true } | { success: false; error: string }> {
+  try {
+    const check = await requireRole(OWNER_OR_WAITER);
+    if (!check.ok) return { success: false, error: check.error };
+    const undone = await unserveLines({
+      businessId: check.businessId,
+      orderId: data.order_id,
+      role: check.role as "restaurant-owner" | "waiter",
+      lineIds: data.line_ids,
+    });
+    if (!undone.ok) return { success: false, error: undone.error };
+    invalidate(check.businessId);
+    return { success: true };
+  } catch (error) {
+    console.error("Error undoing serve:", error);
     return { success: false, error: "Failed to undo" };
   }
 }

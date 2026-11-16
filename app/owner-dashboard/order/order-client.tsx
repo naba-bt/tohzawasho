@@ -2,6 +2,8 @@
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
+import StationScreen from "@/components/station/StationScreen";
+import ToServeList from "@/components/station/ToServeList";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
 import TableGridView from "@/components/order/TableGridView";
@@ -71,6 +73,9 @@ export default function OrderClient({
   const [isLoading, setIsLoading] = useState(initialData === null);
   const [error, setError] = useState<string | null>(null);
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
+  // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
+  // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
+  const [view, setView] = useState<"tables" | "stations" | "serve">("tables");
   // Per-table unread count — incremented on new events, cleared when the user opens the table
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   // Per-table notification history — populated alongside the top banner so
@@ -652,10 +657,45 @@ export default function OrderClient({
                 } table${tables.length !== 1 ? "s" : ""} occupied`}
           </p>
         </div>
+        {role === "restaurant-owner" && !activePanel && (
+          <div className="flex rounded-lg border p-0.5 text-sm">
+            {(
+              [
+                ["tables", "Tables"],
+                ["stations", "Stations"],
+                ["serve", "To serve"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setView(key)}
+                className={`rounded-md px-3 py-1.5 ${
+                  view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
+      {role === "restaurant-owner" && !activePanel && view === "stations" && (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <StationScreen station="kitchen" businessId={businessId} />
+          <StationScreen station="bar" businessId={businessId} />
+        </div>
+      )}
+      {role === "restaurant-owner" && !activePanel && view === "serve" && (
+        <ToServeList businessId={businessId} />
+      )}
+
       {/* Content */}
-      <div className={activePanel ? "max-w-2xl mx-auto" : ""}>
+      <div
+        className={`${activePanel ? "max-w-2xl mx-auto" : ""} ${
+          role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
+        }`}
+      >
         {activePanel && !isStationRole(role) ? (
           <AddOrderPanel
             tableId={activePanel.tableId}
