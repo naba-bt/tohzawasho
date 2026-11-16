@@ -247,6 +247,220 @@ suite("stations (real database)", () => {
     });
   });
 
+  describe("the station queue and its tickets (plan 9.2)", () => {
+    const queue = (station: "kitchen" | "bar") => service.readStationQueue(BIZ_A, station);
+
+    it("shows only this station's live lines of unpaid orders, one ticket per table, oldest first", async () => {
+      await separateBar(true);
+      const first = await placed(
+        [line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda"), line(IRISH_COFFEE, IRISH_R, "Irish Coffee")],
+        TABLES[0],
+      );
+      const second = await placed([line(MOMO, MOMO_R, "Pork Momo", 2)], TABLES[1]);
+
+      const bar = await queue("bar");
+      expect(bar.map((t) => t.order_id)).toEqual([first.id]);
+      expect(bar[0].table_number).toBe("T1");
+      expect(bar[0].lines.map((l) => l.item_name).sort()).toEqual(["Irish Coffee", "Red Panda"]);
+
+      const kitchen = await queue("kitchen");
+      expect(kitchen.map((t) => t.order_id)).toEqual([first.id, second.id]);
+      expect(kitchen[1].lines).toEqual([
+        expect.objectContaining({ item_name: "Pork Momo", quantity: 2, status: "pending" }),
+      ]);
+
+      await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [first.id]);
+      expect((await queue("bar")).length).toBe(0);
+    });
+
+    it("Start moves every pending line of this station at once; the second press is told 'Already done'", async () => {
+      await separateBar(true);
+      const order = await placed([
+        line(MOMO, MOMO_R, "Pork Momo"),
+        line(BEER, BEER_R, "Red Panda"),
+        line(IRISH_COFFEE, IRISH_R, "Irish Coffee"),
+      ]);
+
+      const started = await service.advanceStationTicket({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "bar",
+        station: "bar",
+        to: "preparing",
+      });
+      if (!started.ok) throw new Error(started.error);
+      expect(started.movedLineIds).toHaveLength(2);
+
+      const again = await service.advanceStationTicket({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "bar",
+        station: "bar",
+        to: "preparing",
+      });
+      expect(again).toMatchObject({ ok: false, error: "Already done" });
+
+      // The kitchen's momo was not touched, and a bar login cannot start the kitchen's ticket.
+      const kitchen = await queue("kitchen");
+      expect(kitchen[0].lines[0].status).toBe("pending");
+      const wrongStation = await service.advanceStationTicket({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "bar",
+        station: "kitchen",
+        to: "preparing",
+      });
+      expect(wrongStation.ok).toBe(false);
+    });
+
+    it("Undo returns exactly the lines that press moved, and leaves lines that moved on alone", async () => {
+      await separateBar(true);
+      const order = await placed([line(BEER, BEER_R, "Red Panda"), line(IRISH_COFFEE, IRISH_R, "Irish Coffee")]);
+      const started = await service.advanceStationTicket({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "bar",
+        station: "bar",
+        to: "preparing",
+      });
+      if (!started.ok) throw new Error(started.error);
+
+      // One of the two lines is already ready by the time the undo lands (moved through the
+      // service, as a screen would: a raw row update would just be undone by the JSON sync).
+      const [stays, returns] = started.movedLineIds;
+      const staysRow = (
+        await db.query(`SELECT menu_item_id, size_id FROM public.order_items WHERE id = $1`, [stays])
+      ).rows[0];
+      const moved = await service.setLineStatus({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "restaurant-owner",
+        lineId: stays,
+        menuItemId: staysRow.menu_item_id,
+        sizeId: staysRow.size_id,
+        status: "ready",
+      });
+      if (!moved.ok) throw new Error(moved.error);
+
+      const undone = await service.undoStationTicket({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "bar",
+        station: "bar",
+        lineIds: started.movedLineIds,
+        undoOf: "preparing",
+      });
+      expect(undone.ok).toBe(true);
+
+      const after = (
+        await db.query(`SELECT id, status, preparing_started_at FROM public.order_items WHERE order_id = $1`, [
+          order.id,
+        ])
+      ).rows;
+      expect(after.find((l) => l.id === stays)).toMatchObject({ status: "ready" });
+      expect(after.find((l) => l.id === returns)).toMatchObject({ status: "pending", preparing_started_at: null });
+    });
+
+    it("cancels a pending line with a reason and rewrites the bill; a started line is refused", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);
+      const barLineId = (await queue("bar"))[0].lines[0].id;
+
+      // The bar cannot cancel the kitchen's momo.
+      const kitchenLineId = (await queue("kitchen"))[0].lines[0].id;
+      const wrong = await service.cancelPendingLine({
+        businessId: BIZ_A,
+        orderId: order.id,
+        userId: USER_A,
+        role: "bar",
+        lineId: kitchenLineId,
+        reason: "out of pork",
+      });
+      expect(wrong).toMatchObject({ ok: false, error: "This item is made by the kitchen" });
+
+      const cancelled = await service.cancelPendingLine({
+        businessId: BIZ_A,
+        orderId: order.id,
+        userId: USER_A,
+        role: "bar",
+        lineId: barLineId,
+        reason: "keg is empty",
+      });
+      if (!cancelled.ok) throw new Error(cancelled.error);
+      expect(cancelled.order.items).toHaveLength(1);
+      expect(Number(cancelled.order.subtotal)).toBe(100);
+      const row = (
+        await db.query(`SELECT status, cancel_reason, cancelled_by FROM public.order_items WHERE id = $1`, [barLineId])
+      ).rows[0];
+      expect(row).toEqual({ status: "cancelled", cancel_reason: "keg is empty", cancelled_by: USER_A });
+
+      // Started work cannot be cancelled from the station screen. (Started through the service: a
+      // raw row update would just be undone by the JSON sync.)
+      const begun = await service.setLineStatus({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "kitchen",
+        lineId: kitchenLineId,
+        menuItemId: MOMO,
+        sizeId: MOMO_R,
+        status: "preparing",
+      });
+      if (!begun.ok) throw new Error(begun.error);
+      const started = await service.cancelPendingLine({
+        businessId: BIZ_A,
+        orderId: order.id,
+        userId: USER_A,
+        role: "restaurant-owner",
+        lineId: kitchenLineId,
+        reason: "changed their mind",
+      });
+      expect(started.ok).toBe(false);
+    });
+
+    it("a bar login cannot move a kitchen line through the per-line path either", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo")]);
+      const refused = await service.setLineStatus({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "bar",
+        menuItemId: MOMO,
+        sizeId: MOMO_R,
+        status: "preparing",
+      });
+      expect(refused).toMatchObject({ ok: false, error: "This item is made by the kitchen" });
+    });
+
+    it("an order the old app created during the deploy window appears in the queue (converted on read)", async () => {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO public.orders (id, business_id, table_id, items, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, $3, $4::jsonb, 100, 5, 10, 115, 'pending')`,
+        [
+          id,
+          BIZ_A,
+          TABLES[2],
+          JSON.stringify([
+            {
+              line_id: "line-1700000000000-abc12345",
+              menu_item_id: MOMO,
+              size_id: MOMO_R,
+              item_name: "Pork Momo",
+              size_name: "Regular",
+              unit_price: 100,
+              quantity: 1,
+              subtotal: 100,
+              status: "pending",
+            },
+          ]),
+        ],
+      );
+      const kitchen = await queue("kitchen");
+      expect(kitchen.map((t) => t.order_id)).toEqual([id]);
+      expect(kitchen[0].lines[0]).toMatchObject({ item_name: "Pork Momo", status: "pending" });
+    });
+  });
+
   describe("the migrations", () => {
     it("015 and 016 are safe to run again", async () => {
       for (const file of ["015_business_settings.sql", "016_menu_stations.sql"]) {

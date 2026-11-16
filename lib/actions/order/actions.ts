@@ -744,7 +744,8 @@ export async function updateItemStatus(
     if (
       userRole !== "restaurant-owner" &&
       userRole !== "waiter" &&
-      userRole !== "kitchen"
+      userRole !== "kitchen" &&
+      userRole !== "bar"
     ) {
       return { success: false, error: "Unable to resolve user role" };
     }

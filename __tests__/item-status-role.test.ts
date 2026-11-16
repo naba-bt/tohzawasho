@@ -55,6 +55,7 @@ vi.mock("@/lib/db", () => {
             quantity: 1,
             status: item.status,
             note: null,
+            station: "kitchen",
           })),
         };
       }
@@ -131,7 +132,16 @@ describe("updateItemStatus roles", () => {
     expect((await run("ready")).success).toBe(true);
     expect(await run("served")).toEqual({
       success: false,
-      error: "Kitchen staff can only set items to preparing or ready",
+      error: "Kitchen and bar staff can only set items to preparing or ready",
+    });
+  });
+
+  it("lets bar staff set preparing and ready on their station's lines too", async () => {
+    state.role = "bar";
+    // The mock's lines are kitchen lines, so a bar login is turned away per line.
+    expect(await run("preparing")).toEqual({
+      success: false,
+      error: "This item is made by the kitchen",
     });
   });
 

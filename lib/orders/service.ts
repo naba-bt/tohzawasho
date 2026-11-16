@@ -41,7 +41,13 @@ export type LineRow = LineSnapshot & {
   quantity: number;
   status: "pending" | "preparing" | "ready" | "served";
   note: string | null;
+  station: Station;
 };
+
+export type Station = "kitchen" | "bar";
+
+// A staff role that works one station's queue. The owner is not one: they see everything.
+export type StationRole = "kitchen" | "bar";
 
 export type RequestedQuantity = {
   menu_item_id: string;
@@ -92,15 +98,15 @@ export function hashPlacement(input: {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-// Who may move a line to which status (unchanged from the JSON version).
+// Who may move a line to which status (unchanged from the JSON version; bar works like kitchen).
 export function checkStatusChange(
-  role: "restaurant-owner" | "waiter" | "kitchen",
+  role: "restaurant-owner" | "waiter" | "kitchen" | "bar",
   currentStatus: string,
   nextStatus: string,
 ): string | null {
-  if (role === "kitchen") {
+  if (role === "kitchen" || role === "bar") {
     if (!["preparing", "ready"].includes(nextStatus)) {
-      return "Kitchen staff can only set items to preparing or ready";
+      return "Kitchen and bar staff can only set items to preparing or ready";
     }
   } else if (role === "waiter") {
     // Waiters can only mark an item as served, and only once it is ready.
@@ -271,7 +277,7 @@ export function planLineEdit(
 // ---------------------------------------------------------------------------
 
 const LINE_COLUMNS = `i.id, i.legacy_line_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-  i.unit_price, i.quantity, i.status, i.note`;
+  i.unit_price, i.quantity, i.status, i.note, i.station`;
 
 async function readLines(
   client: Pick<PoolClient, "query">,
@@ -699,7 +705,7 @@ export async function editStaffOrder(input: {
 export async function setLineStatus(input: {
   businessId: string;
   orderId: string;
-  role: "restaurant-owner" | "waiter" | "kitchen";
+  role: "restaurant-owner" | "waiter" | "kitchen" | "bar";
   lineId?: string;
   menuItemId: string;
   sizeId: string;
@@ -731,6 +737,11 @@ export async function setLineStatus(input: {
       });
       if (!line) return { ok: false as const, error: "Item not found in order" };
 
+      // Kitchen and bar staff only move their own station's lines (plan section 5).
+      if ((input.role === "kitchen" || input.role === "bar") && line.station !== input.role) {
+        return { ok: false as const, error: `This item is made by the ${line.station}` };
+      }
+
       const refused = checkStatusChange(input.role, line.status, input.status);
       if (refused) return { ok: false as const, error: refused };
 
@@ -742,6 +753,259 @@ export async function setLineStatus(input: {
                 served_at = CASE WHEN $3 = 'served' THEN now() ELSE served_at END
           WHERE business_id = $1 AND id = $2`,
         [input.businessId, line.id, input.status],
+      );
+      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Station queues (plan sections 9.2 and 12)
+// ---------------------------------------------------------------------------
+
+export type StationTicketLine = {
+  id: string;
+  menu_item_id: string;
+  size_id: string;
+  item_name: string;
+  size_name: string;
+  quantity: number;
+  note: string | null;
+  status: "pending" | "preparing" | "ready";
+};
+
+// One table on a station screen: only that station's live lines, oldest order first.
+export type StationTicket = {
+  order_id: string;
+  table_id: string;
+  table_number: string;
+  special_note: string | null;
+  order_created_at: string;
+  lines: StationTicketLine[];
+};
+
+// Everything a station screen shows, read in one query. Before reading, any active order whose JSON
+// disagrees with its rows is brought up to date (an order the previous app version created or edited
+// during the deploy window): the screen is the first reader, and a mutation may never come, so the
+// read does what the mutations do. Fingerprints agree for every order the new app wrote, so this
+// costs one cheap comparison per active order and locks nothing when nothing differs.
+export async function readStationQueue(
+  businessId: string,
+  station: Station,
+): Promise<StationTicket[]> {
+  const stale = await pool.query<{ id: string }>(
+    `SELECT o.id FROM public.orders o
+      WHERE o.business_id = $1 AND o.payment_status = 'pending'
+        AND public.order_lines_fingerprint_json(o.items) <> public.order_lines_fingerprint_rows(o.id)`,
+    [businessId],
+  );
+  for (const row of stale.rows) {
+    await pool.query("SELECT public.sync_order_from_json($1)", [row.id]);
+  }
+
+  const { rows } = await pool.query<StationTicketLine & {
+    order_id: string;
+    table_id: string;
+    table_number: string;
+    special_note: string | null;
+    order_created_at: string | Date;
+  }>(
+    `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
+            i.quantity, i.note, i.status,
+            o.table_id, o.special_note, o.created_at AS order_created_at,
+            coalesce(t.table_number, '?') AS table_number
+       FROM public.order_items i
+       JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+      WHERE i.business_id = $1 AND i.station = $2
+        AND i.status IN ('pending','preparing','ready')
+        AND o.payment_status = 'pending'
+      ORDER BY o.created_at, o.id, i.seq`,
+    [businessId, station],
+  );
+
+  const tickets: StationTicket[] = [];
+  for (const row of rows) {
+    const last = tickets[tickets.length - 1];
+    const ticket =
+      last && last.order_id === row.order_id
+        ? last
+        : (tickets.push({
+            order_id: row.order_id,
+            table_id: row.table_id,
+            table_number: row.table_number,
+            special_note: row.special_note,
+            order_created_at:
+              row.order_created_at instanceof Date
+                ? row.order_created_at.toISOString()
+                : String(row.order_created_at),
+            lines: [],
+          }),
+          tickets[tickets.length - 1]);
+    ticket.lines.push({
+      id: row.id,
+      menu_item_id: row.menu_item_id,
+      size_id: row.size_id,
+      item_name: row.item_name,
+      size_name: row.size_name,
+      quantity: row.quantity,
+      note: row.note,
+      status: row.status,
+    });
+  }
+  return tickets;
+}
+
+// The ticket's one big button (plan 9.2): Start moves every pending line of this station forward to
+// preparing, Ready every preparing line to ready. The whole ticket moves at once; single lines are
+// not moved from the station screen (the owner's per-line dropdown stays for corrections).
+// When two devices press the same button, the second finds nothing to move and is told so (rule 9).
+// Returns the moved line ids so the caller can offer Undo for exactly these lines.
+export async function advanceStationTicket(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | StationRole;
+  station: Station;
+  to: "preparing" | "ready";
+}): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
+  if (input.role !== "restaurant-owner" && input.role !== input.station) {
+    return { ok: false, error: `This ticket belongs to the ${input.station}` };
+  }
+  const from = input.to === "preparing" ? "pending" : "preparing";
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      const { rows } = await client.query<{ id: string }>(
+        `UPDATE public.order_items
+            SET status = $4,
+                preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
+                ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
+          WHERE business_id = $1 AND order_id = $2 AND station = $3 AND status = $5
+          RETURNING id`,
+        [input.businessId, input.orderId, input.station, input.to, from],
+      );
+      if (rows.length === 0) {
+        return { ok: false as const, code: "conflict" as const, error: "Already done" };
+      }
+      return {
+        ok: true as const,
+        order: await refreshOrder(client, input.businessId, input.orderId),
+        movedLineIds: rows.map((r) => r.id),
+      };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// The 10-second Undo of a Start or Ready press (plan 9.5 rule 4): exactly the lines that press moved
+// go back one step, and only if they still sit where it put them. A line someone else moved on since
+// is left alone, so an undo never destroys newer work.
+export async function undoStationTicket(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | StationRole;
+  station: Station;
+  lineIds: string[];
+  undoOf: "preparing" | "ready";
+}): Promise<{ ok: true; order: Order } | ServiceError> {
+  if (input.role !== "restaurant-owner" && input.role !== input.station) {
+    return { ok: false, error: `This ticket belongs to the ${input.station}` };
+  }
+  if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
+  const backTo = input.undoOf === "preparing" ? "pending" : "preparing";
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      await client.query(
+        `UPDATE public.order_items
+            SET status = $4,
+                preparing_started_at = CASE WHEN $4 = 'pending' THEN NULL ELSE preparing_started_at END,
+                ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END
+          WHERE business_id = $1 AND order_id = $2 AND station = $3
+            AND id = ANY($6::uuid[]) AND status = $5`,
+        [input.businessId, input.orderId, input.station, backTo, input.undoOf, input.lineIds],
+      );
+      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// Cancel a line that has not been started, with a reason (plan section 5: the owner anywhere,
+// kitchen and bar on their own station only). The row is kept as history; the JSON and totals are
+// rewritten without it.
+export async function cancelPendingLine(input: {
+  businessId: string;
+  orderId: string;
+  userId: string;
+  role: "restaurant-owner" | StationRole;
+  lineId: string;
+  reason: string;
+}): Promise<{ ok: true; order: Order } | ServiceError> {
+  const reason = cleanNote(input.reason);
+  if (!reason.ok) return { ok: false, error: reason.error };
+  if (!reason.note) return { ok: false, error: "A cancellation needs a reason" };
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      const lines = await readLines(client, input.businessId, input.orderId);
+      const line = lines.find((l) => l.id === input.lineId);
+      if (!line) return { ok: false as const, error: "Item not found in order" };
+      if ((input.role === "kitchen" || input.role === "bar") && line.station !== input.role) {
+        return { ok: false as const, error: `This item is made by the ${line.station}` };
+      }
+      if (line.status !== "pending") {
+        return { ok: false as const, error: "Only an item that has not been started can be cancelled here" };
+      }
+
+      await client.query(
+        `UPDATE public.order_items
+            SET status = 'cancelled', cancelled_at = now(), cancelled_by = $3, cancel_reason = $4
+          WHERE business_id = $1 AND id = $2`,
+        [input.businessId, input.lineId, input.userId, reason.note],
       );
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
