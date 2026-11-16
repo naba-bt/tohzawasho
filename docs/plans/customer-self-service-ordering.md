@@ -1,8 +1,39 @@
 # Plan: customer self-service ordering, kitchen/bar routing, sold-out labels and bulk consolidation
 
-Status: **proposal for review, revision 8 (after the team's review on this PR and the owner's decision). This PR contains no code.**
+Status: **proposal for review, revision 10 (revision 8 was merged in PR #27; revision 9 recorded the owner's decisions of 2026-11-16; revision 10 answers the reviews of revision 9). This document contains no code.**
 Base: `development` at `ded9a62` (line references are to that commit, except where F18 and section 14.9 cite the later merge `f0a6f37`).
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
+
+### What changed in revision 10
+
+Hemanthlepcha's and dnamgyal00's reviews of revision 9 (Appendix D, "Revision 10"). They accepted the owner's decisions (no invite link, no match phrase) and found places where the new draft rules contradicted each other or the privacy promise. Nothing about the owner's decisions changes.
+
+| Area | Revision 9 | Revision 10 (this file) |
+|---|---|---|
+| A name before joining | The "already has an order from Karma" screen showed the captain's name to anyone who scanned and tapped Add | **No name before admission.** The screen says only "Table 5 already has an order"; the waiting message names nobody. Names reach members only (7.2, 7.3, 8.1, 8.3, T24) |
+| Telling members apart without names | Staff saw "Guest 1", "Guest 2" but the customers did not know their own number | **Every phone shows "You are Guest 2"** (a join-order number, not personal data), so the owner can ask at the table "who is Guest 2?" (7.3, 8.1, 9.1, 14.3, D35) |
+| A join while the first order waits | The list was locked, yet an allowed join merged dishes into it | **The merge waits until the owner has accepted the order or the request has expired**, so the content the owner is deciding on never changes (7.2, 7.3, E94, S47, S50) |
+| Names and expiry | Names were deleted when a session closed, but expiry is computed on read and closed by the scheduler, so names could outlive an expired session and block a new draft | **Expiry is enforced where it is read**: customer endpoints return no names for an expired session; the Add endpoint first closes an expired session (clearing names in the same transaction) before it starts a draft; a late scheduler tick changes nothing (7.4, 14.3, E101, S45, S51) |
+| Session states | 7.8 rejected a session that is "not open", which would reject every draft and every awaiting member | **"Live (draft, awaiting staff or open) and not expired"** (7.8) |
+| Draft vs "empty" timeout | The 10/30-minute empty timeout ("every mode") also fitted every fresh draft | **It applies to open sessions only.** A draft follows the draft rules (30 minutes without activity, 60 in total) (7.4, E82, S35, S46) |
+| Squatter recovery | The owner had to tap Allow and then Assign captain | **One tap, "Give the table to this phone"**, on the join card: it makes that phone the captain, removes the squatter's captain role and blocks the squatter's browser (7.3, 7.5, 9.1, T17, E92, E102, S52) |
+| A mistaken Decline | The whole list was deleted after the 10-second undo | The dishes (never names) **stay in the captain's own My list on that phone**, so a misclick does not cost the group its list (7.2, E97) |
+| T23 wording | "At worst one unwanted order" | **Said plainly:** once a remote captain is accepted, it and anyone it admits can keep ordering without approval until the owner removes them, within the per-table caps and the large-order hold. The 2-minute undo, "Nobody at this table?" and Reset are the owner's tools (T23, E103, S52) |
+| Estimate | 35 to 39 days; 29 to 33 core | **Unchanged** (guest labels and the expiry-close step add about half a day to 5a, inside the stated range) |
+
+
+### What changed in revision 9
+
+The owner's decisions of 2026-11-16 (Appendix C), after walking through the flow with the team. They change how a group orders, so **the reviewers are asked to confirm them** (Appendix D, "Revision 9").
+
+| Area | Revision 8 | Revision 9 (this file) |
+|---|---|---|
+| How a group orders | The first Send of a new table asked the owner; the accepted phone became the captain; friends joined afterwards | **A shared draft first, one staff check at the first Send.** The first phone to add a dish at a table with no session starts a **draft** (nothing in it reaches staff or a station) and becomes the captain. Friends scan, ask to join, and the captain taps **Allow**; their dishes go into Our order. The **captain sends the first order once**, and that is the only staff check. Later rounds need no approval (7.1 to 7.4, D31) |
+| Match phrase | Three phrases on the owner's card; the owner tapped the one the phone showed (D27) | **Removed.** The owner looks at the table and taps Accept or Decline on a card that shows the table, the dishes and the total. The remaining risk is written down (T23, D31) |
+| Invite link or QR | The captain shared a link for 30 minutes | **Removed.** Friends join by scanning the table QR and the captain's Allow. The invite token, its URL handling, T22 and S37 are gone (7.3, 7.7, D33) |
+| Names | Optional, Skip gave "Guest 2", copied onto order lines | **Required, asked once** when a phone starts or joins the list; kept in one place only (`table_session_devices.nickname`); **never shown to the owner, kitchen, bar or waiter**; **deleted when the table closes**; not remembered on the phone (8.3, 14.3, T24, D32, S44, S45) |
+| Undo | 5 seconds | **10 seconds** (a setting, 5 to 15) for the customer's undo after Send, the owner's Decline undo and staff actions; a station's Start waits for the undo time (8.2, 9.2, D34) |
+| Estimate | 35 to 39 days in full; 29 to 33 for the core | **Unchanged.** Phase 5a gains a draft state and name clearing and loses the invite link and the match phrase (section 16) |
 
 ### What changed in revision 8
 
@@ -105,7 +136,7 @@ Earlier history, for orientation: revision 2 replaced a staff-opened table sessi
 | See how we will test it | section 19 |
 | See how each review comment was handled | Appendix D |
 
-**What I need from the review of revision 8:** (a) does the default "staff accept the first order" plus the optional location mode (section 7) now settle the safety questions, (b) are the new proposals in section 17 acceptable (D20 to D30; D29 changed and D30, the compatibility release before new roles and states, is new), (c) anything missing from the threat model or the edge-case list, (d) does Appendix D match what you meant.
+**What I need from the review of revision 10:** (a) do the changes in the revision 10 table above close every point of your reviews of revision 9 (Appendix D, "Revision 10"), (b) is D35 acceptable, (c) anything missing from the new edge cases (E99 to E103) and tests (S49 to S52), (d) is T23 now described accurately.
 
 ---
 
@@ -119,7 +150,7 @@ Four requirements, one security concern.
 4. **Kitchen and bar split.** Drinks go to the bar, food goes to the kitchen. Restaurants without a separate bar send everything to the kitchen.
 5. **Security.** Only people actually at a table may order from it. An old scan, a shared link or a remote person must not be able to order.
 
-The design in one paragraph: the public QR link only ever **shows the menu**. Customers can browse and build a list on their own phone freely. **How a new table starts ordering is a setting per restaurant.** The default is **staff accept**: the first Send from a new table reaches the owner as one card ("Table 5 wants to order, 4 items, Nu. 640") and **one tap on Accept** opens the table and sends the order. That tap is the proof that a real person is at the table, which no phone signal can give. After that, the table runs itself: the accepted phone (the **captain**) invites friends with a link or QR, everyone shares **one list** where each item shows who added it, and anyone admitted can send with no more staff taps. Restaurants that prefer no staff tap can choose **automatic by location**, which is honest about its limits: location is a claim made by the browser, so it discourages ordinary misuse but cannot prove presence. A third mode, **pay first**, is reserved for cafés and fast food once a way to confirm payment exists. Paying, an owner action or 2 idle hours ends the table. Each order line is tagged **kitchen** or **bar** when it is placed, and a **batch** groups the lines placed in a 5-minute window so the kitchen sees one combined prep list. Everything is **per restaurant, configurable, and off by default**, so existing restaurants see no change until the owner turns it on.
+The design in one paragraph: the public QR link only ever **shows the menu**. Anyone can browse. The first person to add a dish at a table starts a **shared list** for that table and becomes the **captain**; friends scan the same QR, ask to join, and the captain taps **Allow**. Everyone adds dishes to **one list** where each dish shows who added it (a name is asked once, is seen only by the people at that table and is **deleted when the table closes**; staff never see names). When the group has decided, the **captain sends the first order once**. **How that first order is checked is a setting per restaurant.** The default is **staff accept**: it reaches the owner as one card ("Table 5 wants to order, 4 dishes, Nu. 640") and **one tap on Accept** opens the table and sends the order. The owner can see whether people are sitting at the table, so that tap is the proof of presence which no phone signal can give. After that the table runs itself: anyone admitted can send more rounds with no staff tap (a setting). Restaurants that prefer no staff tap can choose **automatic by location**, which is honest about its limits: location is a claim made by the browser, so it discourages ordinary misuse but cannot prove presence. A third mode, **pay first**, is reserved for cafes and fast food once a way to confirm payment exists. Paying, an owner action or 2 idle hours ends the table. Each order line is tagged **kitchen** or **bar** when it is placed, and a **batch** groups the lines placed in a 5-minute window so the kitchen sees one combined prep list. Everything is **per restaurant, configurable, and off by default**, so existing restaurants see no change until the owner turns it on.
 
 What this plan changes in the existing system:
 - the `waiter` role is **kept** as an optional role and its behaviour does not change (it appears on about 121 lines in 30 files by Hemanthlepcha's count, so removing it would have been the largest part of the work); a new `bar` role is added; there is no cashier,
@@ -142,7 +173,7 @@ Online payment (payment stays at the counter, recorded by the owner); delivery o
 - **No flow depends on a waiter, and there is no cashier.** Staff accounts are: owner, kitchen, bar (optional), and waiter (optional, kept as it is today).
 - The owner is at or near the counter during service, handles bills and closes tables.
 - The production site is still on Supabase. All of this is built on `development` (plain Postgres). Nothing here reaches production before the cutover.
-- Customers are anonymous. We collect no names, phone numbers or other personal data. An optional first name for the basket is the only text a customer types about themselves.
+- Customers are anonymous. We collect no phone numbers or other personal data. A first name or nickname is asked **once** for the shared list; it is shown only to the people at that table and is **deleted when the table closes** (section 8.3). It is the only text a customer types about themselves.
 - The restaurant has a staff device (phone or tablet) for the owner, and one for each station, open during service.
 - The server runs as one long-lived Node process on a VPS behind a reverse proxy that we control, with a timer that can call it every minute (section 14.8).
 
@@ -155,12 +186,12 @@ Online payment (payment stays at the counter, recorded by the owner); delivery o
 | **Start mode** | The per-restaurant setting for how a new table starts ordering: staff accept (default), automatic by location, or pay first (reserved). Section 7.1. |
 | **Request** | A question to the owner (or the captain): a table wants to order, a join, a large order, and so on. It expires after 5 minutes. Section 7.5. |
 | **Check-in** | Location mode only: the location check that lets a phone start or join a table. Repeated at every send. |
-| **Table session** | The period during which people at a table may order. One open session per table. |
+| **Table session** | The period during which people at a table may order. One live session per table, in one of four states: a **draft**, **awaiting staff**, **open** or **closed** (section 7.4). |
+| **Draft** | A table's shared list before staff have confirmed the first order. It is a server record, but nothing in it is visible to staff or the stations. |
 | **Device / member** | One browser on one phone inside a session. (A different browser on the same phone is a different device, section 7.7.) Once admitted it is a member. |
-| **Captain** | The first member: the phone the owner accepted (or the first to check in, in location mode). Admits and removes people and holds the invite link; it is the only sender if the setting says so. In the screens we say "You placed the order for the table", not "captain". |
+| **Captain** | The first member: the phone that starts the draft (in location mode, the first phone to check in). Admits and removes people and **sends the first order**; it is also the only sender after that if the setting says so. In the screens we say "You started the order for Table 5", not "captain". |
 | **Guest** | Any other member. Adds items and sees everything; can send unless the setting says only the captain sends. |
-| **Invite** | The captain's link or QR that lets friends join the table's current session. |
-| **My list / Our order** | My list is the private list on one phone before the table is open. Our order is the shared list of items not yet sent; each item shows who added it. |
+| **My list / Our order** | My list is the private list on one phone before it has been allowed into a table's shared list. Our order is the shared list of dishes not yet sent; each dish shows who added it. |
 | **Submission** | One "Place order" press. A submission adds lines to the table's tab. |
 | **Line** | One item and size with a quantity, inside a tab. |
 | **Station** | `kitchen` or `bar`. Where a line is prepared. |
@@ -200,7 +231,7 @@ Three of these are existing weaknesses that this feature would make worse, so th
 1. **The server never trusts the browser.** Prices, tax rates, business, table and station always come from the database or the session. The browser sends only item id, size id, quantity and a note.
 2. **Viewing is public, ordering needs a table that a person admitted.** The QR link and the legacy `/menu/<business>/<table>` link only ever show the menu. In the default mode a staff tap opens the table; in location mode a location claim does.
 3. **Nothing reaches the kitchen from a stranger.** A new table needs staff to accept it (default); later orders come only from admitted members. A phone that is not admitted can build a private list and nothing else.
-4. **One human check where proof is needed, automatic after that.** The first order of a table gets one tap on the phrase the phone shows, after a glance at the table; after that the table runs itself.
+4. **One human check where proof is needed, automatic after that.** The first order of a table gets one tap (Accept) from the owner, who can see whether people are sitting there; after that the table runs itself.
 5. **We never rely on identifying a phone.** A cookie identifies a browser. The design must work when one person appears twice or hops between browsers.
 6. **One tab per table stays.** Customers add lines to the table's open order. Bill splitting keeps working as it does today.
 7. **Stations are views over lines, not separate orders.** One order, many lines, each line tagged with its station.
@@ -252,15 +283,15 @@ Two assumptions:
 
 | ID | Threat | How it happens | Mitigation | Residual risk |
 |---|---|---|---|---|
-| T1 | **Old scan.** A customer scanned the table yesterday and orders again from home. | Phone still has the page or cookie. | Browsing is open but sending needs an open session. Starting a new session needs a staff Accept (default mode), so an old scan cannot start a table. An old session ends on payment, owner action, idle expiry (2 hours without orders), the empty timeout or QR replacement, after which the old cookie is useless on its own: a former member who wants to continue after an idle lock sends a **resume request** that the owner answers with one tap (section 7.4), so there is no silent recovery from home. In location mode the location is also checked at every send; that stops honest remote use but can be forged (T19). | A member of a session that is **still open** can keep sending until it ends, even after leaving the restaurant, because a person admitted them. The captain's remove button, the owner's undo and the optional "away" hold (section 7.2) limit this. |
-| T2 | **Shared link.** A customer forwards the link; a remote person opens it. | The link has no secret. | The link only shows the menu. A remote person cannot start a table (needs Accept) or join one (needs the captain's Allow or the invite link, T22). In location mode a forged location is the weak point (T19). | Location mode only discourages remote use. |
-| T3 | **Outsider at another table or in the building.** Someone nearby scans table 5's QR (or a photo of it). | The link is public and nothing in the phone tells table 5 from table 6. | Staff accept: the owner sees the table number, the items, the total and **three match phrases**, taps the one the phone at the table shows (section 7.5) and can decline; a decline blocks that browser for the day. A remote browser that asks for the same occupied table gets its own phrase and its own card row, and accepting the genuine one never authorizes it. An outsider cannot join a real group without the captain's Allow. Location mode: nothing reaches the kitchen unless the captain sends it. In every mode the first order of a session has a **2-minute "Nobody at this table?" undo** after it is sent. | An outsider accepted by a busy owner who did not look; the undo covers the first minutes. In location mode location cannot separate neighbouring tables. |
+| T1 | **Old scan.** A customer scanned the table yesterday and orders again from home. | Phone still has the page or cookie. | Browsing is open but sending needs an open session. An old scan can at most start a draft, which nothing reaches a station from; sending the first order needs a staff Accept (default mode), so an old scan cannot start a table. An old session ends on payment, owner action, idle expiry (2 hours without orders), the empty timeout or QR replacement, after which the old cookie is useless on its own: a former member who wants to continue after an idle lock sends a **resume request** that the owner answers with one tap (section 7.4), so there is no silent recovery from home. In location mode the location is also checked at every send; that stops honest remote use but can be forged (T19). | A member of a session that is **still open** can keep sending until it ends, even after leaving the restaurant, because a person admitted them. The captain's remove button, the owner's undo and the optional "away" hold (section 7.2) limit this. |
+| T2 | **Shared link.** A customer forwards the link; a remote person opens it. | The link has no secret. | The link only shows the menu. A remote person cannot start a table (the first order needs Accept) or join one (needs the captain's Allow). In location mode a forged location is the weak point (T19). | Location mode only discourages remote use. |
+| T3 | **Outsider at another table or in the building.** Someone nearby scans table 5's QR (or a photo of it). | The link is public and nothing in the phone tells table 5 from table 6. | Staff accept: the owner sees the table number, the dishes and the total, looks at the table, and taps **Accept** or **Decline**; a decline blocks that browser for the day. An outsider cannot join a real group without the captain's Allow (or the owner's, after 60 seconds). Location mode: nothing reaches the kitchen unless the captain sends it. In every mode the first order of a session has a **2-minute "Nobody at this table?" undo** after it is sent. | An outsider, or a remote person who started the draft first, accepted by a busy owner who did not look at the table (T23); the undo covers the first minutes. In location mode location cannot separate neighbouring tables. |
 | T4 | **Fake or swapped sticker.** Someone covers table 5's QR with a link to another site or another table. | Physical access. | Tokens are random (12 hex characters, so they cannot be guessed); the page header always shows restaurant name and table number so a wrong table is obvious; "Replace QR" already exists and now also closes live sessions; staff check stickers daily. | A sticker pointing to a different website cannot be prevented by software. |
-| T5 | **Spam or bots.** A script submits many requests or orders. | Public endpoint. | Staff accept: nothing reaches the kitchen without an Accept. Requests are limited **per table**, because the QR token is public and a script can send requests without cookies: 1 open request per device, 3 open per table, 5 per table per 10 minutes. Requests from one table are grouped on **one card but stay separate rows, each with its own match phrase and Accept**, the request alarm repeats at most 3 times per card, and a restaurant-wide flood raises one notice offering "Pause customer ordering" rather than blocking everyone. Location mode: a script can supply the restaurant's coordinates, become captain of an empty table and send; the limits, the large-order hold, the first-order caps and the **abuse fallback** (section 7.5) bound the damage but **do not authenticate presence**. Owner kill switch "Pause customer ordering". | **Availability:** a script that knows a table's token can keep **that table** from getting a request through (the per-table cap), and costs the owner a few alarms and one notice; other tables are unaffected. The owner's "Pause customer ordering" and a decline that blocks the browser limit it, and staff ordering still works. In location mode a determined script can also cause a bounded nuisance until staff notice. |
+| T5 | **Spam or bots.** A script submits many requests or orders. | Public endpoint. | Staff accept: nothing reaches the kitchen without an Accept. Requests are limited **per table**, because the QR token is public and a script can send requests without cookies: 1 open request per device, 3 open per table, 5 per table per 10 minutes (starting a draft counts as one). Requests from one table are grouped on **one card but stay separate rows, each with its own Accept**, the request alarm repeats at most 3 times per card, and a restaurant-wide flood raises one notice offering "Pause customer ordering" rather than blocking everyone. Location mode: a script can supply the restaurant's coordinates, become captain of an empty table and send; the limits, the large-order hold, the first-order caps and the **abuse fallback** (section 7.5) bound the damage but **do not authenticate presence**. Owner kill switch "Pause customer ordering". | **Availability:** a script that knows a table's token can keep **that table** from getting a request through (the per-table cap), and costs the owner a few alarms and one notice; other tables are unaffected. The owner's "Pause customer ordering" and a decline that blocks the browser limit it, and staff ordering still works. In location mode a determined script can also cause a bounded nuisance until staff notice. |
 | T6 | **Price or id tampering.** Edited requests change prices or tax. | Browser sends numbers. | The browser sends only ids, quantities and notes. Prices, tax and service charge are read from the database. This also fixes F10 for staff ordering. | None. |
 | T7 | **Ordering sold-out items.** A stale page or a script orders an unavailable item. | F8: no server check. | Every submission is validated against live availability; sold-out lines are rejected with a clear message (section 11). | None. |
 | T8 | **Double submission.** A retry or double tap creates two orders. | Slow network. | A required, client-generated request id per submission, unique within its scope (customer device, or staff user and restaurant), with a hash of the content so reusing a key for a different order is refused (section 14.2). | None. |
-| T9 | **Session theft or fixation.** Someone takes or plants a session token. | Token in a URL, or guessable. | 256-bit random token, only its hash is stored (like staff sessions), `HttpOnly`, `Secure`, `SameSite=Lax`, **the session cookie token is never put in a URL**, a new token for every session. The one token that does travel in a URL is the captain's short-lived **invite link**; it is swapped for a cookie on arrival and handled as described in section 7.7 and T22. | Malware on the customer's phone. |
+| T9 | **Session theft or fixation.** Someone takes or plants a session token. | Token in a URL, or guessable. | 256-bit random token, only its hash is stored (like staff sessions), `HttpOnly`, `Secure`, `SameSite=Lax`, **the session cookie token is never put in a URL**, a new token for every session. **No token ever travels in a URL**: the invite link of revisions 3 to 8 was removed in revision 9 (D33), and joining is only by the captain's Allow. | Malware on the customer's phone. |
 | T10 | **Cross-table or cross-business access.** A session for table 5 orders for table 6 or another restaurant. | Tampered ids. | The table and business are taken only from the session record, never from the request. Every query is scoped by them and every table that holds restaurant data carries `business_id` (section 14.2). Tests try to cross over (section 19). | None if tests stay in place. |
 | T11 | **Staff misuse.** Lines deleted after serving, orders quietly changed. | Insider. | Audit table for session and line events; cancelling needs a reason; served lines cannot be deleted. | An owner changing their own records. |
 | T12 | **Walk-out.** Without waiters, nobody notices a table that left. | No one watching. | Open tables older than a threshold are highlighted; closing an unpaid table needs a reason, writes the tab off and is reported. | Customers can still leave; this only makes it visible. |
@@ -268,12 +299,14 @@ Two assumptions:
 | T14 | **Script injection through notes or names.** Text contains markup. | Free text shown on staff screens. | Notes limited to 200 characters per line and names to 20, control characters removed, rendered as text only (React escapes), never inserted as HTML; same rule for printed bills. | None. |
 | T15 | **CSRF on customer endpoints.** | Cookie sent by another site. | `SameSite=Lax` cookie, JSON bodies only, and a same-origin check on every state-changing endpoint. | None. |
 | T16 | **Privacy.** Location is sensitive. | Location can be requested from customers. | Location is requested only where a mode needs it (location mode, or the optional hint) and only at the moment of check-in and send. **Only the result is stored** (near, away or unknown, with a distance bucket), never coordinates, and **no coordinates go into request logs, error reports or analytics either** (the field is dropped before logging). One functional cookie. Sessions and devices are pruned after 30 days by the cleanup job. The permission text says exactly this (section 8.3). | None. |
-| T17 | **Captain squatting.** A prankster, or a script, becomes the captain of an empty table and blocks the real guests. | Location mode: the first device to check in becomes captain. (Staff-accept mode: staff choose the captain, so there is nothing to squat.) | A session with no activity closes after **10 minutes**, with a **hard cap of 30 minutes** in total when nothing was sent, so a squatter cannot hold a table by touching the basket. A guest can ask for the role; the captain must Allow, or the owner approves; **no automatic takeover**. The owner can reset the table. Said plainly: **in location mode the first captain is accepted without any in-restaurant proof.** | A short nuisance at worst, until staff reset the table. |
-| T18 | **Browser switching and cleared cookies.** A second browser, an in-app browser (camera scanner, WhatsApp) or a private window on the same phone looks like a new person. | A cookie belongs to one browser. | The design never relies on knowing the phone: duplicates are harmless (two names for one person). A captain who switches browser must be re-admitted: the old browser's Allow, an invite link, or the owner. The "one table per browser" check is a speed bump, not a wall. | A person hopping between browsers. They still need to be admitted to send. |
+| T17 | **Captain squatting.** A prankster, or a script, starts a draft at an empty table and blocks the real guests. | The first phone to add a dish becomes the captain with no proof of presence (location mode: the first device to check in). | Scanning alone creates nothing; a draft is created only by an Add. A draft with no activity for **30 minutes** ends, and it has a **hard cap of 60 minutes** in total if its first order was never accepted, so touching the list cannot hold a table. Nothing in a draft reaches staff or a station. A real group that scans a table with a draft asks to join; if the captain does not answer in **60 seconds** the owner is asked, and the owner can allow it, **give the table to the asking phone in one tap** (it becomes the captain and the squatter's browser is blocked), or reset the table. At most **5 drafts per table in 10 minutes**. **No automatic takeover.** Said plainly: **the first captain is accepted without any in-restaurant proof**; presence is judged by the owner at the first Send. | A short nuisance at worst, until staff reset the table. |
+| T18 | **Browser switching and cleared cookies.** A second browser, an in-app browser (camera scanner, WhatsApp) or a private window on the same phone looks like a new person. | A cookie belongs to one browser. | The design never relies on knowing the phone: duplicates are harmless (two names for one person). A captain who switches browser must be re-admitted: the old browser's Allow, or the owner. The "one table per browser" check is a speed bump, not a wall. | A person hopping between browsers. They still need to be admitted to send. |
 | T19 | **Location denied, inaccurate or forged.** | Permission refused, weak signal indoors, mock GPS, or a direct request with copied coordinates. | Staff-accept mode needs no location at all, so a refusal never blocks a customer. Location mode: denied or unknown goes to the owner as an OK or No request (default) or is refused (a setting); inaccurate readings use the reported accuracy and a generous radius; a forged position cannot be detected and is **accepted as a residual risk**, which is why that mode carries the abuse fallback and why it is opt-in. | Forged location in location mode. |
 | T20 | **Forged forwarding headers.** A caller sets `X-Forwarded-For` or `X-Real-IP` to look like another address. | `clientIp()` in `lib/auth/rate-limit.ts` L18 to L23 takes the first `X-Forwarded-For` entry, which the caller can set unless the edge overwrites it. | One canonical client IP, set by our own reverse proxy and **overwritten on every request**; the application is reachable only through that proxy. The merged deploy (PR #28) already has this shape: Caddy in front, no published app port, and Caddy's default of replacing a client-supplied `X-Forwarded-For` (section 14.8; confirmed only by S24). If the deployment cannot guarantee this, IP-based features (rate limits keyed on IP) are turned off or given a very high ceiling (section 14.8). IP is never used to prove presence. | A deployment that bypasses the proxy; the startup check and test S24 guard against it. |
 | T21 | **Late or replayed approvals.** An owner taps Accept after a request expired, after the order changed, or after the table closed. | Slow owner, two owner devices, stale screen. | Requests expire after 5 minutes; an approval is bound to the request id **and** a hash of the exact content; a closed or paid session cancels its requests; the first answer wins and the second is told so (section 7.5). | None. |
-| T22 | **Invite link forwarded.** The captain's invite link is passed to someone not at the table. | The link grants joining. | It joins only this table's current session, **expires 30 minutes after it was created** (or when the session ends), is swapped for a cookie and removed from the URL on arrival, is sent with `Referrer-Policy: no-referrer` and never written to request logs; the captain can create a new one at any time; every join is announced by name on all phones and any member can be removed; the setting "only the captain sends" limits what a joiner can do. | Whoever the group itself shares the link with. |
+| T22 | **Invite link forwarded.** | Removed in revision 9: there is no invite link or QR (D33). | Joining is only by the captain's Allow (or the owner's, after 60 seconds), so there is no link to forward. | None. |
+| T23 | **A remote or wrong request is accepted.** A person away from the restaurant who saved the table QR starts the draft or sends the first order while a real group sits at the table, and a busy owner taps Accept. | Showing "Table 5" does not tell a genuine request from a remote one. The match phrase of revisions 6 to 8 closed this, but it made the first order slower at the busiest moment, so the owner removed it (D31). | The owner can see whether people sit at Table 5 and compares the dishes on the card with the table; a card for an empty table is declined. The **2-minute "Nobody at this table?" undo**, the large-order hold, the per-table limits and a **10-second Undo on Decline** apply. A real group locked out by a remote captain asks to join; the owner is asked after 60 seconds and can **give the table to the real group's phone in one tap** or reset the table. | **Accepted by the owner's decision of 2026-11-16, and said plainly: once a remote captain has been accepted, it and anyone it admits can keep sending orders without any further approval until the owner removes them** ("Nobody at this table?" within 2 minutes of the first order, Reset or Give the table to another phone at any time). What bounds the harm is the per-table caps (submissions per device and per table), the large-order hold and the kitchen's deliberate Start, **not a limit of one order**. A remote person who is accepted and keeps ordering costs wasted food until the owner notices. |
+| T24 | **Names are personal data.** What people type about themselves could be seen or kept. | A name is required for the shared list. | A name can be any nickname. It is asked **once**, stored **only** in `table_session_devices.nickname` (never copied onto an order line), returned only to **members** of that session (a phone that has only asked to join gets none, and the "already has an order" screen shows none), **never returned by the owner, kitchen, bar, waiter, receipt, analytics, export or audit endpoints** (staff screens say "Guest 1", "Guest 2" where a member must be picked), set to null **in the same transaction that closes the session for every close reason**, not remembered on the phone, and not written to logs or error reports (section 8.3, S44, S45). | Other people at the table see the names while the table is open; that is why they are shown. |
 
 ---
 
@@ -287,11 +320,11 @@ A **table session** is a server-side record: this table, this restaurant, a stat
 
 | Mode | How a new table starts | Staff taps | Location | Status |
 |---|---|---|---|---|
-| **Staff accept** | The first Send from a new table waits for one **Accept** tap | One per table visit | Not needed. Optional hint, off by default | **Default** |
+| **Staff accept** | The captain's first Send of a new table waits for one **Accept** tap | One per table visit | Not needed. Optional hint, off by default | **Default** |
 | **Automatic by location** | The phone checks in by location; the first phone becomes the captain; the owner is asked only in exceptions | Normally none | Required, with honest limits (T19) | Opt-in, after the indoor pilot (section 16) |
 | **Pay first** | The customer pays by Bhutan QR before the first order | None | None | **Later.** Needs a way to confirm payment (D20) |
 
-Why staff accept is the default: no phone signal (location, cookie, printed code) can prove that a person is sitting at table 5 right now. Only a person in the room can, or a payment. One tap on the right phrase per group, after a glance at the table (which can mean a short walk), is far less work than writing every order by hand, and after that tap everything is effortless for the table.
+Why staff accept is the default: no phone signal (location, cookie, printed code) can prove that a person is sitting at table 5 right now. Only a person in the room can, or a payment. One tap per group, after a glance at the table (which can mean a short walk), is far less work than writing every order by hand, and after that tap everything is effortless for the table.
 
 ### 7.2 How a table starts
 
@@ -299,30 +332,36 @@ Why staff accept is the default: no phone signal (location, cookie, printed code
 
 ```mermaid
 flowchart TD
-    A["Customer adds items to My list on their own phone"] --> B["Customer taps Send"]
+    A["Anyone scans and browses the menu"] --> B["Customer taps Add"]
     B --> C{"Ordering on and not paused?"}
     C -->|No| C1["Show: ordering is not available, please ask the owner"]
-    C -->|Yes| D{"Is this phone a member of the table's open session?"}
-    D -->|Yes| E["Order goes to the stations at once"]
-    D -->|No| F{"Is another phone's session open at this table?"}
-    F -->|Yes| G["Ask to join: the captain taps Allow, or use the invite link"]
-    F -->|No| H["Request to the owner: Table 5 wants to order, with the items and total"]
-    H -->|Accept| I["Table opens, this phone is the captain, the order goes to the stations"]
-    H -->|Decline or no answer in 5 minutes| J["Show: we could not confirm your table, please ask the owner"]
-    G -->|Allowed| K["Your list merges into Our order: review it and tap Send"]
-    K --> B
+    C -->|Yes| D{"Does the table have a draft or an open session?"}
+    D -->|No| E["Ask for a name: this phone starts the draft and is the captain"]
+    D -->|Yes| F["Ask for a name and ask to join: the captain taps Allow"]
+    F -->|No answer in 60 seconds| F1["The owner is asked to allow or decline"]
+    E --> G["Everyone adds dishes to Our order"]
+    F -->|Allowed| G
+    F1 -->|Allowed| G
+    G --> H{"Is the table already open?"}
+    H -->|Yes| I["Anyone admitted taps Send, per the setting: the order goes to the stations at once"]
+    H -->|No| J["The captain reviews the list and taps Send"]
+    J --> K["Request to the owner: Table 5 wants to order, with the dishes and total"]
+    K -->|Accept| L["Table opens and the order goes to the stations"]
+    K -->|Decline| M["Show: we could not confirm your table, please ask the owner"]
+    K -->|No answer in 5 minutes| N["Back to the draft: please ask at the counter"]
 ```
 
 In steps:
-1. **Browsing is always open.** Anyone who scans can read the menu and build **My list** on their own phone. Nothing is sent and the list lives only in that browser, so this is harmless.
-2. On the first **Send** at a table with no open session, the phone sends a request. The customer sees "Staff will confirm your table in a moment. Your order is saved."
-3. The owner's screen shows an orange card for **this one request**: table number, the items and total, how long ago, and **three match phrases** (two short words each, such as "Blue tiger", "Red otter", "Green crane"). The requesting phone's waiting screen shows **one** of them in large type. Staff glance at the table, see which phrase the phone shows, and **tap that phrase**. A tap on a phrase that is not the phone's is a mismatch: the request is not accepted and the owner is told to look again. **Decline** is a separate button (section 7.5, "matching the request to a person").
-4. **Tapping the right phrase does two things at once**: it opens the table with **the phone that showed that phrase** as the **captain**, and it sends the order to the stations. There is no second tap, and it never authorizes any other phone that asked for the same table.
-5. **Decline** shows a **5-second Undo** on the owner's screen, so a misclick is caught before a real table is locked out. After that it closes the request. The phone sees "We could not confirm your table. Please ask the owner." and that browser cannot ask again for the rest of the day (the owner can undo this later with Reset).
-6. Friends join through the captain (section 7.3). Once admitted, **anyone in the table can send** with no more staff taps (setting "Who can send", default "anyone in the table").
-7. Payment, an owner action or 2 idle hours ends the table (section 7.4). Every phone is back to browse-only, and a link saved from yesterday shows the menu only.
+1. **Browsing is always open.** Anyone who scans can read the menu. Nothing is created until someone taps Add, so an old scan or a bot cannot occupy a table by opening a page.
+2. **The first Add at a table with no session starts a draft.** The phone is asked for a name (section 8.3) and becomes the **captain**: "You started the order for Table 5". The draft is a shared list on the server for this table. **Nothing in it is visible to staff or the stations.**
+3. **Friends join.** A friend who scans the same QR and taps Add sees "Table 5 already has an order" (**never who started it**, because the phone is not admitted yet), gives a name and taps **Ask to join**. The phone is given a number, "You are Guest 3", and its dishes stay in **My list** on the phone. The captain's phone shows "Pema (Guest 3) wants to join. **Allow** / No". If the captain does not answer in 60 seconds the owner is asked: the owner's card shows "Guest 3 wants to join Table 5" with **Allow**, **Decline** and **Give the table to this phone**, and no name (section 9.1). When allowed, the friend's dishes merge into **Our order** (but not while the first order waits for staff, see step 4). Joining is never automatic, and there is no invite link or QR (D33).
+4. **The captain sends the first order once**, when the group has decided. The first order is **always sent by the captain**, whatever the "who can send" setting says: it is the group's one combined order and the one staff check. While it waits, **the list is locked and nothing is added to it**: a friend can still ask to join and be allowed, but **their dishes merge only after the owner has accepted the order, or the request has expired and the draft is open again**, so the content the owner is deciding on never changes (T21). After a **Decline** the session is closed and nothing merges: the joiner's dishes stay in that phone's own My list and it must ask to join a new session. The captain's phone shows the **table number large** and "Show this screen to any staff member".
+5. **The owner's card** shows the table number, how long ago, **the dishes with quantities and the total, and nothing about the people** (no names, T24). The owner looks at the table: if people are sitting there, **Accept**; if nobody is there, **Decline**. Accept opens the table and sends the order to the stations in one tap, and it makes that phone's draft the table's open session. **Decline** shows a **10-second Undo** on the owner's screen so a misclick is caught before a real table is locked out; after that the draft is closed, its names are deleted on the server, and that browser cannot ask again for the rest of the day (the owner can undo this with Reset). **The dishes are not lost: they stay in the captain's own My list on that phone** (dishes only, no names), so after a mistaken Decline the group can send them again. If nobody answers within 5 minutes the draft opens for editing again with "Please ask at the counter", and the list is kept.
+6. **Later rounds need no approval.** Anyone admitted can add and send (setting "Who can send", default "anyone in the table", or "only the captain"). The order goes to the stations at once, with a 10-second Undo.
+7. Payment, an owner action or 2 idle hours ends the table (section 7.4). Every phone is back to browse-only, **every name is deleted**, and a link saved from yesterday shows the menu only.
 
-What this covers: the wrong sticker (the card names the table and the owner can see who is sitting where), a prankster at an empty table (the owner sees nobody there and declines), a remote or old-scan order (a remote person is never accepted), and an outsider joining a real group (the captain must Allow).
+What this covers: the wrong sticker (the card names the table and the owner can see who is sitting where), a prankster at an empty table (the owner sees nobody there and declines), a remote or old-scan order (nobody is at the table, so it is declined; for an occupied table see T23, an accepted and limited risk), and an outsider joining a real group (the captain must Allow). What it does not cover is written in T17 and T23.
+
 
 **Optional location hint** (setting "Show staff if the phone is at the restaurant", off by default, requires the restaurant's location). The phone is asked for its location when it sends. The card shows **At the restaurant**, **Away (about 2 km)** or **Not shared**. A refused permission never blocks ordering. A later send from a phone that is clearly **away** is held for the owner's OK. It is a hint for a busy owner, not a gate, because a browser can forge it (T19).
 
@@ -345,6 +384,7 @@ flowchart TD
 ```
 
 The location check in words:
+- **Names, joining and undo work as in staff accept**: a name is asked when a phone becomes the captain or asks to join, there is no invite link, a friend joins with the captain's Allow, names are deleted when the table closes, and the Undo is 10 seconds. The location mode has no draft state: the first phone to check in near the restaurant opens the session directly.
 - The owner sets the restaurant's location once, standing in the restaurant, and **confirms the pin on a map** with the reported accuracy shown (section 9.3). The preset radius is **Normal, 150 m**; Small (60 m) and Large (300 m) are the other choices.
 - The phone reports a position and an accuracy. The server compares the distance to the restaurant, allowing for the accuracy: **near** if the distance is at most the radius plus the reported accuracy (capped at 100 m), **away** if clearly beyond that, **cannot tell** if there is no position (permission refused, location off, no signal) or the accuracy is worse than 300 m.
 - **Cannot tell** goes to the owner as a request (section 7.5) by default; a setting makes it a plain refusal (decision D16). By default the check repeats **at every Place order**, because a previous check does not prove the phone is still there. An optional grace period (advanced, default off) lets a verified phone send while location is unknown for a set number of minutes. It is tied to a server timestamp and to that device and session. It means a phone may leave during that time. An **away** result is always refused, grace period or not.
@@ -357,25 +397,31 @@ The customer pays by Bhutan QR before the first order is accepted. We already ha
 
 ### 7.3 Members, the captain and who can send
 
-- **Members and names.** Each admitted browser is a **member**. When someone joins they are asked once, "What should your friends call you?", with a **Skip** button. Skipping gives "Guest 2", and the name is remembered on that phone.
-- **The captain** is the first member: the phone the owner accepted, or in location mode the first phone to check in. The captain admits and removes people and holds the invite link.
-- **Who can send** (setting): **anyone in the table** (default in staff-accept mode, because a person admitted each member) or **only the captain** (suggested for location mode). Guests who cannot send see "Pema is placing the order" and a button **Ask Pema to send**.
-- **Joining.**
-  - Staff accept: the captain's phone has **Invite friends**, a QR code and a **Share** button for WhatsApp. The link works only for this table's current session, **expires 30 minutes after it was created**, stops working when the session ends, and the captain can create a new one at any time (section 7.7 describes how the link is handled). A friend who scans the table QR instead can add items to **My list** as usual; **the one trigger for joining is tapping Send** at a table that already has an open session. The captain's phone then shows "Karma wants to join. **Allow** / No". If the captain does not answer in 60 seconds the owner gets the request (section 7.5). **Joining is never automatic.**
-  - **What happens to the friend's My list.** When the captain taps Allow (or the friend arrives through the invite), the friend's My list **merges into Our order straight away** as unsent lines that show the friend's name. **Nothing is sent automatically**: the friend (or anyone, per the setting) reviews the shared list and taps Send. The friend sees "You joined Table 5. Your items are in Our order, check them and send."
+- **Members and names.** Each admitted browser is a **member**. A phone is asked **once**, "Your name for this table" (required, up to 20 characters, any nickname will do), when it starts the draft or asks to join. The name is shown only to the people at that table and is **deleted when the table closes** (section 8.3). It is kept in one place, `table_session_devices.nickname`, and the phone does not remember it, so the next table asks again. Staff screens never show names; where an owner must pick a member they are "Guest 1", "Guest 2" in join order (T24). **Every member's own phone shows its number** ("You are Guest 2"), so the owner can ask at the table "who is Guest 2?" and a squatter can be told from the real group without any name or code. The number is not personal data and is kept with the member record only while the session lives.
+- **The captain** is the first member: the phone that started the draft, or in location mode the first phone to check in. The captain admits and removes people and **sends the first order**.
+- **Who can send.** The **first order of a table is always sent by the captain**. After the table is open, the setting decides: **anyone in the table** (default in staff-accept mode, because a person admitted each member) or **only the captain** (suggested for location mode). Guests who cannot send see "Pema is placing the order" and a button **Ask Pema to send**.
+- **Joining** (one way: there is no invite link or QR, D33).
+  - A friend who scans a table that has a draft or an open session and taps **Add** sees "Table 5 already has an order" with **no name** (a phone that is not admitted yet learns nothing about the people at the table), is asked for a name and taps **Ask to join**. The captain's phone shows "Pema (Guest 3) wants to join. **Allow** / No" (the name is for the people at the table). If the captain does not answer in 60 seconds the owner gets the request (section 7.5; the owner's card shows "Guest 3" and no name). **Joining is never automatic.**
+  - **What happens to the friend's My list.** When the captain taps Allow, the friend's My list **merges into Our order** as unsent lines that show the friend's name, **except while the table's first order is waiting for staff**: the content of a request being decided is bound to the owner's answer (T21), so the merge waits until the owner has accepted or the request has expired (the draft is then open again). After a Decline the session is closed (7.4) and nothing merges: the friend's dishes stay in that phone's own My list and it must ask to join a new session. Meanwhile the friend sees "You are in. Your dishes will be added in a moment." **Nothing is sent automatically.** Before the first order the captain reviews and sends; after the table is open, anyone (per the setting) reviews the shared list and taps Send. The friend sees "You joined Table 5. Your dishes are in Our order."
+  - A friend who is answered **No** is blocked from this table for the session.
   - Location mode: a phone that checks in near the restaurant at a table that has members asks to join, and the captain taps Allow.
-- **Removing someone.** The captain removes a member with one tap; their unsent items leave the basket and that browser is blocked from the table for the session. A member who was admitted by the owner or by an earlier captain can be removed only by the owner, so a newcomer cannot push out the people who were there first.
-- **Takeover (when only the captain sends).** A guest taps "I'll place the order". The captain's phone shows Allow or No. **No answer is not a yes**: after 60 seconds the owner is asked "Pema wants to place the orders for Table 5 and the captain is not answering. Allow / No". The owner can also assign the captain at any time. If the captain's phone dies, the owner assigns a new one.
-- **A captain who changes browser** is a new device and must be re-admitted the same way (section 7.7).
+- **Removing someone.** The captain removes a member with one tap; their unsent items leave the list and that browser is blocked from the table for the session. A member who was admitted by the owner or by an earlier captain can be removed only by the owner, so a newcomer cannot push out the people who were there first.
+- **Takeover (when only the captain sends).** A guest taps "I'll place the order". The captain's phone shows Allow or No. **No answer is not a yes**: after 60 seconds the owner is asked "A guest wants to place the orders for Table 5 and the captain is not answering. Allow / No" (no name on the owner's card). The owner can also assign the captain at any time. If the captain's phone dies, the owner assigns a new one; until then nobody else can send the first order.
+- **A captain who changes browser** is a new device and must be re-admitted the same way (the old browser's Allow, or the owner; section 7.7).
+
 
 ### 7.4 Lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Requested: first order request from a phone
-    Requested --> Open: owner accepts, or the location check passes
-    Requested --> Closed: owner declines, or no answer in 5 minutes
+    Closed --> Draft: first Add from a phone
+    Closed --> Open: location mode, the first phone checks in near the restaurant
+    Draft --> Awaiting: the captain sends the first order
+    Draft --> Closed: no activity for 30 minutes, 60 in total, or owner reset
+    Awaiting --> Open: owner accepts
+    Awaiting --> Draft: no answer in 5 minutes
+    Awaiting --> Closed: owner declines
     Open --> Open: members join and orders are sent
     Open --> Closed: payment is recorded
     Open --> Closed: owner closes or resets the table
@@ -384,19 +430,25 @@ stateDiagram-v2
     Open --> Closed: the table QR is replaced
 ```
 
+A session has four states: **draft** (the shared list is being built, nothing is visible to staff), **awaiting** (the captain sent the first order and the owner has not answered), **open** (the table is ordering) and **closed**. Every transition to closed **deletes the names of that session** (see below).
+
 Rules:
-- **One open session per table**, enforced by a unique partial index. Several requests may be pending, but a session opens only when one is accepted.
+- **One live session per table** (a draft, awaiting staff or open), enforced by a unique partial index. Several requests may be pending, but a session opens only when one is accepted.
+- **Drafts.** A draft ends after **30 minutes without activity** (adding or changing dishes, joins, answers; a page open or live updates do not count) and after **at most 60 minutes in total** if its first order was never accepted, so touching the list cannot hold a table (T17). It also ends on a decline, an owner reset or a replaced QR. Ending a draft deletes its list and its names. At most **5 new drafts per table in 10 minutes**.
+- **Names are deleted when any session closes**, whatever the reason (paid, owner closed or reset, idle expiry, empty timeout, QR replaced, declined, draft ended). The same transaction that closes the session sets every `nickname` of that session to null (14.3). A table that is resumed after an idle lock asks the requesting phone for its name again.
+- **Expiry is enforced where it is read, not only by the scheduler.** Expiry is computed on read (14.3), so a session can be logically expired before the tick has closed it. Therefore: (1) **customer endpoints treat an expired session as closed** and return no names and no list from it; (2) **the Add endpoint first closes an already-expired session**, clearing its names in the same transaction, **before** it inserts the new draft (the unique index on live sessions would otherwise block a new draft at that table until the tick runs); (3) the scheduler's tick does the remaining follow-up (notices, cleanup) and a late tick therefore changes nothing a person can see.
 - **Closing a session never completes the bill.** Idle expiry or an owner reset only stops ordering. The tab stays open until payment, so no revenue is lost. Recording the payment closes the session with reason `paid`.
 - **"Idle" means:** the table has an open, unpaid tab and nobody has sent an order, changed the basket, asked for the bill or answered a request for **2 hours** (decision D8, answered). Having a page open, and a page's own live updates, do **not** count; otherwise a forgotten open phone would keep the session alive for ever.
-- **Empty timeout (every mode).** A session is **empty** when it has **no non-cancelled lines**: nothing was sent yet, or everything that was sent was cancelled or undone (the 5-second Undo, a customer's line cancel, a kitchen cancel). An empty session closes after **10 minutes without activity** (basket edits, joins and answers count as activity) **or 30 minutes in total since it became empty**, whichever comes first. The hard cap stops a squatter from holding a table by touching the basket (T17). Staff-accept sessions open together with an order but can become empty afterwards, so they need this rule too. Once a live line exists, the idle rule takes over. When an empty session closes, its tab has nothing to pay and is closed at **Nu. 0** (`written_off` with reason `empty`, excluded from reports), so it never blocks the next party.
-- **The basket is kept.** Unsent lines stay for 30 minutes after a session closes without sending, and come back to the person who added them if they return with the same browser. A group that takes a long time to decide does not lose its list.
+- **Empty timeout (open sessions).** An **open** session is **empty** when it has **no non-cancelled lines**: everything that was sent was cancelled or undone (the 10-second Undo, a customer's line cancel, a kitchen cancel). An empty open session closes after **10 minutes without activity** (basket edits, joins and answers count as activity) **or 30 minutes in total since it became empty**, whichever comes first. The hard cap stops a squatter from holding a table by touching the basket (T17). **A draft is not governed by this rule** (a fresh draft has no lines yet and must not lose its list at 10 or 30 minutes while the group is still editing it): a draft follows only the draft rules above (30 minutes without activity, 60 in total). Once a live line exists, the idle rule takes over. When an empty open session closes, its tab has nothing to pay and is closed at **Nu. 0** (`written_off` with reason `empty`, excluded from reports), so it never blocks the next party.
+- **The list lives with its draft or session.** A group that takes long to decide does not lose its list while the draft is alive (30 minutes without activity). When a draft ends, its list and names are deleted.
 - **What recovery is allowed after each closure:**
 
 | Closed because | What can happen next |
 |---|---|
-| Payment recorded, or the owner closed the table | Menu only. A new party starts a new request (or check-in). |
-| 2 idle hours with an open tab | **Resume needs one owner tap.** A phone that was a member of that session taps Add and sends a `resume` request (section 7.5). The owner's card says "Table 5 is back, tab Nu. 480", shows the items waiting and the request's match phrase (compared with the phone at the table, section 7.5); **Accept reopens the table for the requesting phone only**, which becomes the captain of the reopened session. **Other former members are not restored**: if they are still at the table they invite or ask to join like anyone else (tap Send, the captain taps Allow), so a phone that left earlier cannot ride on someone else's resume. There is **no silent recovery**, so nobody at home can add to an old tab. A resume request is accepted for up to 6 hours after the session's last activity; later than that the table is treated as a new party. In location mode the location check repeats as well. New phones over the same tab need the owner's choice (see the unpaid-tab rule below). |
-| Empty timeout (any mode) | No live lines, so nothing to pay. The empty tab is closed at Nu. 0 and the unsent list is kept as described above. |
+| Payment recorded, or the owner closed the table | Menu only. A new party starts a new draft (or check-in). |
+| 2 idle hours with an open tab | **Resume needs one owner tap.** A phone that was a member of that session taps Add and sends a `resume` request (section 7.5). The owner's card says "Table 5 is back, tab Nu. 480" and shows the dishes waiting (no names); **Accept reopens the table for the requesting phone only**, which becomes the captain of the reopened session and is asked for its name again. **Other former members are not restored**: if they are still at the table they ask to join like anyone else (tap Add, the captain taps Allow), so a phone that left earlier cannot ride on someone else's resume. There is **no silent recovery**, so nobody at home can add to an old tab. A resume request is accepted for up to 6 hours after the session's last activity; later than that the table is treated as a new party. In location mode the location check repeats as well. New phones over the same tab need the owner's choice (see the unpaid-tab rule below). |
+| Empty timeout (open session) | No live lines, so nothing to pay. The empty tab is closed at Nu. 0 and the session's names are deleted. |
+| Draft ended (30 minutes idle, 60 in total), owner reset of a draft, or a Decline | The list and all names are deleted. Menu only; a new party starts a new draft. A Decline also blocks the captain's browser for the day. |
 | Owner reset | Intended to revoke access: **no recovery.** Everyone is admitted again; blocked phones stay blocked unless the owner clears them. |
 | Table QR replaced | Members are cleared; the tab stays. |
 | "Nobody at this table?" undo, or a Decline | **No recovery.** That browser is blocked for the day. |
@@ -405,7 +457,7 @@ Rules:
 - **Submissions still waiting for the owner when a session closes** (for example payment is recorded at that moment) are cancelled with the session; the customer is told.
 - **Moving a table** (`switchOrderTable`) moves the session with the tab. Members are bound to the session, not to the table id, so they keep working and the header shows the new table number.
 - **Replacing or archiving the table's QR** closes the live session with reason `table_replaced`.
-- **Re-scan after close:** the menu is shown read-only; the next Send or Add starts again.
+- **Re-scan after close:** the menu is shown read-only; the next Add starts a new draft.
 - **The idle limit and the empty timeouts are settings.**
 
 ### 7.5 When the owner is asked, and the one-tap undo
@@ -414,8 +466,8 @@ Every question to the owner uses **one mechanism**, a request, so expiry, cancel
 
 | Kind | When | The customer sees while waiting |
 |---|---|---|
-| `first_order` | Staff accept: a new table's first Send | "Staff will confirm your table in a moment. Your order is saved." |
-| `join` | A phone wants to join and the captain did not answer in 60 seconds | "Waiting for the person who placed the order" |
+| `first_order` | Staff accept: the captain's first Send of a new table | "Staff will confirm your table in a moment. Your order is saved." |
+| `join` | A phone wants to join and the captain did not answer in 60 seconds. The owner's card has **Allow**, **Decline** and **Give the table to this phone** (makes it the captain, removes the squatter's captain role, blocks the squatter's browser) | "Waiting for the person who started this order to let you in" |
 | `unknown_location` | Location mode: the position cannot be confirmed | "The owner will confirm in a moment" |
 | `large_order` | A submission is over the limits in 7.10 | "The owner will confirm in a moment" |
 | `far_send` | The optional hint is on and the phone is clearly away | "The owner will confirm in a moment" |
@@ -428,8 +480,8 @@ Rules for every request:
 - A closed or paid session, or a decline, cancels its pending requests.
 - **If two owner devices answer at the same moment, the first answer wins**; the other is told "Already answered".
 - Held lines are not visible to the kitchen and not in the bill until accepted.
-- **Matching the request to a person.** Showing "Table 5" does not tell a genuine request from a remote one: a person with a saved table QR can send a first request while the real party is seated but has not opened a session, and an occupied table would look right on the card. So **every request carries its own match phrase** (two short words from a fixed list, for example colour and animal, unique among the pending requests of the restaurant). The requester's waiting screen shows its phrase in large type. The owner's card shows **three phrases, the right one among two decoys, and the owner taps the one seen on the phone** at the table. That makes the comparison **mandatory**: an Accept is the tap on a phrase, so a reflex tap on "Accept" cannot defeat it, and a wrong phrase is refused (no typing, still one tap). If nobody at the table shows any of the three, the request is declined. The decoys are drawn from the same list and fixed per request, so a guess has a one-in-three chance and a wrong tap is recorded in the audit table. **This costs a glance at the table, which can mean walking there; that is why the request expiry is 5 minutes, and the pilot measures the full time from request to accepted tap, not only the tap.** The rule is the same for first orders, **joins** (the captain's Allow card shows the friend's phrase and the friend's screen shows it too), **resumes**, takeovers and the other kinds in the table above.
-- **Requests from one table are grouped on one card but stay separate.** The card lists each request on its own row with its own three phrases, items and Decline. **One tap on a phrase approves exactly one request; there is no "accept all"**, so approving the genuine request can never authorize a remote browser that asked for the same table. The alarm for a request card **repeats at most 3 times**, after which a silent badge stays until someone answers. A restaurant-wide flood (more than 30 requests in 10 minutes) raises **one notice** offering "Pause customer ordering"; it never blocks tables by itself.
+- **How the owner checks a request.** The card shows the table number, the dishes with quantities, the total and how long ago, and **no names**. The owner looks at the table and taps **Accept** if people are sitting there, or **Decline**. It is one tap, but it still needs a glance at the table, which can mean walking there; that is why the request expiry is 5 minutes, and the pilot measures the whole time from request to Accept. The match phrase of revisions 6 to 8 was removed (D31) because it made the first order slower at the busiest moment. What it guarded against (a remote person asking for a table where a real group sits) is now an accepted and limited risk (T23). The same rule holds for first orders, joins, resumes and takeovers.
+- **Requests from one table are grouped on one card but stay separate.** The card lists each request on its own row with its own dishes, Accept and Decline. **One tap on Accept approves exactly one request; there is no "accept all"**, so approving one request never authorizes another browser that asked for the same table. The alarm for a request card **repeats at most 3 times**, after which a silent badge stays until someone answers. A restaurant-wide flood (more than 30 requests in 10 minutes) raises **one notice** offering "Pause customer ordering"; it never blocks tables by itself.
 
 **The undo that is always there.** After the **first order of any session** is sent, that table's card shows **"Nobody at this table?"** for 2 minutes. One tap cancels the order, closes the session and blocks that browser for the day. The kitchen has already been told, so a fake order may start being cooked; the kitchen's "Start" is a deliberate tap, which usually leaves time to undo.
 
@@ -448,21 +500,17 @@ New requests, held orders and bill requests raise sound, the repeating alarm and
 | Lifetime | until the session ends; the server decides, not the cookie |
 | Scope | maps to exactly one member in exactly one session (or to a pending request). A new session issues a new token. |
 
-**The invite link is a secret in a URL, so it has its own handling rules** (this is the only token that is ever in a URL, T9):
-- **Swapped for a cookie on arrival.** `POST /api/join/[inviteToken]` admits the browser, sets `tzs_table`, and redirects to a clean URL, so the token is not left in the address bar, history or a screenshot.
-- **`Referrer-Policy: no-referrer`** is sent on the join page and on the redirect, so the token cannot leak through a referrer header.
-- **Kept out of logs.** Request logging, error reports and the audit table record the route without the token (the path segment is redacted before logging).
-- **Short-lived.** It expires **30 minutes after it was created** (setting `invite_expiry_minutes`), works only for this session, and the captain can create a new one at any time, which also invalidates the old one. A group that is still at the table loses nothing; a forwarded link goes stale (T22).
+**There is no invite link or QR** (revision 9, D33), so no token is ever in a URL (T9) and there is nothing to swap, redact or expire. Joining is only by the captain's Allow (section 7.3).
 
 **A cookie belongs to one browser, not to one phone.** Chrome and Safari on the same phone have separate cookies, so do the in-app browsers that camera scanners, WhatsApp and Facebook open, and so does a private window. Consequences, all accepted and designed for:
-- The **same person can appear twice** ("Guest 2" and "Guest 3"). Harmless.
-- A **captain who changes browser** is a new device. It is re-admitted through the invite link, the old browser's Allow or the owner (section 7.3).
+- The **same person can appear twice** (under two names). Harmless.
+- A **captain who changes browser** is a new device. It is re-admitted through the old browser's Allow or the owner (section 7.3).
 - The rule **"one browser, one table at a time"** stops casual table-hopping but can be bypassed with a second browser. It is a speed bump. How the table started and who was admitted are what actually protect us.
 
 ### 7.8 What every customer endpoint does first
 
 1. Read the cookie, hash it, look up the member and its session (or the pending request).
-2. Reject if the member is removed or blocked, the session is not open, or it expired. Expiry is checked on every call, not by a timer.
+2. Reject if the member is removed or blocked, the session is not **live** (a draft, awaiting staff or open) or it has expired. Expiry is checked on every call, not by a timer.
 3. Take `business_id` and `table_id` **from the session record**.
 4. Take the client IP only from the **trusted proxy value** (section 14.8); if that cannot be trusted, skip IP-keyed limits.
 5. Apply the limits in 7.10.
@@ -483,6 +531,8 @@ New requests, held orders and bill requests raise sound, the repeating alarm and
 | Name length | 20 characters |
 | Submissions per device | 6 per 10 minutes; at least 10 seconds apart |
 | Open requests | 1 per device, 3 per table |
+| Drafts | One live session per table; **at most 5 new drafts per table in 10 minutes**; a draft ends after 30 minutes without activity or 60 in total if its first order was never accepted |
+| Undo time | **10 seconds** (setting, 5 to 15): the customer's undo after Send, the owner's Decline undo and staff actions |
 | New requests per table | **5 per 10 minutes** (the QR token is public, so a cookie-less script is limited by table, not by device). Members of an open session are not requests and are not affected |
 | Restaurant-wide requests | **No blocking cap.** More than 30 in 10 minutes raises one owner notice offering "Pause customer ordering" |
 | Request alarm | repeats at most 3 times per card, then a silent badge |
@@ -511,25 +561,28 @@ sequenceDiagram
     participant S as Server
     participant O as Owner screen
     participant K as Kitchen or bar screen
-    C->>S: Scan QR, build My list, tap Send
+    C->>S: Scan QR, tap Add, enter a name
+    S-->>C: You started the order for Table 5
+    F->>S: Scan QR, tap Add, enter a name, ask to join
+    S-->>C: Pema wants to join, Allow or No
+    C->>S: Allow
+    S-->>F: You joined Table 5
+    F->>S: Add Beer x2 to Our order
+    S-->>C: Our order updated, Pema added Beer x2
+    C->>S: Review the list, tap Send
     S-->>C: Staff will confirm your table, your order is saved
-    S-->>O: Table 5 wants to order, 4 items, Accept or Decline
+    S-->>O: Table 5 wants to order, 4 dishes, Accept or Decline
     O->>S: Accept
     S-->>C: Table 5 is open and your order was sent
     S-->>K: New lines for your station
     S-->>O: Table 5 is ordering, undo for 2 minutes
-    C->>S: Invite friends, link or QR
-    F->>S: Open the link, enter a name or tap Skip
-    S-->>C: Karma joined
-    F->>S: Add Beer x2 to Our order
-    S-->>C: Our order updated, Karma added Beer x2
-    F->>S: Send
-    S-->>K: New lines for your station
     K->>S: Preparing, then Ready
     S-->>O: Ready to serve
     O->>S: Serve all ready items for Table 5
     S-->>C: Status updates for the whole table
     S-->>F: Status updates for the whole table
+    F->>S: Later, add a dish and tap Send
+    S-->>K: New lines for your station, no approval needed
 ```
 
 ### 8.1 Screens and states
@@ -537,17 +590,20 @@ sequenceDiagram
 | Situation | What the customer sees | What they can do |
 |---|---|---|
 | Menu, feature off for this restaurant | The menu as today | Browse only |
-| Menu, not yet at a table | The menu with **Add** buttons; items go into **My list**, which stays on the phone | Browse, build a list |
-| First Send, waiting for staff | The **table number and a match phrase (for example "Blue tiger") in large type**, and "Staff will confirm your table in a moment. Your order is saved." with "Show this screen to any staff member". Staff look for this phrase among the three on their card and tap it; a missed alarm becomes a quick check at the counter | Wait, or cancel the request |
-| Send at a table that already has an open session | "Asking to join Table 5..." with a match phrase in large type (the captain sees the same phrase with Allow or No) | Wait |
-| Allowed to join | "You joined Table 5. Your items are in Our order, check them and send." | Review the shared list, send |
+| Menu, no shared list at this table yet | The menu with **Add** buttons. The first Add asks for a name (8.3) and starts the table's shared list; the phone becomes the captain: "You started the order for Table 5" | Browse, add dishes |
+| The captain's first Send, waiting for staff | The **table number in large type**, and "Staff will confirm your table in a moment. Your order is saved." with "Show this screen to any staff member". The list is locked while staff answer; a missed alarm becomes a quick check at the counter | Wait, or take the order back (the list opens for editing again) |
+| Add at a table that already has a draft or an open session | "Table 5 already has an order." with a name field and **Ask to join** (no name of anyone at the table is shown) | Ask to join |
+| Allowed to join | "You joined Table 5. Your dishes are in Our order." | Review the shared list; send when the table is open (per the setting) |
 | Staff declined, or the request expired | "We could not confirm your table. Please ask the owner." (expired: "Please ask at the counter") | Back to the menu |
-| At the table, captain | **Our order**: items grouped by person, your own items first, one total, **Send to kitchen**, **Invite friends** | Add, change, send, invite, remove a member, allow a join |
-| At the table, joined friend | The same list with each line showing who added it | Add, change own items, send (if "anyone can send") |
-| Joining, waiting for the captain | "Waiting for the person who placed the order" | Wait |
-| A friend asks to join (captain sees) | "Karma wants to join. **Allow** / No" | Allow or No |
+| The draft ended (nobody used it for a while, or the owner reset it) | "This order was closed. Tap Add to start again." (the list and names are gone) | Start again |
+| At the table, captain | **Our order**: dishes grouped by person, your own first, one total, **Send to kitchen** | Add, change, send, remove a member, allow a join |
+| At the table, joined friend | The same list with each line showing who added it | Add, change own items; send once the table is open (if "anyone can send") |
+| Any member | A small label "You are Guest 2" (join-order number, not a name) | none; it lets the owner ask "who is Guest 2?" |
+| Joined while the first order waits for staff | "You are in. Your dishes will be added in a moment." | Wait |
+| Joining, waiting for the captain | "Waiting for the person who started this order to let you in" and "You are Guest 3" | Wait |
+| A friend asks to join (captain sees) | "Pema wants to join. **Allow** / No" | Allow or No |
 | Only the captain sends (setting) | "Pema is placing the order" and a button **Ask Pema to send** | Add, change own items, ask |
-| Order sent | Live status per line: **Sent**, **Preparing**, **Ready**, **Served**; a **5-second Undo** right after sending | Add more; cancel a line that is still Sent; ask for the bill |
+| Order sent | Live status per line: **Sent**, **Preparing**, **Ready**, **Served**; a **10-second Undo** right after sending | Add more; cancel a line that is still Sent; ask for the bill |
 | Item sold out while ordering | The item is greyed with a **Sold out** badge and listed last; a line already in the list is flagged | Remove it; send the rest |
 | Bill asked for | "The owner is coming with your bill" | Ordering more cancels the request |
 | Paused | "Ordering is paused, please ask the owner" | Browse only |
@@ -574,15 +630,15 @@ Pema          Momo x1          Nu. 180
 - **No "already in the order" warnings.** Groups often want the same dish; seeing who added each line is enough to spot a real mistake.
 - You edit your own items freely. **Removing a friend's item needs one confirm tap** ("Remove Pema's Coke?").
 - Friends' lines appear with a short highlight, not a pop-up.
-- The kitchen ticket combines by dish ("Momo x3") without names.
+- The kitchen ticket combines by dish ("Momo x3") without names. **Names appear only on the phones of the people at that table**; the owner, kitchen, bar and waiter screens never show them (T24).
 
 ### 8.2 Rules for the order itself
 
 - **A send consumes the shared list exactly once.** Pressing Send names the exact list rows and versions the customer reviewed, and the server takes those rows and creates their order lines in one atomic statement (14.3). If a second member sends the same rows a moment later, they are already consumed, so nothing is billed twice: the second phone gets "Already sent" and the earlier result (or "The order changed, please check it" if rows changed). Lines added or edited after the screen was reviewed are **not** included in that send; they stay in Our order for the next one. Two portions of the same dish that were deliberately added as two list rows are both valid; this rule is about consuming the same row twice, never about rejecting matching dishes.
 - A submission is **atomic**: all lines are accepted or none. If one line is invalid (sold out, removed from the menu), the server answers with the list of bad lines and nothing is saved; the list marks them and the customer fixes it and sends again.
 - The customer sees the **total** (items, tax and service charge) before sending; the bill is final at the counter (decision D12, answered).
-- **What Undo and cancel do to the shared list.** The **5-second Undo** cancels the whole submission and **returns its rows to Our order**: their `consumed_by_submission_id` is cleared and their version is bumped, so nobody has to re-add everything and no other member's pending send can mistake them for the old rows. **Cancelling a single sent line** cancels that line only; its list row stays consumed and does not come back (the customer adds the dish again if they want it).
-- After sending, the button turns into the status ("Sent, Preparing") with a **5-second Undo**, so nobody sends twice out of doubt. A customer can **cancel a line only while it is still Sent** (not yet Preparing; decision D9, answered). If the kitchen starts it at the same moment, whoever commits first wins and the other gets a clear message. Cancel rights follow **who added the line** (`added_by_device_id`), not who pressed Send and not the display name: if A sends B's line, B can still cancel it while it is Sent, unrelated C cannot, and two people with the same nickname do not share permissions. The captain can cancel any line.
+- **What Undo and cancel do to the shared list.** The **10-second Undo** cancels the whole submission and **returns its rows to Our order**: their `consumed_by_submission_id` is cleared and their version is bumped, so nobody has to re-add everything and no other member's pending send can mistake them for the old rows. **Cancelling a single sent line** cancels that line only; its list row stays consumed and does not come back (the customer adds the dish again if they want it).
+- After sending, the button turns into the status ("Sent, Preparing") with a **10-second Undo**, so nobody sends twice out of doubt. A customer can **cancel a line only while it is still Sent** (not yet Preparing; decision D9, answered). If the kitchen starts it at the same moment, whoever commits first wins and the other gets a clear message. Cancel rights follow **who added the line** (`added_by_device_id`), not who pressed Send and not the display name: if A sends B's line, B can still cancel it while it is Sent, unrelated C cannot, and two people with the same nickname do not share permissions. The captain can cancel any line.
 - A line the kitchen cannot make is cancelled by the kitchen with a reason, the item can be marked sold out in the same tap, the table sees a message, and the bill adjusts.
 - Notes are per **line** (allergies, "no onions") and the order-level note stays as well (F3). The screen says notes are requests, not guarantees.
 - **Customers never change a status.** They cannot mark food as served or received. Only kitchen, bar, the owner and, where a restaurant has one, a waiter (who keeps today's "served after ready" action) move statuses (decision D3, answered).
@@ -595,19 +651,32 @@ The customer screens use short words and large buttons; no technical terms.
 |---|---|
 | Session | "Table 5" |
 | Request, first order | "Staff will confirm your table in a moment" |
-| Captain | "You placed the order for the table" / "Pema placed the order" |
-| Invite | "Invite friends" |
+| Captain | "You started the order for the table" / "Karma started the order" |
 | Takeover | "I'll place the order instead" |
 | Basket | "Our order" (a shared list) |
+| Joining | "Ask to join" / "Waiting for the person who started this order to let you in" |
 | Held for approval | "The owner will confirm in a moment" |
 | Declined, expired | "We could not confirm your table. Please ask the owner." |
 
 **Location message** (only in location mode, or when the optional hint is on), shown before the phone's own location prompt:
 "To order here, we check that you are at the restaurant when you start and each time you send an order. We do not save your location. **[Continue]**". If the phone refuses, the screen offers one button, "Ask the owner", and a small "How to turn on location" help. In the default staff-accept mode the customer is never asked for location.
 
+**Name message** (shown once, when a phone starts or asks to join a table's list; a name is required; short on purpose):
+> **Your name for this table**
+> Your friends see it next to your dishes. It is deleted when the table closes.
+> **[Continue]**
+
+This must stay true, so it is a design rule and a test (S44, S45): the name is stored only on the member record, never on order lines, never shown to staff, set to null when the session closes, and not remembered on the phone.
+
+**Captain message** (shown once, right after the first Add):
+> **You started the order for Table 5.**
+> You decide who joins and you send the first order.
+
+**Friend messages.** While waiting (not yet admitted, so no name of anyone at the table): "Waiting for the person who started this order to let you in." After Allow: "You joined Table 5. Your dishes are in Our order."
+
 Other customer rules:
-- No sign-in, no code, no account. A name is asked once, with Skip; the default is "Guest 1", "Guest 2" and so on.
-- Tap count in the default mode: scan, Add, Add, Send. Only the first Send of a table waits for staff.
+- No sign-in, no code, no account. A name is asked once per table (required, any nickname; no Skip) and is deleted when the table closes.
+- Tap count in the default mode: scan, Add (and your name, once), Add, Send. Only the captain's first Send of a table waits for staff.
 - Buttons are at least 48 px high; fonts follow the phone's text size. Sold-out items sort last, every dish has its own Add button, and an "Our order" bar stays at the bottom. (The customer-menu redesign on `ui/new-design` is expected to follow these rules.)
 
 ---
@@ -621,18 +690,20 @@ One screen with one big card per table. The card colour says what to do:
 | Card | Meaning | Owner action |
 |---|---|---|
 | Grey | Empty | none |
-| Green | Ordering (shows number of people and the captain's name) | none |
-| Orange | **Needs you**: a request (a table wants to order, a join, a large order, and so on). Each request has its own row with **three match phrases**, items and total; look at the phone at the table and tap the phrase it shows. | **Tap the phrase** (that is the Accept) or **Decline** for that request (Decline keeps a 5-second Undo). There is no "accept all" |
+| Green | Ordering (shows the number of people; no names) | none |
+| Orange | **Needs you**: a request (a table wants to order, a join, a large order, and so on). Each request has its own row with the **dishes, quantities and total, and no names**; look at the table and decide. | **Accept** or **Decline** for that request (Decline keeps a 10-second Undo). There is no "accept all" |
 | Blue | Bill asked for | Take payment, close table |
 | Small badge "To serve" | Items are Ready | **Serve all** |
 
-Other actions: **Nobody at this table?** (visible 2 minutes after a session's first order, section 7.5), **Reset table** (everyone is admitted again), **Close table** (after payment), **Close unpaid** (reason required; writes the tab off), **Move table** (owner or waiter, as today), **Assign captain**, **Allow a join** (when the captain is not answering). Tables open longer than the threshold (default 4 hours) are highlighted (T12).
+Other actions: **Nobody at this table?** (visible 2 minutes after a session's first order, section 7.5), **Reset table** (everyone is admitted again), **Close table** (after payment), **Close unpaid** (reason required; writes the tab off), **Move table** (owner or waiter, as today), **Assign captain**, **Allow a join** or **Give the table to this phone** in one tap (when the captain is not answering; the card shows the asking phone's number, for example "Guest 3", and the owner can ask at the table "who is Guest 3?"). Where an owner must pick a member (assign captain) the members are "Guest 1", "Guest 2" in join order: **staff screens never show customers' names** (T24). Tables open longer than the threshold (default 4 hours) are highlighted (T12).
 
 ### 9.2 Station screens (kitchen, bar)
 
 A queue with three columns: **New**, **Preparing**, **Ready**. A ticket is one table, showing only that station's lines, with notes. One big button per ticket moves it forward: **Start**, then **Ready**. Other actions: Cancel line (with a reason), Mark sold out. A second tab shows the **combined prep list** (section 13). The owner has an "All" view with both stations side by side and a **To serve** list across tables.
 
 A restaurant with `separate_bar` off has only the kitchen screen, and it receives every line.
+
+**Tickets show no names.** A line that is still inside its **undo time** (10 seconds after it was sent) is shown as "just sent" and its **Start** button becomes available when that time has passed, so an order the customer undid is never cooked by mistake. A line the customer undoes disappears from the queue.
 
 ### 9.3 Owner settings page
 
@@ -642,7 +713,7 @@ One short page. Every setting has one line of help text and a safe default:
 |---|---|---|
 | Customer ordering | On / Off | Off |
 | **How does a new table start ordering?** | **Staff accept the first order** / Automatic by location / Pay first (coming later) | Staff accept |
-| Who can send an order for a table | Anyone at the table / Only the person who started it | Anyone at the table |
+| Who can send **later** orders for a table (the captain always sends the first) | Anyone at the table / Only the person who started it | Anyone at the table |
 | **This is my restaurant's location** (needed only for location features) | A button: "Stand in your restaurant and tap here"; shows the reported accuracy and a map to **confirm or move the pin** | not set |
 | Area around the restaurant (location features) | Small (60 m) / Normal (150 m) / Large (300 m) | Normal |
 | Show staff if the phone is at the restaurant | On / Off | Off |
@@ -650,7 +721,7 @@ One short page. Every setting has one line of help text and a safe default:
 | Separate bar | On / Off, then "Which categories does the bar make?" | Off |
 | Combine orders for the kitchen | Off / 5 / 10 / 15 minutes | 5 minutes |
 | Pause customer ordering | One big switch | Off |
-| Advanced (hidden) | idle time, large-order size, request expiry, grace period for unknown location, owner reminder times | proposed defaults |
+| Advanced (hidden) | idle time, draft expiry, undo time, large-order size, request expiry, grace period for unknown location, owner reminder times | proposed defaults |
 
 Restaurant Wi-Fi is not offered in the first release (section 7.2).
 
@@ -667,7 +738,7 @@ The staff screens must remove work, not add it. These are requirements, not sugg
 1. **One obvious action per card.** Every ticket and table card has one primary button, large (at least 56 px high on kitchen and bar screens, 48 px elsewhere). No menus deeper than one level.
 2. **Three colours for status, used everywhere:** grey nothing to do, green fine, orange needs you. No other colour carries meaning.
 3. **Sorted by age.** The oldest waiting item is always first; nothing jumps around under the finger. New items appear at the end of their column with a short highlight.
-4. **Undo instead of "Are you sure".** Actions apply at once and show an Undo for 5 seconds. Confirmations are only for destructive steps (close unpaid, cancel a started line).
+4. **Undo instead of "Are you sure".** Actions apply at once and show an Undo for 10 seconds. Confirmations are only for destructive steps (close unpaid, cancel a started line).
 5. **Sound, vibration and an alarm that repeats until acknowledged**, and later push as well. A new order, a request and a bill request each have a different sound. If nobody taps within 60 seconds the alarm repeats, so a missed notification is not lost. A visible badge counts unacknowledged items. **Request alarms repeat at most 3 times per card**, then a silent badge stays, so a flood cannot keep the owner's phone ringing (section 7.5).
 6. **Always on.** The staff screen can be installed on the phone's home screen, keeps the screen awake while open, and shows a clear banner when the connection drops and when it returns. Missed items are reloaded on reconnect.
 7. **Short words and icons.** No acronyms. The same words as the customer sees ("Sent", "Preparing", "Ready", "Served").
@@ -813,7 +884,7 @@ CREATE TABLE public.business_settings (
   ordering_paused boolean NOT NULL DEFAULT false,
   table_start_mode text NOT NULL DEFAULT 'staff_accept'
     CHECK (table_start_mode IN ('staff_accept','location_auto','pay_first')),
-  who_can_send text NOT NULL DEFAULT 'anyone' CHECK (who_can_send IN ('anyone','captain')),
+  who_can_send text NOT NULL DEFAULT 'anyone' CHECK (who_can_send IN ('anyone','captain')),   -- applies after the first order; the first order is always sent by the captain
   location_hint_enabled boolean NOT NULL DEFAULT false,
   location_lat numeric(9,6),
   location_lng numeric(9,6),
@@ -823,9 +894,11 @@ CREATE TABLE public.business_settings (
     CHECK (unknown_location_policy IN ('ask_owner','block')),
   unknown_location_grace_minutes integer NOT NULL DEFAULT 0 CHECK (unknown_location_grace_minutes BETWEEN 0 AND 30),
   request_expiry_minutes integer NOT NULL DEFAULT 5,
-  invite_expiry_minutes integer NOT NULL DEFAULT 30,
+  undo_seconds integer NOT NULL DEFAULT 10 CHECK (undo_seconds BETWEEN 5 AND 15),   -- customer undo after Send, Decline undo, staff undo
+  draft_idle_minutes integer NOT NULL DEFAULT 30,           -- a draft with no activity ends
+  draft_max_minutes integer NOT NULL DEFAULT 60,            -- a draft whose first order was never accepted ends
   session_idle_minutes integer NOT NULL DEFAULT 120,
-  empty_session_minutes integer NOT NULL DEFAULT 10,       -- "empty" = no non-cancelled lines, in every mode
+  empty_session_minutes integer NOT NULL DEFAULT 10,       -- "empty" (open sessions) = no non-cancelled lines
   empty_session_max_minutes integer NOT NULL DEFAULT 30,
   large_order_lines integer NOT NULL DEFAULT 15,
   large_order_quantity integer NOT NULL DEFAULT 60,
@@ -899,7 +972,7 @@ CREATE TABLE public.order_items (
   subtotal numeric GENERATED ALWAYS AS (unit_price * quantity) STORED,
   station text NOT NULL CHECK (station IN ('kitchen','bar')),
   note text,
-  added_by_name text,                                    -- "Karma", shown on the table's list (display only, never used for permissions)
+  -- No name is stored on a line (revision 9): a name lives only in table_session_devices.nickname and is deleted when the session closes (8.3, T24).
   added_by_device_id uuid,                               -- who added the line, independent of who pressed Send; no foreign key on purpose,
                                                          -- so pruning old devices never deletes billed history; cancel rights use this id
   status text NOT NULL CHECK (status IN
@@ -940,11 +1013,9 @@ CREATE TABLE public.table_sessions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   business_id uuid NOT NULL REFERENCES public.business_information(id),
   table_id uuid NOT NULL REFERENCES public.restaurant_tables(id),
-  status text NOT NULL CHECK (status IN ('open','closed')),
+  status text NOT NULL CHECK (status IN ('draft','awaiting_staff','open','closed')),
   start_mode text NOT NULL CHECK (start_mode IN ('staff_accept','location_auto')),
   captain_device_id uuid,
-  invite_token_hash text,                          -- the captain's invite link; a new one replaces the old
-  invite_expires_at timestamptz,                   -- created at + invite_expiry_minutes (30)
   bill_requested_at timestamptz,
   first_sent_at timestamptz,
   is_test boolean NOT NULL DEFAULT false,          -- practice table
@@ -952,11 +1023,11 @@ CREATE TABLE public.table_sessions (
   last_activity_at timestamptz NOT NULL DEFAULT now(),   -- idle and empty expiry are computed from this and the settings
   closed_at timestamptz,
   close_reason text CHECK (close_reason IN
-    ('paid','owner_closed','owner_reset','idle','empty_timeout','table_replaced','unpaid_walkout','nobody_there')),
+    ('paid','owner_closed','owner_reset','idle','empty_timeout','table_replaced','unpaid_walkout','nobody_there','draft_ended','declined')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX table_sessions_one_open_per_table
-  ON public.table_sessions (table_id) WHERE status = 'open';
+CREATE UNIQUE INDEX table_sessions_one_live_per_table
+  ON public.table_sessions (table_id) WHERE status IN ('draft','awaiting_staff','open');
 
 CREATE TABLE public.table_session_devices (        -- a browser, before and after it is admitted
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -966,8 +1037,9 @@ CREATE TABLE public.table_session_devices (        -- a browser, before and afte
   token_hash text NOT NULL UNIQUE,
   role text NOT NULL CHECK (role IN ('captain','member','visitor','removed')),
   blocked_until timestamptz,                       -- declined, undone or removed: blocked for the day
-  nickname text,                                   -- optional, "Guest 2" by default
-  verified_by text CHECK (verified_by IN ('owner','captain','invite','location')),
+  nickname text,                                   -- required for members; the ONLY place a name is stored; set to NULL when the session closes (8.3)
+  guest_number integer,                            -- "Guest 3": join-order number within the session, shown to staff and on the member's own phone; not personal data
+  verified_by text CHECK (verified_by IN ('owner','captain','draft_start','location')),
   location_result text CHECK (location_result IN ('near','away','unknown')),   -- no coordinates, ever
   distance_bucket text,                            -- '0-50', '50-150', '150-300', 'over-300'
   joined_at timestamptz NOT NULL DEFAULT now(),
@@ -983,9 +1055,6 @@ CREATE TABLE public.table_access_requests (        -- every question to the owne
   kind text NOT NULL CHECK (kind IN
     ('first_order','join','unknown_location','large_order','far_send','takeover','resume')),
   submission_id uuid,                              -- the held order, if any
-  match_phrase text NOT NULL,                      -- two short words, unique among pending requests of the business; shown on the requester's screen
-  decoy_phrases text[] NOT NULL DEFAULT '{}',      -- two decoys shown on the owner's card beside match_phrase; Accept = tapping match_phrase
-  CONSTRAINT two_decoys CHECK (cardinality(decoy_phrases) = 2),
   payload_hash text NOT NULL,                      -- an approval applies to exactly this content
   status text NOT NULL CHECK (status IN ('pending','approved','declined','expired','cancelled')),
   expires_at timestamptz NOT NULL,                 -- now() + request_expiry_minutes
@@ -1013,9 +1082,9 @@ CREATE TABLE public.basket_items (                 -- the shared, unsent list
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
--- Unsent lines stay 30 minutes after a session closes without sending and return to the same device;
--- the cleanup job removes them after that. Consumed rows are kept until then only for the "already sent" answer.
--- The 5-second Undo of a submission returns its rows: consumed_by_submission_id = NULL, consumed_at = NULL,
+-- The list lives with its draft or session and is deleted with it (a draft that ends, is declined or is reset
+-- deletes its list). Consumed rows are kept only for the "already sent" answer while the session lives.
+-- The 10-second Undo of a submission returns its rows: consumed_by_submission_id = NULL, consumed_at = NULL,
 -- version = version + 1 (so a stale send naming the old version is refused). Cancelling one sent line does not.
 -- A send names the exact rows and versions the customer reviewed and consumes them in one statement:
 --   UPDATE basket_items SET consumed_by_submission_id = $s, consumed_at = now()
@@ -1026,7 +1095,7 @@ CREATE TABLE public.table_session_events (        -- audit
   id bigserial PRIMARY KEY,
   business_id uuid NOT NULL, session_id uuid, actor_user_id uuid, device_id uuid,
   kind text NOT NULL,   -- requested, accepted, declined, joined, captain_changed, removed, sent, held, undone, closed, reset ...
-  detail jsonb NOT NULL DEFAULT '{}'::jsonb,       -- never contains coordinates
+  detail jsonb NOT NULL DEFAULT '{}'::jsonb,       -- never contains coordinates or names
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -1045,6 +1114,8 @@ CREATE UNIQUE INDEX batches_one_open_per_station
 ```
 
 The "one browser at one table" check reads `table_session_devices` joined to open sessions by `token_hash`. Idle and empty expiry are computed on read (`now() > last_activity_at + minutes`), so changing a setting takes effect at once, and the scheduler (section 14.8) only does the follow-up work (closing, notifying).
+
+**Closing a session clears its names.** Every code path that sets `table_sessions.status = 'closed'` (paid, owner closed or reset, idle, empty timeout, table replaced, declined, draft ended, and an **expired** session closed by the Add endpoint) also runs `UPDATE table_session_devices SET nickname = NULL WHERE session_id = $1` **in the same transaction**; one function does both, so no close path can forget it. **Expiry is checked on read:** customer endpoints return nothing (no names, no list) for a session whose idle, draft or empty limit has passed, and the Add endpoint calls that same close function for an expired live session before it inserts a draft, so a late scheduler tick cannot leave names behind or block a new draft. Staff queries select explicit columns and never `nickname`; the customer pre-join screen reads only "does this table have a live session". S44 searches every staff, kitchen, bar, waiter, receipt, analytics and audit response for a name, S45 checks every close reason including a late tick, and S49 checks the pre-join responses.
 
 ### 14.4 Roles, rate limits, write-off, push
 
@@ -1088,13 +1159,13 @@ Push needs three new server settings (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/t/[token]/request` | Staff accept: first Send of a new table (items, `client_request_id`, optional position when the hint is on). Returns "waiting for staff" or the result. |
+| `POST /api/t/[token]/draft` | The first Add at a table with no session: starts the draft (a name is required) and returns the cookie and the captain role. Scanning alone never calls it. |
+| `POST /api/t/[token]/request` | Staff accept: the **captain's** first Send of a table (the reviewed list rows and versions, `client_request_id`, optional position when the hint is on). Returns "waiting for staff" or the result. |
 | `POST /api/t/[token]/checkin` | Location mode: check in with the optional position and accuracy; returns the role (captain, waiting to join, waiting for owner, refused). |
-| `POST /api/t/[token]/join` and `POST /api/join/[inviteToken]` | Ask to join (captain taps Allow; triggered by Send, section 7.3) or join through the captain's invite link. The invite endpoint sets the cookie and redirects to a clean URL, sends `Referrer-Policy: no-referrer` and redacts the token from logs (section 7.7). |
-| `GET  /api/table-session` | State: role, members, the shared list, the table's lines and statuses. |
+| `POST /api/t/[token]/join` | Ask to join (a name is required; triggered by the first Add at a table that has a session, section 7.3); the captain taps Allow. |
+| `GET  /api/table-session` | State: role, members (with their names, **only here and only to members of that session**), the shared list, the table's lines and statuses. |
 | `PUT  /api/table-session/basket` | Add, change or remove list lines. A member may change only their own lines; the captain any. |
-| `POST /api/table-session/send` | Place the order (anyone, or only the captain, per the setting). Required `client_request_id`; atomic. The body names the reviewed list rows and versions, which are consumed once (section 8.2); already-consumed rows return the earlier result. |
-| `POST /api/table-session/invite` | Show or reset the captain's invite link. |
+| `POST /api/table-session/send` | Place the order (the first order only by the captain; later orders by anyone or only the captain, per the setting). Required `client_request_id`; atomic. The body names the reviewed list rows and versions, which are consumed once (section 8.2); already-consumed rows return the earlier result. |
 | `POST /api/table-session/join-requests/[id]/respond` | The captain allows or declines a join. |
 | `POST /api/table-session/captain/request` and `.../respond` | A guest asks for the role; the captain allows or declines; the owner is asked after 60 seconds. |
 | `POST /api/table-session/members/[id]/remove` | The captain (or the owner) removes a member. |
@@ -1119,7 +1190,7 @@ Owner actions are server actions in the existing style (return `{ success, data?
 
 ### 14.8 Scheduler, notification outbox, trusted IP and cutover
 
-**A scheduler is needed.** Database timestamps decide *what is due*, but nothing executes work when no request arrives. Batch close, request expiry, basket-waiting and unattended-bar warnings (E30, E56), alarm repeats and push delivery need a runner. The existing cleanup schedule (`docs/data-migration-runbook.md`) is daily, which is far too slow.
+**A scheduler is needed.** Database timestamps decide *what is due*, but nothing executes work when no request arrives. Batch close, request expiry, unattended-bar warnings (E30) and draft expiry (E56), alarm repeats and push delivery need a runner. The existing cleanup schedule (`docs/data-migration-runbook.md`) is daily, which is far too slow.
 
 - **Runner:** a timer on the VPS (cron or a systemd timer) calls `POST /api/internal/tick` every minute with `Authorization: Bearer $CRON_SECRET`. The endpoint compares the secret in constant time, is not exposed to the public internet beyond that secret (or is bound to localhost). Overlapping ticks must not run the same work twice: the tick uses **`pg_try_advisory_xact_lock`** (a transaction-level lock, because a session-level advisory lock on a pooled connection can leak or be released from a different connection), and only for the **short claim step** below. The actual work and any network call happen outside that transaction.
 - **Jobs in a tick** (each idempotent): close due batches, expire requests, expire sessions (idle, empty), raise reminders, deliver the outbox. The daily cleanup stays separate. A failed job is logged and retried on the next tick.
@@ -1210,13 +1281,13 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 
 | ID | Case | Handling |
 |---|---|---|
-| E1 | A customer clears cookies or switches browser mid-meal | Rejoins through the captain's invite link or an Allow tap; in location mode checks in again. A captain who lost their browser must be re-admitted by the owner or by the old browser's Allow (T18). The unsent list is kept 30 minutes |
+| E1 | A customer clears cookies or switches browser mid-meal | Rejoins through an Allow tap and gives a name again; in location mode checks in again. A captain who lost their browser must be re-admitted by the owner or by the old browser's Allow (T18). A draft that is still alive keeps the list |
 | E2 | The captain's phone dies and the group continues | Staff accept with "anyone can send" (default): nothing changes for sending; the owner can allow joins and assign a new captain. Only-the-captain setting: a guest asks for the role, the owner is asked after 60 seconds; there is **no automatic takeover** |
 | E3 | Two parties share one long table or bar | One session and one tab per table; use separate table numbers for separate parties |
 | E4 | A member leaves the restaurant but the table stays open | They were admitted by a person, so they can still send until the session ends (T1); the captain can remove them; the optional "away" hold and location-mode checks limit it |
 | E5 | The owner forgets to close a table | Idle lock stops ordering after 2 hours; the tab stays open; long-open tables are highlighted |
 | E6 | Customers leave without paying | The owner closes with reason "walked out" and writes the tab off (E51); it is reported as a loss, not as revenue |
-| E7 | A customer pays, then wants dessert | Payment closes the session; the next Send is a new request (one tap on the phrase) and the Accept card says "Table 5 paid 10 minutes ago" (E74) |
+| E7 | A customer pays, then wants dessert | Payment closes the session; the next Add starts a new draft, its first Send is a new request (one tap) and the Accept card says "Table 5 paid 10 minutes ago" (E74) |
 | E8 | The owner (or a waiter) moves the table (`switchOrderTable`) | Session and members follow the tab; the header shows the new number |
 | E9 | The QR is replaced or the table is archived during a session | Session closes (`table_replaced`); the tab stays |
 | E10 | Location is unavailable (location mode: GPS off, deep indoors, no signal) | Goes to the owner as a request (default) or is refused (setting); the screen explains in one line how to turn location on. Staff-accept mode never needs location |
@@ -1230,7 +1301,7 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E53 | A customer scanned the neighbouring table's sticker | The Accept card and the confirm screen name the table in large type; "move table" exists (E8) |
 | E54 | A prankster checks in first at an empty table | Staff accept: the owner sees nobody there and declines. Location mode: the 10-minute and 30-minute timeouts, a guest's request, and the owner's reset (T17) |
 | E55 | The same phone opens the link in another browser or an in-app browser (camera scanner, WhatsApp) | Treated as a new person; harmless duplicates; must be admitted to send; "one table per browser" can be bypassed (T18) |
-| E56 | Members add items but nobody sends | Others see who is adding; the owner sees "Table 5 has items waiting" after 5 minutes (scheduler); the list is kept 30 minutes after the session ends |
+| E56 | Members add items but nobody sends | Others see who is adding. A draft is invisible to staff, so the owner sees nothing until the captain sends; the draft ends after 30 minutes without activity or 60 in total and its list and names are deleted (7.4) |
 | E57 | Two guests ask to be captain at the same moment | The server keeps exactly one captain; the first approved request wins; the other sees the new role at once |
 | E58 | The captain removes a member by mistake | That browser is blocked for the session; the owner resets the table to let everyone in again |
 | E59 | The restaurant location was set wrongly or the restaurant moves (location features) | The owner confirms the pin again on the map; takes effect at the next check |
@@ -1241,27 +1312,40 @@ Each row is a case we must handle or consciously accept. "Staff accept" and "loc
 | E65 | Accept is tapped after the request expired | Rejected with a short message; the customer is asked to send again (T21) |
 | E66 | The customer edits the order while the request is pending | The approval is bound to the exact content, so the edit needs a new request |
 | E67 | Two owner devices answer the same request | The first answer wins; the other sees "Already answered" |
-| E68 | The invite link is forwarded, or the invite QR is photographed | It works only for this table's current session, the captain can reset it, joins are announced by name and members can be removed (T22) |
-| E69 | A friend scans the table QR instead of using the invite | Their My list stays private until they tap Send; that Send is the one trigger and asks the captain Allow or No. If the captain is silent for 60 seconds the owner can allow |
+| E68 | The invite link is forwarded, or the invite QR is photographed | Removed in revision 9: there is no invite link or QR (D33) |
+| E69 | A friend scans the table QR | Their dishes stay in My list until they tap Add, give a name and Ask to join; the captain's Allow merges them into Our order. If the captain is silent for 60 seconds the owner can allow |
 | E70 | A customer refuses location while the optional hint is on | The card shows "Not shared"; ordering continues |
-| E71 | One person or script floods requests, with or without cookies | Per-table caps (1 open per device, 3 open per table, 5 per 10 minutes); requests from one table are grouped on one card with a separate row, phrase and Accept each; the alarm repeats at most 3 times per card; a restaurant-wide flood raises one notice offering "Pause customer ordering" and never blocks other tables. **Residual:** a script that knows a table's token can keep that one table from getting a request through (T5) |
-| E72 | A genuine customer was declined by mistake | A 5-second Undo on Decline catches a misclick; later the owner clears the block with Reset and the customer asks at the counter. The waiting screen shows the table number large so staff can recognise the table |
-| E83 | A friend who joined has items in My list | When allowed (or invited) the list merges into Our order as unsent lines with the friend's name; nothing is sent automatically (section 7.3) |
+| E71 | One person or script floods requests, with or without cookies | Per-table caps (1 open per device, 3 open per table, 5 per 10 minutes); requests from one table are grouped on one card with a separate row and Accept each; the alarm repeats at most 3 times per card; a restaurant-wide flood raises one notice offering "Pause customer ordering" and never blocks other tables. **Residual:** a script that knows a table's token can keep that one table from getting a request through (T5) |
+| E72 | A genuine customer was declined by mistake | A 10-second Undo on Decline catches a misclick; later the owner clears the block with Reset and the customer asks at the counter. The waiting screen shows the table number large so staff can recognise the table |
+| E83 | A friend who joined has items in My list | When allowed the list merges into Our order as unsent lines with the friend's name; nothing is sent automatically (section 7.3) |
 | E73 | The idle lock happened and a different party sits at the table with the old unpaid tab | New phones need the owner's choice (E51); members of the old session can only send a `resume` request, accepted for up to 6 hours after the last activity |
-| E81 | A former member asks to resume after an idle lock from far away | The request reaches the owner, who sees the table, the tab and the match phrase, compares it with the phone at the table and can decline; nothing reaches a station and nothing is added to the tab until the owner accepts (T1, S3, S27) |
-| E82 | A staff-accept session ends up with no live lines (5-second Undo, customer cancel, kitchen cancel) | It is "empty" in every mode: it closes after 10 minutes without activity or 30 in total, and its tab is closed at Nu. 0 so it never blocks the next party (section 7.4, S35) |
+| E81 | A former member asks to resume after an idle lock from far away | The request reaches the owner, who sees the table, the tab and the dishes waiting, looks at the table and can decline; nothing reaches a station and nothing is added to the tab until the owner accepts (T1, S3, S27) |
+| E82 | An open staff-accept session ends up with no live lines (10-second Undo, customer cancel, kitchen cancel) | It is "empty": it closes after 10 minutes without activity or 30 in total (a draft is not governed by this rule, 7.4), and its tab is closed at Nu. 0 so it never blocks the next party (section 7.4, S35) |
 | E74 | The same party orders again soon after paying | A new request; the card shows how long ago the table paid so the owner can accept at a glance |
 | E75 | The start mode or the abuse fallback changes while sessions are open | Open sessions keep the mode they started with; only new tables use the new mode |
-| E76 | The owner removes or replaces a captain who holds the invite link | The invite link is reset at the same time |
+| E76 | The owner removes or replaces a captain who holds the invite link | Removed in revision 9: there is no invite link |
 | E77 | A customer has no smartphone or no data | Staff ordering stays as today |
 | E78 | Two members send the same shared list at the same moment | Each send names the reviewed rows and versions and consumes them once, atomically (8.2, 14.3). The first send wins; the second gets "Already sent" with the earlier result, and nothing is billed twice. Edits made after the review stay in Our order. Two members who each add a portion of the same dish still get both portions |
-| E84 | A remote browser asks for the same occupied table as the real party | Each request has its own match phrase and its own row; the owner taps, among three phrases, the one the phone at the table shows (so the match is mandatory); accepting the genuine request never authorizes the remote one (7.5, S38) |
-| E88 | A member undoes a send within 5 seconds, or cancels one sent line | Undo returns the submission's rows to Our order with a version bump, so nothing has to be re-added; a single-line cancel does not return its row (8.2, 14.3, S43) |
+| E84 | A remote browser starts the draft or sends the first order for a table where a real group sits | **Accepted risk** (T23, D31): the owner looks at the table and at the dishes on the card; the real group's join request goes to the captain and, after 60 seconds, to the owner, who can give the table to the real group's phone in one tap or reset the table; the 2-minute undo, the large-order hold and the per-table limits apply (7.5, S38) |
+| E88 | A member undoes a send within 10 seconds, or cancels one sent line | Undo returns the submission's rows to Our order with a version bump, so nothing has to be re-added; a single-line cancel does not return its row (8.2, 14.3, S43) |
 | E89 | The new release is rolled back after it created `bar` users or written-off orders | Not allowed until phase 2a is live and is the rollback target; otherwise restore from the pre-deploy dump (14.9, D30, S42) |
-| E90 | The owner taps a phrase that is not the phone's | The request is not accepted, the owner is told to look again, and the wrong tap is recorded in the audit table (7.5, S38) |
+| E90 | The owner taps a phrase that is not the phone's | Removed in revision 9: there are no match phrases (D31) |
 | E85 | A member who added a line is not the one who sent it | Cancel rights follow `added_by_device_id`, not the submitter or the nickname (8.2, S40) |
 | E86 | A resume is accepted while other former members are still at the table or have left | Only the requesting phone is reauthorized; the others join again like anyone else (7.4, S41) |
 | E87 | An outbox worker is slow, or crashes, while its lease runs out | A small batch and a 10-second send timeout; completion is conditioned on the claim generation; delivery is at least once and duplicates are hidden (14.8, S36) |
+| E91 | Two phones tap Add at an empty table at the same moment | One live session per table (unique index): the first becomes the captain; the second sees "Table 5 already has an order" and asks to join (7.2, S46) |
+| E92 | A remote person or a script starts a draft on an empty table | Nothing reaches staff or a station; the draft ends after 30 minutes without activity or 60 in total; a real group's join request reaches the owner after 60 seconds, who can **give the table to the real group's phone in one tap** or reset the table; at most 5 drafts per table in 10 minutes. A script that restarts with a new cookie costs the real group up to 60 seconds and one owner tap each time (T17, S46, S52) |
+| E93 | The captain's phone dies while the group is still deciding | The owner assigns a new captain (nobody else can send the first order); the list is kept while the draft lives (7.3) |
+| E94 | The first order waits for staff and a friend adds a dish, or asks to join and is allowed | The list is locked and nothing is added to it; an allowed friend's dishes merge only after the owner has accepted (or the request expired and the draft is open again); after a Decline nothing merges, the session is closed and the dishes stay in the joiner's own My list, so the content being decided never changes (7.2, 7.3, T21, S47, S50) |
+| E95 | Staff look for the name of the person who ordered | There is none on any staff screen: the card shows the table, the dishes and the total; where a member must be picked they are "Guest 1", "Guest 2" (8.3, T24, S44) |
+| E96 | A table closes while names are on screen | Every nickname is set to null in the same transaction as the close; the phones go to browse-only; the next table asks for a name again (7.4, 14.3, S45) |
+| E97 | A draft is declined or ends | Its names are deleted on the server; a Decline blocks the captain's browser for the day, with a 10-second Undo for the owner; **the dishes stay in the captain's own My list on that phone**, so a misclick does not cost the group its list (7.2, S45) |
+| E98 | A kitchen ticket arrives during the undo time | It shows "just sent" and Start becomes available after the undo time; an undone line disappears from the queue (9.2, S48) |
+| E99 | A person who is not at the table scans its QR and taps Add | They are told only "Table 5 already has an order"; no name is shown and none is returned by the endpoint until they are admitted (7.2, T24, S49) |
+| E100 | Two phones ask to join and the owner must tell them apart | Each shows "You are Guest 3" and "You are Guest 4" on its own screen; the owner's card shows the same numbers and the owner asks at the table who is which (7.3, 9.1) |
+| E101 | A session has expired but the scheduler has not run yet, and someone scans that table | Customer endpoints already treat it as closed and return no names; the Add endpoint closes it (clearing names in the same transaction) and starts the new draft; the late tick finds nothing to do (7.4, 14.3, S45, S51) |
+| E102 | The captain is a squatter and the real group's join reaches the owner | One tap, "Give the table to this phone", makes the real group's phone the captain and blocks the squatter's browser (7.5, T17, S52) |
+| E103 | A remote captain was accepted and keeps sending | No limit of one order exists: the owner stops it with "Nobody at this table?" (2 minutes), Reset or Give the table to another phone; until then only the per-table caps, the large-order hold and the kitchen's deliberate Start bound it (T23, S52) |
 
 ### Orders
 
@@ -1337,15 +1421,15 @@ Each phase is one or more small PRs into `development`, each reviewable on its o
 | **2. Roles** | add the `bar` role (schema only until 2a is live); keep `waiter` unchanged (D17, D25); role matrix in section 5; proxy and screens | 2a for creating `bar` users | 1 day |
 | **3. Order lines and service** | `order_items` and `order_submissions`; shared order service; row locking; short transactions; idempotency scopes; per-line notes; importer change and total comparison. **Fixes F11 for everyone and must land before the production cutover**, when the one-step change is still safe (section 14.9). | 0 | 4 to 5 days |
 | **4. Stations** | `business_settings`; category and item station; line tagging; station screens; owner "All" view and "To serve" list; kitchen and bar sold-out toggle | 2, 3 | 3 days |
-| **5a. Sessions and staff accept** | requests table and the Accept card; sessions, members, invite link and join; shared list with names; captain rules; "Nobody at this table?" undo; unpaid-tab write-off (writing `written_off` only once 2a is live and is the rollback target); kill switches; expiry and cleanup | 2, 2a, 3 | 5 to 6 days |
+| **5a. Drafts, sessions and staff accept** | requests table and the Accept card (dishes and total, no names); **drafts**, sessions, members and join by Allow (no invite link); shared list with names that are deleted when the table closes and never shown to staff; captain rules (the captain sends the first order); "Nobody at this table?" undo; unpaid-tab write-off (writing `written_off` only once 2a is live and is the rollback target); kill switches; expiry and cleanup | 2, 2a, 3 | 5 to 6 days |
 | **5b. Location mode and hint** (opt-in) | restaurant location with map; location check at request and send; unknown-location requests; takeover approval; abuse fallback | 5a and the indoor pilot | 3 days |
-| **6. Customer ordering** | public endpoints; My list and Our order UI in plain words; customer live stream; 5-second undo; behind the flag | 3, 4, 5a | 5 days |
+| **6. Customer ordering** | public endpoints; My list and Our order UI in plain words; customer live stream; 10-second undo; behind the flag | 3, 4, 5a | 5 days |
 | **7. Consolidation, scheduler and outbox** | batches; prep list view; bulk actions; `tick` endpoint and VPS timer; notification outbox | 4 | 4 days |
 | **8a. Staff app basics** | sound and the repeating alarm; screen kept awake; installable app; practice table; setup wizard; printable guide | 5a | 3 days |
 | **8b. Push notifications** | service worker; subscriptions; sending through the outbox | 7, 8a | 3 days |
 | **9. Polish** | analytics split; accessibility; docs | 6, 7, 8a | 2 days |
 
-Rough total: the phases above add up to **35 to 39 working days, about 7 to 8 weeks** for one developer, **including** location mode (5b, 3 days) and push (8b, 3 days). The **core without 5b and 8b is 29 to 33 days, about 6 to 7 weeks**, which is what a first release needs (staff accept, sound and the repeating alarm). A reviewer called the earlier 4 to 5 weeks tight, and this is still an estimate to be corrected by whoever builds it. Dropping the captain's automatic takeover, the Wi-Fi match and the per-IP limit removed work, and adding the scheduler, the outbox and the request mechanism added some back.
+Rough total: the phases above add up to **35 to 39 working days, about 7 to 8 weeks** for one developer, **including** location mode (5b, 3 days) and push (8b, 3 days). The **core without 5b and 8b is 29 to 33 days, about 6 to 7 weeks**, which is what a first release needs (staff accept, sound and the repeating alarm). A reviewer called the earlier 4 to 5 weeks tight, and this is still an estimate to be corrected by whoever builds it. Revision 9 changes what phase 5a contains (a draft state and name clearing in, the invite link and the match phrase out) but not its estimate. Revision 10 adds the guest numbers and the expiry-close step to 5a (about half a day), inside the stated range. Dropping the captain's automatic takeover, the Wi-Fi match and the per-IP limit removed work, and adding the scheduler, the outbox and the request mechanism added some back.
 
 Order of work: phases 1, 2a and 3 first and in parallel (they touch different files, and 1, 2a and 3 fix bugs that exist today for every restaurant), then phase 2 once 2a is live (2a is also the first thing worth hotfixing on `main`, which has the same payment actions); then 4 and 5a in parallel; then 6, 7 and 8a in parallel; then 5b after the pilot, then 8b and 9. Sound and the repeating alarm ship **before** push because push is best effort and iPhones need a Home Screen install.
 
@@ -1356,7 +1440,7 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 - **2:** the `bar` role exists and the waiter role behaves exactly as before, including moving a table; each role can do exactly what the matrix in section 5 says and nothing else (tested).
 - **3:** two simultaneous updates to one order never lose a change (tested with parallel requests); receipts and payments give the same totals as before for **every** existing order; no push or network call happens inside a row lock; every migration in the phase is classified expand or contract and the compatibility check (S42) passes.
 - **4:** with the bar off, every line goes to the kitchen; with it on, drinks go to the bar; each screen shows only its lines.
-- **5a:** with staff accept, nothing reaches a station until the owner taps Accept (or the table is already open); an expired or changed request cannot be accepted; a joiner needs the captain's Allow or the invite link; payment and QR replacement close the session; every request has its own match phrase and accepting one request never authorizes another browser; a send consumes the shared list once and cancel rights follow who added the line; idle expiry never completes a bill and an idle table can be resumed only with the owner's tap, for the requesting phone only; a session with no live lines closes in every mode; the unsent list survives 30 minutes; a request flood against one table does not affect other tables.
+- **5a:** with staff accept, nothing reaches a station until the owner taps Accept (or the table is already open); a draft is invisible to staff and the stations and ends after 30 minutes without activity or 60 in total; only the captain can send the first order; an expired or changed request cannot be accepted; a joiner needs the captain's Allow (or the owner's after 60 seconds); payment and QR replacement close the session; accepting one request never authorizes another browser; **no staff, kitchen, bar or waiter response contains a name, and every name is null after a close, for every close reason**; a send consumes the shared list once and cancel rights follow who added the line; idle expiry never completes a bill and an idle table can be resumed only with the owner's tap, for the requesting phone only; an open session with no live lines closes, while a draft follows only the draft rules, and an expired session returns no names before the tick runs; a request flood against one table does not affect other tables.
 - **5b:** the documented limits of location are stated in the product's help text; a far position is refused; unknown positions follow the policy with expiry; takeover never happens without approval; the abuse fallback engages.
 - **6:** every security test in section 19 passes; a full order from scan to served works on a phone in two taps from the menu (after the table is open).
 - **7:** counts in the prep list match the tickets exactly; a batch notifies once, also with two server instances and after a crash; a missed tick is caught up on the next one.
@@ -1382,7 +1466,7 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | D1 | How does a table start ordering? | **Superseded by D19.** Revision 2's automatic check-in by location is now one of the modes | Owner |
 | **D2** | Who approves and closes tables? | **Answered.** The owner only; no cashier role (section 5) | Owner |
 | **D3** | Who marks items served? | **Answered.** Kitchen and bar mark Ready, the owner marks Served (one button for all Ready items of a table); a waiter keeps today's "served after ready"; customers never mark anything | Owner |
-| D4 | Join code for extra devices | **Dropped.** Replaced by the captain's invite link and the Allow tap (section 7.3) | none |
+| D4 | Join code for extra devices | **Dropped.** Replaced by the captain's Allow tap (section 7.3); the invite link of revisions 3 to 8 was removed too (D33) | none |
 | **D5** | Consolidation: notify only, or hold orders | **Answered.** Never delay; combined view and notification only | Owner |
 | **D6** | Batch window | **Answered.** Rolling window, 5 minutes (settable to off, 10, 15) | Owner |
 | D7 | Normalize order lines into a table before the cutover | **Agreed** by Hemanthlepcha, dnamgyal00 and KezangLoday (14.2). Phases 1 and 3 ship first | Hemanthlepcha |
@@ -1393,7 +1477,7 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | **D12** | Show the customer a total | **Answered.** Yes | Owner |
 | D13 | Per-line notes (and keep the order-level note) | **Agreed** by all three reviewers (200 characters, rendered as text) | Hemanthlepcha |
 | **D14** | Staff notifications | **Answered.** Sound and push, and an interface that adds no burden. Revised order: sound and the repeating alarm first, push after (D26) | Owner |
-| D15 | Who can send for a table | **Revised by D19.** A setting: anyone in the table (default with staff accept) or only the captain (suggested for location mode) | Owner |
+| D15 | Who can send for a table | **Revised by D19 and D31.** The **first order is always sent by the captain**; for later rounds a setting: anyone in the table (default with staff accept) or only the captain (suggested for location mode) | Owner |
 | D16 | When a phone's location cannot be confirmed (location mode) | **Agreed** by all reviewers, with a waiting message and a 5-minute expiry (now in 7.5 and 8.1). Applies only to location mode | Owner |
 | **D17** | Existing waiter accounts | **Answered.** Keep the waiter role; it stays optional and unchanged (section 5) | Owner |
 | D18 | Restaurant Wi-Fi | **Dropped from the first release** (shared guest Wi-Fi, carrier addresses and forwarded-header risks). If added later: explicit network confirmation, only resolves "cannot tell", never overrides "away" | none |
@@ -1405,10 +1489,15 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | D24 | Large-order rule and abuse fallback | Proposed: held above 15 lines, or total quantity 60, or Nu. 5,000; abuse fallback after 3 undos in 30 minutes; request caps **per table** (5 per 10 minutes) with one merged card, at most 3 alarm repeats and one restaurant-wide notice above 30 requests in 10 minutes (7.5, 7.10) | Owner |
 | D25 | Waiters and moving a table | Proposed: keep the waiter's ability to move a table, as today (section 5) | Owner |
 | D26 | Order of notification work | Proposed: sound, alarm and installable app first (phase 8a), push later (phase 8b) | Owner |
-| D27 | Matching a request to a person | Proposed (agreed in principle by dnamgyal00 and Hemanthlepcha): every request carries a match phrase shown on the requester's screen; the owner's card shows **three phrases and the owner taps the one the phone shows**, so the match is mandatory and still one tap; one tap approves one request; applies to first orders, joins, resumes and takeovers (7.5). Costs a glance at the table, measured in the pilot | Owner |
+| D27 | Matching a request to a person | **Superseded by D31 (revision 9).** The match phrase was removed by the owner's decision of 2026-11-16; the remaining risk is T23 | Owner |
 | D28 | Importer ID mapping | Proposed: fresh UUID for every imported line, old id kept in `legacy_line_id`, importer tests with missing ids (14.2, 14.8) | Hemanthlepcha |
 | D29 | Migration policy | Proposed, **revised after Hemanthlepcha and dnamgyal00 held it**: every migration is backward compatible with the previous app version (expand); destructive changes ship later in their own migration (contract); after go-live both representations are written until the rollback target also reads the new one; CI runs the previous release's tests against the new schema **and against data the new release created and edited** (14.9, S42) | Hemanthlepcha |
 | D30 | New roles and states: schema first, activation later | Proposed: ship phase 2a first (role allowlist on every mutation; payment actions accept only a `pending` order) and create `bar` users or write `written_off` only once it is live and is the rollback target; otherwise document that rollback past the activating release is not allowed (14.9, F18) | Hemanthlepcha, Owner |
+| **D31** | A shared draft first, one staff check at the first Send, no match phrase | **Answered (2026-11-16).** The first phone to add a dish at an empty table starts a draft and is the captain; friends join with the captain's Allow; the captain sends the first order once and that is the only staff check; the owner sees the table, the dishes and the total and taps Accept or Decline. Later rounds need no approval. **This replaces D27 and reopens** dnamgyal00's P1 on revision 5 and Hemanthlepcha's cost point on revision 6, so **the reviewers are asked to confirm** (T17, T23, Appendix D) | Owner (answered); reviewers confirm |
+| **D32** | Names | **Answered (2026-11-16).** Required, asked once when a phone starts or joins the list; never shown to the owner, kitchen, bar or waiter; stored only on the member record; deleted when the table closes; not remembered on the phone (8.3, 14.3, T24, S44, S45) | Owner |
+| **D33** | Invite link or QR | **Answered (2026-11-16): removed.** Friends join by scanning the table QR and the captain's Allow (7.3). This removes T22, S37 and the invite handling | Owner |
+| **D34** | Undo time | **Answered (2026-11-16).** 10 seconds (a setting, 5 to 15) for the customer's undo after Send, the owner's Decline undo and staff actions; a station's Start waits for it (8.2, 9.2) | Owner |
+| **D35** | Refinements from the reviews of revision 9 | Proposed (revision 10): no name before admission; "You are Guest N" labels; a join merges only after the owner has accepted the first order (or it expired); expiry enforced on read and by the Add endpoint, not only by the tick; the empty timeout applies to open sessions only; "Give the table to this phone" in one tap; the dishes stay in the captain's own My list after a Decline; T23 says plainly that an accepted remote captain can keep ordering. **Reviewers confirm** | Hemanthlepcha, dnamgyal00 |
 
 ---
 
@@ -1417,8 +1506,10 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | Alternative | Why not (or why only as a setting) |
 |---|---|
 | **Location as the only proof (revision 2's default)** | Location is a claim made by the browser. Anyone can send the restaurant's coordinates to the endpoint, and it does nothing against someone who is inside the restaurant. Kept as an opt-in mode with honest limits (section 7.2). |
-| **Staff approve every order, not just the first** | Too much work at the busiest moment. One tap per table visit, on the phrase the phone shows, is the compromise. |
-| **A join code for extra phones** | Friction for every group and a typing step. Replaced by the captain's invite link or an Allow tap. |
+| **Staff approve every order, not just the first** | Too much work at the busiest moment. One tap per table visit is the compromise. |
+| **A join code for extra phones** | Friction for every group and a typing step. Replaced by an Allow tap (the invite link of earlier revisions was dropped too, D33). |
+| **A match phrase on every request** | Removed in revision 9: it made the first order slower at the busiest moment. The owner looks at the table instead; the remaining risk is T23 (D31). |
+| **Staff check before the group builds a list** | The group would wait for staff before it could even add a dish. The check moved to the captain's first Send, after the group has decided (D31). |
 | **Everyone orders for themselves with no shared list** | A stranger's order would go straight to the kitchen, and the group cannot see the whole order. |
 | **Only the captain can send** | Simpler to reason about but makes the group wait for one person. Kept as a setting (suggested in location mode). |
 | **Automatic takeover of the captain role after 30 seconds** | A nearby stranger could wait for a locked phone and take over. Replaced by an Allow tap or the owner's approval. |
@@ -1442,7 +1533,9 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 - station tagging: every combination of `separate_bar`, category station, item override;
 - session lifecycle and expiry: every transition in 7.4, idle expiry, the empty timeout and its hard cap, the "closing never completes the bill" rule, resume requests and the closure table, emptied sessions;
 - requests: expiry, content binding, first-answer-wins, cancellation when a session closes;
-- captain: invite link and reset, join with Allow, removal rules, takeover needing approval, two simultaneous requests;
+- captain: starting a draft, join with Allow and the owner's fallback after 60 seconds, removal rules, takeover needing approval, two simultaneous first Adds;
+- drafts: expiry (30 minutes without activity, 60 in total), one live session per table, the per-table draft cap, the first order sent only by the captain, the list locked while staff answer;
+- names: required, never returned by any staff, kitchen, bar, waiter, receipt, analytics or audit response, set to null in the same transaction as every kind of close, never copied onto an order line, not in logs;
 - location (location mode): distance and accuracy cases at the edge of the radius, missing position, very poor accuracy, the optional grace period;
 - limits: each cap in 7.10 returns the right error, including quantity and value for large orders;
 - consolidation counts: prep list equals ticket totals, notes keep rows apart, cancelled lines excluded, batch closes once under concurrent callers;
@@ -1470,7 +1563,7 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | S15 | Staff accept: Send from a phone with no session and no Accept | Lines are held; nothing reaches a station; nothing in the bill |
 | S16 | Accept after the request expired, with changed content, or after the session closed | Rejected; nothing reaches a station |
 | S17 | Two owner devices answer one request | The first wins; the second is told |
-| S18 | A stranger with the table QR tries to join; an invite link used after the session ended or after a reset | Joining needs Allow; the old link is refused |
+| S18 | A stranger with the table QR tries to join; a join request after the session ended or after a reset | Joining needs Allow; a request for a closed session is refused |
 | S19 | Only-the-captain setting: a guest waits for the captain to be silent | The role never passes without an Allow or the owner's approval |
 | S20 | Large order by lines, by total quantity (15 lines of 20) and by value | Held; invisible to the kitchen until the owner says OK |
 | S21 | The owner taps "Nobody at this table" | Order cancelled, session closed, that browser blocked for the day |
@@ -1485,19 +1578,28 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | S30 | Two staff users, or two restaurants, use the same request key | No collision; a conflicting payload with one key is refused |
 | S31 | Cutover preflight with a pending order, then with none; importer fixtures with a current `line-...` id, a missing id and several identical lines | The importer refuses with a pending order; with none it converts, gives every line a fresh UUID, keeps the old id in `legacy_line_id` (null if none), and every historic order's total **and line count** match |
 | S32 | Three "Nobody at this table" undos in 30 minutes in location mode | The restaurant switches to staff accept for 1 hour and the owner is notified |
-| S33 | A resume request from a former member after an idle lock, and from a different phone | Former member: owner card with the tab and a match phrase; nothing is added until Accept; only the requesting phone is reauthorized. Different phone: the unpaid-tab choice applies |
+| S33 | A resume request from a former member after an idle lock, and from a different phone | Former member: owner card with the tab and the dishes waiting; nothing is added until Accept; only the requesting phone is reauthorized. Different phone: the unpaid-tab choice applies |
 | S34 | A cookie-less flood of requests against one table, and against all tables the script knows | Per-table cap (5 per 10 minutes); one merged card; the alarm repeats at most 3 times; other tables are unaffected; one restaurant-wide notice, no block |
-| S35 | A staff-accept session emptied by the 5-second Undo, a customer cancel or a kitchen cancel | Closes after 10 minutes without activity or 30 in total; the tab is closed at Nu. 0 and excluded from reports; the next party is not blocked |
+| S35 | An open staff-accept session emptied by the 10-second Undo, a customer cancel or a kitchen cancel; separately, a draft with basket activity beyond 30 minutes | The open session closes after 10 minutes without activity or 30 in total; the draft is not closed by that rule and lives by the draft rules (30 minutes without activity, 60 in total); the tab is closed at Nu. 0 and excluded from reports; the next party is not blocked |
 | S36 | The outbox worker and the tick under load; a crash after claiming | No push or network call runs inside a transaction or a row lock (a test hook asserts there is no open transaction during send); an unsent row is retried after its lease. A **live slow worker** that outlives its lease and a **crashed worker** both end in at-least-once delivery: the duplicate is hidden by event id and the late completion of a stale claim is ignored (conditioned on the claim generation); the test no longer promises "never twice" |
-| S37 | The invite link: used twice, after 30 minutes, after the captain made a new one, and in the logs | Swapped for a cookie and redirected to a clean URL; refused when expired or replaced; `Referrer-Policy: no-referrer` present; the token never appears in request logs or error reports |
-| S38 | A remote request and a genuine request for the same occupied table; also a join and a resume request; the owner taps a decoy phrase | Each has its own phrase and row; tapping the genuine request's phrase never authorizes the remote browser; a decoy tap is refused and recorded; there is no "accept all"; the same rule holds for joins and resumes |
+| S37 | The invite link | Removed in revision 9 (no invite link, D33) |
+| S38 | Two requests for the same table (a remote one and a genuine one); a join and a resume request | Each is its own row with its own Accept and Decline; approving one never authorizes another browser; there is no "accept all". Which one is genuine is the owner's judgment (T23) |
 | S39 | Two members send the same shared list at the same moment with different request keys; two deliberately added portions of the same dish | The rows are consumed once, so nothing is billed twice and the second send gets "Already sent" with the earlier result; edits made after the review are not included; both portions of the same dish remain valid |
 | S40 | A sends B's list line; C tries to cancel it; two members share a nickname; old devices are pruned | B can cancel it while it is Sent, unrelated C cannot, a shared nickname gives no shared permissions, and pruning devices never deletes billed lines |
 | S41 | Resume with two former devices, one still at the table and one gone | Only the requesting phone is reauthorized; the other must join again (captain's Allow) |
 | S42 | Compatibility check at the **data** level: CI applies the new migrations to a database at the previous release's schema and runs the previous release's test suite; then the **new version creates and edits orders** (and, from phase 2a, creates `bar` users and written-off orders), and the **previous version runs against that data** | The previous version shows the same lines and totals and accepts a following edit, a payment attempt and a role check; a written-off order cannot be completed and a `bar` user is denied by the previous version's guards. A migration or release that breaks this fails the build (14.9) |
-| S43 | A member presses Undo within 5 seconds of a send, and another member cancels one sent line | Undo returns the submission's rows to Our order with a version bump (nothing to re-add; a stale send naming the old version is refused); the single-line cancel does not return its row |
+| S43 | A member presses Undo within 10 seconds of a send, and another member cancels one sent line | Undo returns the submission's rows to Our order with a version bump (nothing to re-add; a stale send naming the old version is refused); the single-line cancel does not return its row |
+| S44 | Staff, kitchen, bar, waiter, receipt, analytics and audit responses for a table whose members have names | None contains a name or a `nickname` field; where the owner must pick a member they are "Guest 1", "Guest 2" |
+| S45 | A session closes for each reason (paid, owner closed, owner reset, idle, empty, QR replaced, declined, draft ended) | Every nickname of that session is null afterwards, set in the same transaction as the close; no name in order lines, logs or error reports; the next table asks for a name again. **Idle, empty and draft-ended are also tested through a late tick**: before the tick runs the customer endpoints already return no names for the expired session |
+| S46 | Two phones tap Add at an empty table together; an old scan; a script starts drafts; a draft is left alone | One live session per table, so the second phone must ask to join; a draft never appears to staff before Send; it ends after 30 minutes without activity or 60 in total; the per-table cap holds |
+| S47 | A guest tries to send the first order; the captain sends it | The guest is refused ("Ask Karma to send"); the captain's Send creates the request; the list is locked while it waits and opens again if the request expires after 5 minutes; **an add or a merge during the wait does not change the content hash of the pending request** |
+| S48 | Undo at 9 and at 11 seconds; a station taps Start inside the undo time | Undo works inside 10 seconds and returns the rows; after that the line is final; Start is refused until the undo time has passed |
+| S49 | A phone that has not been admitted opens the table's join screen and calls its endpoint | No name of any member appears in the page or in the response; only "this table has an order" and the phone's own "You are Guest N" after it asks |
+| S50 | A friend is allowed while the first order is waiting for staff | Their dishes are not merged until the request is answered; the owner's Accept applies to exactly the content that was shown; after Accept or expiry the dishes merge; after a Decline nothing merges (the session is closed, the joiner's dishes stay in that phone's local My list and a new admission is needed) |
+| S51 | A session whose draft or idle limit has passed, the tick has not run, and a phone taps Add at that table | The customer endpoints return no names; the Add endpoint closes the expired session (names cleared in the same transaction) and the new draft is created at once; the late tick makes no change |
+| S52 | A squatter is captain, the real group's join reaches the owner, and the owner taps "Give the table to this phone"; also an accepted remote captain sends a second order | The real phone becomes the captain, the squatter's browser is blocked and cannot send; the second order of an accepted remote captain is accepted until the owner removes it, within the caps (the documented T23 behaviour) |
 
-**Manual QA script** on the seeded dev data: scan, build a list, send, Accept on the owner screen, a friend joins by the invite link and by Allow, items added from both, kitchen and bar progress, sold-out toggle live, owner serves all, bill, pay, re-scan after close, idle lock by shortening the setting, an expired request, two owner devices answering. Location mode: a far position faked in the browser's developer tools, a refused permission. The seed gains a `bar` user and a practice table.
+**Manual QA script** on the seeded dev data: scan, add dishes (the name is asked once), ask to join from a second phone, the captain allows, items added from both, the captain sends, Accept on the owner screen (check that no name appears on the owner, kitchen or bar screens), kitchen and bar progress, a later round sent by the second phone, sold-out toggle live, owner serves all, bill, pay, check that the names are gone, re-scan after close, idle lock by shortening the setting, an expired request, a Decline and its Undo, two owner devices answering. Location mode: a far position faked in the browser's developer tools, a refused permission. The seed gains a `bar` user and a practice table.
 
 **Load check:** a small script with 30 tables sending orders every 20 seconds for 10 minutes against one server instance; watch response times, stream delivery delay and database connections (the pool is 10).
 
@@ -1512,7 +1614,7 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | Risk | Mitigation |
 |---|---|
 | Scope is large | Phased PRs, each useful alone; flag off by default; fixes for existing bugs ship first |
-| Staff accept adds a check per table visit | The card shows the items and total; one tap on the phrase the phone shows both opens the table and sends the order, but it needs a glance at the table, which can mean walking there. The pilot measures the **whole time from request to accepted tap**, not only the tap; the request expiry is 5 minutes; location mode is available for restaurants that prefer no check |
+| Staff accept adds a check per table visit | The card shows the items and total; one tap on Accept both opens the table and sends the order, but it needs a glance at the table, which can mean walking there. The pilot measures the **whole time from request to accepted tap**, not only the tap; the request expiry is 5 minutes; location mode is available for restaurants that prefer no check |
 | The owner is too busy to answer requests | Requests have a clear expiry and customers see "Please ask at the counter"; the alarm repeats; a waiter or second device can be present but only the owner answers (D25 keeps move-table only) |
 | Location is forgeable in location mode | It is opt-in, labelled honestly, and has caps, a large-order hold, an undo and an abuse fallback; staff accept is the default |
 | Location is refused or inaccurate for many customers | The default mode needs no location; in location mode, a plain permission message, accuracy-aware check and an owner fallback; measured in the indoor pilot |
@@ -1526,7 +1628,7 @@ Order of work: phases 1, 2a and 3 first and in parallel (they touch different fi
 | Owners disagree on routing defaults | Per-category and per-item settings; one-time setup prompt |
 | Realtime misses an event | Refetch on reconnect and every 30 seconds |
 
-Success measures (compared before and after in the pilot restaurant): time from order to the first tap on the station screen; taps per order for the owner and the kitchen; the **full time from request to accepted tap, including walking to the table**; wrong-phrase taps; number of orders the owner typed by hand; share of requests declined, expired or undone; customer complaints about a wrong table or wrong order; kitchen screen response time.
+Success measures (compared before and after in the pilot restaurant): time from order to the first tap on the station screen; taps per order for the owner and the kitchen; the **full time from request to accepted tap, including walking to the table**; number of orders the owner typed by hand; share of requests declined, expired or undone; customer complaints about a wrong table or wrong order; kitchen screen response time.
 
 ---
 
@@ -1592,9 +1694,53 @@ Additional constraints given with this request: there is no waiter user any more
 | 2-hour idle lock | It can be considered | D8 answered |
 | Team review (revision 3) | Rewrite with all the review fixes and adopt KezangLoday's per-restaurant setting | This revision; D19 answered |
 
+### Further answers (2026-11-16)
+
+| Topic | Answer, in the owner's words (summarised) | Effect on this plan |
+|---|---|---|
+| Match phrase | A phrase is a poor experience in a busy restaurant. Staff can see whether people are at the table and reject a request if nobody is | Removed (D31). The owner looks at the table; the risk is T23 |
+| An occupied table | If the table is already booked, a request from someone else goes to the captain, who approves or rejects | Already how joining works (7.3), with the owner as fallback after 60 seconds |
+| Names | People must add a name so the table knows who ordered, with a simple message saying why; the name must not be stored, and must be removed once the table is clear; the owner and kitchen must not see names, only the dishes | D32, 8.3, 14.3, T24, S44, S45 |
+| Captain message | The captain must be told clearly that they are the captain | Captain message in 8.3 |
+| Invite link or QR | Not needed; keep the Allow flow where the friend scans the table QR | Removed (D33) |
+| When to ask for the name | Menu viewing stays open; the name is needed only when ordering | Asked when a phone starts or joins the shared list (the first Add), never for browsing |
+| Undo time | 5 seconds is too short; 10 or 15 | 10 seconds, a setting from 5 to 15 (D34) |
+| How a real group orders | The group sits, reads the menu and decides together, then one person gives the final order; staff check once | The shared draft, the captain's first Send, the one staff check (D31, 7.2) |
+
 ## Appendix D. How each review comment was handled
 
 This table lists every point from the three reviews of revision 2 and where revision 3 deals with it. Reviewers: please confirm or object.
+
+Rows in the sections below record how each point was handled **in the revision it was answered in**. Revision 9 changes some of those answers (the match phrase, the invite link, names, the undo time). The next table lists the affected points; reviewers, please confirm or object to the new handling.
+
+### Revision 10: reviews of revision 9 (Hemanthlepcha, dnamgyal00, commit 73d9eec)
+
+| Point | How revision 10 handles it |
+|---|---|
+| Hemanthlepcha 1: a name leaks to non-members on the "already has an order from Karma" screen (7.2, 8.1; contradicts T24) | The screen and the waiting message name nobody; the join endpoint returns no names to a phone that is not admitted (7.2, 7.3, 8.1, 8.3, T24, E99, S49) |
+| Hemanthlepcha 2 (dnamgyal00 agrees): a join while awaiting staff breaks the list lock and the content hash (T21, E66) | The merge waits until the owner accepts or the request expires (after a Decline the session is closed and nothing merges); the content being decided never changes (7.2, 7.3, E94, S47, S50) |
+| Hemanthlepcha 3 (dnamgyal00 agrees): "deleted when the table closes" depends on the scheduler; names stay and a new draft is blocked until the tick | Expiry is enforced where it is read: customer endpoints return nothing for an expired session, the Add endpoint closes an expired session (clearing names in the same transaction) before it inserts, a late tick changes nothing (7.4, 14.3, E101, S45, S51) |
+| Hemanthlepcha 4: 7.8 step 2 rejects every draft and awaiting member | "Live (draft, awaiting staff or open) and not expired" (7.8) |
+| Hemanthlepcha 5: the owner cannot choose between "Guest 1" and "Guest 2" | Every phone shows "You are Guest N"; the owner's cards show the same number (7.3, 8.1, 9.1, 14.3, E100) |
+| Hemanthlepcha 6: squatting is not bounded by 5 drafts per 10 minutes; the fallback card needs one tap | "Give the table to this phone" in one tap; the remaining cost is stated (T17, 7.5, 9.1, E92, E102, S52). The owner accepts the residual risk |
+| Hemanthlepcha minor: Decline deletes the whole list | The dishes stay in the captain's own My list on that phone; names are deleted on the server (7.2, E97) |
+| dnamgyal00 P2 1: the "every mode" empty timeout conflicts with the draft lifetime | The empty timeout applies to open sessions only; a draft follows the draft rules (7.4, E82, S35) |
+| dnamgyal00 P2 2: T23 does not limit an accepted remote captain to one unwanted order | T23 says plainly that it can keep ordering until removed and what actually bounds it; E103 and S52 added (T23) |
+| Both: invite-link removal confirmed; match-phrase removal accepted as the owner's decision | No change |
+
+
+### Revision 9: earlier answers that changed
+
+| Earlier point | What revision 9 does |
+|---|---|
+| dnamgyal00, re-review of revision 5, [P1] 2: Accept must identify the requesting browser (answered with the match phrase, D27) | **The phrase is removed** by the owner's decision (D31). Accept is one tap on a card that shows the table, the dishes and the total; the owner looks at the table. The remaining risk (a remote person asking for an occupied table) is T23, limited by the 2-minute undo, per-table limits and the owner's fallback to assign the captain or reset. **Please confirm or object.** |
+| Hemanthlepcha, revisions 6 and 7, point 3: the phrase makes the first order more than one tap | Moot: the phrase is gone, the first order is one tap again. |
+| Hemanthlepcha, follow-up on revision 3, point 7: the invite link is a secret in a URL | Moot: **the invite link and QR are removed** (D33). No token is ever in a URL (T9); T22 and S37 are removed. |
+| KezangLoday: invite links expire after about 30 minutes | Moot, for the same reason. |
+| dnamgyal00, review of revision 2, point 3 (captain handover) and T17 squatting | A draft now exists before staff approval, so squatting returns in a milder form (nothing reaches staff or a station from a draft). T17 lists the protections: a draft ends after 30 minutes without activity or 60 in total, the owner is asked after 60 seconds about a join, and the owner can assign the captain or reset. **Please confirm that this is enough.** |
+| KezangLoday: anyone in the group can send, with no leader rule | Kept for later rounds (setting, default anyone). **The first order is always sent by the captain** (D15, D31). |
+| Optional names with Skip (KezangLoday, section 3) | Names are required and deleted when the table closes (D32). |
+
 
 ### Hemanthlepcha
 
