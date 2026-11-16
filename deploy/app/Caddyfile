@@ -1,5 +1,25 @@
 {$APP_DOMAIN} {
 	encode zstd gzip
+
+	# One JSON line per request on stdout, read with: docker logs tohzawasho-app-caddy-1
+	# Anyone who can read the logs must not get a session or a reset link out of them, so cookies and
+	# auth headers are removed and the password-reset token in the query string is redacted.
+	# Static files and photos are skipped: they are most of the traffic and say nothing useful.
+	@quiet path /_next/static/* /_next/image /storage/*
+	log_skip @quiet
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>headers>Cookie delete
+			request>headers>Authorization delete
+			resp_headers>Set-Cookie delete
+			request>uri query {
+				replace token REDACTED
+			}
+		}
+	}
+
 	# flush_interval -1 sends server-sent events (live orders) straight through instead of buffering them.
 	reverse_proxy app:3000 {
 		flush_interval -1

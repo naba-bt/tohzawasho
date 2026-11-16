@@ -129,6 +129,23 @@ read. Delete the local `deploy_key` files once they are stored.
 Migrations only move forward: a rollback restores the old app, not the old schema, so write migrations that
 the previous app version can still run against (add columns, do not drop or rename them in one step).
 
+## Logs
+
+Every container writes to Docker's log (10 MB x 3 files each, then the oldest is dropped). Run these on the server:
+
+```bash
+docker logs -f --tail 100 tohzawasho-app-app-1       # the app: errors, failed emails, rejected actions
+docker logs -f --tail 100 tohzawasho-app-caddy-1     # one JSON line per page or API request, with its status code
+docker logs -f --tail 100 tohzawasho-db              # Postgres errors, for example a duplicate email
+docker logs --since 1h tohzawasho-app-app-1 2>&1 | grep -i error
+```
+
+The Caddy lines show the method, path, status and duration of each request (`"status":500` on `PUT /api/...`
+points at the request that failed; the app log then says why). Cookies and authorization headers are removed and
+the password-reset token is replaced with `REDACTED`, so the logs are safe to read and paste. Static files and
+photos (`/_next/static`, `/_next/image`, `/storage`) are left out because they are most of the traffic.
+Screen-friendly: `docker logs --tail 200 tohzawasho-app-caddy-1 | grep -o '"method":"[A-Z]*","host":"[^"]*","uri":"[^"]*"\|"status":[0-9]*'`.
+
 ## First deploy and data
 
 The first deploy creates the full schema in the empty database. The real data comes from the Supabase export
