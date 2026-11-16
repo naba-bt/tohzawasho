@@ -196,6 +196,12 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
         email: data.email,
       });
       if (emailError) {
+        // 422 is the unique-email violation: say so, instead of a failure the owner cannot act on.
+        if (emailError.status === 422) {
+          console.warn(`Profile email change rejected, address already in use (user ${user.id})`);
+          return { success: false, error: "This email is already used by another account" };
+        }
+        console.error(`Profile email update failed (user ${user.id}):`, emailError.message);
         return { success: false, error: "Failed to update email" };
       }
     }

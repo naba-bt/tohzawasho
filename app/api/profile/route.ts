@@ -204,6 +204,15 @@ export async function PUT(request: NextRequest) {
         email: email,
       });
       if (emailError) {
+        // 422 is the unique-email violation: say so, instead of a failure the owner cannot act on.
+        if (emailError.status === 422) {
+          console.warn(`Profile email change rejected, address already in use (user ${user.id})`);
+          return NextResponse.json(
+            { success: false, error: "This email is already used by another account" },
+            { status: 409 }
+          );
+        }
+        console.error(`Profile email update failed (user ${user.id}):`, emailError.message);
         return NextResponse.json(
           { success: false, error: "Failed to update email" },
           { status: 500 }
