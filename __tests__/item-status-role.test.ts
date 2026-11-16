@@ -33,39 +33,58 @@ vi.mock("@/lib/auth/business", () => ({
     businessId: "biz-1",
   })),
 }));
-vi.mock("@/lib/supabase/server", () => {
-  const makeClient = () => ({
-    from() {
-      let payload: Record<string, unknown> | null = null;
-      const query = {
-        select: () => query,
-        eq: () => query,
-        update: (values: Record<string, unknown>) => {
-          payload = values;
-          state.updates.push(values);
-          return query;
-        },
-        single: async () =>
-          payload
-            ? { data: { id: "o1", ...payload }, error: null }
-            : {
-                data: {
-                  id: "o1",
-                  business_id: "biz-1",
-                  payment_status: state.paymentStatus,
-                  items: state.items.map((item) => ({ ...item })),
-                },
-                error: null,
-              },
-      };
-      return query;
+// The status change runs in lib/orders/service.ts inside a transaction. The database is replaced by
+// a client that answers the four statements it makes, so the real service code (find the line, check
+// the role rule, change it) is what these tests run.
+vi.mock("@/lib/db", () => {
+  const client = {
+    async query(sql: string) {
+      if (/FROM public\.orders\s+WHERE id = \$1 AND business_id = \$2 FOR UPDATE/.test(sql)) {
+        return { rows: [{ payment_status: state.paymentStatus, special_note: null }] };
+      }
+      if (sql.includes("FROM public.order_items i")) {
+        return {
+          rows: state.items.map((item) => ({
+            id: item.line_id,
+            legacy_line_id: null,
+            menu_item_id: item.menu_item_id,
+            size_id: item.size_id,
+            item_name: "Dish",
+            size_name: "Regular",
+            unit_price: 10,
+            quantity: 1,
+            status: item.status,
+            note: null,
+          })),
+        };
+      }
+      if (sql.includes("sync_order_from_json")) {
+        return { rows: [] };
+      }
+      if (sql.includes("order_lines_fingerprint_json")) {
+        return { rows: [{ agrees: true }] };
+      }
+      if (sql.startsWith("UPDATE public.order_items")) {
+        state.updates.push(sql);
+        return { rows: [] };
+      }
+      if (sql.startsWith("UPDATE public.orders")) {
+        return { rows: [{ id: "o1" }] };
+      }
+      throw new Error(`unexpected statement: ${sql.slice(0, 60)}`);
     },
-  });
+  };
   return {
-    createSupabaseServerClient: async () => makeClient(),
-    supabaseAdmin: makeClient(),
+    pool: client,
+    query: vi.fn(),
+    queryOne: vi.fn(),
+    withTransaction: async (fn: (c: typeof client) => unknown) => fn(client),
   };
 });
+vi.mock("@/lib/supabase/server", () => ({
+  createSupabaseServerClient: async () => ({}),
+  supabaseAdmin: {},
+}));
 
 import { updateItemStatus } from "@/lib/actions/order/actions";
 

@@ -15,7 +15,9 @@ export interface OrderItemDetail {
   subtotal: number;
   status: ItemStatus; // tracks preparation state
   preparing_started_at?: string; // timestamp when status changed to "preparing"
+  ready_at?: string; // timestamp when status changed to "ready"
   served_at?: string; // timestamp when status changed to "served"
+  note?: string; // per-line note (at most 200 characters), shown as plain text
 }
 
 // Order structure
@@ -53,8 +55,12 @@ export interface CreateOrderDTO {
     menu_item_id: string;
     size_id: string;
     quantity: number;
+    note?: string; // optional per-line note, at most 200 characters
   }>;
   special_note?: string;
+  // One key per place-order press (8 to 64 letters, digits, - or _). A retry with the same key and the
+  // same order returns the first result instead of creating a second order.
+  client_request_id?: string;
   // GST and service charge are not part of the request: the server reads them from the
   // restaurant's settings.
 }

@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   inserted: [] as Row[],
   updated: [] as Row[],
   taxLookups: 0,
+  replay: { state: "none" } as unknown,
 }));
 
 vi.mock("next/cache", () => ({
@@ -95,6 +96,69 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 
+// Writing the order is the order service's job and needs a real database; it is tested in
+// order-lines-db.test.ts. Here the service only records what the action asks of it (the rates, the
+// lines, the checks that came first), which is what these tests are about.
+vi.mock("@/lib/orders/service", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/orders/service")>();
+  return {
+    ...real,
+    lookupStaffReplay: vi.fn(async () => state.replay),
+    readOrderLines: vi.fn(async (_businessId: string, orderId: string) => {
+      const order = state.tables.orders.find((row) => row.id === orderId);
+      return ((order?.items as Row[]) ?? []).map((line) => ({ id: line.line_id, ...line }));
+    }),
+    placeStaffOrder: vi.fn(
+      async (args: {
+        businessId: string;
+        tableId: string;
+        lines: Array<{ unit_price: number; quantity: number }>;
+        specialNote: string | null;
+        gstRate: number;
+        serviceChargeRate: number;
+      }) => {
+        const subtotal = args.lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
+        const row = {
+          id: "new-order",
+          business_id: args.businessId,
+          table_id: args.tableId,
+          special_note: args.specialNote,
+          gst_rate: args.gstRate,
+          service_charge_rate: args.serviceChargeRate,
+          subtotal,
+          total:
+            subtotal + (subtotal * args.gstRate) / 100 + (subtotal * args.serviceChargeRate) / 100,
+          items: args.lines,
+        };
+        state.inserted.push(row);
+        return { ok: true, order: row, replayed: false };
+      },
+    ),
+    editStaffOrder: vi.fn(
+      async (args: {
+        orderId: string;
+        requested?: Array<{ menu_item_id: string; size_id: string; quantity: number }>;
+        rates?: { gstRate: number; serviceChargeRate: number };
+        specialNote?: string;
+      }) => {
+        const existing = state.tables.orders.find((row) => row.id === args.orderId)!;
+        const saved = {
+          ...existing,
+          // No rates in the call means the order keeps the ones it has.
+          gst_rate: args.rates ? args.rates.gstRate : existing.gst_rate,
+          service_charge_rate: args.rates
+            ? args.rates.serviceChargeRate
+            : existing.service_charge_rate,
+          items: args.requested ?? existing.items,
+          special_note: args.specialNote ?? existing.special_note,
+        };
+        state.updated.push(saved);
+        return { ok: true, order: saved };
+      },
+    ),
+  };
+});
+
 import { createOrder, updateOrder } from "@/lib/actions/order/actions";
 
 const BIZ = "biz-1";
@@ -103,6 +167,7 @@ function seed() {
   state.inserted = [];
   state.updated = [];
   state.taxLookups = 0;
+  state.replay = { state: "none" };
   state.tables = {
     restaurant_tables: [
       { id: "t1", business_id: BIZ, is_active: true, archived_at: null },
@@ -192,6 +257,37 @@ describe("createOrder: sold-out dishes", () => {
     expect(result.success).toBe(false);
     expect(result.error).toBe("One or more items are not on your menu");
     expect(state.inserted).toHaveLength(0);
+  });
+});
+
+describe("createOrder: a retry of a request that already succeeded", () => {
+  const retry = () => create([["thukpa", "thukpa-r", 1]], { client_request_id: "retry-key-0001" });
+
+  it("gets the first order back even though the dish has sold out and the table has an order now", async () => {
+    // Thukpa is sold out in the seed, and the first request's order is now the table's active order.
+    state.tables.orders = [{ id: "first", business_id: BIZ, table_id: "t1", payment_status: "pending" }];
+    state.replay = { state: "same", order: { id: "first" } };
+
+    const result = await retry();
+
+    expect(result).toEqual({ success: true, order: { id: "first" } });
+    expect(state.inserted).toHaveLength(0);
+  });
+
+  it("refuses the same key with a different order", async () => {
+    state.replay = { state: "different" };
+
+    const result = await retry();
+
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/already used for a different order/);
+    expect(state.inserted).toHaveLength(0);
+  });
+
+  it("does nothing special for a key it has not seen: the usual checks apply", async () => {
+    const result = await retry();
+
+    expect(result.error).toBe("Thukpa is sold out. Please remove it and try again.");
   });
 });
 

@@ -94,4 +94,14 @@ INSERT INTO public.orders (id, business_id, table_id, items, subtotal, gst_rate,
 INSERT INTO public.payments (order_id, business_id, bank_name, journal_number, total_amount) VALUES
   ('77777777-0000-0000-0000-000000000002', '22222222-0000-0000-0000-000000000001', 'mBOB', 'DEV-0001', 230);
 
+-- Order lines are rows (migration 013). The orders above carry their lines as JSON, so convert them. On a
+-- database that has not had 013 yet the function does not exist and 013 itself does the conversion.
+DO $$
+BEGIN
+  IF to_regprocedure('public.backfill_order_items()') IS NOT NULL THEN
+    PERFORM public.backfill_order_items();
+  END IF;
+END
+$$;
+
 COMMIT;

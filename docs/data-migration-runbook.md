@@ -52,6 +52,15 @@ business and day. The local app has no RLS, so the delete works and this cannot 
   Never re-run `--wipe` on production after QRs are printed.
 - Passwords keep working: Supabase `$2a$` bcrypt hashes are compared as they are.
 - `auth.users` rows without an email or hash (OAuth or phone-only accounts) abort the import with their ids.
+- **Order lines.** Live keeps them as a JSON array on each order; the new schema keeps them as rows in
+  `order_items` (migration 013). The importer converts them after loading (`backfill_order_items()`): every
+  line gets a fresh UUID, the old `line-...` id is kept in `legacy_line_id` (empty when the old line had none),
+  and `verify_order_items()` compares every order's line count and sum of unit price x quantity before and
+  after. A difference stops the import. An order whose stored subtotal never matched its own lines is listed
+  as a warning and left as it was. The `orders.items` JSON is kept and stays in step with the rows.
+  If the previous app version edits an already-converted order (a deploy window, a rollback), the JSON is the
+  newer truth: the new app brings the rows up to date from it before every change it makes, and
+  `select * from backfill_order_items()` does it for all orders at once (the `orders_resynced` column).
 - The importer refuses databases whose name does not contain rehearsal, dev, test or scratch, unless
   `--allow-any-db` is passed. Production needs that flag deliberately.
 

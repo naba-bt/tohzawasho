@@ -132,6 +132,20 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 
+// The order service talks to Postgres; these tests must never reach a database, so its writes are
+// stubbed. (Its behaviour is tested in order-lines.test.ts and order-lines-db.test.ts.)
+vi.mock("@/lib/orders/service", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/orders/service")>();
+  return {
+    ...real,
+    readOrderLines: vi.fn(async () => []),
+    lookupStaffReplay: vi.fn(async () => ({ state: "none" })),
+    placeStaffOrder: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+    editStaffOrder: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+    setLineStatus: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+  };
+});
+
 import { createOrder, switchOrderTable, updateOrder } from "@/lib/actions/order/actions";
 import {
   recordPayment,
@@ -355,6 +369,22 @@ describe("recordPayment and the state of the order", () => {
     expect(result).toEqual({ success: false, error: "This order is not open for payment" });
     expect(state.tables.orders[0].payment_status).toBe("written_off");
     // The payment row that was just saved is taken back, so no payment exists for a written-off tab.
+    expect(state.tables.payments).toHaveLength(0);
+  });
+
+  it("does not mark an order paid when its lines changed while the payment was being recorded", async () => {
+    // The order is pending when read; just as the payment row is saved another device changes its total.
+    state.onInsert = (table) => {
+      if (table === "payments") state.tables.orders[0].total = 150;
+    };
+
+    const result = await payOnce();
+
+    expect(result).toEqual({
+      success: false,
+      error: "The order changed while the payment was being recorded. Please check the bill and try again.",
+    });
+    expect(state.tables.orders[0].payment_status).toBe("pending");
     expect(state.tables.payments).toHaveLength(0);
   });
 });
