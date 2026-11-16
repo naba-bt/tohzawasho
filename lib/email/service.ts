@@ -29,11 +29,16 @@ interface EmailOptions {
   text?: string;
 }
 
+const smtpPort = parseInt(process.env.SMTP_PORT || "587");
+
 // Create email configuration
 const emailConfig: EmailConfig = {
   host: process.env.SMTP_HOST || "smtp.gmail.com",
-  port: parseInt(process.env.SMTP_PORT || "587"),
-  secure: true, // Use STARTTLS
+  port: smtpPort,
+  // Port 465 speaks TLS from the first byte (secure: true). Any other port, including the usual 587,
+  // starts in plain text and upgrades with STARTTLS, which nodemailer does when secure is false.
+  // secure: true on 587 fails with "wrong version number".
+  secure: smtpPort === 465,
   auth: {
     user: process.env.SMTP_USER!,
     pass: process.env.SMTP_PASS!,
