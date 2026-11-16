@@ -784,6 +784,51 @@ suite("order lines (real database)", () => {
         expect((await rows(id)).filter((l) => l.status !== "cancelled").map((l) => Number(l.quantity))).toEqual([2]);
       });
 
+      it("converts an order the old app created after the backfill before the first change, instead of emptying it", async () => {
+        // The backfill has finished. Then the old image (or a rollback) creates an order: JSON only.
+        await backfill();
+        const id = await legacyOrder(
+          TABLES[2],
+          [jsonLine({ status: "pending", quantity: 2, subtotal: 200, line_id: "line-1700000000000-abc12345" }), jsonLine({ status: "pending", menu_item_id: TEA, size_id: TEA_R, item_name: "Suja", unit_price: 50, subtotal: 50 })],
+          { payment_status: "pending" },
+        );
+        expect((await rows(id)).length).toBe(0);
+
+        const result = await service.editStaffOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "later note" });
+
+        expect(result.ok).toBe(true);
+        const after = await orderRow(id);
+        expect(after.items).toHaveLength(2);
+        expect(Number(after.subtotal)).toBe(250);
+        expect(Number(after.total)).toBeCloseTo(287.5, 5);
+        expect(after.special_note).toBe("later note");
+        const live = await rows(id);
+        expect(live.map((l) => [l.menu_item_id, Number(l.quantity), l.status])).toEqual([[MOMO, 2, "pending"], [TEA, 1, "pending"]]);
+        expect((await db.query(`SELECT legacy_line_id FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [id])).rows[0].legacy_line_id).toBe(
+          "line-1700000000000-abc12345",
+        );
+        expect(await problems()).toEqual([]);
+      });
+
+      it("converts such an order before a status change too, and the status change lands", async () => {
+        await backfill();
+        const id = await legacyOrder(TABLES[2], [jsonLine({ status: "pending", line_id: "line-1700000000000-abc12345" })], { payment_status: "pending" });
+
+        const result = await service.setLineStatus({
+          businessId: BIZ_A,
+          orderId: id,
+          role: "kitchen",
+          lineId: "line-1700000000000-abc12345",
+          menuItemId: MOMO,
+          sizeId: MOMO_R,
+          status: "preparing",
+        });
+
+        expect(result.ok).toBe(true);
+        expect((await orderRow(id)).items).toHaveLength(1);
+        expect((await rows(id)).map((l) => l.status)).toEqual(["preparing"]);
+      });
+
       it("an order nobody touched is not rewritten by the new service's check", async () => {
         const id = await converted();
         const before = await rows(id);

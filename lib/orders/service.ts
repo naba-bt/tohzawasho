@@ -312,11 +312,27 @@ async function lockOrder(
 // rows and the JSON together, so if the JSON differs from the rows it was written later by that
 // older version and is the newer truth: the rows are brought up to date BEFORE anything is changed,
 // so a change made here never overwrites a legacy edit with stale rows. Must run under the order lock.
+// An order the previous app created after the conversion has no rows at all; it is converted here
+// first. After the sync the rows must agree with the JSON, and if they do not the change is refused
+// without touching anything: the order is never rebuilt from an empty or stale set of rows.
 async function syncFromLegacyWriter(
   client: PoolClient,
   orderId: string,
-): Promise<void> {
+): Promise<ServiceError | null> {
   await client.query("SELECT public.sync_order_from_json($1)", [orderId]);
+  const { rows } = await client.query<{ agrees: boolean }>(
+    `SELECT public.order_lines_fingerprint_json(items) = public.order_lines_fingerprint_rows(id) AS agrees
+       FROM public.orders WHERE id = $1`,
+    [orderId],
+  );
+  if (!rows[0]?.agrees) {
+    return {
+      ok: false,
+      code: "conflict",
+      error: "This order could not be prepared for changes. Please reload and try again.",
+    };
+  }
+  return null;
 }
 
 // Rewrite orders.items, subtotal and total from the live rows (held and cancelled lines are not in
@@ -588,7 +604,8 @@ export async function editStaffOrder(input: {
           error: "Cannot update a completed order",
         };
       }
-      await syncFromLegacyWriter(client, input.orderId);
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
 
       if (input.requested) {
         const current = await readLines(client, input.businessId, input.orderId);
@@ -700,7 +717,8 @@ export async function setLineStatus(input: {
           error: "Cannot update item status on a completed order",
         };
       }
-      await syncFromLegacyWriter(client, input.orderId);
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
 
       const lines = await readLines(client, input.businessId, input.orderId);
       const line = findLine(lines, {

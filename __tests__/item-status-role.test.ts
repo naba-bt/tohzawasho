@@ -61,6 +61,9 @@ vi.mock("@/lib/db", () => {
       if (sql.includes("sync_order_from_json")) {
         return { rows: [] };
       }
+      if (sql.includes("order_lines_fingerprint_json")) {
+        return { rows: [{ agrees: true }] };
+      }
       if (sql.startsWith("UPDATE public.order_items")) {
         state.updates.push(sql);
         return { rows: [] };

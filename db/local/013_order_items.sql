@@ -127,10 +127,56 @@ RETURNS text LANGUAGE sql STABLE AS $fn$
     ) lines
 $fn$;
 
+-- Convert ONE order that only has JSON lines (the previous app version created it after the backfill
+-- ran, before or after this release replaced it). Locks the order. Returns true when it converted.
+-- This is what keeps the new app from rebuilding such an order from zero rows.
+CREATE OR REPLACE FUNCTION public.convert_order_from_json(p_order_id uuid)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+DECLARE
+  o record;
+  owner_id uuid;
+  sub_id uuid;
+  bad_status text;
+BEGIN
+  SELECT id, business_id, items, created_at INTO o FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND OR jsonb_typeof(o.items) <> 'array' THEN RETURN false; END IF;
+  IF EXISTS (SELECT 1 FROM public.order_submissions WHERE order_id = o.id) THEN RETURN false; END IF;
+
+  SELECT string_agg(DISTINCT coalesce(e->>'status', 'pending'), ', ')
+    INTO bad_status
+    FROM jsonb_array_elements(o.items) e
+   WHERE coalesce(e->>'status', 'pending') NOT IN ('pending','preparing','ready','served');
+  IF bad_status IS NOT NULL THEN
+    RAISE EXCEPTION 'convert_order_from_json: unknown line status in orders.items: %', bad_status;
+  END IF;
+
+  SELECT b.user_id INTO owner_id FROM public.business_information b WHERE b.id = o.business_id;
+  INSERT INTO public.order_submissions
+    (business_id, order_id, actor_user_id, source, status, client_request_id, payload_hash, created_at, decided_at)
+  VALUES (o.business_id, o.id, owner_id, 'staff', 'accepted', 'import-' || o.id::text, 'import', o.created_at, o.created_at)
+  RETURNING id INTO sub_id;
+
+  INSERT INTO public.order_items
+    (legacy_line_id, business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
+     unit_price, quantity, station, status, placed_at, preparing_started_at, served_at)
+  SELECT nullif(e.elem->>'line_id', ''), o.business_id, o.id, sub_id,
+         (e.elem->>'menu_item_id')::uuid, (e.elem->>'size_id')::uuid,
+         e.elem->>'item_name', e.elem->>'size_name',
+         (e.elem->>'unit_price')::numeric, (e.elem->>'quantity')::integer,
+         'kitchen', coalesce(e.elem->>'status', 'pending'), o.created_at,
+         nullif(e.elem->>'preparing_started_at', '')::timestamptz,
+         nullif(e.elem->>'served_at', '')::timestamptz
+    FROM jsonb_array_elements(o.items) WITH ORDINALITY AS e(elem, ord)
+   ORDER BY e.ord;
+  RETURN true;
+END
+$fn$;
+
 -- Bring the rows of ONE converted order in line with its JSON when the previous app changed it.
 -- Locks the order. Returns true when it changed something. A line is matched by the id it has in the
 -- JSON (the row id, or the old line id); the rest of the JSON lines become new rows, rows no JSON line
--- matches are cancelled (kept as history). An order that has not been converted is left to the backfill.
+-- matches are cancelled (kept as history). An order that has not been converted yet is converted first
+-- (convert_order_from_json), so the new app never works from an empty set of rows.
 CREATE OR REPLACE FUNCTION public.sync_order_from_json(p_order_id uuid)
 RETURNS boolean LANGUAGE plpgsql AS $fn$
 DECLARE
@@ -141,7 +187,9 @@ DECLARE
 BEGIN
   SELECT id, business_id, items, created_at INTO o FROM public.orders WHERE id = p_order_id FOR UPDATE;
   IF NOT FOUND OR jsonb_typeof(o.items) <> 'array' THEN RETURN false; END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.order_submissions WHERE order_id = o.id) THEN RETURN false; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.order_submissions WHERE order_id = o.id) THEN
+    RETURN public.convert_order_from_json(p_order_id);
+  END IF;
   IF public.order_lines_fingerprint_json(o.items) = public.order_lines_fingerprint_rows(o.id) THEN RETURN false; END IF;
 
   CREATE TEMP TABLE IF NOT EXISTS _sync_lines (ord bigint, elem jsonb, row_id uuid) ON COMMIT DROP;
