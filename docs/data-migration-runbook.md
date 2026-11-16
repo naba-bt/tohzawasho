@@ -58,6 +58,9 @@ business and day. The local app has no RLS, so the delete works and this cannot 
   and `verify_order_items()` compares every order's line count and sum of unit price x quantity before and
   after. A difference stops the import. An order whose stored subtotal never matched its own lines is listed
   as a warning and left as it was. The `orders.items` JSON is kept and stays in step with the rows.
+  If the previous app version edits an already-converted order (a deploy window, a rollback), the JSON is the
+  newer truth: the new app brings the rows up to date from it before every change it makes, and
+  `select * from backfill_order_items()` does it for all orders at once (the `orders_resynced` column).
 - The importer refuses databases whose name does not contain rehearsal, dev, test or scratch, unless
   `--allow-any-db` is passed. Production needs that flag deliberately.
 

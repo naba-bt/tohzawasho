@@ -98,7 +98,7 @@ INSERT INTO public.payments (order_id, business_id, bank_name, journal_number, t
 -- database that has not had 013 yet the function does not exist and 013 itself does the conversion.
 DO $$
 BEGIN
-  IF to_regproc('public.backfill_order_items()') IS NOT NULL THEN
+  IF to_regprocedure('public.backfill_order_items()') IS NOT NULL THEN
     PERFORM public.backfill_order_items();
   END IF;
 END

@@ -58,6 +58,9 @@ vi.mock("@/lib/db", () => {
           })),
         };
       }
+      if (sql.includes("sync_order_from_json")) {
+        return { rows: [] };
+      }
       if (sql.startsWith("UPDATE public.order_items")) {
         state.updates.push(sql);
         return { rows: [] };

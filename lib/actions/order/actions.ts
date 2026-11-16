@@ -23,6 +23,7 @@ import {
   cleanNote,
   editStaffOrder,
   lineKey,
+  lookupStaffReplay,
   placeStaffOrder,
   readOrderLines,
   setLineStatus,
@@ -392,6 +393,39 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
+    // A retry of a request that already succeeded (the answer was lost) gets the first order back.
+    // This comes before every other check: the table now has an active order (this one), and a dish
+    // may have sold out since. The same key with a different order is refused.
+    const clientRequestId = usableRequestId(data.client_request_id);
+    if (data.client_request_id) {
+      const noteChecks = data.items.map((item) => cleanNote(item.note));
+      if (noteChecks.every((n) => n.ok)) {
+        const replay = await lookupStaffReplay({
+          businessId,
+          userId: access.userId,
+          tableId: data.table_id,
+          lines: data.items.map((item, i) => ({
+            menu_item_id: item.menu_item_id,
+            size_id: item.size_id,
+            quantity: item.quantity,
+            note: (noteChecks[i] as { ok: true; note: string | null }).note,
+            item_name: "",
+            size_name: "",
+            unit_price: 0,
+          })),
+          specialNote: data.special_note || null,
+          clientRequestId,
+        });
+        if (replay.state === "same") return { success: true, order: replay.order };
+        if (replay.state === "different") {
+          return {
+            success: false,
+            error: "That request was already used for a different order. Please try again.",
+          };
+        }
+      }
+    }
+
     const supabase = await createSupabaseServerClient();
 
     const { data: tableData, error: tableError } = await supabase
@@ -437,7 +471,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       specialNote: data.special_note || null,
       gstRate: rates.gstRate,
       serviceChargeRate: rates.serviceChargeRate,
-      clientRequestId: usableRequestId(data.client_request_id),
+      clientRequestId,
     });
     if (!placed.ok) return { success: false, error: placed.error };
     const order = placed.order;

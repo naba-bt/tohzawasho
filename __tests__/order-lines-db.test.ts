@@ -459,6 +459,33 @@ suite("order lines (real database)", () => {
       expect(paid).toMatchObject({ ok: false, code: "not_pending", error: "Cannot update a completed order" });
       expect((await orderRow(order.id)).special_note).toBeNull();
     });
+    it("keeps two portions of one dish with different notes when an edit leaves the quantity alone", async () => {
+      const order = await placed({ lines: [{ ...momo(1), note: "no onions" }, { ...momo(1), note: "no chilli" }] });
+      const edit = (quantity: number) =>
+        service.editStaffOrder({
+          businessId: BIZ_A,
+          userId: USER_A,
+          orderId: order.id,
+          requested: [{ menu_item_id: MOMO, size_id: MOMO_R, quantity }],
+          snapshots: new Map([[service.lineKey(MOMO, MOMO_R), snap(MOMO, MOMO_R, 100, "Pork Momo")]]),
+          verifiedDemandKeys: new Set([service.lineKey(MOMO, MOMO_R)]),
+          rates: { gstRate: 5, serviceChargeRate: 10 },
+        });
+      const live = async () =>
+        (await rows(order.id)).filter((l) => l.status !== "cancelled").map((l) => [l.note, Number(l.quantity)]);
+
+      expect((await edit(2)).ok).toBe(true);
+      expect(await live()).toEqual([["no onions", 1], ["no chilli", 1]]);
+      expect((await orderRow(order.id)).items.map((l: { note?: string }) => l.note)).toEqual(["no onions", "no chilli"]);
+
+      // One fewer: the newest line goes, the older instruction stays.
+      expect((await edit(1)).ok).toBe(true);
+      expect(await live()).toEqual([["no onions", 1]]);
+
+      // One more: a new line without a note, the existing instruction untouched.
+      expect((await edit(2)).ok).toBe(true);
+      expect(await live()).toEqual([["no onions", 1], [null, 1]]);
+    });
   });
 
   // ---- status changes -----------------------------------------------------------------------
@@ -593,7 +620,7 @@ suite("order lines (real database)", () => {
 
       const result = await backfill();
 
-      expect(result).toEqual({ orders_converted: 1, lines_created: 3 });
+      expect(result).toEqual({ orders_converted: 1, lines_created: 3, orders_resynced: 0 });
       const lines = (await db.query(`SELECT id, legacy_line_id, quantity, status FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [id])).rows;
       expect(lines.map((l) => l.legacy_line_id)).toEqual([
         "line-1700000000000-abc12345",
@@ -625,9 +652,9 @@ suite("order lines (real database)", () => {
 
     it("is safe to run again: orders that already have rows are skipped", async () => {
       await legacyOrder(TABLES[0], [jsonLine({})]);
-      expect(await backfill()).toEqual({ orders_converted: 1, lines_created: 1 });
+      expect(await backfill()).toEqual({ orders_converted: 1, lines_created: 1, orders_resynced: 0 });
 
-      expect(await backfill()).toEqual({ orders_converted: 0, lines_created: 0 });
+      expect(await backfill()).toEqual({ orders_converted: 0, lines_created: 0, orders_resynced: 0 });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.order_items`)).rows[0].n).toBe(1);
     });
 
@@ -637,7 +664,7 @@ suite("order lines (real database)", () => {
       // A new order made by the old app has JSON only.
       await legacyOrder(TABLES[1], [jsonLine({ quantity: 3, subtotal: 300 })]);
 
-      expect(await backfill()).toEqual({ orders_converted: 1, lines_created: 1 });
+      expect(await backfill()).toEqual({ orders_converted: 1, lines_created: 1, orders_resynced: 0 });
     });
 
     it("stops with a clear message on a line status it does not know instead of guessing", async () => {
@@ -665,6 +692,116 @@ suite("order lines (real database)", () => {
       // A lost line.
       await db.query(`DELETE FROM public.order_items WHERE order_id = $1`, [ok]);
       expect((await problems()).some((p) => p.kind === "error" && p.problem === "line count differs")).toBe(true);
+    });
+
+
+    // ---- the previous app version edits an order that was already converted -------------------
+    describe("an order the previous app version changed after it was converted", () => {
+      // The old app only ever writes the JSON (and the totals). This does the same.
+      const legacyWrite = async (orderId: string, items: unknown[], total: number) =>
+        db.query(`UPDATE public.orders SET items = $2::jsonb, subtotal = $3, total = $3 * 1.15 WHERE id = $1`, [
+          orderId,
+          JSON.stringify(items),
+          total,
+        ]);
+      const converted = async () => {
+        const order = await placed({ lines: [momo(1)] });
+        return order.id as string;
+      };
+      const currentJson = async (id: string) => (await orderRow(id)).items as Array<Record<string, unknown>>;
+
+      it("a note-only edit through the new service keeps what the old app wrote (quantity, status, total)", async () => {
+        const id = await converted();
+        const [line] = await currentJson(id);
+        // The old app raises the quantity to 3 and marks it ready, total 300.
+        await legacyWrite(id, [{ ...line, quantity: 3, subtotal: 300, status: "ready" }], 300);
+
+        const result = await service.editStaffOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "later note" });
+
+        expect(result.ok).toBe(true);
+        const after = await orderRow(id);
+        expect(after.items).toHaveLength(1);
+        expect(after.items[0]).toMatchObject({ quantity: 3, status: "ready", subtotal: 300 });
+        expect(Number(after.subtotal)).toBe(300);
+        expect(Number(after.total)).toBeCloseTo(345, 5);
+        const live = (await rows(id)).filter((l) => l.status !== "cancelled");
+        expect(live.map((l) => [Number(l.quantity), l.status])).toEqual([[3, "ready"]]);
+      });
+
+      it("a status change keeps a line the old app added and drops one it removed", async () => {
+        const order = await placed({ lines: [momo(1), tea(1)] });
+        const [momoJson] = await currentJson(order.id);
+        // The old app removes the tea and adds a soup (with its own old-style id).
+        await legacyWrite(
+          order.id,
+          [
+            momoJson,
+            {
+              menu_item_id: SOUP,
+              size_id: SOUP_R,
+              item_name: "Thukpa",
+              size_name: "Regular",
+              unit_price: 80,
+              quantity: 1,
+              subtotal: 80,
+              status: "pending",
+              line_id: "line-1700000000000-abc12345",
+            },
+          ],
+          180,
+        );
+
+        const result = await service.setLineStatus({
+          businessId: BIZ_A,
+          orderId: order.id,
+          role: "restaurant-owner",
+          lineId: (momoJson as { line_id: string }).line_id,
+          menuItemId: MOMO,
+          sizeId: MOMO_R,
+          status: "preparing",
+        });
+
+        expect(result.ok).toBe(true);
+        const stored = await orderRow(order.id);
+        expect(
+          stored.items.map((l: { menu_item_id: string; status: string }) => `${l.menu_item_id}:${l.status}`).sort(),
+        ).toEqual([`${MOMO}:preparing`, `${SOUP}:pending`].sort());
+        expect(Number(stored.subtotal)).toBe(180);
+        const all = await rows(order.id);
+        expect(all.find((l) => l.menu_item_id === TEA)?.status).toBe("cancelled");
+        const soup = await db.query(`SELECT legacy_line_id FROM public.order_items WHERE menu_item_id = $1`, [SOUP]);
+        expect(soup.rows[0].legacy_line_id).toBe("line-1700000000000-abc12345");
+      });
+
+      it("running the backfill again re-syncs it, and a second run finds nothing to do", async () => {
+        const id = await converted();
+        const [line] = await currentJson(id);
+        await legacyWrite(id, [{ ...line, quantity: 2, subtotal: 200 }], 200);
+
+        expect(await backfill()).toEqual({ orders_converted: 0, lines_created: 0, orders_resynced: 1 });
+        expect(await problems()).toEqual([]);
+        expect(await backfill()).toEqual({ orders_converted: 0, lines_created: 0, orders_resynced: 0 });
+        expect((await rows(id)).filter((l) => l.status !== "cancelled").map((l) => Number(l.quantity))).toEqual([2]);
+      });
+
+      it("an order nobody touched is not rewritten by the new service's check", async () => {
+        const id = await converted();
+        const before = await rows(id);
+
+        await service.editStaffOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "x" });
+
+        expect(await rows(id)).toEqual(before);
+      });
+    });
+
+    it("converts an order with no lines once, and running again neither fails nor duplicates", async () => {
+      const id = await legacyOrder(TABLES[0], []);
+
+      expect(await backfill()).toEqual({ orders_converted: 1, lines_created: 0, orders_resynced: 0 });
+      expect(await backfill()).toEqual({ orders_converted: 0, lines_created: 0, orders_resynced: 0 });
+      const subs = await db.query(`SELECT count(*)::int AS n FROM public.order_submissions WHERE order_id = $1`, [id]);
+      expect(subs.rows[0].n).toBe(1);
+      expect(await problems()).toEqual([]);
     });
 
     it("after the conversion the app's own refresh produces the same JSON and total as before", async () => {
@@ -695,6 +832,26 @@ suite("order lines (real database)", () => {
           return rest;
         });
       expect(strip(after.items)).toEqual(strip(before.items));
+    });
+  });
+  // ---- the dev seed after the migrations ----------------------------------------------------
+  describe("the dev seed", () => {
+    it("leaves its orders with line rows, so the new service can work on them", async () => {
+      await db.query(readFileSync(path.join(process.cwd(), "db", "local", "002_seed.sql"), "utf8"));
+
+      const counts = (
+        await db.query(
+          `SELECT count(*)::int AS orders, (SELECT count(*)::int FROM public.order_items) AS lines FROM public.orders`,
+        )
+      ).rows[0];
+      expect(counts.orders).toBeGreaterThan(0);
+      expect(counts.lines).toBeGreaterThan(0);
+      expect((await db.query(`SELECT * FROM public.verify_order_items() WHERE kind = 'error'`)).rows).toEqual([]);
+      const bare = await db.query(
+        `SELECT count(*)::int AS n FROM public.orders o
+          WHERE jsonb_array_length(o.items) > 0 AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id)`,
+      );
+      expect(bare.rows[0].n).toBe(0);
     });
   });
 });

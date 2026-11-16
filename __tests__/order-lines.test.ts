@@ -175,17 +175,57 @@ describe("planLineEdit", () => {
     expect(result.plan.cancelIds).toEqual(["b"]);
   });
 
-  it("merges several pending lines of the same dish into the first one", () => {
+  it("keeps pending lines of the same dish apart, so each keeps its own note", () => {
+    const current = [
+      line({ id: "a", quantity: 1, note: "no onions", unit_price: 120, item_name: "Momo" }),
+      line({ id: "b", quantity: 1, note: "no chilli", unit_price: 120, item_name: "Momo" }),
+    ];
+
+    // Same total quantity: nothing changes, both notes stay.
+    const same = planLineEdit(current, [want("momo", "momo-r", 2)], fresh);
+    expect(same).toMatchObject({ ok: true });
+    if (!same.ok) return;
+    expect(same.plan).toEqual({ cancelIds: [], updates: [], inserts: [] });
+
+    // One portion fewer: the newest line gives it up; the older note survives.
+    const fewer = planLineEdit(current, [want("momo", "momo-r", 1)], fresh);
+    expect(fewer).toMatchObject({ ok: true });
+    if (!fewer.ok) return;
+    expect(fewer.plan.cancelIds).toEqual(["b"]);
+    expect(fewer.plan.updates).toEqual([]);
+
+    // One more: the newest line has a note, so the extra goes on a new line without one.
+    const more = planLineEdit(current, [want("momo", "momo-r", 3)], fresh);
+    expect(more).toMatchObject({ ok: true });
+    if (!more.ok) return;
+    expect(more.plan.updates).toEqual([]);
+    expect(more.plan.inserts.map((l) => [l.quantity, l.note ?? null])).toEqual([[1, null]]);
+  });
+
+  it("adds the extra to the newest pending line when that line has no note", () => {
     const result = planLineEdit(
-      [line({ id: "a", quantity: 1 }), line({ id: "b", quantity: 2 })],
-      [want("momo", "momo-r", 5)],
+      [line({ id: "a", quantity: 1, note: "no onions", unit_price: 120, item_name: "Momo" }), line({ id: "b", quantity: 1, unit_price: 120, item_name: "Momo" })],
+      [want("momo", "momo-r", 4)],
       fresh,
     );
 
     expect(result).toMatchObject({ ok: true });
     if (!result.ok) return;
-    expect(result.plan.updates.map((u) => [u.id, u.quantity])).toEqual([["a", 5]]);
+    expect(result.plan.updates.map((u) => [u.id, u.quantity])).toEqual([["b", 3]]);
+    expect(result.plan.inserts).toEqual([]);
+  });
+
+  it("reduces across lines from the newest, cancelling a line that reaches zero", () => {
+    const result = planLineEdit(
+      [line({ id: "a", quantity: 2, unit_price: 120, item_name: "Momo" }), line({ id: "b", quantity: 2, unit_price: 120, item_name: "Momo" })],
+      [want("momo", "momo-r", 1)],
+      fresh,
+    );
+
+    expect(result).toMatchObject({ ok: true });
+    if (!result.ok) return;
     expect(result.plan.cancelIds).toEqual(["b"]);
+    expect(result.plan.updates.map((u) => [u.id, u.quantity])).toEqual([["a", 1]]);
   });
 
   it("never shrinks or removes a line that is already preparing, ready or served", () => {

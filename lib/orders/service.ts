@@ -153,7 +153,13 @@ export type EditPlan = {
 
 // The staff "edit order" screen sends the quantity it wants for each dish and size. Lines that are
 // already preparing, ready or served are history and cannot shrink; the rest is pending work that is
-// rebuilt to match. This is the rule the JSON version had, now applied to the rows read under the lock.
+// brought to the wanted quantity.
+//
+// Pending lines of one dish are NOT merged, because each may carry its own note ("no onions" and "no
+// chilli" are two instructions): a line is only changed as far as the new quantity requires.
+//  - same quantity: every line stays as it is (prices are refreshed to the menu's current price);
+//  - more: the extra goes on the newest pending line when it has no note, otherwise on a new line;
+//  - fewer: the newest pending lines give up quantity first (a line that reaches zero is cancelled).
 export function planLineEdit(
   current: LineRow[],
   requested: RequestedQuantity[],
@@ -201,9 +207,9 @@ export function planLineEdit(
   for (const key of order) {
     if (handled.has(key)) continue;
     handled.add(key);
-    const pendingQty = (wanted.get(key) ?? 0) - (lockedQty.get(key) ?? 0);
+    const wantPending = (wanted.get(key) ?? 0) - (lockedQty.get(key) ?? 0);
     const existing = pendingByKey.get(key) ?? [];
-    if (pendingQty <= 0) {
+    if (wantPending <= 0) {
       plan.cancelIds.push(...existing.map((l) => l.id));
       continue;
     }
@@ -219,13 +225,38 @@ export function planLineEdit(
       size_name: snap.size_name,
       unit_price: snap.unit_price,
     };
-    if (existing.length > 0) {
-      // Keep the first pending line (and its id), refresh its price, merge the rest into it.
-      plan.updates.push({ id: existing[0].id, quantity: pendingQty, ...snapshot });
-      plan.cancelIds.push(...existing.slice(1).map((l) => l.id));
-    } else {
-      plan.inserts.push({ ...snapshot, quantity: pendingQty });
+
+    // Quantities after the change, line by line, oldest first.
+    const quantities = existing.map((l) => l.quantity);
+    const have = quantities.reduce((n, q) => n + q, 0);
+    let extra = 0;
+    if (wantPending > have) {
+      const last = existing.length - 1;
+      if (last >= 0 && existing[last].note === null) quantities[last] += wantPending - have;
+      else extra = wantPending - have;
+    } else if (wantPending < have) {
+      let reduce = have - wantPending;
+      for (let i = quantities.length - 1; i >= 0 && reduce > 0; i--) {
+        const take = Math.min(reduce, quantities[i]);
+        quantities[i] -= take;
+        reduce -= take;
+      }
     }
+
+    existing.forEach((line, i) => {
+      if (quantities[i] === 0) {
+        plan.cancelIds.push(line.id);
+        return;
+      }
+      const repriced =
+        line.unit_price !== snapshot.unit_price ||
+        line.item_name !== snapshot.item_name ||
+        line.size_name !== snapshot.size_name;
+      if (quantities[i] !== line.quantity || repriced) {
+        plan.updates.push({ id: line.id, quantity: quantities[i], ...snapshot });
+      }
+    });
+    if (extra > 0) plan.inserts.push({ ...snapshot, quantity: extra });
   }
 
   // Pending lines for dishes that are no longer in the request are removed.
@@ -275,6 +306,17 @@ async function lockOrder(
     [orderId, businessId],
   );
   return rows[0] ?? null;
+}
+
+// The previous app version (a deploy window, a rollback) writes only the JSON. The new app writes the
+// rows and the JSON together, so if the JSON differs from the rows it was written later by that
+// older version and is the newer truth: the rows are brought up to date BEFORE anything is changed,
+// so a change made here never overwrites a legacy edit with stale rows. Must run under the order lock.
+async function syncFromLegacyWriter(
+  client: PoolClient,
+  orderId: string,
+): Promise<void> {
+  await client.query("SELECT public.sync_order_from_json($1)", [orderId]);
 }
 
 // Rewrite orders.items, subtotal and total from the live rows (held and cancelled lines are not in
@@ -388,6 +430,41 @@ function describeDbError(error: unknown): ServiceError | null {
 // ---------------------------------------------------------------------------
 // Place a new order (staff)
 // ---------------------------------------------------------------------------
+
+// Has this staff user already placed an order with this request key? Used first, before any other
+// check, so a retry after a lost answer gets the first order back even if the table now has an
+// active order (this one) or a dish has sold out since. The same key with a different order is
+// refused. `lines` and `specialNote` are only used for the hash, which ignores prices.
+export async function lookupStaffReplay(input: {
+  businessId: string;
+  userId: string;
+  tableId: string;
+  lines: NewLine[];
+  specialNote: string | null;
+  clientRequestId: string;
+}): Promise<
+  | { state: "none" }
+  | { state: "same"; order: Order }
+  | { state: "different" }
+> {
+  const { rows } = await pool.query<{ order_id: string; payload_hash: string }>(
+    `SELECT order_id, payload_hash FROM public.order_submissions
+      WHERE business_id = $1 AND actor_user_id = $2 AND client_request_id = $3`,
+    [input.businessId, input.userId, input.clientRequestId],
+  );
+  if (!rows[0]) return { state: "none" };
+  const hash = hashPlacement({
+    tableId: input.tableId,
+    specialNote: input.specialNote,
+    lines: input.lines,
+  });
+  if (rows[0].payload_hash !== hash) return { state: "different" };
+  const order = await pool.query<Order>(
+    `SELECT * FROM public.orders WHERE id = $1 AND business_id = $2`,
+    [rows[0].order_id, input.businessId],
+  );
+  return order.rows[0] ? { state: "same", order: order.rows[0] } : { state: "none" };
+}
 
 export async function placeStaffOrder(input: {
   businessId: string;
@@ -511,6 +588,7 @@ export async function editStaffOrder(input: {
           error: "Cannot update a completed order",
         };
       }
+      await syncFromLegacyWriter(client, input.orderId);
 
       if (input.requested) {
         const current = await readLines(client, input.businessId, input.orderId);
@@ -622,6 +700,7 @@ export async function setLineStatus(input: {
           error: "Cannot update item status on a completed order",
         };
       }
+      await syncFromLegacyWriter(client, input.orderId);
 
       const lines = await readLines(client, input.businessId, input.orderId);
       const line = findLine(lines, {

@@ -139,6 +139,7 @@ vi.mock("@/lib/orders/service", async (importOriginal) => {
   return {
     ...real,
     readOrderLines: vi.fn(async () => []),
+    lookupStaffReplay: vi.fn(async () => ({ state: "none" })),
     placeStaffOrder: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
     editStaffOrder: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
     setLineStatus: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),

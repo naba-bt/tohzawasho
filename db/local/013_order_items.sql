@@ -87,21 +87,133 @@ CREATE INDEX IF NOT EXISTS order_items_business_station_status_idx ON public.ord
 CREATE INDEX IF NOT EXISTS order_items_order_idx ON public.order_items (order_id, seq);
 
 -- ---------------------------------------------------------------------------------------------
--- Backfill: turn every order's JSON lines into rows. Used by this migration and by the cutover
--- importer (scripts/migrate/import.mjs). It skips orders that already have rows, so it is safe to run
--- again, for example to catch orders the previous app version changed during a deploy.
+-- Conversion of orders that only have JSON lines, and re-sync of orders the PREVIOUS app version
+-- changed after they were converted (during the deploy window, or after an image rollback).
+--
+-- Who is right when the two disagree: the new app writes rows and the JSON copy in ONE transaction,
+-- so the JSON can only differ from the rows if the previous app version wrote it afterwards. The
+-- JSON is then the newer truth, and the rows are brought up to date from it (sync_order_from_json).
+-- The new app does this itself, under the order's lock, before every change it makes to an order, so
+-- it never overwrites a legacy edit with stale rows.
 --
 -- Every imported line gets a fresh UUID and its old id is kept in legacy_line_id (null when the old
--- line had none), because the old ids are not UUIDs and are sometimes missing (decision D28).
--- Each order gets one submission, "import-<order id>", acting as the restaurant's owner.
+-- line had none), because the old ids are not UUIDs and are sometimes missing (decision D28). Each
+-- converted order gets one submission, "import-<order id>", acting as the restaurant's owner. That
+-- submission is also the mark "this order has been converted", so an order with no lines at all is
+-- converted once and not again.
 -- ---------------------------------------------------------------------------------------------
+
+-- A fingerprint of the live lines of an order, the same for JSON lines and for rows: dish, size,
+-- price, quantity and status of each line, sorted. Ids and timestamps are left out on purpose.
+CREATE OR REPLACE FUNCTION public.order_lines_fingerprint_json(items jsonb)
+RETURNS text LANGUAGE sql IMMUTABLE AS $fn$
+  SELECT coalesce(string_agg(k, ';' ORDER BY k), '')
+    FROM (
+      SELECT (e->>'menu_item_id') || '|' || (e->>'size_id') || '|' ||
+             trim_scale((e->>'unit_price')::numeric)::text || '|' || (e->>'quantity') || '|' ||
+             coalesce(e->>'status', 'pending') AS k
+        FROM jsonb_array_elements(CASE WHEN jsonb_typeof(items) = 'array' THEN items ELSE '[]'::jsonb END) e
+    ) lines
+$fn$;
+
+CREATE OR REPLACE FUNCTION public.order_lines_fingerprint_rows(p_order_id uuid)
+RETURNS text LANGUAGE sql STABLE AS $fn$
+  SELECT coalesce(string_agg(k, ';' ORDER BY k), '')
+    FROM (
+      SELECT i.menu_item_id::text || '|' || i.size_id::text || '|' ||
+             trim_scale(i.unit_price)::text || '|' || i.quantity::text || '|' || i.status AS k
+        FROM public.order_items i
+       WHERE i.order_id = p_order_id AND i.status NOT IN ('held','cancelled')
+    ) lines
+$fn$;
+
+-- Bring the rows of ONE converted order in line with its JSON when the previous app changed it.
+-- Locks the order. Returns true when it changed something. A line is matched by the id it has in the
+-- JSON (the row id, or the old line id); the rest of the JSON lines become new rows, rows no JSON line
+-- matches are cancelled (kept as history). An order that has not been converted is left to the backfill.
+CREATE OR REPLACE FUNCTION public.sync_order_from_json(p_order_id uuid)
+RETURNS boolean LANGUAGE plpgsql AS $fn$
+DECLARE
+  o record;
+  owner_id uuid;
+  sub_id uuid;
+  n_new integer;
+BEGIN
+  SELECT id, business_id, items, created_at INTO o FROM public.orders WHERE id = p_order_id FOR UPDATE;
+  IF NOT FOUND OR jsonb_typeof(o.items) <> 'array' THEN RETURN false; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.order_submissions WHERE order_id = o.id) THEN RETURN false; END IF;
+  IF public.order_lines_fingerprint_json(o.items) = public.order_lines_fingerprint_rows(o.id) THEN RETURN false; END IF;
+
+  CREATE TEMP TABLE IF NOT EXISTS _sync_lines (ord bigint, elem jsonb, row_id uuid) ON COMMIT DROP;
+  TRUNCATE _sync_lines;
+  INSERT INTO _sync_lines (ord, elem, row_id)
+  SELECT j.ord, j.elem,
+         (SELECT i.id FROM public.order_items i
+           WHERE i.order_id = o.id AND i.status NOT IN ('held','cancelled')
+             AND nullif(j.elem->>'line_id', '') IS NOT NULL
+             AND (i.id::text = j.elem->>'line_id' OR i.legacy_line_id = j.elem->>'line_id')
+           ORDER BY i.seq LIMIT 1)
+    FROM jsonb_array_elements(o.items) WITH ORDINALITY AS j(elem, ord);
+  -- Two JSON lines must not claim the same row.
+  UPDATE _sync_lines s SET row_id = NULL
+   WHERE s.row_id IS NOT NULL
+     AND s.ord <> (SELECT min(s2.ord) FROM _sync_lines s2 WHERE s2.row_id = s.row_id);
+
+  -- Rows the JSON no longer has: cancelled, kept as history.
+  UPDATE public.order_items i
+     SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'changed by the previous app version'
+   WHERE i.order_id = o.id AND i.status NOT IN ('held','cancelled')
+     AND NOT EXISTS (SELECT 1 FROM _sync_lines s WHERE s.row_id = i.id);
+
+  -- Rows the JSON still has: take its values.
+  UPDATE public.order_items i
+     SET menu_item_id = (s.elem->>'menu_item_id')::uuid,
+         size_id = (s.elem->>'size_id')::uuid,
+         item_name = s.elem->>'item_name',
+         size_name = s.elem->>'size_name',
+         unit_price = (s.elem->>'unit_price')::numeric,
+         quantity = (s.elem->>'quantity')::integer,
+         status = coalesce(s.elem->>'status', 'pending'),
+         preparing_started_at = coalesce(nullif(s.elem->>'preparing_started_at', '')::timestamptz, i.preparing_started_at),
+         served_at = coalesce(nullif(s.elem->>'served_at', '')::timestamptz, i.served_at)
+    FROM _sync_lines s
+   WHERE s.row_id = i.id;
+
+  -- JSON lines with no row: new rows (a line the previous app added).
+  SELECT count(*) INTO n_new FROM _sync_lines WHERE row_id IS NULL;
+  IF n_new > 0 THEN
+    SELECT b.user_id INTO owner_id FROM public.business_information b WHERE b.id = o.business_id;
+    INSERT INTO public.order_submissions
+      (business_id, order_id, actor_user_id, source, status, client_request_id, payload_hash, decided_at)
+    VALUES (o.business_id, o.id, owner_id, 'staff', 'accepted', 'resync-' || gen_random_uuid()::text, 'resync', now())
+    RETURNING id INTO sub_id;
+    INSERT INTO public.order_items
+      (legacy_line_id, business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
+       unit_price, quantity, station, status, placed_at, preparing_started_at, served_at)
+    SELECT nullif(s.elem->>'line_id', ''), o.business_id, o.id, sub_id,
+           (s.elem->>'menu_item_id')::uuid, (s.elem->>'size_id')::uuid,
+           s.elem->>'item_name', s.elem->>'size_name',
+           (s.elem->>'unit_price')::numeric, (s.elem->>'quantity')::integer,
+           'kitchen', coalesce(s.elem->>'status', 'pending'), now(),
+           nullif(s.elem->>'preparing_started_at', '')::timestamptz,
+           nullif(s.elem->>'served_at', '')::timestamptz
+      FROM _sync_lines s WHERE s.row_id IS NULL ORDER BY s.ord;
+  END IF;
+  RETURN true;
+END
+$fn$;
+
+-- The return type changed (a third column), so an older version of this function is dropped first.
+DROP FUNCTION IF EXISTS public.backfill_order_items();
 CREATE OR REPLACE FUNCTION public.backfill_order_items()
-RETURNS TABLE (orders_converted integer, lines_created integer)
+RETURNS TABLE (orders_converted integer, lines_created integer, orders_resynced integer)
 LANGUAGE plpgsql AS $fn$
 DECLARE
   n_orders integer := 0;
   n_lines integer := 0;
+  n_resynced integer := 0;
   bad_status text;
+  r record;
 BEGIN
   -- A status this code does not know would be hidden by a default; stop and say so instead.
   SELECT string_agg(DISTINCT coalesce(e.elem->>'status', 'pending'), ', ')
@@ -109,7 +221,7 @@ BEGIN
     FROM public.orders o
     CROSS JOIN LATERAL jsonb_array_elements(o.items) AS e(elem)
    WHERE jsonb_typeof(o.items) = 'array'
-     AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id)
+     AND NOT EXISTS (SELECT 1 FROM public.order_submissions s WHERE s.order_id = o.id)
      AND coalesce(e.elem->>'status', 'pending') NOT IN ('pending','preparing','ready','served');
   IF bad_status IS NOT NULL THEN
     RAISE EXCEPTION 'backfill_order_items: unknown line status in orders.items: %', bad_status;
@@ -123,7 +235,7 @@ BEGIN
       FROM public.orders o
       JOIN public.business_information b ON b.id = o.business_id
      WHERE jsonb_typeof(o.items) = 'array'
-       AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id)
+       AND NOT EXISTS (SELECT 1 FROM public.order_submissions s WHERE s.order_id = o.id)
   ), subs AS (
     INSERT INTO public.order_submissions
       (business_id, order_id, actor_user_id, source, status, client_request_id, payload_hash, created_at, decided_at)
@@ -151,7 +263,17 @@ BEGIN
    ORDER BY o.id, e.ord;
   GET DIAGNOSTICS n_lines = ROW_COUNT;
 
-  RETURN QUERY SELECT n_orders, n_lines;
+  -- Orders converted earlier that the previous app version has changed since.
+  FOR r IN
+    SELECT o.id FROM public.orders o
+     WHERE jsonb_typeof(o.items) = 'array'
+       AND EXISTS (SELECT 1 FROM public.order_submissions s WHERE s.order_id = o.id)
+       AND NOT EXISTS (SELECT 1 FROM _backfill_subs b WHERE b.order_id = o.id)
+  LOOP
+    IF public.sync_order_from_json(r.id) THEN n_resynced := n_resynced + 1; END IF;
+  END LOOP;
+
+  RETURN QUERY SELECT n_orders, n_lines, n_resynced;
 END
 $fn$;
 
@@ -196,7 +318,7 @@ DECLARE
   n_errors integer;
 BEGIN
   SELECT * INTO converted FROM public.backfill_order_items();
-  RAISE NOTICE '013: converted % order(s) into % line row(s)', converted.orders_converted, converted.lines_created;
+  RAISE NOTICE '013: converted % order(s) into % line row(s), re-synced % order(s)', converted.orders_converted, converted.lines_created, converted.orders_resynced;
   SELECT count(*) INTO n_errors FROM public.verify_order_items() WHERE kind = 'error';
   IF n_errors > 0 THEN
     RAISE EXCEPTION '013: % order(s) did not convert equally; run SELECT * FROM public.verify_order_items() to see them', n_errors;
