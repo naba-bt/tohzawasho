@@ -15,7 +15,8 @@ Every push to `development` deploys **only when the repository variable `BUILD` 
 
 `deploy.sh` never starts, stops or recreates the database container. The two stacks share a Docker network
 (`tohzawasho`); the app reaches the database as `tohzawasho-db`. Data lives in `data/postgres` and
-`data/storage` on the server's disk, outside any container.
+`data/storage` on the server's disk, outside any container. `data/image-cache` holds the resized copies of
+menu photos that next/image makes; it only saves work, so it needs no backup and can be deleted at any time.
 
 ## One-time server setup
 
@@ -33,7 +34,7 @@ install -d -m 700 -o deploy -g deploy /home/deploy/.ssh
 
 # App directory. data/storage must be writable by uid 1000 (the "node" user inside the image)
 install -d -o deploy -g deploy /opt/tohzawasho /opt/tohzawasho/data
-install -d -o 1000 -g 1000 /opt/tohzawasho/data/storage
+install -d -o 1000 -g 1000 /opt/tohzawasho/data/storage /opt/tohzawasho/data/image-cache
 
 # Firewall: allow SSH BEFORE enabling it
 ufw allow OpenSSH && ufw allow 80/tcp && ufw allow 443/tcp && ufw allow 443/udp && ufw enable
@@ -103,6 +104,10 @@ read. Delete the local `deploy_key` files once they are stored.
 4. `deploy.sh`: checks the database is up, dumps it to `backups/` (last 10 kept), applies new migrations
    (each in a transaction, tracked in `schema_migrations`; `002_seed.sql` is never applied), starts the new app,
    waits for its health check (`/api/health`, which runs `SELECT 1`, so a wrong database URL or password fails it), and if it does not come up healthy switches back to the previous image. `latest` is only pointed at the new image after it started healthy.
+5. `warm-images.sh` (best effort, never fails a deploy): asks the new app for the resized menu photos phones request
+   (widths 384, 640, 750, 828; override with `WARM_WIDTHS`). The first visit to a menu would otherwise wait while the
+   single CPU resizes dozens of photos, so photos appear late or not at all. The result is cached in `data/image-cache`,
+   so later deploys find most of it already done. Run it by hand after importing data or adding many photos.
 
 Migrations only move forward: a rollback restores the old app, not the old schema, so write migrations that
 the previous app version can still run against (add columns, do not drop or rename them in one step).

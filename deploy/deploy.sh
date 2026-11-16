@@ -12,7 +12,7 @@ if [ "$(docker inspect -f '{{.State.Health.Status}}' tohzawasho-db 2>/dev/null |
   echo "database is not running: start it once with 'docker compose -f docker-compose.db.yml up -d' (see README)" >&2
   exit 1
 fi
-mkdir -p data/storage backups
+mkdir -p data/storage data/image-cache backups
 chmod 700 backups
 
 app() { docker compose -f docker-compose.app.yml "$@"; }
@@ -52,3 +52,7 @@ fi
 # Keep the three newest image tags for quick rollbacks, drop the rest (and any untagged leftovers).
 docker image prune -f >/dev/null || true
 docker image ls tohzawasho-app --format '{{.ID}} {{.Tag}}' | grep -v ' latest$' | tail -n +4 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
+
+# Prepare the resized menu photos so the first customers after a deploy do not wait for them. Best effort:
+# a failure or timeout here never fails the deploy.
+timeout 600 ./warm-images.sh || true

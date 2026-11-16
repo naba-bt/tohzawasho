@@ -123,7 +123,7 @@ jobs:
       - name: Send deploy files
         run: |
           mkdir -p stage/migrations
-          cp deploy/docker-compose.db.yml deploy/docker-compose.app.yml deploy/Caddyfile deploy/deploy.sh deploy/migrate.sh deploy/env.example stage/
+          cp deploy/docker-compose.db.yml deploy/docker-compose.app.yml deploy/Caddyfile deploy/deploy.sh deploy/migrate.sh deploy/warm-images.sh deploy/warm-images.js deploy/env.example stage/
           cp db/local/*.sql stage/migrations/
           rm -f stage/migrations/002_seed.sql
           tar -C stage -czf - . | ssh vps "mkdir -p '$DEPLOY_PATH' && tar -xzf - -C '$DEPLOY_PATH'"
