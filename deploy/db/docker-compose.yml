@@ -1,6 +1,7 @@
 # Database stack. Started once by hand (see README) and then left alone: deploys never touch it, so
 # redeploying the app cannot restart, recreate or wipe the database.
-# Lives in /opt/tohzawasho next to the app stack and the shared .env file (see env.example).
+# Lives in <deploy path>/db next to its own .env (see env.example). The data folder is one level up
+# (<deploy path>/data/postgres), beside the app stack's folders.
 name: tohzawasho-db
 
 services:
@@ -20,7 +21,7 @@ services:
       -c work_mem=4MB
       -c max_connections=30
     volumes:
-      - ./data/postgres:/var/lib/postgresql
+      - ../data/postgres:/var/lib/postgresql
     # Loopback only: reachable through an SSH tunnel (pgAdmin, the one-off data import), never from outside.
     ports:
       - "127.0.0.1:5432:5432"
