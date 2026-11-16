@@ -35,8 +35,10 @@ export async function proxy(request: NextRequest) {
   const host = request.headers.get("host") || "";
   if (host.startsWith("www.")) {
     const newHost = host.replace(/^www\./, "");
-    const redirectUrl = new URL(request.url);
-    redirectUrl.host = newHost;
+    // Use the public Host header: request.url can contain the container's port.
+    const redirectUrl = new URL(`${request.nextUrl.protocol}//${newHost}`);
+    redirectUrl.pathname = request.nextUrl.pathname;
+    redirectUrl.search = request.nextUrl.search;
     return NextResponse.redirect(redirectUrl, { status: 308 });
   }
 
