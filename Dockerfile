@@ -28,8 +28,9 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     STORAGE_DIR=/data/storage
 # Uploaded photos live in STORAGE_DIR, which compose mounts from the host so a new image never
-# touches them.
-RUN mkdir -p /data/storage && chown -R node:node /data
+# touches them. The resized copies next/image makes are cached in .next/cache/images, which
+# compose also mounts from the host so a new image does not have to resize every photo again.
+RUN mkdir -p /data/storage /app/.next/cache/images && chown -R node:node /data /app
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public

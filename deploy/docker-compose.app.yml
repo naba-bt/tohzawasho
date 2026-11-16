@@ -12,6 +12,9 @@ services:
       STORAGE_DIR: /data/storage
     volumes:
       - ./data/storage:/data/storage
+      # Resized photos made by next/image. Safe to delete (they are made again on demand) and not
+      # worth backing up.
+      - ./data/image-cache:/app/.next/cache/images
     logging: &logging
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
