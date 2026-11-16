@@ -4,10 +4,18 @@ import { MenuCategory, MenuItem, Restaurant } from "@/lib/types/menu";
 import { PublicMenuData } from "@/lib/types/table-management";
 import { normalizeMenuImageUrl } from "@/lib/utils/image-url";
 
+export interface MenuSection {
+  id: string;
+  name: string;
+  items: MenuItem[];
+}
+
 export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
   restaurant: Restaurant;
   categories: MenuCategory[];
   menuItems: MenuItem[];
+  /** Categories with their items, in the owner's display order. Empty categories are left out. */
+  sections: MenuSection[];
 } {
   // Transform restaurant data
   const restaurant: Restaurant = {
@@ -61,6 +69,16 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
     });
   });
 
+  // Sections keep the owner's order (categories and items arrive sorted by display_order);
+  // built before the alphabetical sort below, which only the flat list uses.
+  const sections: MenuSection[] = menuData.menu.categories
+    .map((category) => ({
+      id: category.id,
+      name: category.name,
+      items: menuItems.filter((item) => item.category === category.id),
+    }))
+    .filter((section) => section.items.length > 0);
+
   // Sort all menu items alphabetically by name
   menuItems.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -68,5 +86,6 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
     restaurant,
     categories,
     menuItems,
+    sections,
   };
 }
