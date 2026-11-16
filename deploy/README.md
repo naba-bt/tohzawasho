@@ -120,7 +120,7 @@ read. Delete the local `deploy_key` files once they are stored.
 3. Streams the image into the server's Docker.
 4. `app/deploy.sh`: checks the database is up, dumps it to `backups/` (last 10 kept), applies new migrations
    (each in a transaction, tracked in `schema_migrations`; `002_seed.sql` is never applied), starts the new app,
-   waits for its health check (`/api/health`, which runs `SELECT 1`, so a wrong database URL or password fails it), and if it does not come up healthy switches back to the previous image. `latest` is only pointed at the new image after it started healthy.
+   waits for its health check (`/api/health`, which runs `SELECT 1`, so a wrong database URL or password fails it), and if it does not come up healthy switches back to the previous image. `latest` is only pointed at the new image after it started healthy. If the `Caddyfile` changed, it is checked with `caddy validate` and then Caddy is recreated (a second or two of downtime); a running Caddy never sees a replaced Caddyfile on its own, and an invalid one fails the deploy and leaves the old proxy running.
 5. `warm-images.sh` (best effort, never fails a deploy): asks the new app for the resized menu photos phones request
    (widths 384, 640, 750, 828; override with `WARM_WIDTHS`). The first visit to a menu would otherwise wait while the
    single CPU resizes dozens of photos, so photos appear late or not at all. The result is cached in `data/image-cache`,
