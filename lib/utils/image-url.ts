@@ -114,3 +114,9 @@ export function normalizeMenuImageUrl(imageUrl?: string | null): string {
 export function getDefaultMenuImage(): string {
   return DEFAULT_MENU_IMAGE;
 }
+
+// True when a normalized menu image URL points at a real uploaded photo rather than
+// the placeholder, so the customer menu can lay out photo-less dishes as text rows.
+export function hasMenuPhoto(normalizedUrl?: string | null): boolean {
+  return Boolean(normalizedUrl) && normalizedUrl !== DEFAULT_MENU_IMAGE;
+}

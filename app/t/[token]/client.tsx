@@ -1,21 +1,19 @@
 // app/t/[token]/client.tsx
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Search, UtensilsCrossed, X } from "lucide-react";
-import { Input } from "@/components/ui/input";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MapPin, Search, UtensilsCrossed, X } from "lucide-react";
+import MenuItemRow from "@/components/customer-menu/MenuItemRow";
+import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
+import VegMark from "@/components/customer-menu/VegMark";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import MenuItemCard from "@/components/customer-menu/MenuItemCard";
-import MenuItemModal from "@/components/customer-menu/MenuItemModal";
+  useSoldOutIds,
+  withLiveAvailability,
+} from "@/components/customer-menu/useSoldOut";
 import { MenuItem } from "@/lib/types/menu";
 import { PublicMenuData } from "@/lib/types/table-management";
 import { transformDatabaseToCustomerMenu } from "@/lib/utils/menu-transform";
+import { cn } from "@/lib/utils";
 
 interface CustomerMenuClientProps {
   menuData: PublicMenuData;
@@ -23,311 +21,466 @@ interface CustomerMenuClientProps {
   token?: string;
 }
 
-// How often an open menu asks which dishes are sold out. The page itself is cached for 15
-// minutes, so without this a "Sold out" change could take that long to show.
-const AVAILABILITY_POLL_MS = 20_000;
+type VegFilter = "all" | "veg" | "non-veg";
+
+const focusRing =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2 focus-visible:ring-offset-screen";
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 export default function CustomerMenuClient({
   menuData,
   token,
 }: CustomerMenuClientProps) {
-  // Transform database format to your existing component format
   const transformed = useMemo(
     () => transformDatabaseToCustomerMenu(menuData),
     [menuData],
   );
-  const { restaurant, categories } = transformed;
-  const cachedMenuItems = transformed.menuItems;
+  const { restaurant } = transformed;
 
-  // Sold-out ids from the live endpoint; null until the first answer, so the cached page is
-  // what shows meanwhile (and what keeps showing if the endpoint cannot be reached).
-  const [soldOutIds, setSoldOutIds] = useState<Set<string> | null>(null);
-
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-
-    const load = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const response = await fetch(
-          `/api/t/${encodeURIComponent(token)}/availability`,
-          { cache: "no-store" },
-        );
-        if (!response.ok) return;
-        const body = (await response.json()) as { soldOut?: unknown };
-        if (!cancelled && Array.isArray(body.soldOut)) {
-          setSoldOutIds(new Set(body.soldOut.map(String)));
-        }
-      } catch {
-        // Keep what is already on screen.
-      }
-    };
-
-    load();
-    const timer = setInterval(load, AVAILABILITY_POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") load();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [token]);
-
-  // Live answer wins over the cached page; sold-out dishes are listed after the available ones.
-  const menuItems = useMemo(() => {
-    const live = soldOutIds
-      ? cachedMenuItems.map((item) => ({
-          ...item,
-          isAvailable: !soldOutIds.has(item.id),
-        }))
-      : cachedMenuItems;
-    return [
-      ...live.filter((item) => item.isAvailable !== false),
-      ...live.filter((item) => item.isAvailable === false),
-    ];
-  }, [cachedMenuItems, soldOutIds]);
+  // The live sold-out answer wins over the cached page; sold-out dishes sort last.
+  const soldOutIds = useSoldOutIds(token);
+  const menuItems = useMemo(
+    () => withLiveAvailability(transformed.menuItems, soldOutIds),
+    [transformed.menuItems, soldOutIds],
+  );
+  const sections = useMemo(
+    () =>
+      transformed.sections.map((s) => ({
+        ...s,
+        items: withLiveAvailability(s.items, soldOutIds),
+      })),
+    [transformed.sections, soldOutIds],
+  );
 
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeCategory, setActiveCategory] = useState("all");
-  const [vegFilter, setVegFilter] = useState<"all" | "veg" | "non-veg">("all");
+  const [vegFilter, setVegFilter] = useState<VegFilter>("all");
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isSearchFocused, setIsSearchFocused] = useState(false);
-
-  // When searching, bypass category and veg filters — search all items
-  const isSearching = searchTerm.trim().length > 0;
-
-  // Items in the active category (used to decide if veg/non-veg buttons should be enabled)
-  const categoryItems =
-    activeCategory === "all"
-      ? menuItems
-      : menuItems.filter((item) => item.category === activeCategory);
-  const hasVegItems = categoryItems.some((item) => item.isVeg === true);
-  const hasNonVegItems = categoryItems.some((item) => item.isVeg === false);
-  // Buttons are only useful when there are BOTH veg and non-veg items to filter between
-  const filtersEnabled = hasVegItems && hasNonVegItems;
-
-  const filteredItems = isSearching
-    ? menuItems.filter(
-        (item) =>
-          item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          item.description.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
-    : menuItems.filter((item) => {
-        const matchesCategory =
-          activeCategory === "all" || item.category === activeCategory;
-        // null (no preference) items only show when no filter is active
-        const matchesVeg =
-          vegFilter === "all" ||
-          (vegFilter === "veg" && item.isVeg === true) ||
-          (vegFilter === "non-veg" && item.isVeg === false);
-        return matchesCategory && matchesVeg;
-      });
-
-  const handleItemClick = (item: MenuItem) => {
-    if (!item.isAvailable) return;
+  const openerRef = useRef<HTMLElement | null>(null);
+  const openItem = (item: MenuItem) => {
+    openerRef.current = document.activeElement as HTMLElement | null;
     setSelectedItem(item);
-    setIsModalOpen(true);
   };
+  const [activeSection, setActiveSection] = useState(sections[0]?.id ?? "");
+  const [stickyHeight, setStickyHeight] = useState(0);
 
-  const isFirstRender = useRef(true);
+  const stickyRef = useRef<HTMLDivElement>(null);
+  const chipRowRef = useRef<HTMLDivElement>(null);
+  // While a chip tap is scrolling the page, ignore the scroll-spy so the
+  // highlight doesn't flicker through the sections in between.
+  const jumpingRef = useRef(false);
 
-  // A different category or Veg / Non-veg filter shows a different list, so start it from the
-  // top instead of wherever the previous list was scrolled to.
+  const query = searchTerm.trim().toLowerCase();
+  const isSearching = query.length > 0;
+
+  // Veg filter chips only help when the menu has both kinds.
+  const showVegFilter =
+    menuItems.some((i) => i.isVeg === true) &&
+    menuItems.some((i) => i.isVeg === false);
+
+  const matchesVeg = useCallback(
+    (item: MenuItem) =>
+      vegFilter === "all" ||
+      (vegFilter === "veg" && item.isVeg === true) ||
+      (vegFilter === "non-veg" && item.isVeg === false),
+    [vegFilter],
+  );
+
+  const visibleSections = useMemo(
+    () =>
+      sections
+        .map((s) => ({ ...s, items: s.items.filter(matchesVeg) }))
+        .filter((s) => s.items.length > 0),
+    [sections, matchesVeg],
+  );
+
+  const searchResults = useMemo(
+    () =>
+      isSearching
+        ? menuItems.filter(
+            (item) =>
+              item.name.toLowerCase().includes(query) ||
+              item.description.toLowerCase().includes(query),
+          )
+        : [],
+    [isSearching, menuItems, query],
+  );
+
+  // Keep scroll offsets in step with the sticky bar's real height.
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
-      return;
-    }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [activeCategory, vegFilter]);
+    const el = stickyRef.current;
+    if (!el) return;
+    const update = () => setStickyHeight(el.offsetHeight);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-  const handleCloseModal = () => {
-    setIsModalOpen(false);
-    setSelectedItem(null);
+  // Scroll-spy: the active section is the last one whose heading has reached the
+  // sticky bar. At the very bottom of the page, the last section wins.
+  useEffect(() => {
+    if (isSearching) return;
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      if (jumpingRef.current) return;
+      const els = [...document.querySelectorAll<HTMLElement>("[data-section]")];
+      if (!els.length) return;
+      const line = stickyHeight + 24;
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      let current = els[0];
+      for (const el of els) {
+        if (el.getBoundingClientRect().top <= line) current = el;
+      }
+      if (atBottom) current = els[els.length - 1];
+      setActiveSection(current.dataset.section ?? "");
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(update);
+    };
+    update();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [isSearching, stickyHeight, visibleSections]);
+
+  // Keep the active chip visible inside the horizontally scrolling chip row.
+  useEffect(() => {
+    const row = chipRowRef.current;
+    const chip = row?.querySelector<HTMLElement>(`[data-chip="${activeSection}"]`);
+    if (!row || !chip) return;
+    const pad = 48;
+    const left = chip.offsetLeft;
+    const right = left + chip.offsetWidth;
+    const viewLeft = row.scrollLeft;
+    const viewRight = viewLeft + row.clientWidth;
+    // Only move the row when the chip is (nearly) out of view.
+    if (left >= viewLeft + pad && right <= viewRight - pad) return;
+    if (left < viewLeft + pad && viewLeft === 0) return;
+    const target = left - row.clientWidth / 2 + chip.offsetWidth / 2;
+    // During a chip-tap jump the page is already smooth-scrolling; a second smooth
+    // scroll on the chip row would cancel it in Chromium, so move the row instantly.
+    row.scrollTo({
+      left: Math.max(0, target),
+      behavior: prefersReducedMotion() || jumpingRef.current ? "auto" : "smooth",
+    });
+  }, [activeSection]);
+
+  const jumpTo = (id: string) => {
+    const el = document.getElementById(`section-${id}`);
+    if (!el) return;
+    setActiveSection(id);
+    jumpingRef.current = true;
+    // Page scroll is computed, not scrollIntoView: a smooth scrollIntoView gets
+    // cancelled when the chip row starts its own smooth scroll in the same frame.
+    const top = el.getBoundingClientRect().top + window.scrollY - stickyHeight - 8;
+    window.scrollTo({
+      top: Math.max(0, top),
+      behavior: prefersReducedMotion() ? "auto" : "smooth",
+    });
+    window.setTimeout(() => (jumpingRef.current = false), 800);
   };
 
-  const handleCategoryChange = (value: string) => {
-    setActiveCategory(value);
-    setVegFilter("all");
-  };
+  const toggleVeg = (value: Exclude<VegFilter, "all">) =>
+    setVegFilter((current) => (current === value ? "all" : value));
+
+  const location = menuData.restaurant.location?.trim();
+  const tableNumber = menuData.table.table_number;
+  let rowIndex = 0;
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      {/* Header - Redesigned */}
-      <div className="bg-white shadow-sm sticky top-0 z-40">
-        <div className="px-4 py-5">
-          {/* Top section with business logo and welcome message */}
-          <div className="flex items-center gap-4 mb-4">
-            <div className="flex items-center justify-center w-16 h-16 rounded-full shadow-lg overflow-hidden bg-primary/10 shrink-0">
+    <div
+      className="font-poppins min-h-screen bg-screen text-text selection:bg-copper-100 selection:text-copper-900"
+      style={{ ["--sticky-h" as string]: `${stickyHeight}px` }}
+    >
+      <div className="mx-auto max-w-2xl">
+        {/* Header (scrolls away; the search and categories stay) */}
+        <header className="px-4 pb-4 pt-6">
+          <div className="flex items-start gap-3">
+            <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-copper-50 ring-1 ring-copper-100">
               {menuData.restaurant.logo_url ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   src={menuData.restaurant.logo_url}
-                  alt={menuData.restaurant.business_name}
-                  className="h-full w-full object-cover"
+                  alt=""
+                  className="size-full object-cover"
                 />
               ) : (
-                <UtensilsCrossed className="h-7 w-7 text-primary" />
+                <UtensilsCrossed className="size-6 text-copper-700" aria-hidden />
               )}
             </div>
-            <div className="flex-1">
-              <h1 className="text-base font-bold text-gray-900">
-                Kuzu! Welcome to
-              </h1>
-              <p className="text-2xl font-semibold text-primary">
+
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-stone-600">Kuzu! Welcome to</p>
+              <h1 className="text-[1.625rem] font-semibold leading-tight tracking-[-0.01em] text-copper-800 text-balance">
                 {restaurant.name}
-              </p>
-            </div>
-          </div>
-
-          {/* Search Bar */}
-          <div className="relative">
-            <Search
-              className={`absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 transition-colors ${
-                isSearchFocused || searchTerm ? "text-primary" : "text-gray-400"
-              }`}
-            />
-            <Input
-              type="text"
-              placeholder="Search for dishes..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              onFocus={() => setIsSearchFocused(true)}
-              onBlur={() => setIsSearchFocused(false)}
-              className="pl-10 pr-10 bg-gray-50 border border-gray-300 rounded-full h-11 focus:bg-white focus:ring-2 focus:ring-primary/20 focus:border-primary"
-            />
-            {searchTerm && (
-              <button
-                onClick={() => setSearchTerm("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 transition-colors"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Category + Veg Filter Row — hidden while searching */}
-        {!isSearching && (
-          <div className="flex items-center gap-2 px-4 pb-4">
-            {/* Category Dropdown */}
-            <div className="flex-1 min-w-0">
-              <Select
-                value={activeCategory}
-                onValueChange={handleCategoryChange}
-              >
-                <SelectTrigger className="w-full h-10 rounded-full border border-primary text-primary bg-white focus:ring-2 focus:ring-primary/20 text-sm font-medium">
-                  <SelectValue placeholder="All Categories" />
-                </SelectTrigger>
-                <SelectContent className="bg-white max-h-64 overflow-y-auto">
-                  {categories.map((category) => (
-                    <SelectItem key={category.id} value={category.id}>
-                      {category.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              </h1>
+              {location && (
+                <p className="mt-1 flex items-center gap-1 text-sm text-stone-600">
+                  <MapPin className="size-3.5 shrink-0" aria-hidden />
+                  <span className="truncate">{location}</span>
+                </p>
+              )}
             </div>
 
-            {/* Veg / Non-Veg Toggle Pills */}
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                onClick={() =>
-                  setVegFilter(vegFilter === "veg" ? "all" : "veg")
-                }
-                disabled={!filtersEnabled}
-                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border focus:outline-none ${
-                  !filtersEnabled
-                    ? "bg-white border-gray-200 text-gray-400 opacity-50 cursor-not-allowed"
-                    : vegFilter === "veg"
-                      ? "bg-green-500 border-green-500 text-white shadow-sm cursor-pointer"
-                      : "bg-white border-gray-200 text-gray-600 cursor-pointer"
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full bg-current opacity-90" />
-                Veg
-              </button>
-              <button
-                onClick={() =>
-                  setVegFilter(vegFilter === "non-veg" ? "all" : "non-veg")
-                }
-                disabled={!filtersEnabled}
-                className={`flex items-center gap-1.5 px-3 h-10 rounded-full text-sm font-medium border focus:outline-none ${
-                  !filtersEnabled
-                    ? "bg-white border-gray-200 text-gray-400 opacity-50 cursor-not-allowed"
-                    : vegFilter === "non-veg"
-                      ? "bg-red-500 border-red-500 text-white shadow-sm cursor-pointer"
-                      : "bg-white border-gray-200 text-gray-600 cursor-pointer"
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full bg-current opacity-90" />
-                Non-veg
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Menu Items Grid */}
-      <div className="px-4 py-4">
-        {filteredItems.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="text-gray-400 mb-2">
-              <Search className="h-12 w-12 mx-auto" />
-            </div>
-            <h3 className="text-lg font-medium text-gray-600 mb-1">
-              No items found
-            </h3>
-            <p className="text-sm text-gray-500">
-              {searchTerm
-                ? "Try searching with different keywords"
-                : "No menu items available in this category"}
+            <p className="mt-0.5 shrink-0 rounded-full bg-copper-50 px-3 py-1.5 text-sm font-medium text-copper-800 ring-1 ring-copper-100">
+              Table {tableNumber}
             </p>
           </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:gap-4">
-            {filteredItems.map((item, index) => (
-              <MenuItemCard
-                key={item.id}
-                item={item}
-                onClick={() => handleItemClick(item)}
-                prioritizeLoading={index < 4}
+        </header>
+
+        {/* Sticky search + category chips */}
+        <div
+          ref={stickyRef}
+          className="sticky top-0 z-30 border-b border-stone-200 bg-screen"
+        >
+          <div className="px-4 pb-3 pt-2">
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-stone-500"
+                aria-hidden
               />
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Menu Item Detail Modal */}
-      <MenuItemModal
-        item={selectedItem}
-        isOpen={isModalOpen}
-        onClose={handleCloseModal}
-      />
-
-      {/* Footer - Simplified */}
-      <div className="bg-white border-t border-gray-200 mt-8">
-        <div className="px-4 py-6">
-          <div className="text-center space-y-3">
-            <p className="text-primary font-medium">
-              Thank you for dining with us!
-            </p>
-            <p className="text-gray-600 font-medium">Do visit us again</p>
-
-            {/* Product and Company Info */}
-            <div className="pt-4 border-t border-gray-100 space-y-1">
-              <p className="text-primary font-medium text-sm">Toh Zawa Sho</p>
-              <p className="text-gray-500 text-xs">Powered by NabaTech</p>
+              <input
+                type="search"
+                inputMode="search"
+                enterKeyHint="search"
+                placeholder="Search dishes"
+                aria-label="Search dishes"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="h-11 w-full appearance-none rounded-xl bg-white pl-10 pr-11 text-[0.9375rem] text-text ring-1 ring-stone-200 placeholder:text-stone-500 focus:outline-none focus:ring-2 focus:ring-copper-700 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => setSearchTerm("")}
+                  aria-label="Clear search"
+                  className={cn(
+                    "absolute right-0 top-0 flex size-11 items-center justify-center rounded-xl text-stone-500 hover:text-text",
+                    focusRing,
+                  )}
+                >
+                  <X className="size-4" aria-hidden />
+                </button>
+              )}
             </div>
           </div>
+
+          {!isSearching && (
+            <nav aria-label="Menu categories">
+              <div
+                ref={chipRowRef}
+                className="flex items-center gap-2 overflow-x-auto px-4 pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {showVegFilter && (
+                  <>
+                    <FilterChip
+                      label="Veg"
+                      pressed={vegFilter === "veg"}
+                      onClick={() => toggleVeg("veg")}
+                      tone="veg"
+                    />
+                    <FilterChip
+                      label="Non-veg"
+                      pressed={vegFilter === "non-veg"}
+                      onClick={() => toggleVeg("non-veg")}
+                      tone="non-veg"
+                    />
+                    <span aria-hidden className="mx-1 h-6 w-px shrink-0 bg-stone-200" />
+                  </>
+                )}
+                {visibleSections.map((section) => {
+                  const active = section.id === activeSection;
+                  return (
+                    <button
+                      key={section.id}
+                      type="button"
+                      data-chip={section.id}
+                      aria-current={active ? "true" : undefined}
+                      onClick={() => jumpTo(section.id)}
+                      className={cn(
+                        "h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-sm font-medium transition-colors",
+                        active
+                          ? "bg-copper-700 text-white"
+                          : "bg-white text-stone-700 ring-1 ring-stone-200 hover:ring-copper-200",
+                        focusRing,
+                      )}
+                    >
+                      {section.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </nav>
+          )}
         </div>
+
+        <main className="px-4 pb-6">
+          {isSearching ? (
+            <section aria-live="polite" className="pt-4">
+              <h2 className="text-sm text-stone-600">
+                {searchResults.length === 0
+                  ? "No dishes match"
+                  : `${searchResults.length} ${searchResults.length === 1 ? "dish" : "dishes"} for`}{" "}
+                <span className="font-semibold text-text">“{searchTerm.trim()}”</span>
+              </h2>
+              {searchResults.length === 0 ? (
+                <EmptyState
+                  title="Nothing by that name"
+                  body="Try a shorter word, or browse the categories."
+                  action="Clear search"
+                  onAction={() => setSearchTerm("")}
+                />
+              ) : (
+                <ul className="mt-1 divide-y divide-stone-200">
+                  {searchResults.map((item) => (
+                    <li key={item.id}>
+                      <MenuItemRow item={item} onSelect={openItem} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : visibleSections.length === 0 ? (
+            <EmptyState
+              title={
+                vegFilter === "veg"
+                  ? "No vegetarian dishes right now"
+                  : vegFilter === "non-veg"
+                    ? "No non-vegetarian dishes right now"
+                    : "The menu is being updated"
+              }
+              body={
+                vegFilter === "all"
+                  ? "Please ask your server what's available today."
+                  : "Clear the filter to see the whole menu."
+              }
+              action={vegFilter === "all" ? undefined : "Show all dishes"}
+              onAction={() => setVegFilter("all")}
+            />
+          ) : (
+            visibleSections.map((section) => (
+              <section
+                key={section.id}
+                id={`section-${section.id}`}
+                data-section={section.id}
+                aria-labelledby={`heading-${section.id}`}
+                className="scroll-mt-[calc(var(--sticky-h)+0.5rem)] pt-7"
+              >
+                <h2
+                  id={`heading-${section.id}`}
+                  className="flex items-baseline gap-2 text-lg font-semibold tracking-[-0.01em]"
+                >
+                  {section.name}
+                  <span className="text-sm font-normal text-stone-500">
+                    {section.items.length}
+                  </span>
+                </h2>
+                <ul className="mt-1 divide-y divide-stone-200">
+                  {section.items.map((item) => (
+                    <li key={item.id}>
+                      <MenuItemRow
+                        item={item}
+                        onSelect={openItem}
+                        prioritizeImage={rowIndex++ < 4}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))
+          )}
+        </main>
+
+        <footer className="mt-4 border-t border-stone-200 px-4 py-8 text-center">
+          <p className="font-medium text-copper-800">Thank you for dining with us!</p>
+          <p className="mt-1 text-sm text-stone-600">Do visit us again</p>
+          <p className="mt-6 text-xs text-stone-500">
+            Toh Zawa Sho · Powered by NabaTech
+          </p>
+        </footer>
       </div>
+
+      <MenuItemSheet
+        item={selectedItem}
+        onClose={() => setSelectedItem(null)}
+        returnFocusRef={openerRef}
+      />
+    </div>
+  );
+}
+
+function FilterChip({
+  label,
+  pressed,
+  onClick,
+  tone,
+}: {
+  label: string;
+  pressed: boolean;
+  onClick: () => void;
+  tone: "veg" | "non-veg";
+}) {
+  const veg = tone === "veg";
+  return (
+    <button
+      type="button"
+      aria-pressed={pressed}
+      onClick={onClick}
+      className={cn(
+        "flex h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-full px-3.5 text-sm font-medium transition-colors",
+        pressed
+          ? veg
+            ? "bg-green-50 text-green-800 ring-2 ring-green-700"
+            : "bg-red-50 text-red-800 ring-2 ring-red-700"
+          : "bg-white text-stone-700 ring-1 ring-stone-200 hover:ring-stone-300",
+        focusRing,
+      )}
+    >
+      <VegMark isVeg={veg} decorative />
+      {label}
+    </button>
+  );
+}
+
+function EmptyState({
+  title,
+  body,
+  action,
+  onAction,
+}: {
+  title: string;
+  body: string;
+  action?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <div className="py-16 text-center">
+      <p className="text-base font-semibold text-text">{title}</p>
+      <p className="mx-auto mt-1 max-w-xs text-sm text-stone-600">{body}</p>
+      {action && onAction && (
+        <button
+          type="button"
+          onClick={onAction}
+          className={cn(
+            "mt-5 h-11 rounded-full bg-copper-700 px-5 text-sm font-medium text-white hover:bg-copper-800",
+            focusRing,
+          )}
+        >
+          {action}
+        </button>
+      )}
     </div>
   );
 }
