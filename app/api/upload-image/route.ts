@@ -1,10 +1,13 @@
 // app/api/upload-image/route.ts
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
   try {
-    // Get authenticated user
+    // Get authenticated user. Uploading logos, covers and menu photos is the owner's job: a kitchen,
+    // waiter or unknown role gets 403. (No business is needed yet: the first business setup uploads
+    // before one exists.)
     const supabase = await createSupabaseServerClient();
     const {
       data: { user },
@@ -12,6 +15,11 @@ export async function POST(request: NextRequest) {
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const access = await requireRole(OWNER_ONLY, { needBusiness: false });
+    if (!access.ok) {
+      return NextResponse.json({ error: access.error }, { status: 403 });
     }
 
     // Parse form data (supports both FormData and JSON)
