@@ -10,6 +10,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
 import { requireRole } from "@/lib/auth/roles";
+import { invalidateAvailability } from "@/lib/menu/availability";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import type { Order } from "@/lib/types/order";
 import {
@@ -43,7 +44,24 @@ async function stationCaller(requested?: Station): Promise<Caller | { error: str
 function invalidate(businessId: string) {
   revalidatePath("/owner-dashboard/order");
   revalidateTag(`order-tables-${businessId}`, { expire: 0 });
+  // A station press changes line statuses, which the analytics read; drop the same tags the
+  // owner's updateItemStatus drops, so analytics do not lag the cache's 5 minutes behind.
+  revalidateTag(`revenue-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`menu-item-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`peak-hours-analytics-${businessId}`, { expire: 0 });
+  revalidateTag(`item-combinations-analytics-${businessId}`, { expire: 0 });
   notifyAnalyticsUpdate(businessId);
+}
+
+// A sold-out change is a menu change: the owner's menu setup (cached 300 s), the staff ordering
+// check and the customers' sold-out poll all read these caches, so they are dropped the same way
+// the menu actions drop them (invalidateMenuCache there; the helper cannot be shared because a
+// "use server" file may only export async functions).
+function invalidateMenu(businessId: string) {
+  revalidateTag(`menu-${businessId}`, { expire: 0 });
+  invalidateAvailability(businessId);
+  revalidatePath("/owner-dashboard/order");
+  revalidatePath("/owner-dashboard/menu-setup");
 }
 
 export async function getStationQueue(
@@ -154,7 +172,7 @@ export async function markItemSoldOut(data: {
       [data.menu_item_id, caller.businessId, caller.role === "restaurant-owner", caller.station],
     );
     if (!rowCount) return { success: false, error: "This dish is not one your station makes" };
-    revalidatePath("/owner-dashboard/order");
+    invalidateMenu(caller.businessId);
     return { success: true };
   } catch (error) {
     console.error("Error marking item sold out:", error);
@@ -181,7 +199,7 @@ export async function undoItemSoldOut(data: {
       [data.menu_item_id, caller.businessId, caller.role === "restaurant-owner", caller.station],
     );
     if (!rowCount) return { success: false, error: "The undo window has passed; ask the owner" };
-    revalidatePath("/owner-dashboard/order");
+    invalidateMenu(caller.businessId);
     return { success: true };
   } catch (error) {
     console.error("Error undoing sold out:", error);
