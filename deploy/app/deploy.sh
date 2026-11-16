@@ -50,6 +50,21 @@ else
   exit 1
 fi
 
+# The Caddyfile is mounted into the container as a single file. The upload replaces that file, and a
+# running container keeps looking at the old copy, so `up -d` alone never applies a Caddyfile change.
+# Recreate Caddy when the file it sees differs from the one on disk, after checking that the new one is
+# valid, so a typo cannot take the site down: the running proxy stays as it is and the deploy fails.
+caddy_id=$(app ps -q caddy)
+if [ "$(docker exec "$caddy_id" sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1)" != "$(sha256sum Caddyfile | cut -d' ' -f1)" ]; then
+  echo "Caddyfile changed"
+  if ! app run --rm --no-deps -T caddy caddy validate --config /etc/caddy/Caddyfile </dev/null; then
+    echo "the new Caddyfile is not valid; the proxy keeps running with the old one" >&2
+    exit 1
+  fi
+  app up -d --force-recreate --no-deps --wait caddy
+  echo "caddy recreated with the new Caddyfile"
+fi
+
 # Keep the three newest image tags for quick rollbacks, drop the rest (and any untagged leftovers).
 docker image prune -f >/dev/null || true
 docker image ls tohzawasho-app --format '{{.ID}} {{.Tag}}' | grep -v ' latest$' | tail -n +4 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
