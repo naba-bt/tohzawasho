@@ -776,17 +776,23 @@ export type StationTicketLine = {
   quantity: number;
   note: string | null;
   status: "pending" | "preparing" | "ready";
+  placed_at: string;
+  ready_at: string | null;
 };
 
-// One table on a station screen: only that station's live lines, oldest order first.
+// One table on a station screen: only that station's live lines, oldest order first. The age
+// shown on a ticket comes from its lines (placed_at / ready_at), not from the order's creation:
+// a table that orders again an hour later has a fresh line on an old order.
 export type StationTicket = {
   order_id: string;
   table_id: string;
   table_number: string;
   special_note: string | null;
-  order_created_at: string;
   lines: StationTicketLine[];
 };
+
+const isoOf = (value: string | Date): string =>
+  value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 
 // Every screen that READS lines (the station queues, the To serve list, the ticket counts) first
 // brings any active order whose JSON disagrees with its rows up to date: an order the previous app
@@ -813,16 +819,19 @@ export async function readStationQueue(
 ): Promise<StationTicket[]> {
   await resyncStaleOrders(businessId);
 
-  const { rows } = await pool.query<StationTicketLine & {
-    order_id: string;
-    table_id: string;
-    table_number: string;
-    special_note: string | null;
-    order_created_at: string | Date;
-  }>(
+  const { rows } = await pool.query<
+    Omit<StationTicketLine, "placed_at" | "ready_at"> & {
+      order_id: string;
+      table_id: string;
+      table_number: string;
+      special_note: string | null;
+      placed_at: string | Date;
+      ready_at: string | Date | null;
+    }
+  >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status,
-            o.table_id, o.special_note, o.created_at AS order_created_at,
+            i.quantity, i.note, i.status, i.placed_at, i.ready_at,
+            o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
@@ -845,10 +854,6 @@ export async function readStationQueue(
             table_id: row.table_id,
             table_number: row.table_number,
             special_note: row.special_note,
-            order_created_at:
-              row.order_created_at instanceof Date
-                ? row.order_created_at.toISOString()
-                : String(row.order_created_at),
             lines: [],
           }),
           tickets[tickets.length - 1]);
@@ -861,6 +866,8 @@ export async function readStationQueue(
       quantity: row.quantity,
       note: row.note,
       status: row.status,
+      placed_at: isoOf(row.placed_at),
+      ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
   }
   return tickets;
@@ -1030,6 +1037,8 @@ export type ReadyTable = {
   order_id: string;
   table_id: string;
   table_number: string;
+  // When the newest of these ready lines became ready: "Ready 3 min ago" counts from here.
+  ready_at: string;
   lines: Array<{
     id: string;
     item_name: string;
@@ -1052,8 +1061,9 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
     quantity: number;
     note: string | null;
     station: Station;
+    ready_at: string | Date | null;
   }>(
-    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station,
+    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station, i.ready_at,
             o.table_id, coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
@@ -1072,9 +1082,11 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
             order_id: row.order_id,
             table_id: row.table_id,
             table_number: row.table_number,
+            ready_at: isoOf(row.ready_at ?? new Date()),
             lines: [],
           }),
           tables[tables.length - 1]);
+    if (row.ready_at && isoOf(row.ready_at) > table.ready_at) table.ready_at = isoOf(row.ready_at);
     table.lines.push({
       id: row.id,
       item_name: row.item_name,

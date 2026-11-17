@@ -263,7 +263,7 @@ suite("stations (real database)", () => {
       expect(bar[0].table_number).toBe("T1");
       expect(bar[0].lines.map((l) => l.item_name).sort()).toEqual(["Irish Coffee", "Red Panda"]);
 
-      const kitchen = await queue("kitchen");
+      const kitchen = await service.readStationQueue(BIZ_A, "kitchen");
       expect(kitchen.map((t) => t.order_id)).toEqual([first.id, second.id]);
       expect(kitchen[1].lines).toEqual([
         expect.objectContaining({ item_name: "Pork Momo", quantity: 2, status: "pending" }),
@@ -301,7 +301,7 @@ suite("stations (real database)", () => {
       expect(again).toMatchObject({ ok: false, error: "Already done" });
 
       // The kitchen's momo was not touched, and a bar login cannot start the kitchen's ticket.
-      const kitchen = await queue("kitchen");
+      const kitchen = await service.readStationQueue(BIZ_A, "kitchen");
       expect(kitchen[0].lines[0].status).toBe("pending");
       const wrongStation = await service.advanceStationTicket({
         businessId: BIZ_A,
@@ -455,7 +455,7 @@ suite("stations (real database)", () => {
           ]),
         ],
       );
-      const kitchen = await queue("kitchen");
+      const kitchen = await service.readStationQueue(BIZ_A, "kitchen");
       expect(kitchen.map((t) => t.order_id)).toEqual([id]);
       expect(kitchen[0].lines[0]).toMatchObject({ item_name: "Pork Momo", status: "pending" });
     });
@@ -486,6 +486,11 @@ suite("stations (real database)", () => {
       expect(ready).toHaveLength(1);
       expect(ready[0].table_number).toBe("T1");
       expect(ready[0].lines.map((l) => l.station).sort()).toEqual(["bar", "kitchen"]);
+      // "Ready 3 min ago" counts from the newest ready line, and a queue line carries its own times
+      expect(Date.parse(ready[0].ready_at)).toBeGreaterThan(Date.now() - 60_000);
+      const kitchenQueue = await service.readStationQueue(BIZ_A, "kitchen");
+      expect(Number.isNaN(Date.parse(kitchenQueue[0].lines[0].placed_at))).toBe(false);
+      expect(kitchenQueue[0].lines[0].ready_at).not.toBeNull();
 
       const served = await service.serveReadyLines({
         businessId: BIZ_A,

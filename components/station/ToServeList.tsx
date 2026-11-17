@@ -9,6 +9,7 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { getToServe, serveTable, undoServe } from "@/lib/actions/station/actions";
 import type { ReadyTable } from "@/lib/orders/service";
 import { playItemReadySound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { readyText } from "@/lib/utils/ticket-age";
 
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
@@ -18,6 +19,7 @@ export default function ToServeList({ businessId }: { businessId: string | null 
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [undo, setUndo] = useState<{ orderId: string; lineIds: string[]; label: string } | null>(null);
 
   const seenLineIds = useRef<Set<string> | null>(null);
@@ -43,7 +45,11 @@ export default function ToServeList({ businessId }: { businessId: string | null 
   useEffect(() => {
     refresh();
     const poll = setInterval(refresh, REFRESH_MS);
-    return () => clearInterval(poll);
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => {
+      clearInterval(poll);
+      clearInterval(clock);
+    };
   }, [refresh]);
 
   useOrderRealtime({ businessId, onInsert: refresh, onUpdate: refresh });
@@ -91,7 +97,7 @@ export default function ToServeList({ businessId }: { businessId: string | null 
           <article key={table.order_id} className="rounded-lg border bg-white p-3 shadow-sm">
             <header className="mb-2 flex items-baseline justify-between">
               <span className="text-lg font-bold">Table {table.table_number}</span>
-              <span className="text-sm font-medium text-green-700">Ready</span>
+              <span className="text-sm font-medium text-green-700">{readyText(table.ready_at, now)}</span>
             </header>
             <ul className="mb-2 divide-y">
               {table.lines.map((line) => (

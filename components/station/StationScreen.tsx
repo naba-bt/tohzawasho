@@ -18,6 +18,7 @@ import {
 } from "@/lib/actions/station/actions";
 import type { Station, StationTicket } from "@/lib/orders/service";
 import { playNewOrderSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { ticketAgeText } from "@/lib/utils/ticket-age";
 
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
@@ -25,11 +26,6 @@ const UNDO_MS = 10_000;
 type UndoState =
   | { kind: "ticket"; orderId: string; lineIds: string[]; undoOf: "preparing" | "ready"; label: string }
   | { kind: "soldout"; menuItemId: string; label: string };
-
-function minutesAgo(iso: string, now: number): string {
-  const min = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60_000));
-  return min === 0 ? "now" : `${min} min`;
-}
 
 // A ticket belongs to the column of its least-done line: any pending line puts it in New (orange,
 // needs you), else any preparing line puts it in Preparing, else it is Ready (green, fine).
@@ -201,7 +197,7 @@ export default function StationScreen({
                     <header className="mb-2 flex items-baseline justify-between">
                       <span className="text-lg font-bold">Table {ticket.table_number}</span>
                       <span className="text-sm text-gray-500">
-                        {minutesAgo(ticket.order_created_at, now)}
+                        {ticketAgeText(ticket, now)}
                       </span>
                     </header>
                     <ul className="mb-2 divide-y">
