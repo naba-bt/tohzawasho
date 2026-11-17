@@ -39,7 +39,7 @@ export type SendResult =
       badLines?: BadLine[];
     };
 
-const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string; size_id: string; quantity: number; note: string | null }>) =>
+export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string; size_id: string; quantity: number; note: string | null }>) =>
   createHash("sha256")
     .update(
       JSON.stringify({

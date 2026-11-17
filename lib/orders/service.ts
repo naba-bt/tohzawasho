@@ -472,7 +472,8 @@ export async function placeAcceptedCustomerLines(
     businessId: string;
     tableId: string;
     submissionId: string;
-    decidedBy: string;
+    // the owner who accepted it; null when the table's own rules let it through (a later round)
+    decidedBy: string | null;
     lines: Array<NewLine & { addedByDeviceId: string }>;
     continueExistingTab: boolean;
   },
@@ -572,6 +573,38 @@ export async function cancelSessionLines(
     await refreshOrder(client, input.businessId, order_id);
   }
   return { ok: true, cancelled };
+}
+
+// The customer's undo of one send (plan 8.2): every line the submission put on its order is cancelled,
+// as long as none of them has been started. All or nothing: one started line and nothing is touched, so
+// the kitchen is never left with half a send. Runs inside the caller's transaction.
+export async function cancelSubmissionLines(
+  client: PoolClient,
+  input: { businessId: string; submissionId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | { ok: false; code: "too_late" | "not_found" } | ServiceError> {
+  const found = await client.query<{ order_id: string | null }>(
+    `SELECT order_id FROM public.order_submissions WHERE id = $1 AND business_id = $2`,
+    [input.submissionId, input.businessId],
+  );
+  const orderId = found.rows[0]?.order_id;
+  if (!orderId) return { ok: false, code: "not_found" };
+  if (!(await lockOrder(client, input.businessId, orderId))) return { ok: false, code: "not_found" };
+  const conflict = await syncFromLegacyWriter(client, orderId);
+  if (conflict) return conflict;
+  const started = await client.query(
+    `SELECT 1 FROM public.order_items
+      WHERE business_id = $1 AND submission_id = $2 AND status IN ('preparing','ready','served') LIMIT 1`,
+    [input.businessId, input.submissionId],
+  );
+  if (started.rows.length > 0) return { ok: false, code: "too_late" };
+  const result = await client.query(
+    `UPDATE public.order_items
+        SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+      WHERE business_id = $1 AND submission_id = $2 AND status = 'pending'`,
+    [input.businessId, input.submissionId, input.reason],
+  );
+  await refreshOrder(client, input.businessId, orderId);
+  return { ok: true, cancelled: result.rowCount ?? 0 };
 }
 
 // pg errors that have a plain-words answer.

@@ -135,16 +135,52 @@ export async function settleSession(db: Db, sessionId: string): Promise<void> {
   }
 }
 
+// A submission that did not go ahead gives its rows back to the shared list. The version is bumped, so
+// nobody's pending send can mistake them for the rows it reviewed (plan 8.2).
+export async function returnRowsToList(db: Db, sessionId: string, submissionId: string): Promise<number> {
+  const result = await db.query(
+    `UPDATE public.basket_items
+        SET consumed_by_submission_id = NULL, consumed_at = NULL, version = version + 1, updated_at = now()
+      WHERE session_id = $1 AND consumed_by_submission_id = $2`,
+    [sessionId, submissionId],
+  );
+  return result.rowCount ?? 0;
+}
+
+// A large order nobody answered in time (kind 'large_order', plan 7.5): the request expires, the send is
+// cancelled and its rows go back to the list ("please ask at the counter"). Like every expiry it is decided
+// where the session is read, so nothing depends on a timer. The order and the session are locked first
+// (LOCK ORDER above), but only when something is actually due.
+export async function settleLargeOrders(db: Db, sessionId: string): Promise<void> {
+  const due = await db.query(
+    `SELECT 1 FROM public.table_access_requests
+      WHERE session_id = $1 AND kind = 'large_order' AND status = 'pending' AND expires_at <= now() LIMIT 1`,
+    [sessionId],
+  );
+  if (!due.rows[0]) return;
+  const locked = await lockSessionOrderFirst(db, sessionId);
+  if (locked === "gone" || locked === "busy") return;
+  const expired = await db.query<{ submission_id: string | null }>(
+    `UPDATE public.table_access_requests SET status = 'expired', decided_at = now()
+      WHERE session_id = $1 AND kind = 'large_order' AND status = 'pending' AND expires_at <= now()
+      RETURNING submission_id`,
+    [sessionId],
+  );
+  for (const { submission_id } of expired.rows) {
+    if (!submission_id) continue;
+    await returnRowsToList(db, sessionId, submission_id);
+    await db.query(
+      `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
+      [submission_id],
+    );
+  }
+}
+
 // The first order did not go ahead (expired, or taken back): its rows return to the list and the
 // session is a draft again. Also used when a Decline is undone into a withdrawn order.
 export async function returnFirstOrderToDraft(db: Db, sessionId: string, submissionId: string | null): Promise<void> {
   if (submissionId) {
-    await db.query(
-      `UPDATE public.basket_items
-          SET consumed_by_submission_id = NULL, consumed_at = NULL, version = version + 1, updated_at = now()
-        WHERE session_id = $1 AND consumed_by_submission_id = $2`,
-      [sessionId, submissionId],
-    );
+    await returnRowsToList(db, sessionId, submissionId);
     await db.query(
       `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
       [submissionId],
@@ -361,6 +397,7 @@ export async function resolveMember(db: Db, cookieToken: string | undefined): Pr
   const locked = await lockSessionOrderFirst(db, device.session_id);
   if (locked === "gone" || locked === "busy") return null;
   await settleSession(db, device.session_id);
+  await settleLargeOrders(db, device.session_id);
   const { rows } = await db.query<SessionRow>(
     `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
        FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,
@@ -757,7 +794,10 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   const device = await deviceByToken(pool, cookieToken);
   if (!device || !device.session_id || device.blocked || device.role === "removed") return { state: "none" };
   const sessionIdOfDevice = device.session_id;
-  await withTransaction((db) => settleSession(db, sessionIdOfDevice));
+  await withTransaction(async (db) => {
+    await settleLargeOrders(db, sessionIdOfDevice); // takes the order, then the session, only when one is due
+    await settleSession(db, sessionIdOfDevice);
+  });
 
   const { rows } = await pool.query<{
     status: SessionRow["status"];
@@ -911,6 +951,12 @@ export async function sweepExpiredSessions(): Promise<{ closed: number; expiredR
         WHERE s.status IN ('draft','awaiting_staff','open') AND public.table_session_expired(s)
         ORDER BY s.id`,
     );
+    const largeDue = await db.query<{ session_id: string }>(
+      `SELECT DISTINCT session_id FROM public.table_access_requests
+        WHERE kind = 'large_order' AND status = 'pending' AND expires_at <= now() AND session_id IS NOT NULL
+        ORDER BY session_id`,
+    );
+    for (const { session_id } of largeDue.rows) await settleLargeOrders(db, session_id);
     let closed = 0;
     for (const s of due.rows) {
       if (await closeExpiredSession(db, s.id)) closed++;
