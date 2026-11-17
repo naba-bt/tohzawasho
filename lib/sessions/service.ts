@@ -32,13 +32,13 @@ export type CloseReason =
 export const MAX_NAME_LENGTH = 20;
 const JOIN_OWNER_AFTER_SECONDS = 60;
 const MAX_DRAFTS_PER_TABLE = 5;
-const MAX_REQUESTS_PER_TABLE = 5;
-const MAX_OPEN_REQUESTS_PER_TABLE = 3;
-const TABLE_WINDOW_MINUTES = 10;
+export const MAX_REQUESTS_PER_TABLE = 5;
+export const MAX_OPEN_REQUESTS_PER_TABLE = 3;
+export const TABLE_WINDOW_MINUTES = 10;
 
 export type Db = Pick<PoolClient, "query">;
 
-type SessionRow = {
+export type SessionRow = {
   id: string;
   business_id: string;
   table_id: string;
@@ -47,7 +47,7 @@ type SessionRow = {
   expired: boolean;
 };
 
-type DeviceRow = {
+export type DeviceRow = {
   id: string;
   table_id: string;
   session_id: string | null;
@@ -59,7 +59,7 @@ type DeviceRow = {
   admitted_by_device: string | null;
 };
 
-const cleanName = (raw: string): string | null => {
+export const cleanName = (raw: string): string | null => {
   const name = raw.trim().replace(/\s+/g, " ");
   return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
 };
@@ -193,7 +193,7 @@ export async function returnFirstOrderToDraft(db: Db, sessionId: string, submiss
 }
 
 // The live session of a table, with whether its time has run out.
-async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
+export async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
   if (lock) await lockTableOrders(db, tableId); // order before session
   const select = () =>
     db.query<SessionRow>(
@@ -329,13 +329,13 @@ export async function closeExpiredSession(db: Db, sessionId: string): Promise<bo
 }
 
 // An expired live session is closed (names cleared) before anything else looks at the table.
-async function closeIfExpired(db: Db, session: SessionRow | null): Promise<SessionRow | null> {
+export async function closeIfExpired(db: Db, session: SessionRow | null): Promise<SessionRow | null> {
   if (!session || !session.expired) return session;
   await closeExpiredSession(db, session.id);
   return null;
 }
 
-async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceRow | null> {
+export async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceRow | null> {
   if (!token) return null;
   const { rows } = await db.query<DeviceRow>(
     `SELECT id, table_id, session_id, role, (blocked_until IS NOT NULL AND blocked_until > now()) AS blocked,
@@ -349,7 +349,7 @@ async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceR
 type TableCheck = { ok: true } | { ok: false; reason: "not_available" | "table_unknown" };
 
 // Customer ordering must be on and not paused, and the table must be this restaurant's active table.
-async function checkOrderingAvailable(db: Db, businessId: string, tableId: string): Promise<TableCheck> {
+export async function checkOrderingAvailable(db: Db, businessId: string, tableId: string): Promise<TableCheck> {
   const { rows } = await db.query<{ ok: boolean }>(
     `SELECT true AS ok FROM public.restaurant_tables t WHERE t.id = $1 AND t.business_id = $2 AND t.is_active`,
     [tableId, businessId],
@@ -361,6 +361,18 @@ async function checkOrderingAvailable(db: Db, businessId: string, tableId: strin
     [businessId],
   );
   return settings.rows[0]?.on ? { ok: true } : { ok: false, reason: "not_available" };
+}
+
+// The kill switches for what customers SEND (plan 7.11): the feature must be on for the restaurant and not
+// paused. Open sessions keep running under the mode they started with, so unlike a new table this does not
+// look at the start mode. The owner still answers requests and orders for the table while it is paused, and a
+// customer can still take back what was already sent (undo, cancel a line): pausing stops new work.
+export async function customerOrderingOn(db: Db, businessId: string): Promise<boolean> {
+  const { rows } = await db.query<{ on: boolean }>(
+    `SELECT (customer_ordering_enabled AND NOT ordering_paused) AS "on" FROM public.business_settings WHERE business_id = $1`,
+    [businessId],
+  );
+  return rows[0]?.on === true;
 }
 
 // A browser the captain or owner said No to, or removed, stays out of THAT session only (plan 7.3):
@@ -767,6 +779,26 @@ export async function removeMember(input: {
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [input.sessionId]);
     await audit(db, { businessId: member.business_id, sessionId: input.sessionId, deviceId: member.id, userId, kind: "removed" });
     return { ok: true } as const;
+  });
+}
+
+// A member whose name is empty gives one (plan 7.4: a table resumed after the idle lock asks the
+// requesting phone for its name again). Only an empty name can be set, so this is not a way to rename
+// oneself, or someone else, in the middle of a session.
+export async function setNickname(input: {
+  cookieToken: string | undefined;
+  nickname: string;
+}): Promise<{ ok: true } | { ok: false; reason: "not_a_member" | "bad_name" | "already_named" }> {
+  const nickname = cleanName(input.nickname);
+  if (!nickname) return { ok: false, reason: "bad_name" };
+  return withTransaction(async (db) => {
+    const member = await resolveMember(db, input.cookieToken);
+    if (!member) return { ok: false, reason: "not_a_member" } as const;
+    const updated = await db.query(
+      `UPDATE public.table_session_devices SET nickname = $2 WHERE id = $1 AND nickname IS NULL`,
+      [member.device.id, nickname],
+    );
+    return updated.rowCount ? ({ ok: true } as const) : ({ ok: false, reason: "already_named" } as const);
   });
 }
 

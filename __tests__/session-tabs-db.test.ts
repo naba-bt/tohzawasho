@@ -115,7 +115,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
   // What the owner's Accept sends back: the total on the card in front of them.
   const accept = async (requestId: string, extra: { unpaidTab?: "continue" | "write_off" } = {}) => {
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
-    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
+    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: (extra.unpaidTab === "continue" ? card?.total_if_continued ?? card?.total : card?.total) ?? 0, ...extra });
   };
 
   async function openTable(nickname = "Pema") {
