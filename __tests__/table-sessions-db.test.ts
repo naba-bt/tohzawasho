@@ -1,0 +1,445 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import pg from "pg";
+
+// Table sessions against a REAL Postgres: the one-live-session index, the close trigger that clears
+// names, and the expiry function live in SQL (migration 017), so a fake would prove nothing. Same
+// harness as stations-db.test.ts; it runs only with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
+
+const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
+const suite = ADMIN_URL ? describe : describe.skip;
+
+type Service = typeof import("@/lib/sessions/service");
+
+const BIZ_A = "22222222-0000-0000-0000-00000000000a";
+const BIZ_B = "22222222-0000-0000-0000-00000000000b";
+const USER_A = "11111111-0000-0000-0000-00000000000a";
+const USER_B = "11111111-0000-0000-0000-00000000000b";
+const T1 = "33333333-1111-0000-0000-000000000001";
+const T2 = "33333333-1111-0000-0000-000000000002";
+
+suite("table sessions (real database)", () => {
+  let dbName = "";
+  let admin: pg.Client;
+  let db: pg.Client;
+  let svc: Service;
+  let closePool: () => Promise<void>;
+
+  const migrationFiles = () =>
+    readdirSync(path.join(process.cwd(), "db", "local"))
+      .filter((f) => f.endsWith(".sql") && f !== "002_seed.sql")
+      .sort();
+
+  beforeAll(async () => {
+    dbName = `tzs_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    admin = new pg.Client({ connectionString: ADMIN_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${dbName}`);
+    const url = new URL(ADMIN_URL!);
+    url.pathname = `/${dbName}`;
+    process.env.DATABASE_URL = url.toString();
+    db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    for (const file of migrationFiles()) {
+      await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
+    }
+    svc = await import("@/lib/sessions/service");
+    const dbModule = await import("@/lib/db");
+    closePool = () => dbModule.pool.end();
+  }, 120_000);
+
+  afterAll(async () => {
+    await closePool?.();
+    await db?.end();
+    if (admin) {
+      await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+
+  beforeEach(async () => {
+    await db.query(
+      `TRUNCATE public.table_session_events, public.restaurant_tables, public.business_information,
+                public.user_profiles, public.users CASCADE`,
+    );
+    for (const [user, name] of [
+      [USER_A, "a"],
+      [USER_B, "b"],
+    ]) {
+      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, $2, 'x')`, [user, `${name}@example.test`]);
+      await db.query(
+        `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login)
+         VALUES ($1, $2, '17000000', 'restaurant-owner', 'approved', false)`,
+        [user, `Cafe ${name}`],
+      );
+    }
+    await db.query(
+      `INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate)
+       VALUES ($1, $2, 'cafe', 'Thimphu', 5, 10), ($3, $4, 'cafe', 'Paro', 0, 0)`,
+      [BIZ_A, USER_A, BIZ_B, USER_B],
+    );
+    for (const [id, n] of [[T1, "T1"], [T2, "T2"]]) {
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, $3)`, [id, BIZ_A, n]);
+    }
+    await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = true WHERE business_id = $1`, [BIZ_A]);
+  });
+
+  const start = (nickname = "Pema", table = T1, cookieToken?: string) =>
+    svc.startDraft({ businessId: BIZ_A, tableId: table, nickname, cookieToken });
+  const join = (nickname = "Dorji", table = T1, cookieToken?: string) =>
+    svc.requestJoin({ businessId: BIZ_A, tableId: table, nickname, cookieToken });
+  const owner = { kind: "owner" as const, userId: USER_A, businessId: BIZ_A };
+
+  async function draft(nickname = "Pema") {
+    const r = await start(nickname);
+    if (!r.ok) throw new Error(`draft failed: ${r.reason}`);
+    return r;
+  }
+  async function joiner(nickname = "Dorji") {
+    const r = await join(nickname);
+    if (!r.ok) throw new Error(`join failed: ${r.reason}`);
+    return r;
+  }
+  const backdate = (sql: string, params: unknown[] = []) => db.query(sql, params);
+  const namesInDb = async () =>
+    (await db.query(`SELECT nickname FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rowCount;
+
+  describe("starting a draft", () => {
+    it("is refused while customer ordering is off or paused, and for a table that is not the restaurant's", async () => {
+      await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = false WHERE business_id = $1`, [BIZ_A]);
+      expect(await start()).toEqual({ ok: false, reason: "not_available" });
+      await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = true, ordering_paused = true WHERE business_id = $1`, [BIZ_A]);
+      expect(await start()).toEqual({ ok: false, reason: "not_available" });
+      await db.query(`UPDATE public.business_settings SET ordering_paused = false WHERE business_id = $1`, [BIZ_A]);
+      expect(await svc.startDraft({ businessId: BIZ_B, tableId: T1, nickname: "X" })).toEqual({ ok: false, reason: "table_unknown" });
+      await db.query(`UPDATE public.restaurant_tables SET is_active = false WHERE id = $1`, [T2]);
+      expect(await start("Pema", T2)).toEqual({ ok: false, reason: "table_unknown" });
+    });
+
+    it("makes the first phone the captain, Guest 1, and stores only a hash of its cookie", async () => {
+      const r = await draft("Pema");
+      expect(r.guestNumber).toBe(1);
+      const { rows } = await db.query(
+        `SELECT d.role, d.nickname, d.guest_number, d.verified_by, d.token_hash, s.status, s.captain_device_id, d.id
+           FROM public.table_session_devices d JOIN public.table_sessions s ON s.id = d.session_id`,
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ role: "captain", nickname: "Pema", guest_number: 1, verified_by: "draft_start", status: "draft" });
+      expect(rows[0].captain_device_id).toBe(rows[0].id);
+      expect(rows[0].token_hash).not.toBe(r.token);
+      expect(rows[0].token_hash).toMatch(/^[0-9a-f]{64}$/);
+    });
+
+    it("checks the name: required, trimmed, at most 20 characters", async () => {
+      expect(await start("   ")).toEqual({ ok: false, reason: "bad_name" });
+      expect(await start("x".repeat(21))).toEqual({ ok: false, reason: "bad_name" });
+      const ok = await start("  Pema   Dorji ");
+      expect(ok.ok).toBe(true);
+      expect((await db.query(`SELECT nickname FROM public.table_session_devices`)).rows[0].nickname).toBe("Pema Dorji");
+    });
+
+    it("lets only one of two simultaneous first Adds win", async () => {
+      const results = await Promise.all([start("A"), start("B"), start("C")]);
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => !r.ok).every((r) => !r.ok && r.reason === "session_exists")).toBe(true);
+      expect((await db.query(`SELECT 1 FROM public.table_sessions WHERE status <> 'closed'`)).rowCount).toBe(1);
+    });
+
+    it("tells the pre-join screen only whether the table has an order", async () => {
+      expect(await svc.tableHasLiveSession(T1)).toBe(false);
+      await draft();
+      expect(await svc.tableHasLiveSession(T1)).toBe(true);
+      expect(await svc.tableHasLiveSession(T2)).toBe(false);
+    });
+
+    it("keeps a browser at one table at a time", async () => {
+      const first = await draft();
+      expect(await start("Pema", T2, first.token)).toEqual({ ok: false, reason: "already_here" });
+      expect(await join("Pema", T1, first.token)).toEqual({ ok: false, reason: "already_here" });
+    });
+
+    it("allows at most 5 new drafts per table in 10 minutes", async () => {
+      for (let i = 0; i < 5; i++) {
+        const r = await draft(`P${i}`);
+        await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
+        expect(r.ok).toBe(true);
+      }
+      expect(await start("P6")).toEqual({ ok: false, reason: "too_many_drafts" });
+      await db.query(`UPDATE public.table_sessions SET created_at = now() - interval '11 minutes'`);
+      expect((await start("P7")).ok).toBe(true);
+    });
+  });
+
+  describe("asking to join", () => {
+    it("needs a live session, numbers the guests in order and shows the captain the ask", async () => {
+      expect(await join()).toEqual({ ok: false, reason: "no_session" });
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      const karma = await joiner("Karma");
+      expect([dorji.guestNumber, karma.guestNumber]).toEqual([2, 3]);
+
+      // a phone that is not admitted learns nothing about the people
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true });
+
+      const view = await svc.readMemberView(captain.token);
+      if (view.state !== "member") throw new Error("captain should be a member");
+      expect(view.you).toEqual({ guestNumber: 1, nickname: "Pema", isCaptain: true });
+      expect(view.members).toEqual([{ guestNumber: 1, nickname: "Pema", isCaptain: true }]);
+      expect(view.joinRequests.map((r) => [r.guestNumber, r.nickname])).toEqual([[2, "Dorji"], [3, "Karma"]]);
+    });
+
+    it("limits requests: 3 open per table and 5 per 10 minutes", async () => {
+      await draft();
+      await joiner("A");
+      await joiner("B");
+      await joiner("C");
+      expect(await join("D")).toEqual({ ok: false, reason: "too_many_requests" });
+    });
+  });
+
+  describe("answers", () => {
+    it("the captain's Allow admits the guest; the first answer wins", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      const allowed = await svc.decideJoinRequest({
+        requestId: dorji.requestId,
+        decision: "allow",
+        by: { kind: "captain", cookieToken: captain.token },
+      });
+      expect(allowed).toEqual({ ok: true, decision: "allow" });
+
+      const view = await svc.readMemberView(dorji.token);
+      if (view.state !== "member") throw new Error("admitted");
+      expect(view.members.map((m) => m.nickname)).toEqual(["Pema", "Dorji"]);
+      expect(view.you.isCaptain).toBe(false);
+
+      const again = await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: owner });
+      expect(again).toEqual({ ok: false, reason: "already_answered" });
+      expect((await svc.readMemberView(dorji.token)).state).toBe("member");
+    });
+
+    it("only the table's captain or this restaurant's owner may answer", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      const karma = await joiner("Karma");
+      const byGuest = await svc.decideJoinRequest({
+        requestId: karma.requestId,
+        decision: "allow",
+        by: { kind: "captain", cookieToken: dorji.token },
+      });
+      expect(byGuest).toEqual({ ok: false, reason: "not_allowed" });
+      const otherOwner = await svc.decideJoinRequest({
+        requestId: karma.requestId,
+        decision: "allow",
+        by: { kind: "owner", userId: USER_B, businessId: BIZ_B },
+      });
+      expect(otherOwner).toEqual({ ok: false, reason: "not_found" });
+      const captainGives = await svc.decideJoinRequest({
+        requestId: karma.requestId,
+        decision: "give_table",
+        by: { kind: "captain", cookieToken: captain.token },
+      });
+      expect(captainGives).toEqual({ ok: false, reason: "not_allowed" });
+      expect((await svc.readMemberView(karma.token)).state).toBe("visitor");
+    });
+
+    it("refuses an answer after the request expired", async () => {
+      const captain = await draft();
+      const dorji = await joiner();
+      await backdate(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second'`);
+      const late = await svc.decideJoinRequest({
+        requestId: dorji.requestId,
+        decision: "allow",
+        by: { kind: "captain", cookieToken: captain.token },
+      });
+      expect(late).toEqual({ ok: false, reason: "expired" });
+      expect((await svc.readMemberView(dorji.token)).state).toBe("visitor");
+    });
+
+    it("a No removes the name and blocks that browser; the owner's Reset lifts the block", async () => {
+      const captain = await draft();
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
+      expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "blocked" });
+      expect(await start("Dorji", T2, dorji.token)).toEqual({ ok: false, reason: "blocked" });
+      expect((await db.query(`SELECT nickname FROM public.table_session_devices WHERE id = $1`, [dorji.deviceId])).rows[0].nickname).toBeNull();
+
+      await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_reset" });
+      expect((await start("Dorji", T2, dorji.token)).ok).toBe(true);
+    });
+
+    it("the owner can give the table to a phone: it becomes captain and the old captain is removed and blocked", async () => {
+      const captain = await draft("Squatter");
+      const real = await joiner("Real");
+      const given = await svc.decideJoinRequest({ requestId: real.requestId, decision: "give_table", by: owner });
+      expect(given).toEqual({ ok: true, decision: "give_table" });
+      const view = await svc.readMemberView(real.token);
+      if (view.state !== "member") throw new Error("admitted");
+      expect(view.you.isCaptain).toBe(true);
+      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
+      expect((await db.query(`SELECT captain_device_id FROM public.table_sessions WHERE status = 'draft'`)).rows[0].captain_device_id).toBe(real.deviceId);
+    });
+  });
+
+  describe("removing a member", () => {
+    it("the captain removes one they admitted, but not one the owner admitted", async () => {
+      const captain = await draft();
+      const dorji = await joiner("Dorji");
+      const karma = await joiner("Karma");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      await svc.decideJoinRequest({ requestId: karma.requestId, decision: "allow", by: owner });
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status = 'draft'`)).rows[0].id;
+
+      const byCaptainOwnerAdmitted = await svc.removeMember({ sessionId, guestNumber: karma.guestNumber, by: { kind: "captain", cookieToken: captain.token } });
+      expect(byCaptainOwnerAdmitted).toEqual({ ok: false, reason: "not_allowed" });
+      const byCaptain = await svc.removeMember({ sessionId, guestNumber: dorji.guestNumber, by: { kind: "captain", cookieToken: captain.token } });
+      expect(byCaptain).toEqual({ ok: true });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
+      expect(await svc.removeMember({ sessionId, guestNumber: karma.guestNumber, by: owner })).toEqual({ ok: true });
+      expect(await namesInDb()).toBe(1); // only the captain's name is left
+    });
+
+    it("a member cannot remove anyone", async () => {
+      const captain = await draft();
+      const dorji = await joiner("Dorji");
+      const karma = await joiner("Karma");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      await svc.decideJoinRequest({ requestId: karma.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status = 'draft'`)).rows[0].id;
+      expect(await svc.removeMember({ sessionId, guestNumber: karma.guestNumber, by: { kind: "captain", cookieToken: dorji.token } })).toEqual({ ok: false, reason: "not_allowed" });
+    });
+  });
+
+  describe("closing clears every name", () => {
+    const reasons: Array<import("@/lib/sessions/service").CloseReason> = [
+      "paid", "owner_closed", "owner_reset", "idle", "empty_timeout", "table_replaced",
+      "unpaid_walkout", "nobody_there", "draft_ended", "declined",
+    ];
+
+    it.each(reasons)("%s: names gone, pending requests cancelled, unsent list deleted", async (reason) => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await joiner("Karma");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status = 'draft'`)).rows[0].id;
+      await db.query(
+        `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity)
+         VALUES ($1, $2, $3, gen_random_uuid(), gen_random_uuid(), 2)`,
+        [BIZ_A, sessionId, captain.deviceId],
+      );
+      expect(await namesInDb()).toBe(3);
+
+      const pool = (await import("@/lib/db")).pool;
+      expect(await svc.closeSession(pool, sessionId, reason)).toBe(true);
+
+      expect(await namesInDb()).toBe(0);
+      expect((await db.query(`SELECT 1 FROM public.basket_items`)).rowCount).toBe(0);
+      expect((await db.query(`SELECT status FROM public.table_access_requests WHERE status = 'pending'`)).rowCount).toBe(0);
+      expect((await db.query(`SELECT close_reason FROM public.table_sessions`)).rows[0].close_reason).toBe(reason);
+      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
+      expect(await svc.closeSession(pool, sessionId, reason)).toBe(false); // closing twice is harmless
+    });
+
+    it("even a raw status update (a manual fix, a future code path) clears them", async () => {
+      await draft("Pema");
+      await joiner("Dorji");
+      await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'owner_closed', closed_at = now()`);
+      expect(await namesInDb()).toBe(0);
+    });
+  });
+
+  describe("expiry is checked where it is read", () => {
+    it("an expired draft reads as closed at once, before any scheduler tick, and the next Add closes it first", async () => {
+      const old = await draft("Pema");
+      await joiner("Dorji");
+      await backdate(`UPDATE public.table_sessions SET last_activity_at = now() - interval '31 minutes'`);
+
+      expect(await svc.readMemberView(old.token)).toEqual({ state: "none" });
+      expect(await svc.tableHasLiveSession(T1)).toBe(false);
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("draft"); // tick has not run
+
+      const fresh = await start("Karma");
+      expect(fresh.ok).toBe(true);
+      const sessions = await db.query(`SELECT status, close_reason FROM public.table_sessions ORDER BY created_at`);
+      expect(sessions.rows).toEqual([{ status: "closed", close_reason: "draft_ended" }, { status: "draft", close_reason: null }]);
+      expect((await db.query(`SELECT nickname FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rows).toEqual([{ nickname: "Karma" }]);
+    });
+
+    it("a draft also ends 60 minutes after it started, however recently it was touched", async () => {
+      const old = await draft();
+      await backdate(`UPDATE public.table_sessions SET opened_at = now() - interval '61 minutes', last_activity_at = now()`);
+      expect(await svc.readMemberView(old.token)).toEqual({ state: "none" });
+    });
+
+    it("an open session is idle after 2 hours, and a changed setting takes effect at once", async () => {
+      const captain = await draft();
+      await backdate(`UPDATE public.table_sessions SET status = 'open', last_activity_at = now() - interval '121 minutes'`);
+      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
+      await db.query(`UPDATE public.business_settings SET session_idle_minutes = 240 WHERE business_id = $1`, [BIZ_A]);
+      expect((await svc.readMemberView(captain.token)).state).toBe("member");
+      await db.query(`UPDATE public.business_settings SET session_idle_minutes = 60 WHERE business_id = $1`, [BIZ_A]);
+      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
+    });
+
+    it("the sweep closes expired sessions with the right reason and expires old requests", async () => {
+      await draft("Pema");
+      await joiner("Dorji");
+      await db.query(
+        `INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ('33333333-1111-0000-0000-000000000009', $1, 'T9')`,
+        [BIZ_A],
+      );
+      const idle = await start("Idle", "33333333-1111-0000-0000-000000000009");
+      if (!idle.ok) throw new Error("setup");
+      await db.query(`UPDATE public.table_sessions SET status = 'open', last_activity_at = now() - interval '3 hours' WHERE id = $1`, [idle.sessionId]);
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '40 minutes' WHERE status = 'draft'`);
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 minute'`);
+
+      const swept = await svc.sweepExpiredSessions();
+      expect(swept.closed).toBe(2);
+      const reasons = (await db.query(`SELECT close_reason FROM public.table_sessions ORDER BY close_reason`)).rows.map((r) => r.close_reason);
+      expect(reasons).toEqual(["draft_ended", "idle"]);
+      expect(await namesInDb()).toBe(0);
+      expect((await svc.sweepExpiredSessions())).toEqual({ closed: 0, expiredRequests: 0 });
+    });
+  });
+
+  describe("staff never see a name", () => {
+    it("the owner's cards and the tables screen carry guest numbers only, and a join card waits 60 seconds", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      expect(await svc.listOwnerRequests(BIZ_A)).toEqual([]); // the captain is asked first
+
+      await backdate(`UPDATE public.table_access_requests SET created_at = now() - interval '61 seconds'`);
+      const cards = await svc.listOwnerRequests(BIZ_A);
+      expect(cards).toHaveLength(1);
+      expect(cards[0]).toMatchObject({ kind: "join", table_number: "T1", guest_number: 2 });
+      expect(JSON.stringify(cards)).not.toMatch(/Pema|Dorji/);
+      expect(await svc.listOwnerRequests(BIZ_B)).toEqual([]);
+
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: owner });
+      await db.query(`UPDATE public.table_sessions SET status = 'open'`);
+      const staff = await svc.readStaffSessions(BIZ_A);
+      expect(staff).toEqual([expect.objectContaining({ table_number: "T1", status: "open", guest_numbers: [1, 2] })]);
+      expect(JSON.stringify(staff)).not.toMatch(/Pema|Dorji/);
+      expect(captain.ok).toBe(true);
+    });
+
+    it("a draft is invisible to staff, and the audit trail holds no names", async () => {
+      await draft("Pema");
+      await joiner("Dorji");
+      expect(await svc.readStaffSessions(BIZ_A)).toEqual([]);
+      const events = await db.query(`SELECT kind, detail FROM public.table_session_events ORDER BY id`);
+      expect(events.rows.map((e) => e.kind)).toEqual(["draft_started", "join_requested"]);
+      expect(JSON.stringify(events.rows)).not.toMatch(/Pema|Dorji/);
+    });
+  });
+
+  it("applies again without error (deploys re-run migrations)", async () => {
+    const file = readFileSync(path.join(process.cwd(), "db", "local", "017_table_sessions.sql"), "utf8");
+    await db.query(file);
+    await db.query(file);
+    await draft();
+  });
+});

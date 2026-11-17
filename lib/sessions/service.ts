@@ -1,0 +1,682 @@
+// Table sessions (plan 7): a draft or open table, who is in it, and the requests that ask the
+// captain or the owner. Part 1 of phase 5a: starting a draft, asking to join, the captain's and the
+// owner's answers, removing a member, expiry and closing. Sending the first order, Accept and the
+// shared list come in the next parts.
+//
+// Rules this file holds (they are in the plan, and each is tested against a real database):
+//   - A name lives only in table_session_devices.nickname and is cleared when the session closes
+//     (a database trigger does it, so no close path can forget). Staff-facing reads never select it.
+//   - Expiry is checked where it is read: an expired session is treated as closed, and starting a
+//     draft closes an expired one first, so a late scheduler tick changes nothing a person can see.
+//   - The first answer wins: a request is decided with one UPDATE ... WHERE status = 'pending'.
+//   - The service never returns anything about the people at a table to a browser that is not
+//     admitted (it learns only that the table has an order).
+
+import type { PoolClient } from "pg";
+import { pool, withTransaction } from "@/lib/db";
+import { hashTableToken, newTableToken } from "@/lib/sessions/token";
+
+export type CloseReason =
+  | "paid"
+  | "owner_closed"
+  | "owner_reset"
+  | "idle"
+  | "empty_timeout"
+  | "table_replaced"
+  | "unpaid_walkout"
+  | "nobody_there"
+  | "draft_ended"
+  | "declined";
+
+export const MAX_NAME_LENGTH = 20;
+const BLOCK_HOURS = 24;
+const JOIN_OWNER_AFTER_SECONDS = 60;
+const MAX_DRAFTS_PER_TABLE = 5;
+const MAX_REQUESTS_PER_TABLE = 5;
+const MAX_OPEN_REQUESTS_PER_TABLE = 3;
+const TABLE_WINDOW_MINUTES = 10;
+
+type Db = Pick<PoolClient, "query">;
+
+type SessionRow = {
+  id: string;
+  business_id: string;
+  table_id: string;
+  status: "draft" | "awaiting_staff" | "open" | "closed";
+  captain_device_id: string | null;
+  expired: boolean;
+};
+
+type DeviceRow = {
+  id: string;
+  session_id: string | null;
+  role: "captain" | "member" | "visitor" | "removed";
+  blocked: boolean;
+  guest_number: number | null;
+  nickname: string | null;
+  verified_by: string | null;
+  admitted_by_device: string | null;
+};
+
+const cleanName = (raw: string): string | null => {
+  const name = raw.trim().replace(/\s+/g, " ");
+  return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
+};
+
+async function audit(
+  db: Db,
+  event: { businessId: string; sessionId: string | null; deviceId?: string | null; userId?: string | null; kind: string; detail?: object },
+): Promise<void> {
+  await db.query(
+    `INSERT INTO public.table_session_events (business_id, session_id, device_id, actor_user_id, kind, detail)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [event.businessId, event.sessionId, event.deviceId ?? null, event.userId ?? null, event.kind, JSON.stringify(event.detail ?? {})],
+  );
+}
+
+// The one function every close goes through. The trigger on table_sessions clears the names, cancels
+// the pending requests and deletes the unsent list; this adds the reason and the audit row.
+export async function closeSession(
+  db: Db,
+  sessionId: string,
+  reason: CloseReason,
+  actor: { userId?: string | null } = {},
+): Promise<boolean> {
+  const { rows } = await db.query<{ business_id: string }>(
+    `UPDATE public.table_sessions
+        SET status = 'closed', closed_at = now(), close_reason = $2
+      WHERE id = $1 AND status <> 'closed'
+      RETURNING business_id`,
+    [sessionId, reason],
+  );
+  if (!rows[0]) return false;
+  await audit(db, { businessId: rows[0].business_id, sessionId, userId: actor.userId, kind: "closed", detail: { reason } });
+  return true;
+}
+
+// The live session of a table, with whether its time has run out.
+async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
+  const { rows } = await db.query<SessionRow>(
+    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id,
+            public.table_session_expired(s) AS expired
+       FROM public.table_sessions s
+      WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
+      ${lock ? "FOR UPDATE" : ""}`,
+    [tableId],
+  );
+  return rows[0] ?? null;
+}
+
+// An expired live session is closed (names cleared) before anything else looks at the table.
+async function closeIfExpired(db: Db, session: SessionRow | null): Promise<SessionRow | null> {
+  if (!session || !session.expired) return session;
+  await closeSession(db, session.id, session.status === "open" ? "idle" : "draft_ended");
+  return null;
+}
+
+async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceRow | null> {
+  if (!token) return null;
+  const { rows } = await db.query<DeviceRow>(
+    `SELECT id, session_id, role, (blocked_until IS NOT NULL AND blocked_until > now()) AS blocked,
+            guest_number, nickname, verified_by, admitted_by_device
+       FROM public.table_session_devices WHERE token_hash = $1`,
+    [hashTableToken(token)],
+  );
+  return rows[0] ?? null;
+}
+
+type TableCheck = { ok: true } | { ok: false; reason: "not_available" | "table_unknown" };
+
+// Customer ordering must be on and not paused, and the table must be this restaurant's active table.
+async function checkOrderingAvailable(db: Db, businessId: string, tableId: string): Promise<TableCheck> {
+  const { rows } = await db.query<{ ok: boolean }>(
+    `SELECT true AS ok FROM public.restaurant_tables t WHERE t.id = $1 AND t.business_id = $2 AND t.is_active`,
+    [tableId, businessId],
+  );
+  if (!rows[0]) return { ok: false, reason: "table_unknown" };
+  const settings = await db.query<{ on: boolean }>(
+    `SELECT (customer_ordering_enabled AND NOT ordering_paused AND table_start_mode = 'staff_accept') AS "on"
+       FROM public.business_settings WHERE business_id = $1`,
+    [businessId],
+  );
+  return settings.rows[0]?.on ? { ok: true } : { ok: false, reason: "not_available" };
+}
+
+// Is this browser (by cookie) already in a live session? Returns that device when it is.
+async function deviceInLiveSession(db: Db, device: DeviceRow | null): Promise<DeviceRow | null> {
+  if (!device || !device.session_id) return null;
+  const { rows } = await db.query<{ status: string; expired: boolean }>(
+    `SELECT s.status, public.table_session_expired(s) AS expired FROM public.table_sessions s WHERE s.id = $1`,
+    [device.session_id],
+  );
+  const s = rows[0];
+  return s && s.status !== "closed" && !s.expired && device.role !== "removed" ? device : null;
+}
+
+// ---------------------------------------------------------------------------
+// Starting a draft (the first Add at a table with no live session)
+// ---------------------------------------------------------------------------
+
+export type StartDraftResult =
+  | { ok: true; token: string; sessionId: string; deviceId: string; guestNumber: 1 }
+  | {
+      ok: false;
+      reason:
+        | "not_available"
+        | "table_unknown"
+        | "bad_name"
+        | "blocked"
+        | "already_here"
+        | "session_exists"
+        | "too_many_drafts";
+    };
+
+export async function startDraft(input: {
+  businessId: string;
+  tableId: string;
+  nickname: string;
+  cookieToken?: string;
+}): Promise<StartDraftResult> {
+  const nickname = cleanName(input.nickname);
+  if (!nickname) return { ok: false, reason: "bad_name" };
+
+  return withTransaction(async (db) => {
+    const available = await checkOrderingAvailable(db, input.businessId, input.tableId);
+    if (!available.ok) return available;
+
+    const known = await deviceByToken(db, input.cookieToken);
+    if (known?.blocked) return { ok: false, reason: "blocked" } as const;
+
+    // Serialise first Adds on one table: the row lock on the table row makes the second wait, then
+    // see the first one's draft.
+    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR UPDATE`, [input.tableId]);
+
+    const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
+    if (live) return { ok: false, reason: "session_exists" } as const;
+    if (await deviceInLiveSession(db, known)) return { ok: false, reason: "already_here" } as const;
+
+    const recent = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM public.table_sessions
+        WHERE table_id = $1 AND created_at > now() - make_interval(mins => $2)`,
+      [input.tableId, TABLE_WINDOW_MINUTES],
+    );
+    if (recent.rows[0].n >= MAX_DRAFTS_PER_TABLE) return { ok: false, reason: "too_many_drafts" } as const;
+
+    const session = await db.query<{ id: string }>(
+      `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode)
+       VALUES ($1, $2, 'draft', 'staff_accept') RETURNING id`,
+      [input.businessId, input.tableId],
+    );
+    const sessionId = session.rows[0].id;
+    const token = newTableToken();
+    const device = await db.query<{ id: string }>(
+      `INSERT INTO public.table_session_devices
+         (business_id, table_id, session_id, token_hash, role, nickname, guest_number, verified_by)
+       VALUES ($1, $2, $3, $4, 'captain', $5, 1, 'draft_start') RETURNING id`,
+      [input.businessId, input.tableId, sessionId, hashTableToken(token), nickname],
+    );
+    await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [sessionId, device.rows[0].id]);
+    await audit(db, { businessId: input.businessId, sessionId, deviceId: device.rows[0].id, kind: "draft_started" });
+    return { ok: true, token, sessionId, deviceId: device.rows[0].id, guestNumber: 1 } as const;
+  });
+}
+
+// What the screen before "Add" may learn about a table: only whether it already has an order. No
+// names, no status, nothing about the people (plan 7.3, T24).
+export async function tableHasLiveSession(tableId: string): Promise<boolean> {
+  const { rows } = await pool.query<{ live: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM public.table_sessions s
+        WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
+          AND NOT public.table_session_expired(s)) AS live`,
+    [tableId],
+  );
+  return rows[0].live;
+}
+
+// ---------------------------------------------------------------------------
+// Asking to join, and the answers
+// ---------------------------------------------------------------------------
+
+export type RequestJoinResult =
+  | { ok: true; token: string; requestId: string; deviceId: string; guestNumber: number; expiresAt: string }
+  | {
+      ok: false;
+      reason:
+        | "not_available"
+        | "table_unknown"
+        | "bad_name"
+        | "blocked"
+        | "already_here"
+        | "no_session"
+        | "too_many_requests";
+    };
+
+export async function requestJoin(input: {
+  businessId: string;
+  tableId: string;
+  nickname: string;
+  cookieToken?: string;
+}): Promise<RequestJoinResult> {
+  const nickname = cleanName(input.nickname);
+  if (!nickname) return { ok: false, reason: "bad_name" };
+
+  return withTransaction(async (db) => {
+    const available = await checkOrderingAvailable(db, input.businessId, input.tableId);
+    if (!available.ok) return available;
+
+    const known = await deviceByToken(db, input.cookieToken);
+    if (known?.blocked) return { ok: false, reason: "blocked" } as const;
+    if (await deviceInLiveSession(db, known)) return { ok: false, reason: "already_here" } as const;
+
+    const session = await closeIfExpired(db, await liveSession(db, input.tableId, true));
+    if (!session) return { ok: false, reason: "no_session" } as const;
+
+    const counts = await db.query<{ recent: number; pending: number }>(
+      `SELECT count(*) FILTER (WHERE created_at > now() - make_interval(mins => $2))::int AS recent,
+              count(*) FILTER (WHERE status = 'pending' AND expires_at > now())::int AS pending
+         FROM public.table_access_requests WHERE table_id = $1`,
+      [input.tableId, TABLE_WINDOW_MINUTES],
+    );
+    if (counts.rows[0].recent >= MAX_REQUESTS_PER_TABLE || counts.rows[0].pending >= MAX_OPEN_REQUESTS_PER_TABLE) {
+      return { ok: false, reason: "too_many_requests" } as const;
+    }
+
+    const number = await db.query<{ n: number }>(
+      `SELECT coalesce(max(guest_number), 0) + 1 AS n FROM public.table_session_devices WHERE session_id = $1`,
+      [session.id],
+    );
+    const token = newTableToken();
+    const device = await db.query<{ id: string }>(
+      `INSERT INTO public.table_session_devices
+         (business_id, table_id, session_id, token_hash, role, nickname, guest_number)
+       VALUES ($1, $2, $3, $4, 'visitor', $5, $6) RETURNING id`,
+      [input.businessId, input.tableId, session.id, hashTableToken(token), nickname, number.rows[0].n],
+    );
+    const request = await db.query<{ id: string; expires_at: string }>(
+      `INSERT INTO public.table_access_requests
+         (business_id, table_id, session_id, device_id, kind, payload_hash, status, expires_at)
+       VALUES ($1, $2, $3::uuid, $4::uuid, 'join', md5($3::text || ':' || $4::text), 'pending',
+               now() + make_interval(mins => coalesce(
+                 (SELECT request_expiry_minutes FROM public.business_settings WHERE business_id = $1), 5)))
+       RETURNING id, expires_at`,
+      [input.businessId, input.tableId, session.id, device.rows[0].id],
+    );
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [session.id]);
+    await audit(db, { businessId: input.businessId, sessionId: session.id, deviceId: device.rows[0].id, kind: "join_requested" });
+    return {
+      ok: true,
+      token,
+      requestId: request.rows[0].id,
+      deviceId: device.rows[0].id,
+      guestNumber: number.rows[0].n,
+      expiresAt: request.rows[0].expires_at,
+    } as const;
+  });
+}
+
+export type Answerer =
+  | { kind: "captain"; cookieToken: string }
+  | { kind: "owner"; userId: string; businessId: string };
+
+export type DecideResult =
+  | { ok: true; decision: "allow" | "decline" | "give_table" }
+  | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" };
+
+// "Allow", "Decline", and for the owner "Give the table to this phone". The first answer wins; an
+// answer to an expired or already answered request changes nothing and says so.
+export async function decideJoinRequest(input: {
+  requestId: string;
+  decision: "allow" | "decline" | "give_table";
+  by: Answerer;
+}): Promise<DecideResult> {
+  return withTransaction(async (db) => {
+    const found = await db.query<{
+      id: string;
+      business_id: string;
+      session_id: string | null;
+      device_id: string;
+      kind: string;
+      status: string;
+      expired: boolean;
+    }>(
+      `SELECT id, business_id, session_id, device_id, kind, status, (expires_at <= now()) AS expired
+         FROM public.table_access_requests WHERE id = $1`,
+      [input.requestId],
+    );
+    const request = found.rows[0];
+    if (!request || request.kind !== "join" || !request.session_id) return { ok: false, reason: "not_found" } as const;
+
+    // Who is answering, and may they.
+    let answeringDevice: DeviceRow | null = null;
+    let userId: string | null = null;
+    if (input.by.kind === "owner") {
+      if (input.by.businessId !== request.business_id) return { ok: false, reason: "not_found" } as const;
+      userId = input.by.userId;
+    } else {
+      if (input.decision === "give_table") return { ok: false, reason: "not_allowed" } as const;
+      answeringDevice = await deviceByToken(db, input.by.cookieToken);
+      const isCaptain =
+        answeringDevice?.role === "captain" && answeringDevice.session_id === request.session_id && !answeringDevice.blocked;
+      if (!isCaptain) return { ok: false, reason: "not_allowed" } as const;
+    }
+
+    if (request.status === "cancelled") return { ok: false, reason: "session_closed" } as const;
+    if (request.status !== "pending") return { ok: false, reason: "already_answered" } as const;
+
+    const session = await db.query<SessionRow>(
+      `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
+         FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,
+      [request.session_id],
+    );
+    const live = session.rows[0];
+    if (!live || live.status === "closed" || live.expired) {
+      if (live && live.status !== "closed") await closeIfExpired(db, live);
+      return { ok: false, reason: "session_closed" } as const;
+    }
+
+    // First answer wins.
+    const status = input.decision === "decline" ? "declined" : "approved";
+    const decided = await db.query(
+      `UPDATE public.table_access_requests
+          SET status = $2, decided_at = now(), decided_by = $3, decided_by_device = $4
+        WHERE id = $1 AND status = 'pending' AND expires_at > now()`,
+      [request.id, status, userId, answeringDevice?.id ?? null],
+    );
+    if (!decided.rowCount) {
+      return { ok: false, reason: request.expired ? "expired" : "already_answered" } as const;
+    }
+
+    if (input.decision === "decline") {
+      await db.query(
+        `UPDATE public.table_session_devices
+            SET role = 'removed', nickname = NULL, blocked_until = now() + make_interval(hours => $2)
+          WHERE id = $1`,
+        [request.device_id, BLOCK_HOURS],
+      );
+    } else if (input.decision === "allow") {
+      await db.query(
+        `UPDATE public.table_session_devices
+            SET role = 'member', verified_by = $2, admitted_by_device = $3
+          WHERE id = $1`,
+        [request.device_id, input.by.kind === "owner" ? "owner" : "captain", answeringDevice?.id ?? null],
+      );
+    } else {
+      // The owner gives the table to this phone: it becomes the captain, the old captain is removed
+      // and blocked (it is the squatter in the case this answer exists for).
+      if (live.captain_device_id) {
+        await db.query(
+          `UPDATE public.table_session_devices
+              SET role = 'removed', nickname = NULL, blocked_until = now() + make_interval(hours => $2)
+            WHERE id = $1`,
+          [live.captain_device_id, BLOCK_HOURS],
+        );
+      }
+      await db.query(
+        `UPDATE public.table_session_devices SET role = 'captain', verified_by = 'owner' WHERE id = $1`,
+        [request.device_id],
+      );
+      await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [live.id, request.device_id]);
+      await audit(db, { businessId: request.business_id, sessionId: live.id, userId, kind: "captain_changed" });
+    }
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [live.id]);
+    await audit(db, {
+      businessId: request.business_id,
+      sessionId: live.id,
+      deviceId: request.device_id,
+      userId,
+      kind: input.decision === "decline" ? "declined" : input.decision === "allow" ? "joined" : "table_given",
+    });
+    return { ok: true, decision: input.decision } as const;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Removing a member (plan 7.3)
+// ---------------------------------------------------------------------------
+
+export type RemoveResult =
+  | { ok: true }
+  | { ok: false; reason: "not_found" | "not_allowed" };
+
+// The captain removes a member they admitted themselves; a member admitted by the owner or by an
+// earlier captain can be removed only by the owner, so a newcomer cannot push out the people who
+// were there first. The removed browser is blocked from the table for a day, and its name is gone.
+export async function removeMember(input: {
+  sessionId: string;
+  guestNumber: number;
+  by: Answerer;
+}): Promise<RemoveResult> {
+  return withTransaction(async (db) => {
+    const target = await db.query<{
+      id: string;
+      business_id: string;
+      role: string;
+      verified_by: string | null;
+      admitted_by_device: string | null;
+    }>(
+      `SELECT d.id, d.business_id, d.role, d.verified_by, d.admitted_by_device
+         FROM public.table_session_devices d
+         JOIN public.table_sessions s ON s.id = d.session_id AND s.status <> 'closed'
+        WHERE d.session_id = $1 AND d.guest_number = $2 AND d.role IN ('member','visitor') FOR UPDATE OF d`,
+      [input.sessionId, input.guestNumber],
+    );
+    const member = target.rows[0];
+    if (!member) return { ok: false, reason: "not_found" } as const;
+
+    let userId: string | null = null;
+    if (input.by.kind === "owner") {
+      if (input.by.businessId !== member.business_id) return { ok: false, reason: "not_found" } as const;
+      userId = input.by.userId;
+    } else {
+      const captain = await deviceByToken(db, input.by.cookieToken);
+      const allowed =
+        captain?.role === "captain" &&
+        captain.session_id === input.sessionId &&
+        !captain.blocked &&
+        member.admitted_by_device === captain.id &&
+        member.verified_by === "captain";
+      if (!allowed) return { ok: false, reason: "not_allowed" } as const;
+    }
+
+    await db.query(
+      `UPDATE public.table_session_devices
+          SET role = 'removed', nickname = NULL, blocked_until = now() + make_interval(hours => $2)
+        WHERE id = $1`,
+      [member.id, BLOCK_HOURS],
+    );
+    await db.query(
+      `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
+        WHERE device_id = $1 AND status = 'pending'`,
+      [member.id],
+    );
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [input.sessionId]);
+    await audit(db, { businessId: member.business_id, sessionId: input.sessionId, deviceId: member.id, userId, kind: "removed" });
+    return { ok: true } as const;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// What a browser may see
+// ---------------------------------------------------------------------------
+
+export type MemberView =
+  | { state: "none" }
+  | { state: "visitor"; guestNumber: number; waiting: boolean }
+  | {
+      state: "member";
+      status: "draft" | "awaiting_staff" | "open";
+      tableId: string;
+      tableNumber: string;
+      you: { guestNumber: number; nickname: string | null; isCaptain: boolean };
+      members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
+      // join requests only the captain's own phone sees (names are for the people at the table)
+      joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
+    };
+
+// The reading side of the customer endpoints (plan 7.8): look the cookie up, treat a removed or
+// blocked browser, a closed session and an expired one as nothing.
+export async function readMemberView(cookieToken: string | undefined): Promise<MemberView> {
+  const device = await deviceByToken(pool, cookieToken);
+  if (!device || !device.session_id || device.blocked || device.role === "removed") return { state: "none" };
+
+  const { rows } = await pool.query<{
+    status: SessionRow["status"];
+    table_id: string;
+    table_number: string;
+    expired: boolean;
+  }>(
+    `SELECT s.status, s.table_id, coalesce(t.table_number, '?') AS table_number, public.table_session_expired(s) AS expired
+       FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
+      WHERE s.id = $1`,
+    [device.session_id],
+  );
+  const session = rows[0];
+  if (!session || session.status === "closed" || session.expired) return { state: "none" };
+
+  if (device.role === "visitor") {
+    const pending = await pool.query(
+      `SELECT 1 FROM public.table_access_requests WHERE device_id = $1 AND status = 'pending' AND expires_at > now()`,
+      [device.id],
+    );
+    return { state: "visitor", guestNumber: device.guest_number ?? 0, waiting: (pending.rowCount ?? 0) > 0 };
+  }
+
+  const members = await pool.query<{ guest_number: number; nickname: string | null; role: string }>(
+    `SELECT guest_number, nickname, role FROM public.table_session_devices
+      WHERE session_id = $1 AND role IN ('captain','member') ORDER BY guest_number`,
+    [device.session_id],
+  );
+  const isCaptain = device.role === "captain";
+  const joinRequests = isCaptain
+    ? await pool.query<{ id: string; guest_number: number; nickname: string | null; created_at: string }>(
+        `SELECT r.id, d.guest_number, d.nickname, r.created_at
+           FROM public.table_access_requests r
+           JOIN public.table_session_devices d ON d.id = r.device_id
+          WHERE r.session_id = $1 AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
+          ORDER BY r.created_at`,
+        [device.session_id],
+      )
+    : { rows: [] };
+  return {
+    state: "member",
+    status: session.status,
+    tableId: session.table_id,
+    tableNumber: session.table_number,
+    you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain },
+    members: members.rows.map((m) => ({ guestNumber: m.guest_number, nickname: m.nickname, isCaptain: m.role === "captain" })),
+    joinRequests: joinRequests.rows.map((r) => ({
+      requestId: r.id,
+      guestNumber: r.guest_number,
+      nickname: r.nickname,
+      askedAt: r.created_at,
+    })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// What staff may see: tables and guest numbers, never a name
+// ---------------------------------------------------------------------------
+
+export type OwnerRequestCard = {
+  request_id: string;
+  kind: "join";
+  table_id: string;
+  table_number: string;
+  guest_number: number;
+  asked_at: string;
+  expires_at: string;
+};
+
+// The owner's open questions. A join request reaches the owner only once the captain has been silent
+// for 60 seconds. Explicit columns: nothing here can carry a name (T24).
+export async function listOwnerRequests(businessId: string): Promise<OwnerRequestCard[]> {
+  const { rows } = await pool.query<OwnerRequestCard>(
+    `SELECT r.id AS request_id, r.kind, r.table_id, coalesce(t.table_number, '?') AS table_number,
+            d.guest_number, r.created_at AS asked_at, r.expires_at
+       FROM public.table_access_requests r
+       JOIN public.table_session_devices d ON d.id = r.device_id
+       JOIN public.table_sessions s ON s.id = r.session_id AND s.status <> 'closed'
+       LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
+      WHERE r.business_id = $1 AND r.status = 'pending' AND r.expires_at > now()
+        AND NOT public.table_session_expired(s)
+        AND r.created_at <= now() - make_interval(secs => $2)
+      ORDER BY r.created_at`,
+    [businessId, JOIN_OWNER_AFTER_SECONDS],
+  );
+  return rows;
+}
+
+export type StaffSession = {
+  session_id: string;
+  table_id: string;
+  table_number: string;
+  status: "draft" | "awaiting_staff" | "open";
+  guest_numbers: number[];
+};
+
+// Live sessions for the owner's tables screen. A draft is not shown to staff (nothing in it is theirs
+// to see yet), so only awaiting and open sessions appear, and only as guest numbers.
+export async function readStaffSessions(businessId: string): Promise<StaffSession[]> {
+  const { rows } = await pool.query<StaffSession>(
+    `SELECT s.id AS session_id, s.table_id, coalesce(t.table_number, '?') AS table_number, s.status,
+            coalesce((SELECT array_agg(d.guest_number ORDER BY d.guest_number)
+                        FROM public.table_session_devices d
+                       WHERE d.session_id = s.id AND d.role IN ('captain','member')), '{}') AS guest_numbers
+       FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
+      WHERE s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)
+      ORDER BY t.table_number`,
+    [businessId],
+  );
+  return rows;
+}
+
+// ---------------------------------------------------------------------------
+// Owner actions and the follow-up sweep
+// ---------------------------------------------------------------------------
+
+// Owner reset or close of a table's live session. A reset also clears the table's blocked browsers
+// ("the owner can undo this with Reset", plan 7.5); a plain close leaves them blocked.
+export async function closeTableSession(input: {
+  businessId: string;
+  tableId: string;
+  userId: string;
+  reason: "owner_closed" | "owner_reset";
+}): Promise<{ closed: boolean }> {
+  return withTransaction(async (db) => {
+    const session = await liveSession(db, input.tableId, true);
+    let closed = false;
+    if (session && session.business_id === input.businessId) {
+      closed = await closeSession(db, session.id, input.reason, { userId: input.userId });
+    }
+    if (input.reason === "owner_reset") {
+      await db.query(
+        `UPDATE public.table_session_devices SET blocked_until = NULL
+          WHERE table_id = $1 AND business_id = $2 AND blocked_until IS NOT NULL`,
+        [input.tableId, input.businessId],
+      );
+    }
+    return { closed };
+  });
+}
+
+// The scheduler's follow-up: close every session whose time has run out and mark requests that were
+// not answered in time. Nothing a person can see depends on this running promptly (reads check
+// expiry themselves).
+export async function sweepExpiredSessions(): Promise<{ closed: number; expiredRequests: number }> {
+  return withTransaction(async (db) => {
+    const due = await db.query<{ id: string; status: SessionRow["status"] }>(
+      `SELECT s.id, s.status FROM public.table_sessions s
+        WHERE s.status IN ('draft','awaiting_staff','open') AND public.table_session_expired(s) FOR UPDATE`,
+    );
+    let closed = 0;
+    for (const s of due.rows) {
+      if (await closeSession(db, s.id, s.status === "open" ? "idle" : "draft_ended")) closed++;
+    }
+    const expired = await db.query(
+      `UPDATE public.table_access_requests SET status = 'expired'
+        WHERE status = 'pending' AND expires_at <= now()`,
+    );
+    return { closed, expiredRequests: expired.rowCount ?? 0 };
+  });
+}
