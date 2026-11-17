@@ -406,12 +406,17 @@ async function insertSubmission(
 
 async function insertLines(
   client: PoolClient,
-  args: { businessId: string; orderId: string; submissionId: string; lines: NewLine[] },
+  args: {
+    businessId: string;
+    orderId: string;
+    submissionId: string;
+    lines: Array<NewLine & { addedByDeviceId?: string | null }>;
+  },
 ): Promise<void> {
   if (args.lines.length === 0) return;
   const values: unknown[] = [];
   const tuples = args.lines.map((l, i) => {
-    const base = i * 10;
+    const base = i * 11;
     values.push(
       args.businessId,
       args.orderId,
@@ -423,8 +428,9 @@ async function insertLines(
       l.unit_price,
       l.quantity,
       l.note ?? null,
+      l.addedByDeviceId ?? null,
     );
-    const slots = Array.from({ length: 10 }, (_, k) => `$${base + k + 1}`);
+    const slots = Array.from({ length: 11 }, (_, k) => `$${base + k + 1}`);
     // The station is decided now, when the line is placed, and copied onto it like the name and
     // price snapshot: a later menu change never moves work that is already in a queue (plan 12).
     return `(${slots.join(", ")}, 'pending', public.effective_station($${base + 1}, $${base + 4}))`;
@@ -432,10 +438,80 @@ async function insertLines(
   await client.query(
     `INSERT INTO public.order_items
        (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
-        unit_price, quantity, note, status, station)
+        unit_price, quantity, note, added_by_device_id, status, station)
      VALUES ${tuples.join(", ")}`,
     values,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Customer orders: the lines of an accepted submission (plan 7.2, 8.2)
+// ---------------------------------------------------------------------------
+
+// What the owner's Accept does to the orders: the held submission's lines become the table's order.
+// Runs inside the caller's transaction, so Accept, the order and the session change together.
+// A table that already has an unpaid tab (a staff order, or an earlier party's) is not silently added
+// to: the owner has to choose to continue it (plan 7.4), so the answer is "unpaid_tab" with the sum.
+export async function placeAcceptedCustomerLines(
+  client: PoolClient,
+  input: {
+    businessId: string;
+    tableId: string;
+    submissionId: string;
+    decidedBy: string;
+    lines: Array<NewLine & { addedByDeviceId: string }>;
+    continueExistingTab: boolean;
+  },
+): Promise<
+  | { ok: true; order: Order; appended: boolean }
+  | { ok: false; code: "unpaid_tab"; tabTotal: number }
+  | ServiceError
+> {
+  const existing = await client.query<{ id: string; total: number }>(
+    `SELECT id, total FROM public.orders
+      WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' FOR UPDATE`,
+    [input.businessId, input.tableId],
+  );
+
+  let orderId: string;
+  let appended = false;
+  if (existing.rows[0]) {
+    if (!input.continueExistingTab) {
+      return { ok: false, code: "unpaid_tab", tabTotal: Number(existing.rows[0].total) };
+    }
+    orderId = existing.rows[0].id;
+    const conflict = await syncFromLegacyWriter(client, orderId);
+    if (conflict) return conflict;
+    appended = true;
+  } else {
+    const rates = await client.query<{ gst_rate: number; service_charge_rate: number }>(
+      `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
+      [input.businessId],
+    );
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO public.orders
+         (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+       VALUES ($1, $2, '[]'::jsonb, NULL, 0, $3, $4, 0, 'pending')
+       RETURNING id`,
+      [input.businessId, input.tableId, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0],
+    );
+    orderId = inserted.rows[0].id;
+  }
+
+  await client.query(
+    `UPDATE public.order_submissions
+        SET status = 'accepted', order_id = $3, decided_at = now(), decided_by = $4
+      WHERE id = $1 AND business_id = $2`,
+    [input.submissionId, input.businessId, orderId, input.decidedBy],
+  );
+  await insertLines(client, {
+    businessId: input.businessId,
+    orderId,
+    submissionId: input.submissionId,
+    lines: input.lines,
+  });
+  const order = await refreshOrder(client, input.businessId, orderId);
+  return { ok: true, order, appended };
 }
 
 // pg errors that have a plain-words answer.

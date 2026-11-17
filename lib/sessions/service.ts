@@ -35,7 +35,7 @@ const MAX_REQUESTS_PER_TABLE = 5;
 const MAX_OPEN_REQUESTS_PER_TABLE = 3;
 const TABLE_WINDOW_MINUTES = 10;
 
-type Db = Pick<PoolClient, "query">;
+export type Db = Pick<PoolClient, "query">;
 
 type SessionRow = {
   id: string;
@@ -62,7 +62,7 @@ const cleanName = (raw: string): string | null => {
   return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
 };
 
-async function audit(
+export async function audit(
   db: Db,
   event: { businessId: string; sessionId: string | null; deviceId?: string | null; userId?: string | null; kind: string; detail?: object },
 ): Promise<void> {
@@ -93,17 +93,84 @@ export async function closeSession(
   return true;
 }
 
+// What happens to a session that is waiting for the owner when the owner is slow or has said No
+// (plan 7.2). Both are decided where the session is read, like expiry, so nothing depends on a timer:
+//   - the request was not answered within its expiry: the first order is withdrawn, the list is
+//     unlocked with every row back as it was (version bumped, so a stale send is refused) and the
+//     session is a draft again ("please ask at the counter");
+//   - the owner said No and the undo window has passed: the session closes as 'declined' (names
+//     cleared by the close trigger). The owner's undo is handled in first-order.ts.
+export async function settleSession(db: Db, sessionId: string): Promise<void> {
+  const { rows } = await db.query<{
+    req_id: string | null;
+    req_status: string | null;
+    submission_id: string | null;
+    req_expired: boolean | null;
+    undo_over: boolean | null;
+  }>(
+    `SELECT r.id AS req_id, r.status AS req_status, r.submission_id,
+            (r.expires_at <= now()) AS req_expired,
+            (r.decided_at IS NOT NULL
+               AND r.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) <= now()) AS undo_over
+       FROM public.table_sessions s
+       LEFT JOIN LATERAL (
+         SELECT * FROM public.table_access_requests
+          WHERE session_id = s.id AND kind = 'first_order' ORDER BY created_at DESC LIMIT 1) r ON true
+       LEFT JOIN public.business_settings bs ON bs.business_id = s.business_id
+      WHERE s.id = $1 AND s.status = 'awaiting_staff'
+      FOR UPDATE OF s`,
+    [sessionId],
+  );
+  const row = rows[0];
+  if (!row) return;
+  if (row.req_status === "declined" && row.undo_over) {
+    await closeSession(db, sessionId, "declined");
+    return;
+  }
+  if (row.req_status === "pending" && row.req_expired) {
+    await db.query(`UPDATE public.table_access_requests SET status = 'expired' WHERE id = $1`, [row.req_id]);
+    await returnFirstOrderToDraft(db, sessionId, row.submission_id);
+  }
+}
+
+// The first order did not go ahead (expired, or taken back): its rows return to the list and the
+// session is a draft again. Also used when a Decline is undone into a withdrawn order.
+export async function returnFirstOrderToDraft(db: Db, sessionId: string, submissionId: string | null): Promise<void> {
+  if (submissionId) {
+    await db.query(
+      `UPDATE public.basket_items
+          SET consumed_by_submission_id = NULL, consumed_at = NULL, version = version + 1, updated_at = now()
+        WHERE session_id = $1 AND consumed_by_submission_id = $2`,
+      [sessionId, submissionId],
+    );
+    await db.query(
+      `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
+      [submissionId],
+    );
+  }
+  await db.query(
+    `UPDATE public.table_sessions SET status = 'draft', last_activity_at = now() WHERE id = $1 AND status = 'awaiting_staff'`,
+    [sessionId],
+  );
+}
+
 // The live session of a table, with whether its time has run out.
 async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
-  const { rows } = await db.query<SessionRow>(
-    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id,
-            public.table_session_expired(s) AS expired
-       FROM public.table_sessions s
-      WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
-      ${lock ? "FOR UPDATE" : ""}`,
-    [tableId],
-  );
-  return rows[0] ?? null;
+  const select = () =>
+    db.query<SessionRow>(
+      `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id,
+              public.table_session_expired(s) AS expired
+         FROM public.table_sessions s
+        WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
+        ${lock ? "FOR UPDATE" : ""}`,
+      [tableId],
+    );
+  const first = (await select()).rows[0] ?? null;
+  if (first?.status === "awaiting_staff") {
+    await settleSession(db, first.id);
+    return (await select()).rows[0] ?? null;
+  }
+  return first;
 }
 
 // An expired live session is closed (names cleared) before anything else looks at the table.
@@ -157,6 +224,35 @@ async function deviceInLiveSession(db: Db, device: DeviceRow | null): Promise<De
   );
   const s = rows[0];
   return s && s.status !== "closed" && !s.expired && device.role !== "removed" ? device : null;
+}
+
+export type Member = {
+  device: { id: string; role: "captain" | "member"; guestNumber: number };
+  session: { id: string; businessId: string; tableId: string; status: "draft" | "awaiting_staff" | "open" };
+};
+
+// What every customer endpoint does first (plan 7.8): the cookie must belong to an admitted member of a
+// live session that has not run out. An expired session is closed here, names and all.
+export async function resolveMember(db: Db, cookieToken: string | undefined): Promise<Member | null> {
+  const device = await deviceByToken(db, cookieToken);
+  if (!device || !device.session_id || device.blocked) return null;
+  if (device.role !== "captain" && device.role !== "member") return null;
+  await settleSession(db, device.session_id);
+  const { rows } = await db.query<SessionRow>(
+    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
+       FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,
+    [device.session_id],
+  );
+  const session = rows[0];
+  if (!session || session.status === "closed") return null;
+  if (session.expired) {
+    await closeSession(db, session.id, session.status === "open" ? "idle" : "draft_ended");
+    return null;
+  }
+  return {
+    device: { id: device.id, role: device.role, guestNumber: device.guest_number ?? 0 },
+    session: { id: session.id, businessId: session.business_id, tableId: session.table_id, status: session.status as Member["session"]["status"] },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -369,6 +465,7 @@ export async function decideJoinRequest(input: {
     }
 
     if (request.status === "cancelled") return { ok: false, reason: "session_closed" } as const;
+    if (request.status === "expired") return { ok: false, reason: "expired" } as const;
     if (request.status !== "pending") return { ok: false, reason: "already_answered" } as const;
 
     const session = await db.query<SessionRow>(
@@ -526,6 +623,8 @@ export type MemberView =
 export async function readMemberView(cookieToken: string | undefined): Promise<MemberView> {
   const device = await deviceByToken(pool, cookieToken);
   if (!device || !device.session_id || device.blocked || device.role === "removed") return { state: "none" };
+  const sessionIdOfDevice = device.session_id;
+  await withTransaction((db) => settleSession(db, sessionIdOfDevice));
 
   const { rows } = await pool.query<{
     status: SessionRow["status"];

@@ -1,0 +1,208 @@
+// The shared list of a table ("Our order", plan 7.2 and 8.2): the unsent dishes everyone admitted to
+// the table can see, add to and change, kept on the server with its draft or session. Names are shown
+// only to the people at the table, from the member record; a row stores no name.
+
+import { pool, withTransaction } from "@/lib/db";
+import { resolveMember, audit, type Db } from "@/lib/sessions/service";
+
+export const MAX_ROWS_IN_LIST = 30;
+export const MAX_QUANTITY = 20;
+export const MAX_NOTE_LENGTH = 200;
+
+export type BasketError =
+  | "not_a_member"
+  | "list_locked"
+  | "bad_quantity"
+  | "note_too_long"
+  | "dish_unavailable"
+  | "list_full"
+  | "not_found"
+  | "not_allowed"
+  | "row_changed";
+
+type Result<T = object> = ({ ok: true } & T) | { ok: false; reason: BasketError };
+
+const validQuantity = (q: number) => Number.isInteger(q) && q >= 1 && q <= MAX_QUANTITY;
+const cleanNote = (note: string | null | undefined) => {
+  const trimmed = note?.trim() ?? "";
+  return trimmed === "" ? null : trimmed;
+};
+
+// A dish can be put on the list when it is this restaurant's, available, in an active category, and
+// the size belongs to it.
+export async function dishIsOrderable(db: Db, businessId: string, menuItemId: string, sizeId: string): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM public.menu_items mi
+       JOIN public.menu_categories mc ON mc.id = mi.category_id
+       JOIN public.menu_item_sizes sz ON sz.item_id = mi.id
+      WHERE mi.id = $1 AND sz.id = $2 AND mc.business_id = $3
+        AND coalesce(mi.is_available, true) AND coalesce(mc.is_active, true)`,
+    [menuItemId, sizeId, businessId],
+  );
+  return rows.length > 0;
+}
+
+export async function addToBasket(input: {
+  cookieToken: string | undefined;
+  menuItemId: string;
+  sizeId: string;
+  quantity: number;
+  note?: string | null;
+}): Promise<Result<{ rowId: string }>> {
+  if (!validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
+  const note = cleanNote(input.note);
+  if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
+
+  return withTransaction(async (db) => {
+    const member = await resolveMember(db, input.cookieToken);
+    if (!member) return { ok: false, reason: "not_a_member" } as const;
+    // While the first order waits for the owner, nothing is added: the owner is deciding on this content.
+    if (member.session.status === "awaiting_staff") return { ok: false, reason: "list_locked" } as const;
+    if (!(await dishIsOrderable(db, member.session.businessId, input.menuItemId, input.sizeId))) {
+      return { ok: false, reason: "dish_unavailable" } as const;
+    }
+    const count = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM public.basket_items WHERE session_id = $1 AND consumed_by_submission_id IS NULL`,
+      [member.session.id],
+    );
+    if (count.rows[0].n >= MAX_ROWS_IN_LIST) return { ok: false, reason: "list_full" } as const;
+
+    // Two portions of the same dish are two rows on purpose (plan 8.2).
+    const row = await db.query<{ id: string }>(
+      `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity, note)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note],
+    );
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [member.session.id]);
+    return { ok: true, rowId: row.rows[0].id } as const;
+  });
+}
+
+// Who may change or remove a row: the member who added it, and the captain for any row.
+async function ownRowOrCaptain(db: Db, cookieToken: string | undefined, rowId: string) {
+  const member = await resolveMember(db, cookieToken);
+  if (!member) return { ok: false as const, reason: "not_a_member" as const };
+  if (member.session.status === "awaiting_staff") return { ok: false as const, reason: "list_locked" as const };
+  const { rows } = await db.query<{ id: string; device_id: string; version: number }>(
+    `SELECT id, device_id, version FROM public.basket_items
+      WHERE id = $1 AND session_id = $2 AND consumed_by_submission_id IS NULL FOR UPDATE`,
+    [rowId, member.session.id],
+  );
+  const row = rows[0];
+  if (!row) return { ok: false as const, reason: "not_found" as const };
+  if (row.device_id !== member.device.id && member.device.role !== "captain") return { ok: false as const, reason: "not_allowed" as const };
+  return { ok: true as const, member, row };
+}
+
+export async function updateBasketRow(input: {
+  cookieToken: string | undefined;
+  rowId: string;
+  quantity?: number;
+  note?: string | null;
+}): Promise<Result<{ version: number }>> {
+  if (input.quantity !== undefined && !validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
+  const note = input.note === undefined ? undefined : cleanNote(input.note);
+  if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
+
+  return withTransaction(async (db) => {
+    const found = await ownRowOrCaptain(db, input.cookieToken, input.rowId);
+    if (!found.ok) return { ok: false, reason: found.reason } as const;
+    // The version moves on every change, so a Send that reviewed the old row is refused (plan 14.3).
+    const updated = await db.query<{ version: number }>(
+      `UPDATE public.basket_items
+          SET quantity = coalesce($2, quantity),
+              note = CASE WHEN $3::boolean THEN $4 ELSE note END,
+              version = version + 1, updated_at = now()
+        WHERE id = $1 RETURNING version`,
+      [input.rowId, input.quantity ?? null, note !== undefined, note ?? null],
+    );
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
+    return { ok: true, version: updated.rows[0].version } as const;
+  });
+}
+
+export async function removeBasketRow(input: { cookieToken: string | undefined; rowId: string }): Promise<Result> {
+  return withTransaction(async (db) => {
+    const found = await ownRowOrCaptain(db, input.cookieToken, input.rowId);
+    if (!found.ok) return { ok: false, reason: found.reason } as const;
+    await db.query(`DELETE FROM public.basket_items WHERE id = $1`, [input.rowId]);
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
+    await audit(db, { businessId: found.member.session.businessId, sessionId: found.member.session.id, deviceId: found.member.device.id, kind: "basket_removed" });
+    return { ok: true } as const;
+  });
+}
+
+export type BasketRow = {
+  id: string;
+  version: number;
+  menuItemId: string;
+  sizeId: string;
+  itemName: string;
+  sizeName: string;
+  unitPrice: number;
+  quantity: number;
+  note: string | null;
+  // who added it: the number for everyone, the name only because the reader is at the table
+  addedBy: { guestNumber: number; nickname: string | null };
+  mine: boolean;
+  available: boolean;
+};
+
+export type BasketView = {
+  locked: boolean;
+  rows: BasketRow[];
+  subtotal: number;
+  total: number; // with the restaurant's tax and service charge
+};
+
+export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate: number) =>
+  subtotal + (subtotal * gstRate) / 100 + (subtotal * serviceRate) / 100;
+
+// Our order as a member sees it (unsent rows only). Prices come from the menu now, so a price change
+// shows before sending. Nothing for a browser that is not admitted.
+export async function readBasket(cookieToken: string | undefined): Promise<BasketView | null> {
+  const member = await withTransaction((db) => resolveMember(db, cookieToken));
+  if (!member) return null;
+  const { rows } = await pool.query<{
+    id: string; version: number; menu_item_id: string; size_id: string; item_name: string; size_name: string;
+    unit_price: number; quantity: number; note: string | null; guest_number: number; nickname: string | null;
+    device_id: string; available: boolean;
+  }>(
+    `SELECT b.id, b.version, b.menu_item_id, b.size_id, coalesce(mi.name, '?') AS item_name,
+            coalesce(sz.size_name, '?') AS size_name, coalesce(sz.price, 0) AS unit_price, b.quantity, b.note,
+            d.guest_number, d.nickname, b.device_id,
+            (mi.id IS NOT NULL AND sz.id IS NOT NULL AND coalesce(mi.is_available, true) AND coalesce(mc.is_active, true)) AS available
+       FROM public.basket_items b
+       JOIN public.table_session_devices d ON d.id = b.device_id
+       LEFT JOIN public.menu_items mi ON mi.id = b.menu_item_id
+       LEFT JOIN public.menu_categories mc ON mc.id = mi.category_id
+       LEFT JOIN public.menu_item_sizes sz ON sz.id = b.size_id AND sz.item_id = b.menu_item_id
+      WHERE b.session_id = $1 AND b.consumed_by_submission_id IS NULL
+      ORDER BY b.created_at, b.id`,
+    [member.session.id],
+  );
+  const rates = await pool.query<{ gst_rate: number; service_charge_rate: number }>(
+    `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
+    [member.session.businessId],
+  );
+  const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
+  return {
+    locked: member.session.status === "awaiting_staff",
+    rows: rows.map((r) => ({
+      id: r.id,
+      version: r.version,
+      menuItemId: r.menu_item_id,
+      sizeId: r.size_id,
+      itemName: r.item_name,
+      sizeName: r.size_name,
+      unitPrice: Number(r.unit_price),
+      quantity: r.quantity,
+      note: r.note,
+      addedBy: { guestNumber: r.guest_number, nickname: r.nickname },
+      mine: r.device_id === member.device.id,
+      available: r.available,
+    })),
+    subtotal,
+    total: totalWithCharges(subtotal, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0),
+  };
+}
