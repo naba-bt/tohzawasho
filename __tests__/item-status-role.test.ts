@@ -34,13 +34,16 @@ vi.mock("@/lib/auth/business", () => ({
   })),
 }));
 // The status change runs in lib/orders/service.ts inside a transaction. The database is replaced by
-// a client that answers the four statements it makes, so the real service code (find the line, check
+// a client that answers the statements it makes, so the real service code (find the line, check
 // the role rule, change it) is what these tests run.
 vi.mock("@/lib/db", () => {
   const client = {
     async query(sql: string) {
       if (/FROM public\.orders\s+WHERE id = \$1 AND business_id = \$2 FOR UPDATE/.test(sql)) {
         return { rows: [{ payment_status: state.paymentStatus, special_note: null }] };
+      }
+      if (sql.includes("sub.source = 'customer'")) {
+        return { rows: [] }; // the line is not inside a customer's undo time (a staff line)
       }
       if (sql.includes("FROM public.order_items i")) {
         return {
