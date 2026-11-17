@@ -223,17 +223,23 @@ export type DecideFirstOrderResult =
       unavailable?: string[];
     };
 
-export async function decideFirstOrder(input: {
-  requestId: string;
-  businessId: string;
-  userId: string;
-  decision: FirstOrderDecision;
-  // Accept over an unpaid tab: only when the owner chose to carry on with it
-  continueUnpaidTab?: boolean;
-  // The total the owner saw on the card. Accept refuses if the menu prices have moved since, so the
-  // owner never accepts a different total than the one in front of them.
-  expectedTotal?: number;
-}): Promise<DecideFirstOrderResult> {
+export async function decideFirstOrder(
+  input: {
+    requestId: string;
+    businessId: string;
+    userId: string;
+  } & (
+    | {
+        decision: "accept";
+        // The total the owner saw on the card. Required: Accept refuses if the menu prices have moved
+        // since, so the owner never accepts a different total than the one in front of them.
+        expectedTotal: number;
+        // Accept over an unpaid tab: only when the owner chose to carry on with it
+        continueUnpaidTab?: boolean;
+      }
+    | { decision: "decline" | "undo_decline" }
+  ),
+): Promise<DecideFirstOrderResult> {
   return withTransaction(async (db): Promise<DecideFirstOrderResult> => {
     // Lock the session before the request, the same order settleSession and closeSession use, so an
     // answer at the exact second of expiry cannot deadlock with the expiry.
@@ -354,7 +360,7 @@ export async function decideFirstOrder(input: {
       rates.rows[0]?.gst_rate ?? 0,
       rates.rows[0]?.service_charge_rate ?? 0,
     );
-    if (input.expectedTotal === undefined || Math.abs(newTotal - input.expectedTotal) > 0.005) {
+    if (input.decision !== "accept" || Math.abs(newTotal - input.expectedTotal) > 0.005) {
       return { ok: false, reason: "price_changed", newTotal };
     }
 
