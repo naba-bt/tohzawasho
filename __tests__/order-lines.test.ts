@@ -34,6 +34,7 @@ const line = (over: Partial<LineRow> & { id: string }): LineRow => ({
   quantity: 1,
   status: "pending",
   note: null,
+  station: "kitchen",
   ...over,
 });
 
