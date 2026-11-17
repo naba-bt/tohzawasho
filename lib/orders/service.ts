@@ -528,6 +528,38 @@ export async function placeAcceptedCustomerLines(
   return { ok: true, order, appended };
 }
 
+// "Nobody at this table?" (plan 7.5): every line that the session's submissions put on the order(s) is
+// cancelled while it is still in play (pending, preparing or ready; a served line stays, the food is
+// gone). Runs inside the caller's transaction. Returns the number of lines cancelled.
+export async function cancelSessionLines(
+  client: PoolClient,
+  input: { businessId: string; sessionId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const orders = await client.query<{ order_id: string }>(
+    `SELECT DISTINCT i.order_id FROM public.order_items i
+       JOIN public.order_submissions s ON s.id = i.submission_id AND s.business_id = i.business_id
+      WHERE s.session_id = $1 AND i.business_id = $2`,
+    [input.sessionId, input.businessId],
+  );
+  let cancelled = 0;
+  for (const { order_id } of orders.rows) {
+    if (!(await lockOrder(client, input.businessId, order_id))) continue;
+    const conflict = await syncFromLegacyWriter(client, order_id);
+    if (conflict) return conflict;
+    const result = await client.query(
+      `UPDATE public.order_items i
+          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+         FROM public.order_submissions s
+        WHERE s.id = i.submission_id AND s.business_id = i.business_id AND s.session_id = $1
+          AND i.business_id = $2 AND i.order_id = $4 AND i.status IN ('pending','preparing','ready')`,
+      [input.sessionId, input.businessId, input.reason, order_id],
+    );
+    cancelled += result.rowCount ?? 0;
+    await refreshOrder(client, input.businessId, order_id);
+  }
+  return { ok: true, cancelled };
+}
+
 // pg errors that have a plain-words answer.
 function describeDbError(error: unknown): ServiceError | null {
   const code = (error as { code?: string } | null)?.code;

@@ -173,10 +173,37 @@ async function liveSession(db: Db, tableId: string, lock = false): Promise<Sessi
   return first;
 }
 
+// An empty tab (everything on it was cancelled or undone) is closed at Nu. 0 as written off with the
+// reason 'empty', so it never blocks the next party and never shows in revenue (plan 7.4).
+export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string): Promise<void> {
+  await db.query(
+    `UPDATE public.orders o
+        SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty',
+            items = '[]'::jsonb, subtotal = 0, total = 0, updated_at = now()
+      WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'
+        AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id AND i.status <> 'cancelled')`,
+    [businessId, tableId],
+  );
+}
+
+// Close a session whose time has run out, for the reason the database gives (draft_ended, idle or
+// empty_timeout). An empty open session also closes its empty tab. Returns whether it closed anything.
+export async function closeExpiredSession(db: Db, sessionId: string): Promise<boolean> {
+  const { rows } = await db.query<{ reason: CloseReason | null; business_id: string; table_id: string }>(
+    `SELECT public.table_session_expiry_reason(s) AS reason, s.business_id, s.table_id
+       FROM public.table_sessions s WHERE s.id = $1 AND s.status <> 'closed'`,
+    [sessionId],
+  );
+  const row = rows[0];
+  if (!row?.reason) return false;
+  if (row.reason === "empty_timeout") await writeOffEmptyTab(db, row.business_id, row.table_id);
+  return closeSession(db, sessionId, row.reason);
+}
+
 // An expired live session is closed (names cleared) before anything else looks at the table.
 async function closeIfExpired(db: Db, session: SessionRow | null): Promise<SessionRow | null> {
   if (!session || !session.expired) return session;
-  await closeSession(db, session.id, session.status === "open" ? "idle" : "draft_ended");
+  await closeExpiredSession(db, session.id);
   return null;
 }
 
@@ -246,7 +273,7 @@ export async function resolveMember(db: Db, cookieToken: string | undefined): Pr
   const session = rows[0];
   if (!session || session.status === "closed") return null;
   if (session.expired) {
-    await closeSession(db, session.id, session.status === "open" ? "idle" : "draft_ended");
+    await closeExpiredSession(db, session.id);
     return null;
   }
   return {
@@ -771,13 +798,13 @@ export async function closeTableSession(input: {
 // expiry themselves).
 export async function sweepExpiredSessions(): Promise<{ closed: number; expiredRequests: number }> {
   return withTransaction(async (db) => {
-    const due = await db.query<{ id: string; status: SessionRow["status"] }>(
-      `SELECT s.id, s.status FROM public.table_sessions s
+    const due = await db.query<{ id: string }>(
+      `SELECT s.id FROM public.table_sessions s
         WHERE s.status IN ('draft','awaiting_staff','open') AND public.table_session_expired(s) FOR UPDATE`,
     );
     let closed = 0;
     for (const s of due.rows) {
-      if (await closeSession(db, s.id, s.status === "open" ? "idle" : "draft_ended")) closed++;
+      if (await closeExpiredSession(db, s.id)) closed++;
     }
     const expired = await db.query(
       `UPDATE public.table_access_requests SET status = 'expired'

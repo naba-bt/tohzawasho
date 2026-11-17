@@ -31,7 +31,7 @@ export interface Order {
   gst_rate: number;
   service_charge_rate: number;
   total: number;
-  payment_status: "pending" | "completed";
+  payment_status: "pending" | "completed" | "written_off";
   created_at: string;
   updated_at: string;
 }

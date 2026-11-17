@@ -234,8 +234,9 @@ export async function decideFirstOrder(
         // The total the owner saw on the card. Required: Accept refuses if the menu prices have moved
         // since, so the owner never accepts a different total than the one in front of them.
         expectedTotal: number;
-        // Accept over an unpaid tab: only when the owner chose to carry on with it
-        continueUnpaidTab?: boolean;
+        // Accept over an unpaid tab (plan 7.4) needs the owner's choice: carry on with that tab, or write
+        // it off (it is closed as written_off, "new_party") and start this party on a fresh order.
+        unpaidTab?: "continue" | "write_off";
       }
     | { decision: "decline" | "undo_decline" }
   ),
@@ -364,13 +365,22 @@ export async function decideFirstOrder(
       return { ok: false, reason: "price_changed", newTotal };
     }
 
+    if (input.unpaidTab === "write_off") {
+      await db.query(
+        `UPDATE public.orders
+            SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3,
+                write_off_reason = 'new_party', updated_at = now()
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+        [input.businessId, request.table_id, input.userId],
+      );
+    }
     const placed = await placeAcceptedCustomerLines(db, {
       businessId: input.businessId,
       tableId: request.table_id,
       submissionId,
       decidedBy: input.userId,
       lines,
-      continueExistingTab: input.continueUnpaidTab === true,
+      continueExistingTab: input.unpaidTab === "continue",
     });
     if (!placed.ok) {
       if (placed.code === "unpaid_tab") return { ok: false, reason: "unpaid_tab", tabTotal: placed.tabTotal };
