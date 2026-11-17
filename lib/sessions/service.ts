@@ -207,8 +207,9 @@ export async function lockAndReconcileTableOrders(db: Db, tableId: string): Prom
 // differs, everything this attempt locked is released (a savepoint rollback) BEFORE the next attempt
 // waits for the new table's order: keeping the session lock while waiting for an order would reverse
 // the lock order and could deadlock with a payment. A caller that already holds the order and the
-// session (the join, member and decision paths take them in that order first) cannot see a mismatch,
-// because a move needs the order they hold. "gone" is a session that is closed or missing, "busy" a
+// session (the callers that take them through this helper first) cannot see a mismatch, because a
+// move needs the order they hold. Callers must therefore come here BEFORE any session lock, and not
+// lock orders from a table id they read earlier. "gone" is a session that is closed or missing, "busy" a
 // session that kept moving between tables.
 export type LockedSession = { business_id: string; table_id: string; status: string };
 
@@ -355,7 +356,10 @@ export async function resolveMember(db: Db, cookieToken: string | undefined): Pr
   const device = await deviceByToken(db, cookieToken);
   if (!device || !device.session_id || device.blocked) return null;
   if (device.role !== "captain" && device.role !== "member") return null;
-  await lockTableOrders(db, device.table_id); // order before session
+  // The order, then the session, for the table the session is at NOW (the device row's table may be
+  // stale: a move can commit after it was read).
+  const locked = await lockSessionOrderFirst(db, device.session_id);
+  if (locked === "gone" || locked === "busy") return null;
   await settleSession(db, device.session_id);
   const { rows } = await db.query<SessionRow>(
     `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
@@ -543,7 +547,7 @@ export type Answerer =
 
 export type DecideResult =
   | { ok: true; decision: "allow" | "decline" | "give_table" }
-  | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" };
+  | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" | "busy" };
 
 // "Allow", "Decline", and for the owner "Give the table to this phone". The first answer wins; an
 // answer to an expired or already answered request changes nothing and says so.
@@ -588,7 +592,10 @@ export async function decideJoinRequest(input: {
     if (request.status === "expired") return { ok: false, reason: "expired" } as const;
     if (request.status !== "pending") return { ok: false, reason: "already_answered" } as const;
 
-    await lockTableOrders(db, request.table_id); // order before session
+    // order, then session, for the table the session is at now (the request's table may be stale)
+    const locked = await lockSessionOrderFirst(db, request.session_id);
+    if (locked === "busy") return { ok: false, reason: "busy" } as const;
+    if (locked === "gone") return { ok: false, reason: "session_closed" } as const;
     const session = await db.query<SessionRow>(
       `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
          FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,

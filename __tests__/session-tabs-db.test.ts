@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -557,23 +557,19 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect((await db.query(`SELECT 1 FROM public.orders WHERE payment_status = 'pending'`)).rowCount).toBe(0);
       });
 
-      it("a move that commits between the expiry's first read and its first lock does not leave it holding the session while it waits for the new order", async () => {
-        const { orderId } = await openTable();
-        await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours'`);
-        const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
-
-        // the expiry's own connection, paused right after it read the session's table (nothing is faked)
-        const expiry = new pg.Client({ connectionString: process.env.DATABASE_URL });
-        await expiry.connect();
+      // A real connection that stops right after the first query containing `match` returns, until
+      // resume() is called (nothing is faked: the query ran and its real result is what the code sees).
+      function parkedClient(match: string) {
+        const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
         let reached!: () => void;
         const paused = new Promise<void>((r) => (reached = r));
         let resume!: () => void;
         const barrier = new Promise<void>((r) => (resume = r));
         let first = true;
-        const probe = {
+        const db = {
           query: async (sql: string, params?: unknown[]) => {
-            const result = await expiry.query(sql, params);
-            if (first && sql.includes("SELECT table_id FROM public.table_sessions")) {
+            const result = await client.query(sql, params);
+            if (first && sql.includes(match)) {
               first = false;
               reached();
               await barrier;
@@ -581,26 +577,115 @@ suite("tabs, write-off and session cleanup (real database)", () => {
             return result;
           },
         } as unknown as Parameters<typeof sessions.closeExpiredSession>[0];
+        return { client, db, paused, resume };
+      }
 
-        const mover = new pg.Client({ connectionString: process.env.DATABASE_URL });
-        await mover.connect();
+      // The same for a service function that opens its own transaction: the next pool connection is parked.
+      async function parkNextTransaction(match: string) {
+        const { pool } = await import("@/lib/db");
+        let reached!: () => void;
+        const paused = new Promise<void>((r) => (reached = r));
+        let resume!: () => void;
+        const barrier = new Promise<void>((r) => (resume = r));
+        const original = pool.connect.bind(pool) as unknown as () => Promise<pg.PoolClient>;
+        const spy = vi.spyOn(pool, "connect").mockImplementationOnce((async () => {
+          const client = await original();
+          const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+          let first = true;
+          (client as unknown as { query: unknown }).query = async (sql: unknown, params?: unknown) => {
+            const result = await query(sql, params);
+            if (first && typeof sql === "string" && sql.includes(match)) {
+              first = false;
+              reached();
+              await barrier;
+              // one stop only: the connection goes back to the pool and behaves normally afterwards
+              delete (client as unknown as { query?: unknown }).query;
+            }
+            return result;
+          };
+          return client;
+        }) as never);
+        return { paused, resume, restore: () => spy.mockRestore() };
+      }
+
+      // Move the tab (and with it the session) to T2, commit, then have a payer lock the moved order.
+      async function moveThenHoldForPayment(orderId: string) {
+        await db.query(`UPDATE public.orders SET table_id = $2, updated_at = now() WHERE id = $1 AND payment_status = 'pending'`, [orderId, T2]);
+        return holdOrderForPayment(orderId);
+      }
+      const idle = () => db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours'`);
+
+      it("a move that commits between the expiry's first read and its first lock does not leave it holding the session while it waits for the new order", async () => {
+        const { orderId } = await openTable();
+        await idle();
+        const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
+        const parked = parkedClient("SELECT table_id FROM public.table_sessions");
+        await parked.client.connect();
         let payer: pg.Client | undefined;
         try {
-          await expiry.query("BEGIN");
-          const closing = sessions.closeExpiredSession(probe, sessionId);
-          await paused;
-          await mover.query(`UPDATE public.orders SET table_id = $2, updated_at = now() WHERE id = $1 AND payment_status = 'pending'`, [orderId, T2]);
-          payer = await holdOrderForPayment(orderId); // the moved order, now at T2
-          resume();
+          await parked.client.query("BEGIN");
+          const closing = sessions.closeExpiredSession(parked.db, sessionId);
+          await parked.paused;
+          payer = await moveThenHoldForPayment(orderId);
+          parked.resume();
           await new Promise((r) => setTimeout(r, 400)); // the expiry now waits for T2's order
           expect(await sessionIsLockFree()).toBe(true); // and holds no session lock while it does
           await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]); // trigger takes the session
           await payer.query("COMMIT");
           await expect(closing).resolves.toBe(false); // payment won; no deadlock abort
-          await expiry.query("COMMIT");
+          await parked.client.query("COMMIT");
         } finally {
-          await expiry.end();
-          await mover.end();
+          await parked.client.end();
+          await payer?.end();
+        }
+        expect(await sessionRow()).toEqual({ status: "closed", close_reason: "paid" });
+      });
+
+      it("a member's request that read its device before a committed move locks the order the session has now, not the old table's", async () => {
+        const { captain, orderId } = await openTable();
+        await idle();
+        const parked = parkedClient("FROM public.table_session_devices WHERE token_hash");
+        await parked.client.connect();
+        let payer: pg.Client | undefined;
+        try {
+          await parked.client.query("BEGIN");
+          const resolving = sessions.resolveMember(parked.db, captain.token);
+          await parked.paused;
+          payer = await moveThenHoldForPayment(orderId);
+          parked.resume();
+          await new Promise((r) => setTimeout(r, 400)); // waits for T2's order
+          expect(await sessionIsLockFree()).toBe(true); // without holding the session
+          await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
+          await payer.query("COMMIT");
+          await expect(resolving).resolves.toBeNull(); // payment closed the session; no deadlock abort
+          await parked.client.query("COMMIT");
+        } finally {
+          await parked.client.end();
+          await payer?.end();
+        }
+        expect(await sessionRow()).toEqual({ status: "closed", close_reason: "paid" });
+      });
+
+      it("answering a join request that read its table before a committed move does not hold the session while it waits for the order", async () => {
+        const { orderId } = await openTable();
+        const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji" });
+        if (!joined.ok) throw new Error(joined.reason);
+        await idle();
+        await db.query(`UPDATE public.table_access_requests SET expires_at = now() + interval '1 hour'`);
+        const parked = await parkNextTransaction("FROM public.table_access_requests WHERE id = $1");
+        let payer: pg.Client | undefined;
+        try {
+          const deciding = sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "owner", ...owner } });
+          await parked.paused;
+          payer = await moveThenHoldForPayment(orderId);
+          parked.resume();
+          await new Promise((r) => setTimeout(r, 400));
+          expect(await sessionIsLockFree()).toBe(true);
+          await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
+          await payer.query("COMMIT");
+          await expect(deciding).resolves.toEqual({ ok: false, reason: "session_closed" }); // no deadlock abort
+        } finally {
+          parked.restore();
           await payer?.end();
         }
         expect(await sessionRow()).toEqual({ status: "closed", close_reason: "paid" });

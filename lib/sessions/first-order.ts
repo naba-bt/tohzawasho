@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
-import { audit, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
+import { audit, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
 
 const BLOCK_HOURS = 24;
 
@@ -217,7 +217,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -249,9 +249,12 @@ export async function decideFirstOrder(
       [input.requestId, input.businessId],
     );
     if (!owning.rows[0]?.session_id) return { ok: false, reason: "not_found" };
-    // the table's open order before the session: payment locks them in that order too
-    await lockTableOrders(db, owning.rows[0].table_id);
-    await db.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [owning.rows[0].session_id]);
+    // the table's open order before the session (payment locks them in that order too), for the table
+    // the session is at now: the request's own table may be stale after a move
+    const locked = await lockSessionOrderFirst(db, owning.rows[0].session_id);
+    if (locked === "busy") return { ok: false, reason: "busy" };
+    // a session that is already closed still lets the request be read, answered "session_closed" and so on
+    if (locked === "gone") await lockTableOrders(db, owning.rows[0].table_id);
 
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; table_id: string; submission_id: string | null;
