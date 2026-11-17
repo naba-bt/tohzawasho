@@ -128,7 +128,7 @@ suite("shared list and first order (real database)", () => {
   // What the owner's Accept sends back: the total on the card in front of them.
   const accept = async (requestId: string, extra: { unpaidTab?: "continue" | "write_off" } = {}) => {
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
-    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: (extra.unpaidTab === "continue" ? card?.total_if_continued ?? card?.total : card?.total) ?? 0, ...extra });
+    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
   };
   const count = async (table: string) => (await db.query(`SELECT 1 FROM public.${table}`)).rowCount;
 
@@ -365,13 +365,19 @@ suite("shared list and first order (real database)", () => {
       expect(Number((await db.query(`SELECT subtotal FROM public.orders`)).rows[0].subtotal)).toBe(120 + 240);
     });
 
-    it("continuing a tab is priced at the TAB's own rates: the card shows both totals and Accept is bound to the one chosen", async () => {
+    const staffTabAt = async (gstRate: number, serviceChargeRate: number) => {
       const staff = await orders.placeStaffOrder({
-        businessId: BIZ_A, userId: USER_A, tableId: T1, gstRate: 0, serviceChargeRate: 0, specialNote: null,
+        businessId: BIZ_A, userId: USER_A, tableId: T1, gstRate, serviceChargeRate, specialNote: null,
         clientRequestId: "staff-key-0009",
         lines: [{ menu_item_id: TEA, size_id: TEA_R, item_name: "Suja", size_name: "Cup", unit_price: 40, quantity: 3 }],
       });
-      if (!staff.ok) throw new Error("staff order"); // a tab opened at 0% GST and 0% service; the restaurant is now at 5% and 10%
+      if (!staff.ok) throw new Error("staff order"); // a tab opened at these rates; the restaurant is now at 5% and 10%
+      return staff;
+    };
+    const orderTotal = async () => Number((await db.query(`SELECT total FROM public.orders`)).rows[0].total);
+
+    it("continuing a CHEAPER tab: the card shows both totals, Accept takes either, and the bill is the tab-rate one", async () => {
+      const staff = await staffTabAt(0, 0);
       const { request } = await sentFirstOrder();
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
       const subtotal = card.lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
@@ -379,14 +385,45 @@ suite("shared list and first order (real database)", () => {
       expect(card.total_if_continued).toBe(basket.totalWithCharges(subtotal, 0, 0)); // the tab's dishes at the tab's rates
       expect(card.total_if_continued).toBeLessThan(card.total);
 
-      // the restaurant's total is the wrong one to bind a continue to
+      // a number that is neither is refused, and told the real one
+      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total + 1 }))
+        .toEqual({ ok: false, reason: "price_changed", newTotal: card.total_if_continued });
+      // the card's main total is still accepted (the customer is charged less than the owner saw) ...
+      const before = await orderTotal();
+      const done = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total });
+      expect(done).toMatchObject({ ok: true, orderId: staff.order.id });
+      // ... and what is billed is the tab-rate total, which is what the card said "if continued"
+      expect(Math.round((await orderTotal() - before) * 100) / 100).toBe(card.total_if_continued);
+    });
+
+    it("continuing a CHEAPER tab with its own total works too", async () => {
+      await staffTabAt(0, 0);
+      const { request } = await sentFirstOrder();
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total_if_continued! })).toMatchObject({ ok: true });
+    });
+
+    it("continuing a DEARER tab: the card's main total is refused, because the customer would be charged more than the owner saw", async () => {
+      const staff = await staffTabAt(10, 20);
+      const { request } = await sentFirstOrder();
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect(card.total_if_continued).toBeGreaterThan(card.total);
       expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total }))
         .toEqual({ ok: false, reason: "price_changed", newTotal: card.total_if_continued });
-      const before = Number((await db.query(`SELECT total FROM public.orders`)).rows[0].total);
+      expect(await count("order_items")).toBe(1); // nothing was placed
+      const before = await orderTotal();
       const done = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total_if_continued! });
       expect(done).toMatchObject({ ok: true, orderId: staff.order.id });
-      const after = Number((await db.query(`SELECT total FROM public.orders`)).rows[0].total);
-      expect(Math.round((after - before) * 100) / 100).toBe(card.total_if_continued); // the card is what was billed
+      expect(Math.round((await orderTotal() - before) * 100) / 100).toBe(card.total_if_continued);
+    });
+
+    it("a write-off, or no tab, is priced at the restaurant's rates and must match the card's main total exactly", async () => {
+      await staffTabAt(0, 0);
+      const { request } = await sentFirstOrder();
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: card.total_if_continued! }))
+        .toMatchObject({ ok: false, reason: "price_changed", newTotal: card.total });
+      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: card.total })).toMatchObject({ ok: true });
     });
 
     it("a card without an unpaid tab has no 'if continued' total", async () => {

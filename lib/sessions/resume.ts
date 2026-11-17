@@ -5,10 +5,12 @@
 // request the owner answers with one tap:
 //
 //   request  the former member's browser, within 6 hours of the session's last activity, while the table
-//            has no live session and its tab still has something on it (kind 'resume')
+//            has no live session and its tab still has something on it (kind 'resume'). The phone gives its
+//            name again (the old session's names are gone); the name waits on the request, never shown to
+//            staff, and the database clears it as soon as the request is no longer pending (migration 020).
 //   accept   the table reopens for THAT phone only: a new open session over the same tab, the phone is its
-//            captain and is asked for its name again. Other former members are not restored: they ask to
-//            join like anyone else. Nothing reaches a station and nothing is added to the tab by the resume.
+//            captain under the name it gave. Other former members are not restored: they ask to join like
+//            anyone else. Nothing reaches a station and nothing is added to the tab by the resume.
 //   decline  nothing changes; the phone may ask again within the table's request limits
 //
 // There is no silent recovery: until the owner accepts, the old cookie opens nothing. The closure table
@@ -23,6 +25,7 @@ import { pool, withTransaction } from "@/lib/db";
 import {
   audit,
   checkOrderingAvailable,
+  cleanName,
   closeIfExpired,
   deviceByToken,
   liveSession,
@@ -38,6 +41,12 @@ export const RESUME_WINDOW_HOURS = 6;
 // What the request is bound to: the table and the exact tab it was made for (plan 7.5).
 const tabHash = (tableId: string, orderId: string) =>
   createHash("sha256").update(JSON.stringify({ kind: "resume", tableId, orderId })).digest("hex");
+
+// A tab worth resuming has something live on it. A total alone is not enough: a line that was cancelled
+// leaves the tab at its stored total until the order is refreshed, and an empty tab is written off by the idle
+// close anyway. `o` is the alias of the orders row.
+const HAS_LIVE_LINE = (o: string) =>
+  `EXISTS (SELECT 1 FROM public.order_items li WHERE li.order_id = ${o}.id AND li.status <> 'cancelled')`;
 
 type OldSession = { id: string; business_id: string; start_mode: string; is_test: boolean; first_sent_at: string | null };
 
@@ -81,7 +90,7 @@ export async function readResumeOffer(cookieToken: string | undefined): Promise<
   );
   if (open.rows.length > 0) return { state: "none" }; // the table is in use: this phone asks to join instead
   const tab = await pool.query(
-    `SELECT 1 FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' AND total > 0`,
+    `SELECT 1 FROM public.orders o WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
     [old.business_id, device.table_id],
   );
   return tab.rows.length > 0 ? { state: "can_resume" } : { state: "none" };
@@ -95,10 +104,20 @@ export type RequestResumeResult =
   | { ok: true; requestId: string; expiresAt: string; replayed: boolean }
   | {
       ok: false;
-      reason: "not_eligible" | "not_available" | "table_unknown" | "session_exists" | "too_late" | "no_tab" | "too_many_requests";
+      reason:
+        | "bad_name"
+        | "not_eligible"
+        | "not_available"
+        | "table_unknown"
+        | "session_exists"
+        | "too_late"
+        | "no_tab"
+        | "too_many_requests";
     };
 
-export async function requestResume(input: { cookieToken: string | undefined }): Promise<RequestResumeResult> {
+export async function requestResume(input: { cookieToken: string | undefined; nickname: string }): Promise<RequestResumeResult> {
+  const nickname = cleanName(input.nickname);
+  if (!nickname) return { ok: false, reason: "bad_name" };
   return withTransaction(async (db): Promise<RequestResumeResult> => {
     const device = await deviceByToken(db, input.cookieToken);
     if (!device || !device.session_id || device.blocked || (device.role !== "captain" && device.role !== "member")) {
@@ -122,12 +141,21 @@ export async function requestResume(input: { cookieToken: string | undefined }):
     const old = await resumableSession(db, device.session_id);
     if (!old) return { ok: false, reason: "too_late" };
 
+    // the tab, brought up to date with anything the previous app version wrote (locked by liveSession above)
+    const { reconciled } = await lockAndReconcileTableOrders(db, device.table_id);
     const tab = await db.query<{ id: string }>(
-      `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' AND total > 0`,
+      `SELECT o.id FROM public.orders o
+        WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
       [businessId, device.table_id],
     );
-    if (!tab.rows[0]) return { ok: false, reason: "no_tab" };
+    if (!reconciled || !tab.rows[0]) return { ok: false, reason: "no_tab" };
 
+    // a request that ran out and was never marked: mark it now, so the name it held is cleared (migration 020)
+    await db.query(
+      `UPDATE public.table_access_requests SET status = 'expired'
+        WHERE device_id = $1 AND kind = 'resume' AND status = 'pending' AND expires_at <= now()`,
+      [device.id],
+    );
     // one open request per device: asking again returns the one that is waiting
     const waiting = await db.query<{ id: string; expires_at: string }>(
       `SELECT id, expires_at FROM public.table_access_requests
@@ -148,12 +176,12 @@ export async function requestResume(input: { cookieToken: string | undefined }):
 
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
-         (business_id, table_id, session_id, device_id, kind, payload_hash, status, expires_at)
-       VALUES ($1, $2, $3, $4, 'resume', $5, 'pending',
+         (business_id, table_id, session_id, device_id, kind, payload_hash, nickname, status, expires_at)
+       VALUES ($1, $2, $3, $4, 'resume', $5, $6, 'pending',
                now() + make_interval(mins => coalesce(
                  (SELECT request_expiry_minutes FROM public.business_settings WHERE business_id = $1), 5)))
        RETURNING id, expires_at`,
-      [businessId, device.table_id, old.id, device.id, tabHash(device.table_id, tab.rows[0].id)],
+      [businessId, device.table_id, old.id, device.id, tabHash(device.table_id, tab.rows[0].id), nickname],
     );
     await audit(db, { businessId, sessionId: old.id, deviceId: device.id, kind: "resume_requested" });
     return { ok: true, requestId: request.rows[0].id, expiresAt: request.rows[0].expires_at, replayed: false };
@@ -189,6 +217,7 @@ export async function listResumeCards(businessId: string): Promise<ResumeCard[]>
        JOIN public.orders o ON o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending'
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
       WHERE r.business_id = $1 AND r.kind = 'resume' AND r.status = 'pending' AND r.expires_at > now()
+        AND ${HAS_LIVE_LINE("o")}
       ORDER BY r.created_at`,
     [businessId],
   );
@@ -259,8 +288,9 @@ export async function decideResume(input: {
     const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; status: string; expired: boolean; payload_hash: string;
+      nickname: string | null;
     }>(
-      `SELECT id, session_id, device_id, status, (expires_at <= now()) AS expired, payload_hash
+      `SELECT id, session_id, device_id, status, (expires_at <= now()) AS expired, payload_hash, nickname
          FROM public.table_access_requests WHERE id = $1 AND business_id = $2 FOR UPDATE`,
       [input.requestId, input.businessId],
     );
@@ -268,7 +298,11 @@ export async function decideResume(input: {
     if (!request || !request.session_id) return { ok: false, reason: "not_found" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
-    if (request.expired) return { ok: false, reason: "expired" };
+    if (request.expired) {
+      // mark it, so the name it holds is cleared now and not whenever the sweep next runs
+      await db.query(`UPDATE public.table_access_requests SET status = 'expired' WHERE id = $1`, [request.id]);
+      return { ok: false, reason: "expired" };
+    }
 
     if (input.decision === "decline") {
       const declined = await db.query(
@@ -297,11 +331,11 @@ export async function decideResume(input: {
     if (!device.rows[0]) return { ok: false, reason: "device_gone" };
 
     const tab = await db.query<{ id: string; total: number }>(
-      `SELECT id, total::float8 AS total FROM public.orders
-        WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+      `SELECT o.id, o.total::float8 AS total FROM public.orders o
+        WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
       [input.businessId, tableId],
     );
-    if (!tab.rows[0] || Number(tab.rows[0].total) <= 0) return { ok: false, reason: "no_tab" };
+    if (!tab.rows[0]) return { ok: false, reason: "no_tab" };
     if (tabHash(tableId, tab.rows[0].id) !== request.payload_hash) return { ok: false, reason: "tab_changed" };
     const total = Number(tab.rows[0].total);
     if (input.expectedTotal === undefined || Math.abs(total - input.expectedTotal) > 0.005) {
@@ -315,13 +349,14 @@ export async function decideResume(input: {
       [input.businessId, tableId, old.start_mode, old.is_test, old.first_sent_at, request.device_id],
     );
     const sessionId = session.rows[0].id;
-    // Only this phone comes back, as the captain, without a name: the old session's names are gone for good.
+    // Only this phone comes back, as the captain, under the name it just gave: the old session's names are
+    // gone for good. The name moves to the device now and the request loses it when it is approved below.
     await db.query(
       `UPDATE public.table_session_devices
           SET session_id = $2, role = 'captain', verified_by = 'owner', admitted_by_device = NULL,
-              nickname = NULL, guest_number = 1, blocked_until = NULL, last_seen_at = now()
+              nickname = $3, guest_number = 1, blocked_until = NULL, last_seen_at = now()
         WHERE id = $1`,
-      [request.device_id, sessionId],
+      [request.device_id, sessionId, request.nickname],
     );
     await db.query(
       `UPDATE public.table_access_requests SET status = 'approved', decided_at = now(), decided_by = $2 WHERE id = $1`,

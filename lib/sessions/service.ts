@@ -782,26 +782,6 @@ export async function removeMember(input: {
   });
 }
 
-// A member whose name is empty gives one (plan 7.4: a table resumed after the idle lock asks the
-// requesting phone for its name again). Only an empty name can be set, so this is not a way to rename
-// oneself, or someone else, in the middle of a session.
-export async function setNickname(input: {
-  cookieToken: string | undefined;
-  nickname: string;
-}): Promise<{ ok: true } | { ok: false; reason: "not_a_member" | "bad_name" | "already_named" }> {
-  const nickname = cleanName(input.nickname);
-  if (!nickname) return { ok: false, reason: "bad_name" };
-  return withTransaction(async (db) => {
-    const member = await resolveMember(db, input.cookieToken);
-    if (!member) return { ok: false, reason: "not_a_member" } as const;
-    const updated = await db.query(
-      `UPDATE public.table_session_devices SET nickname = $2 WHERE id = $1 AND nickname IS NULL`,
-      [member.device.id, nickname],
-    );
-    return updated.rowCount ? ({ ok: true } as const) : ({ ok: false, reason: "already_named" } as const);
-  });
-}
-
 // ---------------------------------------------------------------------------
 // What a browser may see
 // ---------------------------------------------------------------------------

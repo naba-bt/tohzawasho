@@ -377,6 +377,9 @@ export async function decideFirstOrder(
     // everything on it at its stored rates), the restaurant's current rates for a fresh order or after a
     // write-off. The order is locked here, so this is what refreshOrder will use.
     type Rates = { gst_rate: number; service_charge_rate: number };
+    const restaurantRates = (
+      await db.query<Rates>(`SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`, [input.businessId])
+    ).rows[0];
     const tabRates =
       input.decision === "accept" && input.unpaidTab === "continue"
         ? (
@@ -387,17 +390,19 @@ export async function decideFirstOrder(
             )
           ).rows[0]
         : undefined;
-    const billedRates =
-      tabRates ??
-      (await db.query<Rates>(`SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`, [input.businessId])).rows[0];
-    const newTotal = totalWithCharges(
-      lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0),
-      Number(billedRates?.gst_rate ?? 0),
-      Number(billedRates?.service_charge_rate ?? 0),
-    );
-    if (input.decision !== "accept" || Math.abs(newTotal - input.expectedTotal) > 0.005) {
-      return { ok: false, reason: "price_changed", newTotal };
-    }
+    const subtotal = lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
+    const totalAt = (rates: Rates | undefined) => totalWithCharges(subtotal, Number(rates?.gst_rate ?? 0), Number(rates?.service_charge_rate ?? 0));
+    const newTotal = totalAt(tabRates ?? restaurantRates); // what will be billed
+    const close = (a: number, b: number) => Math.abs(a - b) <= 0.005;
+    // What the owner confirmed must be what is billed. Continuing a tab accepts the total at the tab's rates
+    // (total_if_continued on the card) and, for callers that send the card's main total, the total at the
+    // restaurant's rates, but only if that is not LESS than what will be billed: the owner is never asked
+    // to approve a smaller number than the one the customer is charged.
+    if (input.decision !== "accept") return { ok: false, reason: "price_changed", newTotal };
+    const confirmed =
+      close(newTotal, input.expectedTotal) ||
+      (tabRates !== undefined && close(totalAt(restaurantRates), input.expectedTotal) && newTotal <= totalAt(restaurantRates) + 0.005);
+    if (!confirmed) return { ok: false, reason: "price_changed", newTotal };
 
     if (input.unpaidTab === "write_off") {
       await db.query(

@@ -137,11 +137,12 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
   const orderRow = async (id: string) => (await db.query(`SELECT payment_status, total FROM public.orders WHERE id = $1`, [id])).rows[0];
   const requestRow = async (id: string) => (await db.query(`SELECT status, kind FROM public.table_access_requests WHERE id = $1`, [id])).rows[0];
   const namesLeft = async () => (await db.query(`SELECT 1 FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rowCount;
-  const ask = async (token: string) => {
-    const r = await resume.requestResume({ cookieToken: token });
+  const ask = async (token: string, nickname = "Pema") => {
+    const r = await resume.requestResume({ cookieToken: token, nickname });
     if (!r.ok) throw new Error(r.reason);
     return r;
   };
+  const requestName = async (id: string) => (await db.query(`SELECT nickname FROM public.table_access_requests WHERE id = $1`, [id])).rows[0].nickname;
   const tabTotal = async () => Number((await db.query(`SELECT total FROM public.orders WHERE payment_status = 'pending'`)).rows[0].total);
 
   describe("asking to resume", () => {
@@ -187,7 +188,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
     it("an owner close or reset is not an idle lock: no resume", async () => {
       const { captain } = await openTable();
       await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "not_eligible" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_eligible" });
       expect(await resume.readResumeOffer(captain.token)).toEqual({ state: "none" });
     });
 
@@ -195,14 +196,14 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       const { captain, orderId } = await openTable();
       await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
       expect((await sessionRows())[0].close_reason).toBe("paid");
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "not_eligible" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_eligible" });
     });
 
     it("a replaced table QR is not an idle lock either", async () => {
       const { captain } = await openTable();
       await db.query(`UPDATE public.restaurant_tables SET public_token = 'replacedtok01' WHERE id = $1`, [T1]);
       expect((await sessionRows())[0].close_reason).toBe("table_replaced");
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "not_eligible" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_eligible" });
     });
 
     it("a member the captain or owner removed cannot resume, the captain still can", async () => {
@@ -211,18 +212,18 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       const sessionId = (await sessionRows())[0].id;
       expect((await sessions.removeMember({ sessionId, guestNumber: joined.guestNumber, by: { kind: "owner", ...owner } })).ok).toBe(true);
       await idleLock();
-      expect(await resume.requestResume({ cookieToken: joined.token })).toEqual({ ok: false, reason: "not_eligible" });
+      expect(await resume.requestResume({ cookieToken: joined.token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_eligible" });
       expect(await resume.readResumeOffer(joined.token)).toEqual({ state: "none" });
-      expect((await resume.requestResume({ cookieToken: captain.token })).ok).toBe(true);
+      expect((await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).ok).toBe(true);
     });
 
     it("later than 6 hours after the last activity the table is a new party", async () => {
       const { captain } = await openTable();
       await idleLock(7);
       expect(await resume.readResumeOffer(captain.token)).toEqual({ state: "none" });
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "too_late" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "too_late" });
       await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '5 hours'`);
-      expect((await resume.requestResume({ cookieToken: captain.token })).ok).toBe(true);
+      expect((await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).ok).toBe(true);
     });
 
     it("a table that is in use again takes joins, not resumes", async () => {
@@ -231,7 +232,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "New" });
       expect(stranger.ok).toBe(true); // a new party may start a draft over the old unpaid tab (the owner chooses at Accept)
       expect(await resume.readResumeOffer(captain.token)).toEqual({ state: "none" });
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "session_exists" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "session_exists" });
     });
 
     it("without anything left on the tab there is nothing to resume", async () => {
@@ -244,14 +245,14 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       await idleLock(); // an empty tab is closed at Nu. 0 with the session
       expect(await orderRow(orderId)).toMatchObject({ payment_status: "written_off" });
       expect(await resume.readResumeOffer(captain.token)).toEqual({ state: "none" });
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "no_tab" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "no_tab" });
     });
 
     it("the kill switches apply, and the per-table limits", async () => {
       const { captain } = await openTable();
       await idleLock();
       await db.query(`UPDATE public.business_settings SET ordering_paused = true WHERE business_id = $1`, [BIZ_A]);
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "not_available" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_available" });
       await db.query(`UPDATE public.business_settings SET ordering_paused = false WHERE business_id = $1`, [BIZ_A]);
 
       const device = (await db.query(`SELECT id FROM public.table_session_devices WHERE role = 'captain'`)).rows[0].id;
@@ -260,7 +261,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
          SELECT $1, $2, s.id, $3, 'join', 'x', 'pending', now() + interval '5 minutes' FROM public.table_sessions s, generate_series(1, 3)`,
         [BIZ_A, T1, device],
       );
-      expect(await resume.requestResume({ cookieToken: captain.token })).toEqual({ ok: false, reason: "too_many_requests" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "too_many_requests" });
     });
   });
 
@@ -274,7 +275,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       return { ...t, member, request, card };
     }
 
-    it("Accept reopens the table for the requesting phone only: it is the captain, nameless, over the same tab", async () => {
+    it("Accept reopens the table for the requesting phone only: it is the captain, under the name it gave, over the same tab", async () => {
       const { captain, member, request, card, orderId } = await asked();
       const totalBefore = await tabTotal();
       const linesBefore = (await db.query(`SELECT count(*)::int AS n FROM public.order_items`)).rows[0].n;
@@ -288,7 +289,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       expect(rows[0]).toMatchObject({ status: "closed", close_reason: "idle" });
       expect(rows[1]).toMatchObject({ id: sessionId, status: "open", close_reason: null });
       const device = (await db.query(`SELECT session_id, role, nickname, guest_number, verified_by FROM public.table_session_devices WHERE token_hash IS NOT NULL ORDER BY guest_number`)).rows;
-      expect(device.filter((d) => d.session_id === sessionId)).toEqual([{ session_id: sessionId, role: "captain", nickname: null, guest_number: 1, verified_by: "owner" }]);
+      expect(device.filter((d) => d.session_id === sessionId)).toEqual([{ session_id: sessionId, role: "captain", nickname: "Pema", guest_number: 1, verified_by: "owner" }]);
       expect((await sessionRows())[1].captain_device_id).toBeTruthy();
       expect(await requestRow(request.requestId)).toMatchObject({ status: "approved" });
 
@@ -296,30 +297,23 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       expect(await tabTotal()).toBe(totalBefore);
       expect((await db.query(`SELECT count(*)::int AS n FROM public.order_items`)).rows[0].n).toBe(linesBefore);
       expect(await orderRow(orderId)).toMatchObject({ payment_status: "pending" });
-      expect(await namesLeft()).toBe(0); // no name came back
+      expect(await namesLeft()).toBe(1); // only the resumed captain's, under the name it just gave; the old session's are gone
+      expect(await requestName(request.requestId)).toBeNull(); // and the request no longer holds it
 
       // the phone is a member again, the other former member is not
-      expect(await sessions.readMemberView(captain.token)).toMatchObject({ state: "member", status: "open", you: { guestNumber: 1, nickname: null, isCaptain: true } });
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ state: "member", status: "open", you: { guestNumber: 1, nickname: "Pema", isCaptain: true } });
       expect(await sessions.readMemberView(member.token)).toEqual({ state: "none" });
       expect(await resume.readResumeOffer(member.token)).toEqual({ state: "none" }); // the table is live: it asks to join
       expect((await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji", cookieToken: member.token })).ok).toBe(true);
     });
 
-    it("the resumed captain gives a name once, and can send a round", async () => {
+    it("the resumed captain can send a round under its name, and closing the session clears the name again", async () => {
       const { captain, request, card } = await asked();
       await resume.decideResume({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total });
-      expect(await sessions.setNickname({ cookieToken: captain.token, nickname: "   " })).toEqual({ ok: false, reason: "bad_name" });
-      expect(await sessions.setNickname({ cookieToken: captain.token, nickname: "x".repeat(21) })).toEqual({ ok: false, reason: "bad_name" });
-      expect(await sessions.setNickname({ cookieToken: captain.token, nickname: "  Pema  " })).toEqual({ ok: true });
-      expect(await sessions.readMemberView(captain.token)).toMatchObject({ you: { nickname: "Pema" } });
-      expect(await sessions.setNickname({ cookieToken: captain.token, nickname: "Someone else" })).toEqual({ ok: false, reason: "already_named" });
-      expect(await sessions.setNickname({ cookieToken: undefined, nickname: "Pema" })).toEqual({ ok: false, reason: "not_a_member" });
-
       await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`); // the first order was sent a while ago
       await add(captain.token, TEA, TEA_R, 2);
       const sent = await rounds.sendRound({ cookieToken: captain.token, rows: await rowsOf(captain.token), clientRequestId: key() });
       expect(sent).toMatchObject({ ok: true, status: "placed" });
-      // closing the resumed session clears the name like any other close
       await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours' WHERE status = 'open'`);
       await sessions.sweepExpiredSessions();
       expect(await namesLeft()).toBe(0);
@@ -413,6 +407,104 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
         await payer.end();
       }
       expect((await sessionRows())).toHaveLength(1);
+    });
+  });
+
+  describe("the name on a request (migration 020)", () => {
+    it("a name is required, trimmed and at most 20 characters, and is asked again however the old name was", async () => {
+      const { captain } = await openTable();
+      await idleLock();
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "   " })).toEqual({ ok: false, reason: "bad_name" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "x".repeat(21) })).toEqual({ ok: false, reason: "bad_name" });
+      const asked = await resume.requestResume({ cookieToken: captain.token, nickname: "  Pema   Wangmo " });
+      if (!asked.ok) throw new Error(asked.reason);
+      expect(await requestName(asked.requestId)).toBe("Pema Wangmo");
+      expect(await namesLeft()).toBe(0); // no device holds a name while the table is closed
+      // the owner's card and offer never show it
+      expect(JSON.stringify(await resume.listResumeCards(BIZ_A))).not.toMatch(/Pema|Wangmo/);
+      expect(JSON.stringify(await resume.readResumeOffer(captain.token))).not.toMatch(/Pema|Wangmo/);
+    });
+
+    it("the database clears it as soon as the request is no longer pending: declined, expired, cancelled, approved", async () => {
+      const { captain } = await openTable();
+      await idleLock();
+      for (const status of ["declined", "expired", "cancelled"]) {
+        const asked = await ask(captain.token, "Pema");
+        expect(await requestName(asked.requestId)).toBe("Pema");
+        await db.query(`UPDATE public.table_access_requests SET status = $2 WHERE id = $1`, [asked.requestId, status]); // any code path, even a raw one
+        expect(await requestName(asked.requestId)).toBeNull();
+        await db.query(`UPDATE public.table_access_requests SET created_at = created_at - interval '1 hour'`); // keep the table's request limits out of the way
+      }
+    });
+
+    it("a request that ran out and was never marked loses its name when the phone asks again, when the owner answers, and in the sweep", async () => {
+      const { captain } = await openTable();
+      await idleLock();
+      const a = await ask(captain.token, "First");
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [a.requestId]);
+      const b = await ask(captain.token, "Second"); // a new request: the old one is marked expired, so it lets go of its name
+      expect(b.requestId).not.toBe(a.requestId);
+      expect(await requestName(a.requestId)).toBeNull();
+      expect(await requestName(b.requestId)).toBe("Second");
+
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [b.requestId]);
+      expect(await resume.decideResume({ requestId: b.requestId, ...owner, decision: "decline" })).toEqual({ ok: false, reason: "expired" });
+      expect(await requestName(b.requestId)).toBeNull();
+
+      await db.query(`UPDATE public.table_access_requests SET created_at = created_at - interval '1 hour'`);
+      const c = await ask(captain.token, "Third");
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [c.requestId]);
+      await sessions.sweepExpiredSessions();
+      expect(await requestName(c.requestId)).toBeNull();
+    });
+
+    it("only a resume can carry a name", async () => {
+      const { captain } = await openTable();
+      const device = (await db.query(`SELECT id FROM public.table_session_devices WHERE role = 'captain'`)).rows[0].id;
+      const sessionId = (await sessionRows())[0].id;
+      await expect(
+        db.query(
+          `INSERT INTO public.table_access_requests (business_id, table_id, session_id, device_id, kind, payload_hash, nickname, status, expires_at)
+           VALUES ($1, $2, $3, $4, 'join', 'x', 'Sneaky', 'pending', now() + interval '5 minutes')`,
+          [BIZ_A, T1, sessionId, device],
+        ),
+      ).rejects.toThrow();
+      void captain;
+    });
+
+    it("migration 020 applies again without error (deploys re-run migrations)", async () => {
+      const file = readFileSync(path.join(process.cwd(), "db", "local", "020_resume_request_name.sql"), "utf8");
+      await db.query(file);
+      await db.query(file);
+    });
+  });
+
+  describe("a tab worth resuming has something live on it", () => {
+    it("a stored total with every line cancelled is not a tab to resume", async () => {
+      const { captain, orderId } = await openTable();
+      await idleLock();
+      const lineIds = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
+      for (const line of lineIds) {
+        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        if (!r.ok) throw new Error(r.error);
+      }
+      await db.query(`UPDATE public.orders SET payment_status = 'pending', total = 500, subtotal = 500 WHERE id = $1`, [orderId]); // a total that says otherwise
+      expect(await resume.readResumeOffer(captain.token)).toEqual({ state: "none" });
+      expect(await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "no_tab" });
+    });
+
+    it("lines cancelled after the request was made: the owner's card disappears and Accept is refused", async () => {
+      const { captain, orderId } = await openTable();
+      await idleLock();
+      const asked = await ask(captain.token);
+      const card = (await resume.listResumeCards(BIZ_A))[0];
+      const lineIds = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
+      for (const line of lineIds) {
+        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        if (!r.ok) throw new Error(r.error);
+      }
+      expect(await resume.listResumeCards(BIZ_A)).toEqual([]);
+      expect(await resume.decideResume({ requestId: asked.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total })).toEqual({ ok: false, reason: "no_tab" });
     });
   });
 });
