@@ -314,6 +314,20 @@ async function lockOrder(
   return rows[0] ?? null;
 }
 
+// For code outside this file that must classify or change an order only after the same preparation
+// every mutation here does: lock the order, bring it up to date with anything the previous app version
+// wrote (converting a JSON-only order), and refuse if the rows still do not agree with the JSON.
+export async function reconcileOrderForChange(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string,
+): Promise<ServiceError | null> {
+  if (!(await lockOrder(client as PoolClient, businessId, orderId))) {
+    return { ok: false, code: "not_found", error: "Order not found" };
+  }
+  return syncFromLegacyWriter(client as PoolClient, orderId);
+}
+
 // The previous app version (a deploy window, a rollback) writes only the JSON. The new app writes the
 // rows and the JSON together, so if the JSON differs from the rows it was written later by that
 // older version and is the newer truth: the rows are brought up to date BEFORE anything is changed,

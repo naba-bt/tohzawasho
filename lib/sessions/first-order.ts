@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
-import { audit, resolveMember, settleSession } from "@/lib/sessions/service";
+import { audit, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
 
 const BLOCK_HOURS = 24;
 
@@ -244,11 +244,13 @@ export async function decideFirstOrder(
   return withTransaction(async (db): Promise<DecideFirstOrderResult> => {
     // Lock the session before the request, the same order settleSession and closeSession use, so an
     // answer at the exact second of expiry cannot deadlock with the expiry.
-    const owning = await db.query<{ session_id: string | null }>(
-      `SELECT session_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'first_order'`,
+    const owning = await db.query<{ session_id: string | null; table_id: string }>(
+      `SELECT session_id, table_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'first_order'`,
       [input.requestId, input.businessId],
     );
     if (!owning.rows[0]?.session_id) return { ok: false, reason: "not_found" };
+    // the table's open order before the session: payment locks them in that order too
+    await lockTableOrders(db, owning.rows[0].table_id);
     await db.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [owning.rows[0].session_id]);
 
     const found = await db.query<{

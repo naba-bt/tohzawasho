@@ -26,20 +26,24 @@ ALTER TABLE public.orders
 ALTER TABLE public.orders DROP CONSTRAINT IF EXISTS orders_write_off_fields_check;
 ALTER TABLE public.orders ADD CONSTRAINT orders_write_off_fields_check CHECK (
   payment_status <> 'written_off'
-  OR (written_off_at IS NOT NULL AND write_off_reason IN ('owner','new_party','empty')));
+  OR (written_off_at IS NOT NULL AND write_off_reason IS NOT NULL AND write_off_reason IN ('owner','new_party','empty')));
 
 -- When did this open session become empty (no non-cancelled lines on the table's open tab)? Null when
 -- it is not empty. Counted from the last cancellation, or from the first send if nothing was ever live.
+-- A tab whose JSON lines and line rows disagree (the previous app version wrote it after the rows were
+-- made, plan 14.9) is never called empty: nobody can tell what is on it until it is re-synced.
 CREATE OR REPLACE FUNCTION public.table_session_empty_since(s public.table_sessions)
 RETURNS timestamptz LANGUAGE sql STABLE AS $fn$
   SELECT CASE
            WHEN s.status = 'open' AND s.first_sent_at IS NOT NULL AND o.id IS NOT NULL
                 AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id AND i.status <> 'cancelled')
+                AND o.agrees
            THEN coalesce((SELECT max(i.cancelled_at) FROM public.order_items i WHERE i.order_id = o.id), s.first_sent_at)
          END
     FROM (SELECT 1) one
     LEFT JOIN LATERAL (
-      SELECT id FROM public.orders
+      SELECT id, public.order_lines_fingerprint_json(items) = public.order_lines_fingerprint_rows(id) AS agrees
+        FROM public.orders
        WHERE business_id = s.business_id AND table_id = s.table_id AND payment_status = 'pending' LIMIT 1) o ON true
 $fn$;
 
@@ -92,6 +96,37 @@ CREATE TRIGGER orders_close_session_on_payment
   AFTER UPDATE OF payment_status ON public.orders
   FOR EACH ROW WHEN (NEW.payment_status = 'completed' AND OLD.payment_status <> 'completed')
   EXECUTE FUNCTION public.orders_close_session_on_payment();
+
+-- Moving an open tab to another table moves its session with it (plan 7.4): members are bound to the
+-- session, not to the table id, so they keep working and the header shows the new table number. A
+-- draft or awaiting session that someone started at the table the tab moves INTO is closed first (that
+-- party never got a table), and the one-live-session index could not hold both. Done on the order's
+-- own table_id so the existing switch-table action, and anything else that moves an order, is covered.
+CREATE OR REPLACE FUNCTION public.orders_move_session_with_table()
+RETURNS trigger LANGUAGE plpgsql AS $fn$
+DECLARE
+  moving uuid;
+BEGIN
+  SELECT id INTO moving FROM public.table_sessions
+   WHERE table_id = OLD.table_id AND business_id = NEW.business_id AND status = 'open';
+  IF moving IS NULL THEN
+    RETURN NEW;
+  END IF;
+  UPDATE public.table_sessions
+     SET status = 'closed', closed_at = now(), close_reason = 'owner_reset'
+   WHERE table_id = NEW.table_id AND status IN ('draft','awaiting_staff','open');
+  UPDATE public.table_sessions SET table_id = NEW.table_id WHERE id = moving;
+  UPDATE public.table_session_devices SET table_id = NEW.table_id WHERE session_id = moving;
+  UPDATE public.table_access_requests SET table_id = NEW.table_id WHERE session_id = moving;
+  RETURN NEW;
+END
+$fn$;
+
+DROP TRIGGER IF EXISTS orders_move_session_with_table ON public.orders;
+CREATE TRIGGER orders_move_session_with_table
+  AFTER UPDATE OF table_id ON public.orders
+  FOR EACH ROW WHEN (OLD.table_id IS DISTINCT FROM NEW.table_id AND NEW.payment_status = 'pending')
+  EXECUTE FUNCTION public.orders_move_session_with_table();
 
 -- Replacing or archiving a table's QR closes its live session (plan 7.4): members are cleared, the tab
 -- stays. Done in the database so the table screens and anything that edits a table cannot forget it.
