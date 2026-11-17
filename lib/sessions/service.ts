@@ -203,8 +203,12 @@ export async function lockAndReconcileTableOrders(db: Db, tableId: string): Prom
 
 // Lock a session the canonical way when only its id is known: the table's open order first, then the
 // session. The table is read before the locks, and a table move (the order and its session move
-// together, see 018) can change it while we wait on the order, so it is read again under the session
-// lock and the sequence repeats if it differs. "gone" is a session that is closed or missing, "busy" a
+// together, see 018) can change it while we wait, so it is read again under the session lock. When it
+// differs, everything this attempt locked is released (a savepoint rollback) BEFORE the next attempt
+// waits for the new table's order: keeping the session lock while waiting for an order would reverse
+// the lock order and could deadlock with a payment. A caller that already holds the order and the
+// session (the join, member and decision paths take them in that order first) cannot see a mismatch,
+// because a move needs the order they hold. "gone" is a session that is closed or missing, "busy" a
 // session that kept moving between tables.
 export type LockedSession = { business_id: string; table_id: string; status: string };
 
@@ -214,20 +218,31 @@ export async function lockSessionOrderFirst(
   options: { reconcile?: boolean } = {},
 ): Promise<LockedSession | "gone" | "busy"> {
   for (let attempt = 0; attempt < 3; attempt++) {
+    await db.query(`SAVEPOINT lock_session_order`);
     const before = await db.query<{ table_id: string }>(
       `SELECT table_id FROM public.table_sessions WHERE id = $1 AND status <> 'closed'`,
       [sessionId],
     );
-    if (!before.rows[0]) return "gone";
-    const tableId = before.rows[0].table_id;
-    if (options.reconcile) await lockAndReconcileTableOrders(db, tableId);
-    else await lockTableOrders(db, tableId);
-    const locked = await db.query<LockedSession>(
-      `SELECT business_id, table_id, status FROM public.table_sessions WHERE id = $1 AND status <> 'closed' FOR UPDATE`,
-      [sessionId],
-    );
-    if (!locked.rows[0]) return "gone";
-    if (locked.rows[0].table_id === tableId) return locked.rows[0];
+    let result: LockedSession | "gone" | null = null;
+    if (!before.rows[0]) {
+      result = "gone";
+    } else {
+      const tableId = before.rows[0].table_id;
+      if (options.reconcile) await lockAndReconcileTableOrders(db, tableId);
+      else await lockTableOrders(db, tableId);
+      const locked = await db.query<LockedSession>(
+        `SELECT business_id, table_id, status FROM public.table_sessions WHERE id = $1 AND status <> 'closed' FOR UPDATE`,
+        [sessionId],
+      );
+      if (!locked.rows[0]) result = "gone";
+      else if (locked.rows[0].table_id === tableId) result = locked.rows[0];
+    }
+    if (result) {
+      await db.query(`RELEASE SAVEPOINT lock_session_order`);
+      return result;
+    }
+    await db.query(`ROLLBACK TO SAVEPOINT lock_session_order`);
+    await db.query(`RELEASE SAVEPOINT lock_session_order`);
   }
   return "busy";
 }

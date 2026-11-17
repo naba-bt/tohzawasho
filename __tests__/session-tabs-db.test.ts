@@ -557,6 +557,55 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect((await db.query(`SELECT 1 FROM public.orders WHERE payment_status = 'pending'`)).rowCount).toBe(0);
       });
 
+      it("a move that commits between the expiry's first read and its first lock does not leave it holding the session while it waits for the new order", async () => {
+        const { orderId } = await openTable();
+        await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours'`);
+        const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
+
+        // the expiry's own connection, paused right after it read the session's table (nothing is faked)
+        const expiry = new pg.Client({ connectionString: process.env.DATABASE_URL });
+        await expiry.connect();
+        let reached!: () => void;
+        const paused = new Promise<void>((r) => (reached = r));
+        let resume!: () => void;
+        const barrier = new Promise<void>((r) => (resume = r));
+        let first = true;
+        const probe = {
+          query: async (sql: string, params?: unknown[]) => {
+            const result = await expiry.query(sql, params);
+            if (first && sql.includes("SELECT table_id FROM public.table_sessions")) {
+              first = false;
+              reached();
+              await barrier;
+            }
+            return result;
+          },
+        } as unknown as Parameters<typeof sessions.closeExpiredSession>[0];
+
+        const mover = new pg.Client({ connectionString: process.env.DATABASE_URL });
+        await mover.connect();
+        let payer: pg.Client | undefined;
+        try {
+          await expiry.query("BEGIN");
+          const closing = sessions.closeExpiredSession(probe, sessionId);
+          await paused;
+          await mover.query(`UPDATE public.orders SET table_id = $2, updated_at = now() WHERE id = $1 AND payment_status = 'pending'`, [orderId, T2]);
+          payer = await holdOrderForPayment(orderId); // the moved order, now at T2
+          resume();
+          await new Promise((r) => setTimeout(r, 400)); // the expiry now waits for T2's order
+          expect(await sessionIsLockFree()).toBe(true); // and holds no session lock while it does
+          await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]); // trigger takes the session
+          await payer.query("COMMIT");
+          await expect(closing).resolves.toBe(false); // payment won; no deadlock abort
+          await expiry.query("COMMIT");
+        } finally {
+          await expiry.end();
+          await mover.end();
+          await payer?.end();
+        }
+        expect(await sessionRow()).toEqual({ status: "closed", close_reason: "paid" });
+      });
+
       it("the sweep and the owner's write-off take the same order too", async () => {
         const { orderId } = await openTable();
         await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours'`);
