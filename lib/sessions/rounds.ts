@@ -18,7 +18,7 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
-import { audit, lockSessionOrderFirst, resolveMember, returnRowsToList, type Db } from "@/lib/sessions/service";
+import { audit, closeExpiredSession, lockSessionOrderFirst, resolveMember, returnRowsToList, type Db } from "@/lib/sessions/service";
 
 export const MAX_SENDS_PER_DEVICE = 6;
 export const SEND_WINDOW_MINUTES = 10;
@@ -106,12 +106,20 @@ async function linesFor(
 const subtotalOf = (lines: Array<{ unit_price: number; quantity: number }>) =>
   lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
 
-async function ratesOf(db: Db, businessId: string) {
+// The rates a send is billed at. A table that already has a tab keeps the rates that tab was opened with
+// (refreshOrder bills the whole order at its own stored rates, so a change to the restaurant's rates
+// never reprices a tab that is running); a table without one starts at the restaurant's current rates.
+// Run under the order's lock, so the answer is the one the lines are about to be billed with.
+async function ratesFor(db: Db, businessId: string, tableId: string) {
   const { rows } = await db.query<{ gst_rate: number; service_charge_rate: number }>(
-    `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
-    [businessId],
+    `SELECT coalesce(o.gst_rate, bi.gst_rate) AS gst_rate,
+            coalesce(o.service_charge_rate, bi.service_charge_rate) AS service_charge_rate
+       FROM public.business_information bi
+       LEFT JOIN public.orders o ON o.business_id = bi.id AND o.table_id = $2 AND o.payment_status = 'pending'
+      WHERE bi.id = $1`,
+    [businessId, tableId],
   );
-  return { gst: rows[0]?.gst_rate ?? 0, service: rows[0]?.service_charge_rate ?? 0 };
+  return { gst: Number(rows[0]?.gst_rate ?? 0), service: Number(rows[0]?.service_charge_rate ?? 0) };
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +138,7 @@ export type SendRoundResult =
         | "not_captain"
         | "nothing_to_send"
         | "too_many_rows"
+        | "duplicate_rows"
         | "key_reused"
         | "request_withdrawn"
         | "too_fast"
@@ -153,6 +162,8 @@ export async function sendRound(input: {
   if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
   if (input.rows.length === 0) return { ok: false, reason: "nothing_to_send" };
   if (input.rows.length > MAX_ROWS_IN_LIST) return { ok: false, reason: "too_many_rows" };
+  // One list row is one billable line: naming it twice must never become two portions.
+  if (new Set(input.rows.map((r) => r.id)).size !== input.rows.length) return { ok: false, reason: "duplicate_rows" };
 
   return withTransaction(async (db): Promise<SendRoundResult> => {
     const member = await resolveMember(db, input.cookieToken);
@@ -174,10 +185,9 @@ export async function sendRound(input: {
           WHERE session_id = $1 AND consumed_by_submission_id = $2`,
         [member.session.id, old.id],
       );
-      const sameContent =
-        sent.rows.length === input.rows.length &&
-        input.rows.every((r) => sent.rows.some((s) => s.id === r.id)) &&
-        payloadHash(tableId, sent.rows) === old.payload_hash;
+      // The same rows as the first send. Consumed rows cannot be edited, and the table is not part of this
+      // check: a tab that was moved since the first send is still the same request.
+      const sameContent = sent.rows.length === input.rows.length && input.rows.every((r) => sent.rows.some((s) => s.id === r.id));
       if (!sameContent) return { ok: false, reason: "key_reused" };
       if (old.status === "accepted" && old.order_id) {
         const settings = await settingsOf(db, businessId);
@@ -295,7 +305,7 @@ export async function sendRound(input: {
 
 export type UndoRoundResult =
   | { ok: true; undone: "cancelled" | "withdrawn"; returnedRows: number }
-  | { ok: false; reason: "not_a_member" | "not_found" | "not_allowed" | "undo_over" | "too_late" | "nothing_to_undo" | "order_conflict" };
+  | { ok: false; reason: "not_a_member" | "not_found" | "not_allowed" | "not_undoable" | "undo_over" | "too_late" | "nothing_to_undo" | "order_conflict" };
 
 // The sender, or the captain, takes back a whole send. A large order still waiting for the owner is
 // withdrawn (no time limit); a placed one within the undo window, while no line has been started.
@@ -318,6 +328,11 @@ export async function undoRound(input: { cookieToken: string | undefined; submis
     if (submission.actor_device_id !== member.device.id && member.device.role !== "captain") return { ok: false, reason: "not_allowed" };
 
     if (submission.status === "held") {
+      // Only a large order is withdrawn here. The first order waits for the owner under its own rules
+      // (a decline, or it runs out and the table is a draft again); taking it out from under the owner
+      // would leave the session waiting for nothing.
+      const kind = await db.query<{ kind: string }>(`SELECT kind FROM public.table_access_requests WHERE submission_id = $1`, [submission.id]);
+      if (kind.rows[0]?.kind !== "large_order") return { ok: false, reason: "not_undoable" };
       const withdrawn = await db.query(
         `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
           WHERE submission_id = $1 AND status = 'pending'`,
@@ -372,11 +387,15 @@ export async function listLargeOrderCards(businessId: string): Promise<LargeOrde
     request_id: string; table_id: string; table_number: string; asked_at: string; expires_at: string;
     submission_id: string; gst_rate: number; service_charge_rate: number;
   }>(
+    // the tab's own rates when the table has one: that is what the lines are billed at (see ratesFor)
     `SELECT r.id AS request_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
-            r.created_at AS asked_at, r.expires_at, r.submission_id, bi.gst_rate, bi.service_charge_rate
+            r.created_at AS asked_at, r.expires_at, r.submission_id,
+            coalesce(o.gst_rate, bi.gst_rate) AS gst_rate,
+            coalesce(o.service_charge_rate, bi.service_charge_rate) AS service_charge_rate
        FROM public.table_access_requests r
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status = 'open'
        JOIN public.business_information bi ON bi.id = r.business_id
+       LEFT JOIN public.orders o ON o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending'
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
       WHERE r.business_id = $1 AND r.kind = 'large_order' AND r.status = 'pending' AND r.expires_at > now()
         AND NOT public.table_session_expired(s)
@@ -402,7 +421,7 @@ export async function listLargeOrderCards(businessId: string): Promise<LargeOrde
       asked_at: r.asked_at,
       expires_at: r.expires_at,
       lines: lines.rows,
-      total: totalWithCharges(subtotalOf(lines.rows), r.gst_rate, r.service_charge_rate),
+      total: totalWithCharges(subtotalOf(lines.rows), Number(r.gst_rate), Number(r.service_charge_rate)),
     });
   }
   return cards;
@@ -458,6 +477,16 @@ export async function decideLargeOrder(input: {
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
     if (request.expired) return { ok: false, reason: "expired" };
     if (locked === "gone" || locked.status !== "open") return { ok: false, reason: "session_closed" };
+    // An unclosed row is not always a live session: one whose time has run out is closed here, like
+    // everywhere else it is read, and a stale card never brings it back.
+    const alive = await db.query<{ expired: boolean }>(
+      `SELECT public.table_session_expired(s) AS expired FROM public.table_sessions s WHERE s.id = $1`,
+      [sessionId],
+    );
+    if (alive.rows[0]?.expired) {
+      await closeExpiredSession(db, sessionId);
+      return { ok: false, reason: "session_closed" };
+    }
     const submissionId = request.submission_id;
 
     if (input.decision === "decline") {
@@ -483,7 +512,7 @@ export async function decideLargeOrder(input: {
     );
     const { lines, bad } = await linesFor(db, input.businessId, held.rows);
     if (bad.length > 0) return { ok: false, reason: "dishes_unavailable", unavailable: [...new Set(bad.map((b) => b.name))] };
-    const rates = await ratesOf(db, input.businessId);
+    const rates = await ratesFor(db, input.businessId, request.table_id);
     const newTotal = totalWithCharges(subtotalOf(lines), rates.gst, rates.service);
     if (input.expectedTotal === undefined || Math.abs(newTotal - input.expectedTotal) > 0.005) {
       return { ok: false, reason: "price_changed", newTotal };

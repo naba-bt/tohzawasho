@@ -15,6 +15,7 @@ const BIZ_B = "22222222-0000-0000-0000-00000000000b";
 const USER_A = "11111111-0000-0000-0000-00000000000a";
 const USER_B = "11111111-0000-0000-0000-00000000000b";
 const T1 = "33333333-1111-0000-0000-000000000001";
+const T2 = "33333333-1111-0000-0000-000000000002";
 const CAT = "66666666-0000-0000-0000-000000000001";
 const CAT_B = "66666666-0000-0000-0000-000000000002";
 const MOMO = "44444444-1111-0000-0000-000000000001";
@@ -83,7 +84,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
        VALUES ($1, $2, 'cafe', 'Thimphu', 5, 10), ($3, $4, 'cafe', 'Paro', 0, 0)`,
       [BIZ_A, USER_A, BIZ_B, USER_B],
     );
-    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T1')`, [T1, BIZ_A]);
+    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $3, 'T1'), ($2, $3, 'T2')`, [T1, T2, BIZ_A]);
     await db.query(`INSERT INTO public.menu_categories (id, business_id, name) VALUES ($1, $3, 'Food'), ($2, $4, 'Other')`, [CAT, CAT_B, BIZ_A, BIZ_B]);
     await db.query(
       `INSERT INTO public.menu_items (id, category_id, name) VALUES ($1, $4, 'Pork Momo'), ($2, $4, 'Suja'), ($3, $5, 'Foreign Dish')`,
@@ -520,18 +521,48 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).ok).toBe(true);
     });
 
-    it("once the kitchen has started a line, nothing is touched", async () => {
+    it("the kitchen cannot start a line inside its undo time, by ticket or by line; older lines of the ticket still move", async () => {
+      const { captain, orderId } = await openTable(); // the first order's line was accepted a minute ago
+      await db.query(`UPDATE public.order_submissions SET decided_at = decided_at - interval '1 minute'`);
+      await add(captain.token, TEA, TEA_R);
+      await add(captain.token, MOMO, MOMO_R);
+      const sent = (await sendAll(captain.token)) as { submissionId: string };
+
+      const byLine = await orders.setLineStatus({ businessId: BIZ_A, orderId, role: "kitchen", menuItemId: TEA, sizeId: TEA_R, status: "preparing" });
+      expect(byLine).toMatchObject({ ok: false, error: expect.stringMatching(/just sent/i) });
+
+      // the whole ticket: the old line starts, the two fresh ones wait
+      const ticket = await orders.advanceStationTicket({ businessId: BIZ_A, orderId, role: "kitchen", station: "kitchen", to: "preparing" });
+      expect(ticket.ok).toBe(true);
+      const statuses = async () => (await lines()).map((l) => `${l.item_name}:${l.status}`);
+      expect(await statuses()).toEqual(["Pork Momo:preparing", "Suja:pending", "Pork Momo:pending"]);
+      const again = await orders.advanceStationTicket({ businessId: BIZ_A, orderId, role: "kitchen", station: "kitchen", to: "preparing" });
+      expect(again).toMatchObject({ ok: false, error: expect.stringMatching(/just sent/i) });
+
+      // the customer's undo still works, and the undone lines are gone from the queue
+      expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).ok).toBe(true);
+      expect(await statuses()).toEqual(["Pork Momo:preparing", "Suja:cancelled", "Pork Momo:cancelled"]);
+
+      // after the window, Start works on a later round
+      await add(captain.token, TEA, TEA_R);
+      await age(30);
+      const later = (await sendAll(captain.token)) as { submissionId: string };
+      await db.query(`UPDATE public.order_submissions SET decided_at = now() - interval '11 seconds' WHERE id = $1`, [later.submissionId]);
+      expect(await orders.setLineStatus({ businessId: BIZ_A, orderId, role: "kitchen", menuItemId: TEA, sizeId: TEA_R, status: "preparing" })).toMatchObject({ ok: true });
+    });
+
+    it("once a line has been started, the undo touches nothing (all or nothing, even if the window is longer than it was)", async () => {
       const { captain, orderId } = await openTable();
       await add(captain.token, TEA, TEA_R);
       await add(captain.token, MOMO, MOMO_R);
       const sent = (await sendAll(captain.token)) as { submissionId: string };
-      // the kitchen taps Start on one of them, through the service (a raw UPDATE would be taken for a legacy edit and re-synced)
+      await db.query(`UPDATE public.order_submissions SET decided_at = now() - interval '11 seconds' WHERE id = $1`, [sent.submissionId]);
       const started = await orders.setLineStatus({ businessId: BIZ_A, orderId, role: "kitchen", menuItemId: TEA, sizeId: TEA_R, status: "preparing" });
       expect(started.ok).toBe(true);
+      await settings("undo_seconds = 15"); // the window is open again, but a line is already started
       expect(await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).toEqual({ ok: false, reason: "too_late" });
-      expect((await liveLines()).filter((l) => l.submission_id === sent.submissionId)).toHaveLength(2); // all or nothing
+      expect((await liveLines()).filter((l) => l.submission_id === sent.submissionId)).toHaveLength(2);
       expect(await submission(sent.submissionId)).toMatchObject({ status: "accepted" });
-      expect(await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).toEqual({ ok: false, reason: "too_late" });
     });
 
     it("an undone send cannot be undone again, and another session's submission is not found", async () => {
@@ -562,6 +593,99 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
       await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).toMatchObject({ ok: true, undone: "cancelled" });
+    });
+  });
+
+  describe("review fixes (PR 48)", () => {
+    it("naming one list row twice does not make two portions", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 1);
+      expect(await sendRound(captain.token, [{ id: row, version: 1 }, { id: row, version: 1 }])).toEqual({ ok: false, reason: "duplicate_rows" });
+      expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(0);
+      expect((await rowsOf(captain.token))).toHaveLength(1); // the row is still free
+      expect((await sendRound(captain.token, [{ id: row, version: 1 }])).ok).toBe(true);
+      expect((await liveLines()).filter((l) => l.item_name === "Suja").map((l) => l.quantity)).toEqual([1]);
+    });
+
+    it("a large order is priced at the tab's own rates, not the restaurant's current ones", async () => {
+      const { captain, orderId } = await openTable(); // opened at 5% GST and 10% service
+      await db.query(`UPDATE public.business_information SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [BIZ_A]);
+      for (let i = 0; i < 16; i++) await add(captain.token, TEA, TEA_R, 1);
+      const sent = (await sendAll(captain.token)) as { requestId: string };
+      const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
+      expect(card.total).toBe(basket.totalWithCharges(16 * 40, 5, 10)); // what the tab will be billed
+      const before = Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [orderId])).rows[0].total);
+      const done = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      expect(done.ok).toBe(true);
+      const after = Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [orderId])).rows[0].total);
+      expect(Math.round((after - before) * 100) / 100).toBe(card.total); // the card is what was billed
+    });
+
+    it("the card follows the tab's rates in both directions (a tab at 0% shows 0%, whatever the restaurant's rates are)", async () => {
+      const { captain, orderId } = await openTable();
+      await db.query(`UPDATE public.orders SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [orderId]);
+      for (let i = 0; i < 16; i++) await add(captain.token, TEA, TEA_R, 1);
+      await sendAll(captain.token);
+      expect((await rounds.listLargeOrderCards(BIZ_A))[0].total).toBe(16 * 40); // the tab's 0% / 0%, not the restaurant's 5% / 10%
+    });
+
+    it("a large-order card for a session that has logically expired is refused and closes it; request expiry is separate", async () => {
+      const { captain, orderId } = await openTable();
+      for (let i = 0; i < 16; i++) await add(captain.token, TEA, TEA_R, 1);
+      const sent = (await sendAll(captain.token)) as { requestId: string };
+      const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
+      await settings("session_idle_minutes = 1");
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '2 minutes'`);
+      expect((await db.query(`SELECT public.table_session_expired(s) AS e FROM public.table_sessions s`)).rows[0].e).toBe(true);
+      expect((await db.query(`SELECT 1 FROM public.table_access_requests WHERE id = $1 AND expires_at > now()`, [sent.requestId])).rowCount).toBe(1); // the request itself is still in time
+
+      const result = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      expect(result).toEqual({ ok: false, reason: "session_closed" });
+      expect(await liveLines()).toHaveLength(1); // nothing placed
+      expect(Number((await db.query(`SELECT count(*) AS n FROM public.order_items WHERE order_id = $1`, [orderId])).rows[0].n)).toBe(1);
+      expect((await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows[0]).toEqual({ status: "closed", close_reason: "idle" });
+      expect((await db.query(`SELECT nickname FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rowCount).toBe(0); // names cleared with it
+    });
+
+    it("a successful send can be retried after the tab moved to another table, placed or held, without placing anything twice", async () => {
+      const { captain, orderId } = await openTable();
+      const small = await add(captain.token, TEA, TEA_R, 2);
+      const smallKey = key();
+      const placed = await sendRound(captain.token, [{ id: small, version: 1 }], smallKey);
+      expect(placed).toMatchObject({ ok: true, status: "placed" });
+      await age();
+      for (let i = 0; i < 16; i++) await add(captain.token, MOMO, MOMO_R, 1);
+      const bigRows = await rowsOf(captain.token);
+      const bigKey = key();
+      const held = await sendRound(captain.token, bigRows, bigKey);
+      expect(held).toMatchObject({ ok: true, status: "waiting" });
+
+      await db.query(`UPDATE public.orders SET table_id = $2, updated_at = now() WHERE id = $1`, [orderId, T2]);
+      expect((await db.query(`SELECT table_id FROM public.table_sessions`)).rows[0].table_id).toBe(T2);
+
+      expect(await sendRound(captain.token, [{ id: small, version: 1 }], smallKey)).toMatchObject({
+        ok: true, status: "placed", replayed: true, submissionId: (placed as { submissionId: string }).submissionId,
+      });
+      expect(await sendRound(captain.token, bigRows, bigKey)).toMatchObject({
+        ok: true, status: "waiting", replayed: true, submissionId: (held as { submissionId: string }).submissionId,
+      });
+      expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1);
+      // other rows under the same key are still refused
+      await add(captain.token, TEA, TEA_R);
+      expect(await sendRound(captain.token, [(await rowsOf(captain.token))[0]], smallKey)).toEqual({ ok: false, reason: "key_reused" });
+    });
+
+    it("the first order is not withdrawn through the undo: the session would be left waiting for nobody", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token);
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      if (!sent.ok) throw new Error(sent.reason);
+      expect(await rounds.undoRound({ cookieToken: started.token, submissionId: sent.submissionId })).toEqual({ ok: false, reason: "not_undoable" });
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
+      expect(await request(sent.requestId)).toMatchObject({ status: "pending", kind: "first_order" });
+      expect(await submission(sent.submissionId)).toMatchObject({ status: "held" });
+      expect((await db.query(`SELECT 1 FROM public.basket_items WHERE consumed_by_submission_id = $1`, [sent.submissionId])).rowCount).toBe(1); // rows stay with the order the owner is deciding on
     });
   });
 });
