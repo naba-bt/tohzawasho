@@ -499,6 +499,64 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect(await sessionRow()).toEqual({ status: "closed", close_reason: "paid" });
       });
 
+      const probeNoWait = async (sql: string) => {
+        const probe = new pg.Client({ connectionString: process.env.DATABASE_URL });
+        await probe.connect();
+        try {
+          await probe.query("BEGIN");
+          await probe.query(sql);
+          await probe.query("ROLLBACK");
+          return true;
+        } catch {
+          return false;
+        } finally {
+          await probe.end();
+        }
+      };
+
+      it("removing a member takes the order and the session before the member's device, so a payment cannot deadlock with it", async () => {
+        const { orderId } = await openTable();
+        const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji" });
+        if (!joined.ok) throw new Error(joined.reason);
+        expect((await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "owner", ...owner } })).ok).toBe(true);
+        const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
+        const payer = await holdOrderForPayment(orderId);
+        try {
+          await payer.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [sessionId]); // payment's trigger, before it clears the devices
+          const removal = sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } });
+          await new Promise((r) => setTimeout(r, 400));
+          // it waits on the order and has not touched the member's device
+          expect(await probeNoWait(`SELECT 1 FROM public.table_session_devices WHERE guest_number = 2 FOR UPDATE NOWAIT`)).toBe(true);
+          await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]); // clears the devices
+          await payer.query("COMMIT");
+          expect(await removal).toEqual({ ok: false, reason: "not_found" }); // payment won, no deadlock abort
+        } finally {
+          await payer.end();
+        }
+        expect(await sessionRow()).toEqual({ status: "closed", close_reason: "paid" });
+      });
+
+      it("a sweep that waits while the tab moves to another table clears the tab where it is now", async () => {
+        const { orderId } = await openTable();
+        await cancelAllLines(orderId);
+        await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '11 minutes'`);
+        const mover = new pg.Client({ connectionString: process.env.DATABASE_URL });
+        await mover.connect();
+        try {
+          await mover.query("BEGIN");
+          await mover.query(`UPDATE public.orders SET table_id = $2, updated_at = now() WHERE id = $1 AND payment_status = 'pending'`, [orderId, T2]);
+          const sweep = sessions.sweepExpiredSessions(); // still sees the session at T1, then waits for the moving order
+          await new Promise((r) => setTimeout(r, 400));
+          await mover.query("COMMIT");
+          await sweep;
+        } finally {
+          await mover.end();
+        }
+        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
+        expect(await sessionRow()).toEqual({ status: "closed", close_reason: "empty_timeout" });
+        expect((await db.query(`SELECT 1 FROM public.orders WHERE payment_status = 'pending'`)).rowCount).toBe(0);
+      });
+
       it("the sweep and the owner's write-off take the same order too", async () => {
         const { orderId } = await openTable();
         await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours'`);

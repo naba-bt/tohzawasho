@@ -201,6 +201,37 @@ export async function lockAndReconcileTableOrders(db: Db, tableId: string): Prom
   return { reconciled };
 }
 
+// Lock a session the canonical way when only its id is known: the table's open order first, then the
+// session. The table is read before the locks, and a table move (the order and its session move
+// together, see 018) can change it while we wait on the order, so it is read again under the session
+// lock and the sequence repeats if it differs. "gone" is a session that is closed or missing, "busy" a
+// session that kept moving between tables.
+export type LockedSession = { business_id: string; table_id: string; status: string };
+
+export async function lockSessionOrderFirst(
+  db: Db,
+  sessionId: string,
+  options: { reconcile?: boolean } = {},
+): Promise<LockedSession | "gone" | "busy"> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = await db.query<{ table_id: string }>(
+      `SELECT table_id FROM public.table_sessions WHERE id = $1 AND status <> 'closed'`,
+      [sessionId],
+    );
+    if (!before.rows[0]) return "gone";
+    const tableId = before.rows[0].table_id;
+    if (options.reconcile) await lockAndReconcileTableOrders(db, tableId);
+    else await lockTableOrders(db, tableId);
+    const locked = await db.query<LockedSession>(
+      `SELECT business_id, table_id, status FROM public.table_sessions WHERE id = $1 AND status <> 'closed' FOR UPDATE`,
+      [sessionId],
+    );
+    if (!locked.rows[0]) return "gone";
+    if (locked.rows[0].table_id === tableId) return locked.rows[0];
+  }
+  return "busy";
+}
+
 // An empty tab (everything on it was cancelled or undone) is closed at Nu. 0 as written off with the
 // reason 'empty', so it never blocks the next party and never shows in revenue (plan 7.4). It is only
 // called an empty tab after the order has been locked and reconciled: an order the previous app
@@ -225,15 +256,16 @@ export async function writeOffEmptyTab(db: Db, businessId: string, tableId: stri
 // it written off at Nu. 0, so a late sweep that finds both the idle and the empty deadline passed
 // clears it just like an early one. Returns whether it closed anything.
 export async function closeExpiredSession(db: Db, sessionId: string): Promise<boolean> {
-  const info = await db.query<{ business_id: string; table_id: string; status: string }>(
-    `SELECT business_id, table_id, status FROM public.table_sessions WHERE id = $1 AND status <> 'closed'`,
+  const info = await db.query<{ status: string }>(
+    `SELECT status FROM public.table_sessions WHERE id = $1 AND status <> 'closed'`,
     [sessionId],
   );
-  const session = info.rows[0];
-  if (!session) return false;
-  // order first, then the session (see LOCK ORDER above); a draft has no order of its own
-  if (session.status === "open") await lockAndReconcileTableOrders(db, session.table_id);
-  await db.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [sessionId]);
+  if (!info.rows[0]) return false;
+  // order first, then the session (see LOCK ORDER above); only an open session has a tab of its own to
+  // bring up to date. The table is the one the session has once the locks are held: a move may have
+  // changed it while this waited.
+  const session = await lockSessionOrderFirst(db, sessionId, { reconcile: info.rows[0].status === "open" });
+  if (session === "gone" || session === "busy") return false;
   const { rows } = await db.query<{ reason: CloseReason | null }>(
     `SELECT public.table_session_expiry_reason(s) AS reason FROM public.table_sessions s WHERE s.id = $1 AND s.status <> 'closed'`,
     [sessionId],
@@ -615,7 +647,7 @@ export async function decideJoinRequest(input: {
 
 export type RemoveResult =
   | { ok: true }
-  | { ok: false; reason: "not_found" | "not_allowed" };
+  | { ok: false; reason: "not_found" | "not_allowed" | "busy" };
 
 // The captain removes a member they admitted themselves; a member admitted by the owner or by an
 // earlier captain can be removed only by the owner, so a newcomer cannot push out the people who
@@ -626,6 +658,11 @@ export async function removeMember(input: {
   by: Answerer;
 }): Promise<RemoveResult> {
   return withTransaction(async (db) => {
+    // Order, then session, then the device: the close trigger that payment fires locks the session
+    // and then its devices, so a removal that took the device first could deadlock with a payment.
+    const live = await lockSessionOrderFirst(db, input.sessionId);
+    if (live === "busy") return { ok: false, reason: "busy" } as const;
+    if (live === "gone") return { ok: false, reason: "not_found" } as const;
     const target = await db.query<{
       id: string;
       business_id: string;
