@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
-import { audit, resolveMember, settleSession } from "@/lib/sessions/service";
+import { audit, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
 
 const BLOCK_HOURS = 24;
 
@@ -217,7 +217,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -234,8 +234,9 @@ export async function decideFirstOrder(
         // The total the owner saw on the card. Required: Accept refuses if the menu prices have moved
         // since, so the owner never accepts a different total than the one in front of them.
         expectedTotal: number;
-        // Accept over an unpaid tab: only when the owner chose to carry on with it
-        continueUnpaidTab?: boolean;
+        // Accept over an unpaid tab (plan 7.4) needs the owner's choice: carry on with that tab, or write
+        // it off (it is closed as written_off, "new_party") and start this party on a fresh order.
+        unpaidTab?: "continue" | "write_off";
       }
     | { decision: "decline" | "undo_decline" }
   ),
@@ -243,12 +244,17 @@ export async function decideFirstOrder(
   return withTransaction(async (db): Promise<DecideFirstOrderResult> => {
     // Lock the session before the request, the same order settleSession and closeSession use, so an
     // answer at the exact second of expiry cannot deadlock with the expiry.
-    const owning = await db.query<{ session_id: string | null }>(
-      `SELECT session_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'first_order'`,
+    const owning = await db.query<{ session_id: string | null; table_id: string }>(
+      `SELECT session_id, table_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'first_order'`,
       [input.requestId, input.businessId],
     );
     if (!owning.rows[0]?.session_id) return { ok: false, reason: "not_found" };
-    await db.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [owning.rows[0].session_id]);
+    // the table's open order before the session (payment locks them in that order too), for the table
+    // the session is at now: the request's own table may be stale after a move
+    const locked = await lockSessionOrderFirst(db, owning.rows[0].session_id);
+    if (locked === "busy") return { ok: false, reason: "busy" };
+    // a session that is already closed still lets the request be read, answered "session_closed" and so on
+    if (locked === "gone") await lockTableOrders(db, owning.rows[0].table_id);
 
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; table_id: string; submission_id: string | null;
@@ -364,13 +370,22 @@ export async function decideFirstOrder(
       return { ok: false, reason: "price_changed", newTotal };
     }
 
+    if (input.unpaidTab === "write_off") {
+      await db.query(
+        `UPDATE public.orders
+            SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3,
+                write_off_reason = 'new_party', updated_at = now()
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+        [input.businessId, request.table_id, input.userId],
+      );
+    }
     const placed = await placeAcceptedCustomerLines(db, {
       businessId: input.businessId,
       tableId: request.table_id,
       submissionId,
       decidedBy: input.userId,
       lines,
-      continueExistingTab: input.continueUnpaidTab === true,
+      continueExistingTab: input.unpaidTab === "continue",
     });
     if (!placed.ok) {
       if (placed.code === "unpaid_tab") return { ok: false, reason: "unpaid_tab", tabTotal: placed.tabTotal };

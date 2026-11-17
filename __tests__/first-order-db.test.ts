@@ -126,7 +126,7 @@ suite("shared list and first order (real database)", () => {
     return { captain, request: r };
   }
   // What the owner's Accept sends back: the total on the card in front of them.
-  const accept = async (requestId: string, extra: { continueUnpaidTab?: boolean } = {}) => {
+  const accept = async (requestId: string, extra: { unpaidTab?: "continue" | "write_off" } = {}) => {
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
     return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
   };
@@ -358,7 +358,7 @@ suite("shared list and first order (real database)", () => {
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
       expect((await db.query(`SELECT status FROM public.table_access_requests WHERE kind = 'first_order'`)).rows[0].status).toBe("pending");
 
-      const carried = await accept(request.requestId, { continueUnpaidTab: true });
+      const carried = await accept(request.requestId, { unpaidTab: "continue" });
       expect(carried).toMatchObject({ ok: true, orderId: staff.order.id });
       expect(await count("orders")).toBe(1);
       expect(await count("order_items")).toBe(3);

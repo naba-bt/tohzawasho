@@ -314,6 +314,20 @@ async function lockOrder(
   return rows[0] ?? null;
 }
 
+// For code outside this file that must classify or change an order only after the same preparation
+// every mutation here does: lock the order, bring it up to date with anything the previous app version
+// wrote (converting a JSON-only order), and refuse if the rows still do not agree with the JSON.
+export async function reconcileOrderForChange(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string,
+): Promise<ServiceError | null> {
+  if (!(await lockOrder(client as PoolClient, businessId, orderId))) {
+    return { ok: false, code: "not_found", error: "Order not found" };
+  }
+  return syncFromLegacyWriter(client as PoolClient, orderId);
+}
+
 // The previous app version (a deploy window, a rollback) writes only the JSON. The new app writes the
 // rows and the JSON together, so if the JSON differs from the rows it was written later by that
 // older version and is the newer truth: the rows are brought up to date BEFORE anything is changed,
@@ -526,6 +540,38 @@ export async function placeAcceptedCustomerLines(
   });
   const order = await refreshOrder(client, input.businessId, orderId);
   return { ok: true, order, appended };
+}
+
+// "Nobody at this table?" (plan 7.5): every line that the session's submissions put on the order(s) is
+// cancelled while it is still in play (pending, preparing or ready; a served line stays, the food is
+// gone). Runs inside the caller's transaction. Returns the number of lines cancelled.
+export async function cancelSessionLines(
+  client: PoolClient,
+  input: { businessId: string; sessionId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const orders = await client.query<{ order_id: string }>(
+    `SELECT DISTINCT i.order_id FROM public.order_items i
+       JOIN public.order_submissions s ON s.id = i.submission_id AND s.business_id = i.business_id
+      WHERE s.session_id = $1 AND i.business_id = $2`,
+    [input.sessionId, input.businessId],
+  );
+  let cancelled = 0;
+  for (const { order_id } of orders.rows) {
+    if (!(await lockOrder(client, input.businessId, order_id))) continue;
+    const conflict = await syncFromLegacyWriter(client, order_id);
+    if (conflict) return conflict;
+    const result = await client.query(
+      `UPDATE public.order_items i
+          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+         FROM public.order_submissions s
+        WHERE s.id = i.submission_id AND s.business_id = i.business_id AND s.session_id = $1
+          AND i.business_id = $2 AND i.order_id = $4 AND i.status IN ('pending','preparing','ready')`,
+      [input.sessionId, input.businessId, input.reason, order_id],
+    );
+    cancelled += result.rowCount ?? 0;
+    await refreshOrder(client, input.businessId, order_id);
+  }
+  return { ok: true, cancelled };
 }
 
 // pg errors that have a plain-words answer.
