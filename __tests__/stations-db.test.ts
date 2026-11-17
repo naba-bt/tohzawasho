@@ -263,7 +263,7 @@ suite("stations (real database)", () => {
       expect(bar[0].table_number).toBe("T1");
       expect(bar[0].lines.map((l) => l.item_name).sort()).toEqual(["Irish Coffee", "Red Panda"]);
 
-      const kitchen = await queue("kitchen");
+      const kitchen = await service.readStationQueue(BIZ_A, "kitchen");
       expect(kitchen.map((t) => t.order_id)).toEqual([first.id, second.id]);
       expect(kitchen[1].lines).toEqual([
         expect.objectContaining({ item_name: "Pork Momo", quantity: 2, status: "pending" }),
@@ -301,7 +301,7 @@ suite("stations (real database)", () => {
       expect(again).toMatchObject({ ok: false, error: "Already done" });
 
       // The kitchen's momo was not touched, and a bar login cannot start the kitchen's ticket.
-      const kitchen = await queue("kitchen");
+      const kitchen = await service.readStationQueue(BIZ_A, "kitchen");
       expect(kitchen[0].lines[0].status).toBe("pending");
       const wrongStation = await service.advanceStationTicket({
         businessId: BIZ_A,
@@ -455,9 +455,135 @@ suite("stations (real database)", () => {
           ]),
         ],
       );
-      const kitchen = await queue("kitchen");
+      const kitchen = await service.readStationQueue(BIZ_A, "kitchen");
       expect(kitchen.map((t) => t.order_id)).toEqual([id]);
       expect(kitchen[0].lines[0]).toMatchObject({ item_name: "Pork Momo", status: "pending" });
+    });
+  });
+
+  describe("the To serve list (plan 9.2)", () => {
+    const toReady = async (orderId: string, station: "kitchen" | "bar") => {
+      for (const to of ["preparing", "ready"] as const) {
+        const moved = await service.advanceStationTicket({
+          businessId: BIZ_A,
+          orderId,
+          role: "restaurant-owner",
+          station,
+          to,
+        });
+        if (!moved.ok) throw new Error(moved.error);
+      }
+    };
+
+    it("lists ready lines of both stations per table, Served moves them all, Undo brings them back", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);
+      await toReady(order.id, "kitchen");
+      expect(await service.readReadyLines(BIZ_A)).toHaveLength(1); // kitchen ready, bar still pending
+      await toReady(order.id, "bar");
+
+      const ready = await service.readReadyLines(BIZ_A);
+      expect(ready).toHaveLength(1);
+      expect(ready[0].table_number).toBe("T1");
+      expect(ready[0].lines.map((l) => l.station).sort()).toEqual(["bar", "kitchen"]);
+      // "Ready 3 min ago" counts from the newest ready line, and a queue line carries its own times
+      expect(Date.parse(ready[0].ready_at)).toBeGreaterThan(Date.now() - 60_000);
+      const kitchenQueue = await service.readStationQueue(BIZ_A, "kitchen");
+      expect(Number.isNaN(Date.parse(kitchenQueue[0].lines[0].placed_at))).toBe(false);
+      expect(kitchenQueue[0].lines[0].ready_at).not.toBeNull();
+
+      const served = await service.serveReadyLines({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "waiter",
+      });
+      if (!served.ok) throw new Error(served.error);
+      expect(served.movedLineIds).toHaveLength(2);
+      expect(await service.readReadyLines(BIZ_A)).toHaveLength(0);
+      expect(served.order.items.every((i: { status: string }) => i.status === "served")).toBe(true);
+
+      const again = await service.serveReadyLines({ businessId: BIZ_A, orderId: order.id, role: "waiter" });
+      expect(again).toMatchObject({ ok: false, error: "Already done" });
+
+      const undone = await service.unserveLines({
+        businessId: BIZ_A,
+        orderId: order.id,
+        role: "waiter",
+        lineIds: served.movedLineIds,
+      });
+      expect(undone.ok).toBe(true);
+      const back = await service.readReadyLines(BIZ_A);
+      expect(back).toHaveLength(1);
+      expect(back[0].lines).toHaveLength(2);
+      const servedAt = (
+        await db.query(`SELECT served_at FROM public.order_items WHERE order_id = $1`, [order.id])
+      ).rows;
+      expect(servedAt.every((r) => r.served_at === null)).toBe(true);
+    });
+  });
+
+  describe("what the owner's views read first", () => {
+    it("a ready line of an order the old app wrote during the deploy window appears in To serve", async () => {
+      const id = randomUUID();
+      await db.query(
+        `INSERT INTO public.orders (id, business_id, table_id, items, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, $3, $4::jsonb, 100, 5, 10, 115, 'pending')`,
+        [
+          id,
+          BIZ_A,
+          TABLES[2],
+          JSON.stringify([
+            {
+              line_id: "line-1700000000000-abc12345",
+              menu_item_id: MOMO,
+              size_id: MOMO_R,
+              item_name: "Pork Momo",
+              size_name: "Regular",
+              unit_price: 100,
+              quantity: 1,
+              subtotal: 100,
+              status: "ready",
+            },
+          ]),
+        ],
+      );
+      const ready = await service.readReadyLines(BIZ_A);
+      expect(ready.map((t) => t.order_id)).toEqual([id]);
+      expect(ready[0].lines[0]).toMatchObject({ item_name: "Pork Momo", station: "kitchen" });
+    });
+
+    it("counts tickets waiting and open per station, and says whether the bar exists", async () => {
+      expect(await service.readStationCounts(BIZ_A)).toEqual({
+        separate_bar: false,
+        kitchen: { new: 0, open: 0 },
+        bar: { new: 0, open: 0 },
+      });
+
+      await separateBar(true);
+      const first = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")], TABLES[0]);
+      await placed([line(BEER, BEER_R, "Red Panda")], TABLES[1]);
+      // The first table's bar line is started: still open at the bar, no longer waiting there.
+      const started = await service.advanceStationTicket({
+        businessId: BIZ_A,
+        orderId: first.id,
+        role: "bar",
+        station: "bar",
+        to: "preparing",
+      });
+      if (!started.ok) throw new Error(started.error);
+
+      expect(await service.readStationCounts(BIZ_A)).toEqual({
+        separate_bar: true,
+        kitchen: { new: 1, open: 1 },
+        bar: { new: 1, open: 2 },
+      });
+
+      // Turning the bar off keeps its open tickets visible: lines keep the station they were placed with.
+      await separateBar(false);
+      expect(await service.readStationCounts(BIZ_A)).toMatchObject({
+        separate_bar: false,
+        bar: { new: 1, open: 2 },
+      });
     });
   });
 

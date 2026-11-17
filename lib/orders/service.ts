@@ -776,27 +776,31 @@ export type StationTicketLine = {
   quantity: number;
   note: string | null;
   status: "pending" | "preparing" | "ready";
+  placed_at: string;
+  ready_at: string | null;
 };
 
-// One table on a station screen: only that station's live lines, oldest order first.
+// One table on a station screen: only that station's live lines, oldest order first. The age
+// shown on a ticket comes from its lines (placed_at / ready_at), not from the order's creation:
+// a table that orders again an hour later has a fresh line on an old order.
 export type StationTicket = {
   order_id: string;
   table_id: string;
   table_number: string;
   special_note: string | null;
-  order_created_at: string;
   lines: StationTicketLine[];
 };
 
-// Everything a station screen shows, read in one query. Before reading, any active order whose JSON
-// disagrees with its rows is brought up to date (an order the previous app version created or edited
-// during the deploy window): the screen is the first reader, and a mutation may never come, so the
-// read does what the mutations do. Fingerprints agree for every order the new app wrote, so this
-// costs one cheap comparison per active order and locks nothing when nothing differs.
-export async function readStationQueue(
-  businessId: string,
-  station: Station,
-): Promise<StationTicket[]> {
+const isoOf = (value: string | Date): string =>
+  value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+
+// Every screen that READS lines (the station queues, the To serve list, the ticket counts) first
+// brings any active order whose JSON disagrees with its rows up to date: an order the previous app
+// version created or edited during the deploy window. A reader may be the first to see it and a
+// mutation may never come, so the read does what the mutations do. Fingerprints agree for every
+// order the new app wrote, so this costs one cheap comparison per active order and locks nothing
+// when nothing differs.
+async function resyncStaleOrders(businessId: string): Promise<void> {
   const stale = await pool.query<{ id: string }>(
     `SELECT o.id FROM public.orders o
       WHERE o.business_id = $1 AND o.payment_status = 'pending'
@@ -806,17 +810,28 @@ export async function readStationQueue(
   for (const row of stale.rows) {
     await pool.query("SELECT public.sync_order_from_json($1)", [row.id]);
   }
+}
 
-  const { rows } = await pool.query<StationTicketLine & {
-    order_id: string;
-    table_id: string;
-    table_number: string;
-    special_note: string | null;
-    order_created_at: string | Date;
-  }>(
+// Everything a station screen shows, read in one query (after the re-sync above).
+export async function readStationQueue(
+  businessId: string,
+  station: Station,
+): Promise<StationTicket[]> {
+  await resyncStaleOrders(businessId);
+
+  const { rows } = await pool.query<
+    Omit<StationTicketLine, "placed_at" | "ready_at"> & {
+      order_id: string;
+      table_id: string;
+      table_number: string;
+      special_note: string | null;
+      placed_at: string | Date;
+      ready_at: string | Date | null;
+    }
+  >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status,
-            o.table_id, o.special_note, o.created_at AS order_created_at,
+            i.quantity, i.note, i.status, i.placed_at, i.ready_at,
+            o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
@@ -839,10 +854,6 @@ export async function readStationQueue(
             table_id: row.table_id,
             table_number: row.table_number,
             special_note: row.special_note,
-            order_created_at:
-              row.order_created_at instanceof Date
-                ? row.order_created_at.toISOString()
-                : String(row.order_created_at),
             lines: [],
           }),
           tickets[tickets.length - 1]);
@@ -855,6 +866,8 @@ export async function readStationQueue(
       quantity: row.quantity,
       note: row.note,
       status: row.status,
+      placed_at: isoOf(row.placed_at),
+      ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
   }
   return tickets;
@@ -1014,4 +1027,198 @@ export async function cancelPendingLine(input: {
     if (known) return known;
     throw error;
   }
+}
+
+// ---------------------------------------------------------------------------
+// The owner's "To serve" list (plan 9.2): ready lines across all tables and both stations
+// ---------------------------------------------------------------------------
+
+export type ReadyTable = {
+  order_id: string;
+  table_id: string;
+  table_number: string;
+  // When the newest of these ready lines became ready: "Ready 3 min ago" counts from here.
+  ready_at: string;
+  lines: Array<{
+    id: string;
+    item_name: string;
+    size_name: string;
+    quantity: number;
+    note: string | null;
+    station: Station;
+  }>;
+};
+
+export async function readReadyLines(businessId: string): Promise<ReadyTable[]> {
+  await resyncStaleOrders(businessId);
+  const { rows } = await pool.query<{
+    id: string;
+    order_id: string;
+    table_id: string;
+    table_number: string;
+    item_name: string;
+    size_name: string;
+    quantity: number;
+    note: string | null;
+    station: Station;
+    ready_at: string | Date | null;
+  }>(
+    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station, i.ready_at,
+            o.table_id, coalesce(t.table_number, '?') AS table_number
+       FROM public.order_items i
+       JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+      WHERE i.business_id = $1 AND i.status = 'ready' AND o.payment_status = 'pending'
+      ORDER BY min(i.ready_at) OVER (PARTITION BY i.order_id), i.order_id, i.seq`,
+    [businessId],
+  );
+  const tables: ReadyTable[] = [];
+  for (const row of rows) {
+    const last = tables[tables.length - 1];
+    const table =
+      last && last.order_id === row.order_id
+        ? last
+        : (tables.push({
+            order_id: row.order_id,
+            table_id: row.table_id,
+            table_number: row.table_number,
+            ready_at: isoOf(row.ready_at ?? new Date()),
+            lines: [],
+          }),
+          tables[tables.length - 1]);
+    if (row.ready_at && isoOf(row.ready_at) > table.ready_at) table.ready_at = isoOf(row.ready_at);
+    table.lines.push({
+      id: row.id,
+      item_name: row.item_name,
+      size_name: row.size_name,
+      quantity: row.quantity,
+      note: row.note,
+      station: row.station,
+    });
+  }
+  return tables;
+}
+
+// "Served" on a table's card: every ready line of the order, both stations, becomes served at once.
+// Pressed twice (two staff carrying plates), the second press finds nothing and is told so.
+export async function serveReadyLines(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | "waiter";
+}): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      const { rows } = await client.query<{ id: string }>(
+        `UPDATE public.order_items
+            SET status = 'served', served_at = now()
+          WHERE business_id = $1 AND order_id = $2 AND status = 'ready'
+          RETURNING id`,
+        [input.businessId, input.orderId],
+      );
+      if (rows.length === 0) {
+        return { ok: false as const, code: "conflict" as const, error: "Already done" };
+      }
+      return {
+        ok: true as const,
+        order: await refreshOrder(client, input.businessId, input.orderId),
+        movedLineIds: rows.map((r) => r.id),
+      };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// The 10-second Undo of a Served press: exactly those lines go back to ready, and only if they are
+// still served (nothing else moves a served line, but the guard costs nothing).
+export async function unserveLines(input: {
+  businessId: string;
+  orderId: string;
+  role: "restaurant-owner" | "waiter";
+  lineIds: string[];
+}): Promise<{ ok: true; order: Order } | ServiceError> {
+  if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "Cannot update items on a completed order",
+        };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      await client.query(
+        `UPDATE public.order_items
+            SET status = 'ready', served_at = NULL
+          WHERE business_id = $1 AND order_id = $2 AND id = ANY($3::uuid[]) AND status = 'served'`,
+        [input.businessId, input.orderId, input.lineIds],
+      );
+      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The owner's Kitchen | Bar tabs: what each station has waiting, and whether the bar exists
+// ---------------------------------------------------------------------------
+
+export type StationCounts = {
+  separate_bar: boolean;
+  // new: tickets with at least one line not started yet; open: tickets with any live line.
+  kitchen: { new: number; open: number };
+  bar: { new: number; open: number };
+};
+
+export async function readStationCounts(businessId: string): Promise<StationCounts> {
+  await resyncStaleOrders(businessId);
+  const [settings, counts] = await Promise.all([
+    pool.query<{ separate_bar: boolean }>(
+      `SELECT separate_bar FROM public.business_settings WHERE business_id = $1`,
+      [businessId],
+    ),
+    pool.query<{ station: Station; new_tickets: string; open_tickets: string }>(
+      `SELECT i.station,
+              count(DISTINCT i.order_id) FILTER (WHERE i.status = 'pending') AS new_tickets,
+              count(DISTINCT i.order_id) AS open_tickets
+         FROM public.order_items i
+         JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+        WHERE i.business_id = $1 AND i.status IN ('pending','preparing','ready')
+          AND o.payment_status = 'pending'
+        GROUP BY i.station`,
+      [businessId],
+    ),
+  ]);
+  const result: StationCounts = {
+    // A missing settings row means "all defaults" (migration 015).
+    separate_bar: settings.rows[0]?.separate_bar ?? false,
+    kitchen: { new: 0, open: 0 },
+    bar: { new: 0, open: 0 },
+  };
+  for (const row of counts.rows) {
+    result[row.station] = { new: Number(row.new_tickets), open: Number(row.open_tickets) };
+  }
+  return result;
 }
