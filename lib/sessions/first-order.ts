@@ -34,6 +34,7 @@ export type SendResult =
         | "list_changed"
         | "bad_lines"
         | "key_reused"
+        | "request_withdrawn"
         | "bad_request_id";
       badLines?: BadLine[];
     };
@@ -64,8 +65,8 @@ export async function sendFirstOrder(input: {
     if (!member) return { ok: false, reason: "not_a_member" };
 
     // A retry after a lost answer returns the first result; the same key with other content is refused.
-    const previous = await db.query<{ id: string; payload_hash: string; request_id: string; expires_at: string }>(
-      `SELECT s.id, s.payload_hash, r.id AS request_id, r.expires_at
+    const previous = await db.query<{ id: string; status: string; payload_hash: string; request_id: string; expires_at: string }>(
+      `SELECT s.id, s.status, s.payload_hash, r.id AS request_id, r.expires_at
          FROM public.order_submissions s
          JOIN public.table_access_requests r ON r.submission_id = s.id
         WHERE s.actor_device_id = $1 AND s.client_request_id = $2`,
@@ -90,6 +91,11 @@ export async function sendFirstOrder(input: {
         input.rows.every((r) => byId.has(r.id)) &&
         payloadHash(member.session.tableId, input.rows.map((r) => byId.get(r.id)!)) === previous.rows[0].payload_hash;
       if (!sameContent) return { ok: false, reason: "key_reused" };
+      // Only a live answer is replayed. A withdrawn (expired or declined) order must be sent again with
+      // a new key; saying "sent" for it would tell the phone something that is not true.
+      if (previous.rows[0].status !== "held" && previous.rows[0].status !== "accepted") {
+        return { ok: false, reason: "request_withdrawn" };
+      }
       return { ok: true, requestId: previous.rows[0].request_id, submissionId: previous.rows[0].id, expiresAt: previous.rows[0].expires_at, replayed: true };
     }
 
@@ -211,8 +217,9 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed";
       tabTotal?: number;
+      newTotal?: number;
       unavailable?: string[];
     };
 
@@ -223,8 +230,20 @@ export async function decideFirstOrder(input: {
   decision: FirstOrderDecision;
   // Accept over an unpaid tab: only when the owner chose to carry on with it
   continueUnpaidTab?: boolean;
+  // The total the owner saw on the card. Accept refuses if the menu prices have moved since, so the
+  // owner never accepts a different total than the one in front of them.
+  expectedTotal?: number;
 }): Promise<DecideFirstOrderResult> {
   return withTransaction(async (db): Promise<DecideFirstOrderResult> => {
+    // Lock the session before the request, the same order settleSession and closeSession use, so an
+    // answer at the exact second of expiry cannot deadlock with the expiry.
+    const owning = await db.query<{ session_id: string | null }>(
+      `SELECT session_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'first_order'`,
+      [input.requestId, input.businessId],
+    );
+    if (!owning.rows[0]?.session_id) return { ok: false, reason: "not_found" };
+    await db.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [owning.rows[0].session_id]);
+
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; table_id: string; submission_id: string | null;
       status: string; expired: boolean; decided_at: string | null; undo_over: boolean;
@@ -264,7 +283,6 @@ export async function decideFirstOrder(input: {
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
     if (request.expired) return { ok: false, reason: "expired" };
 
-    await db.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [sessionId]);
     await settleSession(db, sessionId);
     const session = await db.query<{ status: string; expired: boolean }>(
       `SELECT s.status, public.table_session_expired(s) AS expired FROM public.table_sessions s WHERE s.id = $1`,
@@ -326,6 +344,19 @@ export async function decideFirstOrder(input: {
       });
     }
     if (unavailable.length > 0) return { ok: false, reason: "dishes_unavailable", unavailable };
+
+    const rates = await db.query<{ gst_rate: number; service_charge_rate: number }>(
+      `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
+      [input.businessId],
+    );
+    const newTotal = totalWithCharges(
+      lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0),
+      rates.rows[0]?.gst_rate ?? 0,
+      rates.rows[0]?.service_charge_rate ?? 0,
+    );
+    if (input.expectedTotal === undefined || Math.abs(newTotal - input.expectedTotal) > 0.005) {
+      return { ok: false, reason: "price_changed", newTotal };
+    }
 
     const placed = await placeAcceptedCustomerLines(db, {
       businessId: input.businessId,

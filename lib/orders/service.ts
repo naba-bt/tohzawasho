@@ -488,14 +488,28 @@ export async function placeAcceptedCustomerLines(
       `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
       [input.businessId],
     );
-    const inserted = await client.query<{ id: string }>(
-      `INSERT INTO public.orders
-         (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
-       VALUES ($1, $2, '[]'::jsonb, NULL, 0, $3, $4, 0, 'pending')
-       RETURNING id`,
-      [input.businessId, input.tableId, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0],
-    );
-    orderId = inserted.rows[0].id;
+    try {
+      // A savepoint, so a staff order created at this very moment (the one-open-order index) does not
+      // poison the transaction: the answer is then the same as for any unpaid tab.
+      await client.query("SAVEPOINT place_customer_order");
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO public.orders
+           (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, '[]'::jsonb, NULL, 0, $3, $4, 0, 'pending')
+         RETURNING id`,
+        [input.businessId, input.tableId, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0],
+      );
+      orderId = inserted.rows[0].id;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "23505") throw error;
+      await client.query("ROLLBACK TO SAVEPOINT place_customer_order");
+      const raced = await client.query<{ total: number }>(
+        `SELECT total FROM public.orders
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+        [input.businessId, input.tableId],
+      );
+      return { ok: false, code: "unpaid_tab", tabTotal: Number(raced.rows[0]?.total ?? 0) };
+    }
   }
 
   await client.query(

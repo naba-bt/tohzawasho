@@ -125,6 +125,11 @@ suite("shared list and first order (real database)", () => {
     if (!r.ok) throw new Error(r.reason);
     return { captain, request: r };
   }
+  // What the owner's Accept sends back: the total on the card in front of them.
+  const accept = async (requestId: string, extra: { continueUnpaidTab?: boolean } = {}) => {
+    const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
+    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
+  };
   const count = async (table: string) => (await db.query(`SELECT 1 FROM public.${table}`)).rowCount;
 
   describe("the shared list", () => {
@@ -304,7 +309,7 @@ suite("shared list and first order (real database)", () => {
       const sent = await send(captain.token, await rowsOf(captain.token));
       if (!sent.ok) throw new Error("send");
 
-      const accepted = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept" });
+      const accepted = await accept(sent.requestId);
       expect(accepted).toMatchObject({ ok: true, decision: "accept" });
 
       const order = (await db.query(`SELECT id, payment_status, subtotal, total FROM public.orders`)).rows;
@@ -329,7 +334,7 @@ suite("shared list and first order (real database)", () => {
     it("is answered once, by this restaurant's owner, and not after it expired", async () => {
       const { request } = await sentFirstOrder();
       expect(await first.decideFirstOrder({ requestId: request.requestId, businessId: BIZ_B, userId: USER_B, decision: "accept" })).toEqual({ ok: false, reason: "not_found" });
-      expect((await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept" })).ok).toBe(true);
+      expect((await accept(request.requestId)).ok).toBe(true);
       expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept" })).toEqual({ ok: false, reason: "already_answered" });
       expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" })).toEqual({ ok: false, reason: "already_answered" });
       expect(await count("orders")).toBe(1);
@@ -347,13 +352,13 @@ suite("shared list and first order (real database)", () => {
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
       expect(card.unpaid_tab_total).toBeCloseTo(120 * 1.15, 5);
 
-      const refused = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept" });
+      const refused = await accept(request.requestId);
       expect(refused).toMatchObject({ ok: false, reason: "unpaid_tab" });
       expect(await count("order_items")).toBe(1);
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
       expect((await db.query(`SELECT status FROM public.table_access_requests WHERE kind = 'first_order'`)).rows[0].status).toBe("pending");
 
-      const carried = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", continueUnpaidTab: true });
+      const carried = await accept(request.requestId, { continueUnpaidTab: true });
       expect(carried).toMatchObject({ ok: true, orderId: staff.order.id });
       expect(await count("orders")).toBe(1);
       expect(await count("order_items")).toBe(3);
@@ -367,6 +372,87 @@ suite("shared list and first order (real database)", () => {
       expect(result).toEqual({ ok: false, reason: "dishes_unavailable", unavailable: ["Suja"] });
       expect(await count("orders")).toBe(0);
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
+    });
+  });
+
+  describe("review fixes", () => {
+    it("does not report 'sent' for a withdrawn order: after expiry the same key is refused, a new key works", async () => {
+      const captain = await captainStarts();
+      await add(captain.token);
+      const rows = await rowsOf(captain.token);
+      const sent = await send(captain.token, rows, "withdrawn-key-1");
+      expect(sent.ok).toBe(true);
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second'`);
+      await sessions.readMemberView(captain.token); // the session is a draft again, the rows are back
+
+      // the phone retries the old send with the same key: it is told the order was withdrawn, not "sent"
+      expect(await send(captain.token, rows, "withdrawn-key-1")).toEqual({ ok: false, reason: "request_withdrawn" });
+      const fresh = await rowsOf(captain.token);
+      expect(fresh[0].version).toBe(rows[0].version + 1);
+      const again = await send(captain.token, fresh, "withdrawn-key-2");
+      expect(again.ok && !again.replayed).toBe(true);
+    });
+
+    it("turns a staff order created at the same moment into an unpaid-tab answer, not a crash", async () => {
+      const { request } = await sentFirstOrder();
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+
+      // A staff order for the same table that is not committed yet: Accept finds no tab, then its
+      // insert waits on the one-open-order index and fails once the staff order commits.
+      const staff = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await staff.connect();
+      try {
+        await staff.query("BEGIN");
+        await staff.query(
+          `INSERT INTO public.orders (business_id, table_id, items, subtotal, gst_rate, service_charge_rate, total, payment_status)
+           VALUES ($1, $2, '[]'::jsonb, 0, 0, 0, 77, 'pending')`,
+          [BIZ_A, T1],
+        );
+        const pending = first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+        await new Promise((r) => setTimeout(r, 400));
+        await staff.query("COMMIT");
+        expect(await pending).toEqual({ ok: false, reason: "unpaid_tab", tabTotal: 77 });
+      } finally {
+        await staff.end();
+      }
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
+      expect(await count("order_items")).toBe(0);
+      expect((await db.query(`SELECT status FROM public.table_access_requests WHERE kind = 'first_order'`)).rows[0].status).toBe("pending");
+    });
+
+    it("refuses Accept when prices moved since the card, and accepts the new total once the owner has seen it", async () => {
+      const { request } = await sentFirstOrder();
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      await db.query(`UPDATE public.menu_item_sizes SET price = 120 WHERE id = $1`, [MOMO_R]);
+
+      const stale = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      expect(stale).toMatchObject({ ok: false, reason: "price_changed" });
+      expect((stale as { newTotal: number }).newTotal).toBeCloseTo(280 * 1.15, 5);
+      expect(await count("orders")).toBe(0);
+
+      const refreshed = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect(refreshed.total).toBeCloseTo(280 * 1.15, 5);
+      expect((await accept(request.requestId)).ok).toBe(true);
+      expect(Number((await db.query(`SELECT subtotal FROM public.orders`)).rows[0].subtotal)).toBe(280);
+    });
+
+    it("an Accept without the card's total is refused", async () => {
+      const { request } = await sentFirstOrder();
+      const result = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept" });
+      expect(result).toMatchObject({ ok: false, reason: "price_changed" });
+    });
+
+    it("the owner's answers at the exact second of expiry do not deadlock with the read that settles it", async () => {
+      const { captain, request } = await sentFirstOrder();
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() + interval '300 milliseconds'`);
+      await new Promise((r) => setTimeout(r, 280));
+      const results = await Promise.all([
+        accept(request.requestId),
+        sessions.readMemberView(captain.token),
+        first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" }),
+        sessions.readMemberView(captain.token),
+      ]);
+      expect(results).toHaveLength(4); // all four settled: none was aborted with a deadlock error
     });
   });
 
@@ -402,7 +488,7 @@ suite("shared list and first order (real database)", () => {
 
       expect(await sessions.readMemberView(captain.token)).toMatchObject({ state: "member", status: "awaiting_staff" });
       expect((await first.listFirstOrderCards(BIZ_A)).map((c) => c.request_id)).toEqual([request.requestId]);
-      expect((await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept" })).ok).toBe(true);
+      expect((await accept(request.requestId)).ok).toBe(true);
     });
 
     it("cannot be undone once the window has passed, and the owner's Reset lifts the block", async () => {
