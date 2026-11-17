@@ -29,7 +29,6 @@ export type CloseReason =
   | "declined";
 
 export const MAX_NAME_LENGTH = 20;
-const BLOCK_HOURS = 24;
 const JOIN_OWNER_AFTER_SECONDS = 60;
 const MAX_DRAFTS_PER_TABLE = 5;
 const MAX_REQUESTS_PER_TABLE = 5;
@@ -140,6 +139,13 @@ async function checkOrderingAvailable(db: Db, businessId: string, tableId: strin
     [businessId],
   );
   return settings.rows[0]?.on ? { ok: true } : { ok: false, reason: "not_available" };
+}
+
+// A browser the captain or owner said No to, or removed, stays out of THAT session only (plan 7.3):
+// once the session closes it may ask again. The day-long browser block (blocked_until) is for the
+// first order's Decline (7.2), which comes with part 2.
+async function removedFromSession(db: Db, device: DeviceRow | null, sessionId: string): Promise<boolean> {
+  return device?.role === "removed" && device.session_id === sessionId;
 }
 
 // Is this browser (by cookie) already in a live session? Returns that device when it is.
@@ -271,6 +277,7 @@ export async function requestJoin(input: {
 
     const session = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (!session) return { ok: false, reason: "no_session" } as const;
+    if (await removedFromSession(db, known, session.id)) return { ok: false, reason: "blocked" } as const;
 
     const counts = await db.query<{ recent: number; pending: number }>(
       `SELECT count(*) FILTER (WHERE created_at > now() - make_interval(mins => $2))::int AS recent,
@@ -390,9 +397,9 @@ export async function decideJoinRequest(input: {
     if (input.decision === "decline") {
       await db.query(
         `UPDATE public.table_session_devices
-            SET role = 'removed', nickname = NULL, blocked_until = now() + make_interval(hours => $2)
+            SET role = 'removed', nickname = NULL
           WHERE id = $1`,
-        [request.device_id, BLOCK_HOURS],
+        [request.device_id],
       );
     } else if (input.decision === "allow") {
       await db.query(
@@ -407,9 +414,9 @@ export async function decideJoinRequest(input: {
       if (live.captain_device_id) {
         await db.query(
           `UPDATE public.table_session_devices
-              SET role = 'removed', nickname = NULL, blocked_until = now() + make_interval(hours => $2)
+              SET role = 'removed', nickname = NULL
             WHERE id = $1`,
-          [live.captain_device_id, BLOCK_HOURS],
+          [live.captain_device_id],
         );
       }
       await db.query(
@@ -441,7 +448,7 @@ export type RemoveResult =
 
 // The captain removes a member they admitted themselves; a member admitted by the owner or by an
 // earlier captain can be removed only by the owner, so a newcomer cannot push out the people who
-// were there first. The removed browser is blocked from the table for a day, and its name is gone.
+// were there first. The removed browser cannot ask to join this session again, and its name is gone.
 export async function removeMember(input: {
   sessionId: string;
   guestNumber: number;
@@ -481,9 +488,9 @@ export async function removeMember(input: {
 
     await db.query(
       `UPDATE public.table_session_devices
-          SET role = 'removed', nickname = NULL, blocked_until = now() + make_interval(hours => $2)
+          SET role = 'removed', nickname = NULL
         WHERE id = $1`,
-      [member.id, BLOCK_HOURS],
+      [member.id],
     );
     await db.query(
       `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()

@@ -257,17 +257,32 @@ suite("table sessions (real database)", () => {
       expect((await svc.readMemberView(dorji.token)).state).toBe("visitor");
     });
 
-    it("a No removes the name and blocks that browser; the owner's Reset lifts the block", async () => {
+    it("a No removes the name and keeps that browser out of this session only", async () => {
       const captain = await draft();
       const dorji = await joiner("Dorji");
       await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
       expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
       expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "blocked" });
-      expect(await start("Dorji", T2, dorji.token)).toEqual({ ok: false, reason: "blocked" });
       expect((await db.query(`SELECT nickname FROM public.table_session_devices WHERE id = $1`, [dorji.deviceId])).rows[0].nickname).toBeNull();
+      expect((await db.query(`SELECT blocked_until FROM public.table_session_devices WHERE id = $1`, [dorji.deviceId])).rows[0].blocked_until).toBeNull();
 
+      // another table is not affected
+      const elsewhere = await start("Dorji", T2, dorji.token);
+      expect(elsewhere.ok).toBe(true);
+      await svc.closeTableSession({ businessId: BIZ_A, tableId: T2, userId: USER_A, reason: "owner_closed" });
+
+      // once the session is closed, a new party may include this browser again
+      await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
+      expect((await start("Dorji", T1, dorji.token)).ok).toBe(true);
+    });
+
+    it("a browser blocked for the day (the first-order Decline, part 2) is refused everywhere until the owner's Reset", async () => {
+      const captain = await draft();
+      await db.query(`UPDATE public.table_session_devices SET blocked_until = now() + interval '1 day' WHERE id = $1`, [captain.deviceId]);
+      await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
+      expect(await start("Pema", T2, captain.token)).toEqual({ ok: false, reason: "blocked" });
       await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_reset" });
-      expect((await start("Dorji", T2, dorji.token)).ok).toBe(true);
+      expect((await start("Pema", T2, captain.token)).ok).toBe(true);
     });
 
     it("the owner can give the table to a phone: it becomes captain and the old captain is removed and blocked", async () => {
