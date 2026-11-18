@@ -24,8 +24,11 @@ export interface OrderLine {
 export interface PricedLine extends OrderLine {
   item: MenuItem;
   unitPrice: number;
-  /** Sold out since it was added: shown, flagged and left out of the total. */
+  /** Can't be ordered any more (sold out, or its size is gone): shown, flagged and left out of
+   *  the count and the total. */
   soldOut: boolean;
+  /** The chosen size was renamed or removed since it was added. */
+  sizeGone: boolean;
 }
 
 export const MAX_QTY = 20;
@@ -149,9 +152,13 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
       lines.flatMap((line): PricedLine[] => {
         const item = itemsById.get(line.itemId);
         if (!item) return [];
-        const unitPrice =
-          (line.size ? sizePrice(item, line.size) : undefined) ?? priceSummary(item).from;
-        return [{ ...line, item, unitPrice, soldOut: item.isAvailable === false }];
+        // A size the owner has since renamed or removed has no price of its own; it is flagged
+        // rather than quietly priced as another size.
+        const ownPrice = line.size ? sizePrice(item, line.size) : undefined;
+        const sizeGone = line.size !== null && ownPrice === undefined;
+        const unitPrice = ownPrice ?? priceSummary(item).from;
+        const soldOut = item.isAvailable === false || sizeGone;
+        return [{ ...line, item, unitPrice, soldOut, sizeGone }];
       }),
     [lines, itemsById],
   );

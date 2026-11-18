@@ -10,6 +10,9 @@ type Row = Record<string, unknown>;
 const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   cacheCalls: [] as { key: string[]; options: { tags?: string[]; revalidate?: number } }[],
+  // What the popular-dishes count query returns: [menu item id, live order lines].
+  popularCounts: [] as Array<{ menu_item_id: string; n: number }>,
+  popularSql: [] as Array<{ text: string; params: unknown[] }>,
 }));
 
 vi.mock("next/cache", () => ({
@@ -26,6 +29,12 @@ vi.mock("next/cache", () => ({
   },
 }));
 vi.mock("@/lib/auth/business", () => ({ getOwnedBusinessId: vi.fn() }));
+vi.mock("@/lib/db", () => ({
+  query: async (text: string, params: unknown[]) => {
+    state.popularSql.push({ text, params });
+    return state.popularCounts;
+  },
+}));
 vi.mock("@/lib/supabase/server", () => {
   const makeClient = () => ({
     from(table: string) {
@@ -79,6 +88,8 @@ const TABLE = "table-1";
 
 function seed() {
   state.cacheCalls = [];
+  state.popularCounts = [];
+  state.popularSql = [];
   state.tables = {
     business_information: [
       {
@@ -141,31 +152,26 @@ describe("getPublicMenuData", () => {
     expect(categories[0].items[1].is_available).toBe(false);
   });
 
-  it("tags the most ordered dishes as popular, counting recent live order lines only", async () => {
-    const recent = new Date().toISOString();
-    const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-    const line = (menu_item_id: string, status = "served", placed_at = recent) => ({
-      business_id: BUSINESS,
-      menu_item_id,
-      status,
-      placed_at,
-    });
-    state.tables.order_items = [
-      line("item-1"),
-      line("item-1"),
-      line("item-1", "pending"),
-      // Milk Tea: two live lines are not enough; cancelled, held and old lines never count.
-      line("item-2"),
-      line("item-2"),
-      line("item-2", "cancelled"),
-      line("item-2", "held"),
-      line("item-2", "served", old),
-    ];
+  it("tags the dishes the database counts as most ordered", async () => {
+    // The query only returns dishes with enough recent live lines; the menu ranks them.
+    state.popularCounts = [{ menu_item_id: "item-1", n: 3 }];
     const items = (await getPublicMenuData(BUSINESS, TABLE)).data?.menu.categories[0].items ?? [];
     expect(items.map((i) => [i.name, i.is_popular])).toEqual([
       ["Black Tea", true],
       ["Milk Tea", false],
     ]);
+    // Counted in the database for this restaurant, from live lines of the last 30 days, at least 3.
+    const { text, params } = state.popularSql[0];
+    expect(text).toMatch(/GROUP BY menu_item_id/);
+    expect(text).toMatch(/status IN \('pending', 'preparing', 'ready', 'served'\)/);
+    expect(params).toEqual([BUSINESS, 30, 3]);
+  });
+
+  it("still loads the menu when the popular count fails", async () => {
+    state.popularCounts = null as unknown as typeof state.popularCounts;
+    const result = await getPublicMenuData(BUSINESS, TABLE);
+    expect(result.success).toBe(true);
+    expect(result.data?.menu.categories[0].items.every((i) => !i.is_popular)).toBe(true);
   });
 
   it("says when guests can send orders from their phones", async () => {
@@ -192,8 +198,11 @@ describe("getPublicMenuData", () => {
 
   it("caches under the key and tags that the owner's edits invalidate", async () => {
     await getPublicMenuData(BUSINESS, TABLE);
-    expect(state.cacheCalls).toHaveLength(1);
-    const { key, options } = state.cacheCalls[0];
+    // The menu is cached per table; popular counts are cached per restaurant, separately.
+    const menuCaches = state.cacheCalls.filter((c) => c.key[0].startsWith("public-menu-"));
+    expect(menuCaches).toHaveLength(1);
+    const { key, options } = menuCaches[0];
+    expect(state.cacheCalls.map((c) => c.key[0])).toContain(`popular-dishes-v1-${BUSINESS}`);
     expect(key).toEqual([`public-menu-v4-${BUSINESS}-${TABLE}`]);
     expect(options.tags).toEqual(
       expect.arrayContaining([`menu-${BUSINESS}`, `table-${TABLE}`]),

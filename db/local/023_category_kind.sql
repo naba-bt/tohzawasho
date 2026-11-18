@@ -7,20 +7,31 @@
 -- categories and categories with an obvious drink name start as 'drink', everything else 'food'.
 --
 -- EXPAND step (plan 14.9, D29): a new column with a default. The previous app version never reads
--- it. Safe to run again (the backfill only touches rows still on the default).
+-- it. Safe to run again: the guess runs only in the run that adds the column, so a later run never
+-- undoes a category the owner has set by hand.
 
 BEGIN;
 
-ALTER TABLE public.menu_categories
-  ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'food' CHECK (kind IN ('food','drink'));
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+     WHERE table_schema = 'public' AND table_name = 'menu_categories' AND column_name = 'kind'
+  ) THEN
+    ALTER TABLE public.menu_categories
+      ADD COLUMN kind text NOT NULL DEFAULT 'food' CHECK (kind IN ('food', 'drink'));
 
-UPDATE public.menu_categories
-   SET kind = 'drink'
- WHERE kind = 'food'
-   AND (
-     template_id IN ('cold-beverages', 'hot-beverages', 'alcoholic-beverages')
-     OR station = 'bar'
-     OR name ~* '(beverage|drink|juice|shake|smoothie|lassi|soda|mocktail|cocktail|beer|wine|whisk(e)?y|spirit|liquor|coffee|\mtea\M)'
-   );
+    -- Whole words only, so "Swine" or "Spirited" never count as drinks; plurals and local drinks
+    -- (chai, ara) do. A name about snacks, bites or food stays food ("Tea Time Snacks").
+    UPDATE public.menu_categories
+       SET kind = 'drink'
+     WHERE template_id IN ('cold-beverages', 'hot-beverages', 'alcoholic-beverages')
+        OR station = 'bar'
+        OR (
+          name ~* '\m(beverages?|drinks?|juices?|(milk)?shakes?|smoothies?|lassis?|sodas?|mocktails?|cocktails?|beers?|wines?|whiske?y|whiskies|spirits|liquors?|coffees?|teas?|chai|ara)\M'
+          AND name !~* '\m(snacks?|bites?|foods?)\M'
+        );
+  END IF;
+END $$;
 
 COMMIT;

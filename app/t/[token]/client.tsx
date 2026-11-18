@@ -196,11 +196,13 @@ export default function CustomerMenuClient({
       isSearching
         ? menuItems.filter(
             (item) =>
-              item.name.toLowerCase().includes(query) ||
-              item.description.toLowerCase().includes(query),
+              // Search keeps to the Veg filter, like the lists being browsed.
+              matchesVeg(item) &&
+              (item.name.toLowerCase().includes(query) ||
+                item.description.toLowerCase().includes(query)),
           )
         : [],
-    [isSearching, menuItems, query],
+    [isSearching, menuItems, query, matchesVeg],
   );
 
   // Keep scroll offsets in step with the sticky bar's real height.
@@ -329,6 +331,7 @@ export default function CustomerMenuClient({
     };
   }, [activeSection]);
 
+  const jumpTimerRef = useRef<number | undefined>(undefined);
   const jumpTo = (id: string) => {
     const el = document.getElementById(`section-${id}`);
     if (!el) return;
@@ -341,7 +344,9 @@ export default function CustomerMenuClient({
       top: Math.max(0, top),
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
-    window.setTimeout(() => (jumpingRef.current = false), 800);
+    // A newer tap restarts the lock: an older timer must not end it halfway through this jump.
+    window.clearTimeout(jumpTimerRef.current);
+    jumpTimerRef.current = window.setTimeout(() => (jumpingRef.current = false), 800);
   };
 
   // Each page remembers where the customer was, so Food -> Drinks -> Food comes back to the
@@ -352,11 +357,14 @@ export default function CustomerMenuClient({
     lastSectionRef.current[group] = activeSection;
     setGroup(next);
     chipRowRef.current?.scrollTo({ left: 0 });
+    // Back to where the guest was on that page, unless the Veg filter now hides that category:
+    // then the page starts at its top, on its first category still shown.
+    const shown = withVeg(sections.filter((s) => s.kind === next));
     const back = lastSectionRef.current[next];
-    if (back) {
+    if (back && shown.some((s) => s.id === back)) {
       setPendingJump(back);
     } else {
-      setActiveSection(withVeg(sections.filter((s) => s.kind === next))[0]?.id ?? "");
+      setActiveSection(shown[0]?.id ?? "");
       window.scrollTo({ top: 0, behavior: "auto" });
     }
   };

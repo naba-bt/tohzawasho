@@ -101,6 +101,14 @@ export function OrderSheet({
   const hasCharges = bill.service_charge_rate > 0 || bill.gst_rate > 0;
   // The one line whose note is being written here, and what's typed so far.
   const [editing, setEditing] = useState<string | null>(null);
+  // Clearing the list asks first: one stray tap on a phone shouldn't lose every dish.
+  const [confirmClear, setConfirmClear] = useState(false);
+  // Each opening starts without the question showing (state adjusted during render).
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setConfirmClear(false);
+  }
   const [draft, setDraft] = useState("");
   const startNote = (key: string, note: string | null) => {
     setEditing(key);
@@ -161,7 +169,11 @@ export function OrderSheet({
                       <p className="mt-0.5 text-[0.8125rem] text-stone-500">
                         {line.size && <span>{line.size} · </span>}
                         {line.soldOut ? (
-                          <span className="font-semibold text-red-700">Sold out, please remove</span>
+                          <span className="font-semibold text-red-700">
+                            {line.sizeGone
+                              ? "This size is no longer available, please remove"
+                              : "Sold out, please remove"}
+                          </span>
                         ) : (
                           <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
                         )}
@@ -222,7 +234,12 @@ export function OrderSheet({
                           <Stepper
                             name={label}
                             qty={line.qty}
-                            onChange={(qty) => order.setQty(line.key, qty)}
+                            onChange={(qty) => {
+                              // Removing the last dish closes the sheet for good, so adding a dish
+                              // later doesn't pop it open again over the menu.
+                              if (qty <= 0 && order.lines.length === 1) onOpenChange(false);
+                              order.setQty(line.key, qty);
+                            }}
                             className="h-9 bg-copper-50 shadow-none ring-0"
                           />
                         </div>
@@ -238,16 +255,36 @@ export function OrderSheet({
                 <Plus className="size-4" strokeWidth={2.5} aria-hidden />
                 Add more dishes
               </Dialog.Close>
-              <button
-                type="button"
-                onClick={() => {
-                  order.clear();
-                  onOpenChange(false);
-                }}
-                className="-mr-2 h-11 rounded-full px-2 text-sm font-medium text-stone-500 transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-              >
-                Clear list
-              </button>
+              {confirmClear ? (
+                <div role="group" aria-label="Remove all dishes?" className="-mr-1 flex items-center gap-1">
+                  <span className="mr-1 text-sm text-stone-600">Remove all?</span>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClear(false)}
+                    className="h-9 rounded-full px-3 text-sm font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      order.clear();
+                      onOpenChange(false);
+                    }}
+                    className="h-9 rounded-full bg-red-700 px-3.5 text-sm font-semibold text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2"
+                  >
+                    Clear
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(true)}
+                  className="-mr-2 h-11 rounded-full px-2 text-sm font-medium text-stone-500 transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                >
+                  Clear list
+                </button>
+              )}
             </div>
 
             {hasCharges && (

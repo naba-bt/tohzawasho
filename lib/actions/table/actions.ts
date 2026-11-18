@@ -17,6 +17,7 @@ import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
+import { query } from "@/lib/db";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
 // or deleting it must show up on the QR link straight away, including a cached 404
@@ -496,32 +497,41 @@ const POPULAR_WINDOW_DAYS = 30;
 const POPULAR_PER_KIND = 3;
 const POPULAR_MIN_ORDERS = 3;
 
+// The database counts (a handful of rows back, not every order line), and the counts are cached
+// per restaurant for an hour: they barely move, and the per-table menu cache, which is dropped on
+// every menu edit, then never has to count again.
+async function countRecentOrders(businessId: string): Promise<Array<[string, number]>> {
+  const rows = await query<{ menu_item_id: string; n: number }>(
+    `SELECT menu_item_id, count(*)::int AS n
+       FROM public.order_items
+      WHERE business_id = $1
+        AND status IN ('pending', 'preparing', 'ready', 'served')
+        AND placed_at >= now() - make_interval(days => $2)
+      GROUP BY menu_item_id
+     HAVING count(*) >= $3`,
+    [businessId, POPULAR_WINDOW_DAYS, POPULAR_MIN_ORDERS],
+  );
+  return rows.map((r) => [r.menu_item_id, r.n]);
+}
+
 async function getPopularItemIds(
   businessId: string,
   categories: Array<{ id: string; kind?: string | null }>,
   items: Array<{ id: string; category_id: string }>,
 ): Promise<Set<string>> {
-  const since = new Date(Date.now() - POPULAR_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   // A nice-to-have: whatever goes wrong here, the menu still loads, just without the tags.
-  let data: unknown[] | null = null;
+  let counted: Array<[string, number]> = [];
   try {
-    const result = await supabaseAdmin
-      .from("order_items")
-      .select("menu_item_id")
-      .eq("business_id", businessId)
-      .in("status", ["pending", "preparing", "ready", "served"])
-      .gte("placed_at", since.toISOString());
-    if (result.error) throw result.error;
-    data = result.data;
+    counted = await unstable_cache(
+      () => countRecentOrders(businessId),
+      [`popular-dishes-v1-${businessId}`],
+      { revalidate: 3600 },
+    )();
   } catch (error) {
     console.error("Popular dishes fetch error:", error);
+    return new Set();
   }
-  if (!data) return new Set();
-
-  const counts = new Map<string, number>();
-  for (const row of data as Array<{ menu_item_id: string }>) {
-    counts.set(row.menu_item_id, (counts.get(row.menu_item_id) ?? 0) + 1);
-  }
+  const counts = new Map(counted);
 
   const kindOfCategory = new Map(
     categories.map((c) => [c.id, c.kind === "drink" ? "drink" : "food"]),

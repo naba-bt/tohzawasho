@@ -101,6 +101,9 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/settings");
     revalidateTag(`tax-settings-${businessId}`, { expire: 0 });
+    // The customer menu carries the rates for its order summary; drop it too so guests see the
+    // new GST and service charge straight away.
+    revalidateTag(`menu-${businessId}`, { expire: 0 });
     return { success: true };
   } catch (error) {
     console.error("Error updating tax settings:", error);
