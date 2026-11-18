@@ -120,6 +120,25 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
     );
   }, []);
 
+  // Adding or changing a note after the fact moves the dish to its noted line; when that line
+  // already exists (same dish, size and note), the two are joined.
+  const setNote = useCallback((key: string, rawNote: string | null) => {
+    const note = cleanNote(rawNote);
+    setLines((current) => {
+      const line = current.find((l) => l.key === key);
+      if (!line) return current;
+      const nextKey = lineKey(line.itemId, line.size, note);
+      if (nextKey === key) return current;
+      const twin = current.find((l) => l.key === nextKey);
+      if (twin) {
+        return current
+          .filter((l) => l.key !== key)
+          .map((l) => (l.key === nextKey ? { ...l, qty: clampQty(l.qty + line.qty) } : l));
+      }
+      return current.map((l) => (l.key === key ? { ...l, key: nextKey, note } : l));
+    });
+  }, []);
+
   const clear = useCallback(() => setLines([]), []);
 
   const itemsById = useMemo(() => new Map(menuItems.map((i) => [i.id, i])), [menuItems]);
@@ -146,7 +165,7 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
   const count = priced.reduce((sum, l) => sum + (l.soldOut ? 0 : l.qty), 0);
   const total = priced.reduce((sum, l) => sum + (l.soldOut ? 0 : l.qty * l.unitPrice), 0);
 
-  return { lines: priced, count, total, qtyByItem, add, setQty, clear };
+  return { lines: priced, count, total, qtyByItem, add, setQty, setNote, clear };
 }
 
 export type OrderList = ReturnType<typeof useOrderList>;

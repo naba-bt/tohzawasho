@@ -5,12 +5,13 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, Pencil, Plus, X } from "lucide-react";
+import { useState } from "react";
 import { computeReceiptTotals } from "@/lib/utils/receipt";
 import { Stepper } from "./AddControl";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
-import { OrderList } from "./useOrderList";
+import { MAX_NOTE, OrderList } from "./useOrderList";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
 export function OrderBar({
@@ -87,6 +88,17 @@ export function OrderSheet({
   // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
   const bill = computeReceiptTotals(order.total, gstRate, serviceChargeRate);
   const hasCharges = bill.service_charge_rate > 0 || bill.gst_rate > 0;
+  // The one line whose note is being written here, and what's typed so far.
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const startNote = (key: string, note: string | null) => {
+    setEditing(key);
+    setDraft(note ?? "");
+  };
+  const saveNote = () => {
+    if (editing) order.setNote(editing, draft);
+    setEditing(null);
+  };
 
   return (
     <Dialog.Root open={open && order.lines.length > 0} onOpenChange={onOpenChange}>
@@ -143,19 +155,67 @@ export function OrderSheet({
                           <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
                         )}
                       </p>
-                      {line.note && (
+                      {line.note && editing !== line.key && (
                         <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">
                           &ldquo;{line.note}&rdquo;
                         </p>
                       )}
-                      <div className="mt-2 flex justify-end">
-                        <Stepper
-                          name={label}
-                          qty={line.qty}
-                          onChange={(qty) => order.setQty(line.key, qty)}
-                          className="h-9 bg-copper-50 shadow-none ring-0"
-                        />
-                      </div>
+                      {editing === line.key ? (
+                        // Written here when it was missed in the dish sheet, or to change it.
+                        <div className="mt-2">
+                          <textarea
+                            autoFocus
+                            rows={2}
+                            maxLength={MAX_NOTE}
+                            value={draft}
+                            onChange={(e) => setDraft(e.target.value)}
+                            aria-label={`Special request for ${line.item.name}`}
+                            placeholder={
+                              line.item.kind === "drink"
+                                ? "E.g. no ice, less sugar"
+                                : "E.g. less spicy, no onion"
+                            }
+                            className="block w-full resize-none rounded-xl border border-stone-200 bg-white px-3 py-2 text-base leading-snug text-text placeholder:text-stone-400 transition-colors focus:border-copper-700 focus:outline-none"
+                          />
+                          <div className="mt-1.5 flex justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setEditing(null)}
+                              className="h-9 rounded-full px-3 text-sm font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={saveNote}
+                              className="h-9 rounded-full bg-copper-700 px-4 text-sm font-semibold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+                            >
+                              Save note
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-2 flex items-center justify-between gap-3">
+                          {line.soldOut ? (
+                            <span />
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startNote(line.key, line.note)}
+                              className="-ml-1 flex h-9 items-center gap-1.5 rounded-full px-1 text-[0.8125rem] font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                            >
+                              <Pencil className="size-3.5" strokeWidth={2.25} aria-hidden />
+                              {line.note ? "Edit note" : "Add a note"}
+                            </button>
+                          )}
+                          <Stepper
+                            name={label}
+                            qty={line.qty}
+                            onChange={(qty) => order.setQty(line.key, qty)}
+                            className="h-9 bg-copper-50 shadow-none ring-0"
+                          />
+                        </div>
+                      )}
                     </div>
                   </li>
                 );
