@@ -60,6 +60,8 @@ export interface PublicMenuData {
     /** Percentages added to the bill; older cached pages may lack them. */
     gst_rate?: number;
     service_charge_rate?: number;
+    /** Guests can send orders from their phones; otherwise their list is "Your picks". */
+    ordering_enabled?: boolean;
   };
   table: {
     id: string;

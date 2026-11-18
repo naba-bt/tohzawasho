@@ -126,6 +126,8 @@ describe("getPublicMenuData", () => {
       // For the order summary; numeric columns arrive as strings and are read as numbers.
       gst_rate: 5,
       service_charge_rate: 10,
+      // No settings row: phone ordering is off, so the guest's list is "Your picks".
+      ordering_enabled: false,
     });
     expect(result.data?.table).toEqual({ id: TABLE, table_number: "1" });
 
@@ -166,6 +168,12 @@ describe("getPublicMenuData", () => {
     ]);
   });
 
+  it("says when guests can send orders from their phones", async () => {
+    state.tables.business_settings = [{ business_id: BUSINESS, customer_ordering_enabled: true }];
+    const result = await getPublicMenuData(BUSINESS, TABLE);
+    expect(result.data?.restaurant.ordering_enabled).toBe(true);
+  });
+
   it("reports an unknown restaurant as not found", async () => {
     const result = await getPublicMenuData("nope", TABLE);
     expect(result).toEqual({ success: false, error: "Restaurant not found" });
@@ -186,7 +194,7 @@ describe("getPublicMenuData", () => {
     await getPublicMenuData(BUSINESS, TABLE);
     expect(state.cacheCalls).toHaveLength(1);
     const { key, options } = state.cacheCalls[0];
-    expect(key).toEqual([`public-menu-v3-${BUSINESS}-${TABLE}`]);
+    expect(key).toEqual([`public-menu-v4-${BUSINESS}-${TABLE}`]);
     expect(options.tags).toEqual(
       expect.arrayContaining([`menu-${BUSINESS}`, `table-${TABLE}`]),
     );

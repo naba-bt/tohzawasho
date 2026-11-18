@@ -669,6 +669,17 @@ export async function getPublicMenuData(
 
         const popularIds = await getPopularItemIds(businessId, categories || [], menuItems || []);
 
+        // Whether guests can send orders from their phones (off by default). When off, the list
+        // they build is only a shortlist to show the server ("Your picks").
+        const { data: settingsRows } = await supabase
+          .from("business_settings")
+          .select("customer_ordering_enabled")
+          .eq("business_id", businessId);
+        const orderingEnabled = Boolean(
+          (settingsRows as Array<{ customer_ordering_enabled?: boolean }> | null)?.[0]
+            ?.customer_ordering_enabled,
+        );
+
         // Organize data into the expected structure
         const organizedCategories = (categories || []).map((category) => ({
           id: category.id,
@@ -707,6 +718,7 @@ export async function getPublicMenuData(
             // Shown on the customer's order summary; the bill uses the same rates.
             gst_rate: Number(businessData.gst_rate ?? 0),
             service_charge_rate: Number(businessData.service_charge_rate ?? 0),
+            ordering_enabled: orderingEnabled,
           },
           table: {
             id: tableData.id,
@@ -725,7 +737,8 @@ export async function getPublicMenuData(
     },
     // v2: the cached value is now the menu itself, not a { success, data } wrapper.
     // v3: carries the GST and service charge rates for the order summary.
-    [`public-menu-v3-${businessId}-${tableId}`],
+    // v4: carries whether guests can send orders (their list is "Your picks" when not).
+    [`public-menu-v4-${businessId}-${tableId}`],
     {
       revalidate: 900, // 15 minutes
       tags: [`menu-${businessId}`, `table-${tableId}`],

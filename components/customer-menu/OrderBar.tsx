@@ -1,5 +1,7 @@
 // components/customer-menu/OrderBar.tsx
-// The bar that stays at the bottom once a dish is picked, and the "Your order" sheet it opens.
+// The bar that stays at the bottom once a dish is picked, and the sheet it opens. It is "Your order"
+// where guests can send orders from their phones, and "Your picks" (a list to show the server)
+// where the restaurant hasn't turned that on.
 // Sending from the phone arrives with the table's shared list (plan 8.1, phase 6); until then the
 // sheet is a tidy list to show the server.
 "use client";
@@ -14,13 +16,20 @@ import { formatPrice } from "./price";
 import { MAX_NOTE, OrderList } from "./useOrderList";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
+/** What the guest's list is called: an order only where it can be sent from the phone. */
+export function listTitle(orderingEnabled: boolean) {
+  return orderingEnabled ? "Your order" : "Your picks";
+}
+
 export function OrderBar({
   order,
+  orderingEnabled = false,
   gstRate = 0,
   serviceChargeRate = 0,
   onOpen,
 }: {
   order: OrderList;
+  orderingEnabled?: boolean;
   gstRate?: number;
   serviceChargeRate?: number;
   onOpen: () => void;
@@ -45,14 +54,14 @@ export function OrderBar({
           type="button"
           onClick={onOpen}
           aria-haspopup="dialog"
-          aria-label={`Your order, ${dishes}, ${formatPrice(total)}`}
+          aria-label={`${listTitle(orderingEnabled)}, ${dishes}, ${formatPrice(total)}`}
           className="pointer-events-auto flex h-[3.25rem] w-full items-center gap-3 rounded-full bg-copper-700 px-6 text-white shadow-[0_6px_20px_-6px_rgba(94,59,30,0.55)] transition-[background-color,transform] hover:bg-copper-800 active:scale-[0.985] active:bg-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
         >
           <span
             aria-live="polite"
             className="flex min-w-0 flex-1 items-center gap-2 text-left text-[0.9375rem]"
           >
-            <span className="shrink-0 font-bold">Your order</span>
+            <span className="shrink-0 font-bold">{listTitle(orderingEnabled)}</span>
             {/* A drawn dot: a text middle dot is too faint at this size. */}
             <span aria-hidden className="size-1 shrink-0 rounded-full bg-white/80" />
             <span className="truncate font-medium tabular-nums opacity-90">{dishes}</span>
@@ -70,6 +79,7 @@ export function OrderBar({
 export function OrderSheet({
   order,
   tableNumber,
+  orderingEnabled = false,
   gstRate = 0,
   serviceChargeRate = 0,
   open,
@@ -77,6 +87,7 @@ export function OrderSheet({
 }: {
   order: OrderList;
   tableNumber: string;
+  orderingEnabled?: boolean;
   /** The restaurant's rates in percent; a charge at 0 isn't shown. */
   gstRate?: number;
   serviceChargeRate?: number;
@@ -113,7 +124,7 @@ export function OrderSheet({
           <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-2">
             <div>
               <Dialog.Title className="text-2xl font-extrabold tracking-[-0.02em] text-text">
-                Your order
+                {listTitle(orderingEnabled)}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-sm text-stone-600">
                 Table {tableNumber} · {items}

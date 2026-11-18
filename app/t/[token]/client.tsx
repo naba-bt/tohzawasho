@@ -817,6 +817,7 @@ export default function CustomerMenuClient({
 
       <OrderBar
         order={order}
+        orderingEnabled={menuData.restaurant.ordering_enabled}
         gstRate={menuData.restaurant.gst_rate}
         serviceChargeRate={menuData.restaurant.service_charge_rate}
         onOpen={() => setOrderOpen(true)}
@@ -824,6 +825,7 @@ export default function CustomerMenuClient({
       <OrderSheet
         order={order}
         tableNumber={tableNumber}
+        orderingEnabled={menuData.restaurant.ordering_enabled}
         gstRate={menuData.restaurant.gst_rate}
         serviceChargeRate={menuData.restaurant.service_charge_rate}
         open={orderOpen}
