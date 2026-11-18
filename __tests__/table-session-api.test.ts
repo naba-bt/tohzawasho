@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { explain, groupByPerson, personName, shortName } from "@/components/customer-menu/tableSessionApi";
+import { statusFor } from "@/lib/sessions/http";
+
+describe("explain", () => {
+  it("has plain words for the refusals a guest can meet", () => {
+    for (const reason of ["bad_name", "blocked", "list_locked", "list_full", "not_a_member", "dish_unavailable", "not_allowed"]) {
+      expect(explain(reason)).not.toMatch(/went wrong/);
+    }
+  });
+
+  it("never shows a code or an unknown reason", () => {
+    expect(explain("some_new_reason")).toBe("Something went wrong. Please try again.");
+    expect(explain(undefined)).toBe("Something went wrong. Please try again.");
+  });
+
+  it("says the same thing for every too-fast refusal the server answers with 429", () => {
+    for (const reason of ["too_fast", "too_many_drafts", "too_many_requests", "table_busy"]) {
+      expect(statusFor(reason)).toBe(429);
+      expect(explain(reason)).toBe(explain("too_fast"));
+    }
+  });
+});
+
+describe("names", () => {
+  it("puts 'You' on the reader and the nickname on a friend", () => {
+    expect(personName({ guestNumber: 1, nickname: "Karma" }, 1)).toBe("You (Karma)");
+    expect(personName({ guestNumber: 2, nickname: "Pema" }, 1)).toBe("Pema");
+  });
+
+  it("falls back to the guest number when there is no name", () => {
+    expect(personName({ guestNumber: 3, nickname: null }, 1)).toBe("Guest 3");
+    expect(personName({ guestNumber: 3, nickname: "  " }, 1)).toBe("Guest 3");
+    expect(shortName({ guestNumber: 4, nickname: null })).toBe("Guest 4");
+  });
+});
+
+describe("groupByPerson", () => {
+  const line = (id: string, guestNumber: number | null) => ({
+    id,
+    addedBy: guestNumber === null ? null : { guestNumber, nickname: `G${guestNumber}` },
+  });
+
+  it("lists the reader first and the others in the order they joined", () => {
+    const groups = groupByPerson([line("a", 3), line("b", 2), line("c", 1), line("d", 2)], 2);
+    expect(groups.map((g) => g.person?.guestNumber)).toEqual([2, 1, 3]);
+    expect(groups[0].lines.map((l) => l.id)).toEqual(["b", "d"]);
+  });
+
+  it("puts a line of an earlier session (no person) in a group of its own", () => {
+    const groups = groupByPerson([line("a", null), line("b", 1)], 5);
+    expect(groups.map((g) => g.person?.guestNumber ?? null)).toEqual([null, 1]);
+    expect(groups.flatMap((g) => g.lines).length).toBe(2);
+  });
+});

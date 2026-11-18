@@ -19,7 +19,10 @@ import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
 import { OrderBar, OrderSheet } from "@/components/customer-menu/OrderBar";
 import VegMark from "@/components/customer-menu/VegMark";
+import { TableGate } from "@/components/customer-menu/TableGate";
+import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
 import { lineKey, useOrderList } from "@/components/customer-menu/useOrderList";
+import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
 import {
   useSoldOutIds,
   withLiveAvailability,
@@ -85,7 +88,12 @@ export default function CustomerMenuClient({
     [transformed.sections, soldOutIds],
   );
 
-  const order = useOrderList(token, menuItems);
+  // Where guests can send orders from their phones the list is the table's shared one (the server
+  // keeps it); otherwise it is a list kept on this phone to show the server.
+  const orderingEnabled = menuData.restaurant.ordering_enabled === true;
+  const ownList = useOrderList(token, menuItems);
+  const tableList = useSharedOrder(token, menuItems, orderingEnabled);
+  const order = orderingEnabled ? tableList : ownList;
   const [orderOpen, setOrderOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -407,7 +415,8 @@ export default function CustomerMenuClient({
   // The row's stepper shows the dish's total across its lines (with and without notes), so a
   // change is applied as a step to one line: the plain one if there is one, else the newest.
   const changeQty = (item: MenuItem, qty: number) => {
-    const own = order.lines.filter((l) => l.itemId === item.id && l.size === null);
+    // On the table's list only the guest's own lines are theirs to step.
+    const own = order.lines.filter((l) => l.itemId === item.id && l.size === null && l.mine !== false);
     const line = own.find((l) => l.key === lineKey(item.id, null)) ?? own.at(-1);
     if (!line) return;
     const total = own.reduce((sum, l) => sum + l.qty, 0);
@@ -823,6 +832,12 @@ export default function CustomerMenuClient({
         </footer>
       </div>
 
+      {orderingEnabled && (
+        <>
+          <TableStatusBar order={tableList} />
+          <TableGate order={tableList} tableNumber={tableNumber} />
+        </>
+      )}
       <OrderBar
         order={order}
         orderingEnabled={menuData.restaurant.ordering_enabled}

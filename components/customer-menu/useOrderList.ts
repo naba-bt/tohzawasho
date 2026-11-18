@@ -29,6 +29,10 @@ export interface PricedLine extends OrderLine {
   soldOut: boolean;
   /** The chosen size was renamed or removed since it was added. */
   sizeGone: boolean;
+  /** Only on the table's shared list: who added it, and whether this phone may change it. */
+  addedBy?: { guestNumber: number; nickname: string | null } | null;
+  mine?: boolean;
+  editable?: boolean;
 }
 
 export const MAX_QTY = 20;
@@ -101,7 +105,7 @@ function readStored(storageKey: string): OrderLine[] {
   }
 }
 
-export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
+export function useOrderList(token: string | undefined, menuItems: MenuItem[]): OrderList {
   const storageKey = token ? `tzs-order-${token}` : null;
   const [lines, setLines] = useState<OrderLine[]>([]);
   // The storage key whose saved list has been read; saving waits for it, so the empty first
@@ -194,4 +198,24 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
   return { lines: priced, count, total, qtyByItem, add, setQty, setNote, clear };
 }
 
-export type OrderList = ReturnType<typeof useOrderList>;
+/** What the menu screens use: the phone's own list above, or the table's shared one. */
+export interface OrderList {
+  lines: PricedLine[];
+  count: number;
+  total: number;
+  /** The dish's quantity on this phone's own lines (what its + and - change). */
+  qtyByItem: Map<string, number>;
+  add: (itemId: string, size: string | null, qty?: number, note?: string | null) => void;
+  setQty: (key: string, qty: number) => void;
+  setNote: (key: string, note: string | null) => void;
+  clear: () => void;
+  /** Set only for the table's shared list ("Our order"). */
+  shared?: {
+    youGuestNumber: number;
+    isCaptain: boolean;
+    /** The first order waits for the owner, so the list is read-only for now. */
+    locked: boolean;
+    members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
+    removeMember: (guestNumber: number) => Promise<void>;
+  };
+}
