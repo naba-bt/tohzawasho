@@ -1,0 +1,21 @@
+// GET /api/table-session: what this browser may see. Names appear only here and only to a member of
+// the session. A browser that is not admitted learns at most that a closed table can be resumed.
+import type { NextRequest } from "next/server";
+import { readBasket } from "@/lib/sessions/basket";
+import { readResumeOffer } from "@/lib/sessions/resume";
+import { readMemberView } from "@/lib/sessions/service";
+import { failed, reply, tableCookie } from "@/lib/sessions/http";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: NextRequest) {
+  const cookie = tableCookie(request);
+  try {
+    const view = await readMemberView(cookie);
+    if (view.state === "member") return reply({ ok: true, view, basket: await readBasket(cookie) });
+    if (view.state === "none") return reply({ ok: true, view, resume: await readResumeOffer(cookie) });
+    return reply({ ok: true, view });
+  } catch (error) {
+    return failed(error);
+  }
+}

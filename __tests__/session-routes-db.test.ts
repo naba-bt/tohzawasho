@@ -1,0 +1,357 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import pg from "pg";
+import { NextRequest } from "next/server";
+
+// The customer endpoints (plan 14.5) against a REAL Postgres: the routes are thin, so what is tested is
+// the seam: the cookie goes in and out only through the header, the body is validated and size-limited,
+// each refusal reason gets its status, and a whole visit works through HTTP alone. The rules themselves
+// are tested in the service suites. Runs only with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
+
+const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
+const suite = ADMIN_URL ? describe : describe.skip;
+
+// resolveTableToken goes through the Supabase client and a cache; here it reads the real table row.
+vi.mock("@/lib/actions/table/actions", () => ({
+  resolveTableToken: async (token: string) => {
+    const { pool } = await import("@/lib/db");
+    const { rows } = await pool.query(
+      `SELECT id, business_id FROM public.restaurant_tables WHERE public_token = $1 AND is_active AND archived_at IS NULL`,
+      [token],
+    );
+    return rows[0] ? { businessId: rows[0].business_id, tableId: rows[0].id } : null;
+  },
+}));
+
+const BIZ_A = "22222222-0000-0000-0000-00000000000a";
+const USER_A = "11111111-0000-0000-0000-00000000000a";
+const T1 = "33333333-1111-0000-0000-000000000001";
+const CAT = "66666666-0000-0000-0000-000000000001";
+const MOMO = "44444444-1111-0000-0000-000000000001";
+const MOMO_R = "55555555-1111-0000-0000-000000000001";
+const TEA = "44444444-1111-0000-0000-000000000002";
+const TEA_R = "55555555-1111-0000-0000-000000000002";
+
+suite("customer endpoints (real database)", () => {
+  let dbName = "";
+  let admin: pg.Client;
+  let db: pg.Client;
+  let closePool: () => Promise<void>;
+  let first: typeof import("@/lib/sessions/first-order");
+  let http: typeof import("@/lib/sessions/http");
+  let tableToken = "";
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const routes = {} as Record<string, any>;
+
+  beforeAll(async () => {
+    dbName = `tzs_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    admin = new pg.Client({ connectionString: ADMIN_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${dbName}`);
+    const url = new URL(ADMIN_URL!);
+    url.pathname = `/${dbName}`;
+    process.env.DATABASE_URL = url.toString();
+    db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
+    for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
+    first = await import("@/lib/sessions/first-order");
+    http = await import("@/lib/sessions/http");
+    routes.draft = await import("@/app/api/t/[token]/draft/route");
+    routes.join = await import("@/app/api/t/[token]/join/route");
+    routes.state = await import("@/app/api/table-session/route");
+    routes.resume = await import("@/app/api/table-session/resume/route");
+    routes.basket = await import("@/app/api/table-session/basket/route");
+    routes.basketRow = await import("@/app/api/table-session/basket/[id]/route");
+    routes.send = await import("@/app/api/table-session/send/route");
+    routes.respond = await import("@/app/api/table-session/join-requests/[id]/respond/route");
+    routes.remove = await import("@/app/api/table-session/members/[guestNumber]/remove/route");
+    routes.undo = await import("@/app/api/table-session/rounds/[id]/undo/route");
+    routes.cancel = await import("@/app/api/table-session/lines/[id]/cancel/route");
+    closePool = (await import("@/lib/db")).pool.end.bind((await import("@/lib/db")).pool);
+  }, 120_000);
+
+  afterAll(async () => {
+    await closePool?.();
+    await db?.end();
+    if (admin) {
+      await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+
+  beforeEach(async () => {
+    await db.query(
+      `TRUNCATE public.order_items, public.order_submissions, public.payments, public.orders, public.table_session_events,
+                public.restaurant_tables, public.menu_items, public.menu_categories, public.business_information,
+                public.user_profiles, public.users CASCADE`,
+    );
+    await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, 'a@example.test', 'x')`, [USER_A]);
+    await db.query(
+      `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login)
+       VALUES ($1, 'Cafe a', '17000000', 'restaurant-owner', 'approved', false)`,
+      [USER_A],
+    );
+    await db.query(
+      `INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate)
+       VALUES ($1, $2, 'cafe', 'Thimphu', 5, 10)`,
+      [BIZ_A, USER_A],
+    );
+    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T1')`, [T1, BIZ_A]);
+    tableToken = (await db.query(`SELECT public_token FROM public.restaurant_tables WHERE id = $1`, [T1])).rows[0].public_token;
+    await db.query(`INSERT INTO public.menu_categories (id, business_id, name) VALUES ($1, $2, 'Food')`, [CAT, BIZ_A]);
+    await db.query(`INSERT INTO public.menu_items (id, category_id, name) VALUES ($1, $3, 'Pork Momo'), ($2, $3, 'Suja')`, [MOMO, TEA, CAT]);
+    await db.query(`INSERT INTO public.menu_item_sizes (id, item_id, size_name, price) VALUES ($1, $3, 'Regular', 100), ($2, $4, 'Cup', 40)`, [MOMO_R, TEA_R, MOMO, TEA]);
+    await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = true WHERE business_id = $1`, [BIZ_A]);
+  });
+
+  // One request through a route handler: the same thing the server does, without the network.
+  async function call(
+    route: string,
+    method: string,
+    opts: { cookie?: string; body?: unknown; raw?: string; params?: Record<string, string> } = {},
+  ) {
+    const headers: Record<string, string> = {};
+    if (opts.cookie) headers.cookie = `tzs_table=${opts.cookie}`;
+    const body = opts.raw ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body));
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const request = new NextRequest("http://localhost/api/x", { method, headers, body });
+    const response = await routes[route][method](request, { params: Promise.resolve(opts.params ?? {}) });
+    const text = await response.text();
+    const setCookie = response.headers.get("set-cookie");
+    return {
+      status: response.status,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      json: JSON.parse(text) as Record<string, any>,
+      text,
+      setCookie,
+      cookie: setCookie ? /tzs_table=([^;]+)/.exec(setCookie)?.[1] : undefined,
+      cacheControl: response.headers.get("cache-control"),
+    };
+  }
+
+  const startAt = (nickname = "Pema") => call("draft", "POST", { body: { nickname }, params: { token: tableToken } });
+  let keySeq = 0;
+  const key = () => `http-key-${String(++keySeq).padStart(6, "0")}`;
+
+  async function captainWithList() {
+    const started = await startAt();
+    const add = await call("basket", "POST", { cookie: started.cookie, body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 2 } });
+    expect(add.status).toBe(200);
+    return { cookie: started.cookie!, rowId: add.json.rowId as string };
+  }
+  const listOf = async (cookie: string) => {
+    const state = await call("state", "GET", { cookie });
+    return (state.json.basket.rows as Array<{ id: string; version: number }>).map((r) => ({ id: r.id, version: r.version }));
+  };
+  async function openTable() {
+    const { cookie } = await captainWithList();
+    const sent = await call("send", "POST", { cookie, body: { rows: await listOf(cookie), clientRequestId: key() } });
+    expect(sent.status).toBe(200);
+    const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.json.requestId);
+    const accepted = await first.decideFirstOrder({ requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card?.total ?? 0 });
+    expect(accepted.ok).toBe(true);
+    await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
+    return { cookie };
+  }
+
+  describe("the cookie and the answers", () => {
+    it("starting a draft sets an httpOnly cookie and never puts the token in the body", async () => {
+      const res = await startAt();
+      expect(res.status).toBe(200);
+      expect(res.json).toMatchObject({ ok: true, guestNumber: 1 });
+      expect(res.json).not.toHaveProperty("token");
+      expect(res.cookie).toBeTruthy();
+      expect(res.text).not.toContain(res.cookie!);
+      expect(res.setCookie).toMatch(/HttpOnly/i);
+      expect(res.setCookie).toMatch(/SameSite=lax/i);
+      expect(res.setCookie).toMatch(/Path=\//);
+    });
+
+    it("answers are never cached", async () => {
+      expect((await startAt()).cacheControl).toBe("no-store");
+      expect((await call("state", "GET")).cacheControl).toBe("no-store");
+      expect((await call("basket", "POST", { body: {} })).cacheControl).toBe("no-store");
+    });
+
+    it("a token that cannot exist, or no table, is a 404 and costs no session", async () => {
+      expect((await call("draft", "POST", { body: { nickname: "A" }, params: { token: "short" } })).status).toBe(404);
+      expect((await call("draft", "POST", { body: { nickname: "A" }, params: { token: "zzzzzzzzzzzz" } })).status).toBe(404);
+      expect((await db.query(`SELECT 1 FROM public.table_sessions`)).rowCount).toBe(0);
+    });
+
+    it("refuses a body that is not exactly what the endpoint takes", async () => {
+      const at = { params: { token: tableToken } };
+      expect((await call("draft", "POST", { raw: "not json", ...at })).status).toBe(400);
+      expect((await call("draft", "POST", { body: { nickname: "A", extra: 1 }, ...at })).status).toBe(400);
+      expect((await call("draft", "POST", { body: { nickname: 5 }, ...at })).status).toBe(400);
+      expect((await call("draft", "POST", { body: { nickname: "A".repeat(20_000) }, ...at })).status).toBe(400);
+      expect((await db.query(`SELECT 1 FROM public.table_sessions`)).rowCount).toBe(0);
+    });
+
+    it("gives each refusal its status", async () => {
+      expect((await startAt("   ")).status).toBe(400); // bad_name
+      expect((await call("basket", "POST", { body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 } })).status).toBe(401); // no cookie
+      const { cookie } = await captainWithList();
+      expect((await call("basket", "POST", { cookie, body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 0 } })).status).toBe(400); // bad_quantity
+      expect((await startAt("Dorji")).status).toBe(409); // session_exists
+      expect(http.statusFor("not_found")).toBe(404);
+      expect(http.statusFor("not_allowed")).toBe(403);
+      expect(http.statusFor("not_captain")).toBe(403);
+      expect(http.statusFor("expired")).toBe(410);
+      expect(http.statusFor("too_fast")).toBe(429);
+      expect(http.statusFor("not_available")).toBe(503);
+      expect(http.statusFor("list_changed")).toBe(409);
+      expect(http.statusFor("something_new")).toBe(409); // an unlisted reason is a conflict, never a 200
+    });
+
+    it("kills the endpoints when ordering is switched off for the restaurant", async () => {
+      await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = false WHERE business_id = $1`, [BIZ_A]);
+      const res = await startAt();
+      expect(res.status).toBe(503);
+      expect(res.json.reason).toBe("not_available");
+      expect(res.cookie).toBeUndefined();
+    });
+  });
+
+  describe("the list", () => {
+    it("adds, changes and removes a row, and the state shows it with the captain's name", async () => {
+      const { cookie, rowId } = await captainWithList();
+      const patched = await call("basketRow", "PATCH", { cookie, params: { id: rowId }, body: { quantity: 3, note: "no chilli" } });
+      expect(patched.status).toBe(200);
+      expect(patched.json.version).toBe(2);
+
+      const state = await call("state", "GET", { cookie });
+      expect(state.json.view).toMatchObject({ state: "member", status: "draft", you: { nickname: "Pema", isCaptain: true } });
+      expect(state.json.basket.rows[0]).toMatchObject({ quantity: 3, note: "no chilli", mine: true });
+
+      expect((await call("basketRow", "DELETE", { cookie, params: { id: rowId } })).status).toBe(200);
+      expect((await call("state", "GET", { cookie })).json.basket.rows).toHaveLength(0);
+    });
+
+    it("a row id that is not an id is a 404, an empty change is a 400, and a stranger's cookie is a 401", async () => {
+      const { cookie, rowId } = await captainWithList();
+      expect((await call("basketRow", "PATCH", { cookie, params: { id: "nope" }, body: { quantity: 1 } })).status).toBe(404);
+      expect((await call("basketRow", "PATCH", { cookie, params: { id: rowId }, body: {} })).status).toBe(400);
+      expect((await call("basketRow", "DELETE", { cookie: "made-up-cookie", params: { id: rowId } })).status).toBe(401);
+      expect((await call("basketRow", "DELETE", { params: { id: rowId } })).status).toBe(401);
+    });
+
+    it("a browser that is not admitted sees nothing of the table", async () => {
+      await captainWithList();
+      const none = await call("state", "GET");
+      expect(none.json).toMatchObject({ ok: true, view: { state: "none" }, resume: { state: "none" } });
+      expect(none.text).not.toContain("Pema");
+      const forged = await call("state", "GET", { cookie: "made-up-cookie" });
+      expect(forged.json.view).toEqual({ state: "none" });
+    });
+  });
+
+  describe("sending", () => {
+    it("the first send asks the owner and a retry with the same key replays; the next send of the open table goes straight through", async () => {
+      const { cookie } = await captainWithList();
+      const rows = await listOf(cookie);
+      const clientRequestId = key();
+      const sent = await call("send", "POST", { cookie, body: { rows, clientRequestId } });
+      expect(sent.json).toMatchObject({ ok: true, replayed: false });
+      expect(sent.json.requestId).toBeTruthy();
+      const again = await call("send", "POST", { cookie, body: { rows, clientRequestId } });
+      expect(again.json).toMatchObject({ ok: true, replayed: true, requestId: sent.json.requestId });
+
+      // awaiting the owner: the list is locked
+      const locked = await call("basket", "POST", { cookie, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+      expect(locked.status).toBe(409);
+      expect(locked.json.reason).toBe("list_locked");
+
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      await first.decideFirstOrder({ requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card.total });
+      await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
+
+      await call("basket", "POST", { cookie, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+      const round = await call("send", "POST", { cookie, body: { rows: await listOf(cookie), clientRequestId: key() } });
+      expect(round.status).toBe(200);
+      expect(round.json).toMatchObject({ ok: true, status: "placed", undoSeconds: 10 });
+    });
+
+    it("refuses a send that names rows twice, no rows, or a bad key", async () => {
+      const { cookie } = await captainWithList();
+      const [row] = await listOf(cookie);
+      expect((await call("send", "POST", { cookie, body: { rows: [], clientRequestId: key() } })).status).toBe(400);
+      expect((await call("send", "POST", { cookie, body: { rows: [row], clientRequestId: "short" } })).status).toBe(400);
+      expect((await call("send", "POST", { cookie, body: { rows: [{ id: "x", version: 1 }], clientRequestId: key() } })).status).toBe(400);
+      expect((await call("send", "POST", { body: { rows: [row], clientRequestId: key() } })).status).toBe(401);
+      expect((await db.query(`SELECT 1 FROM public.order_submissions`)).rowCount).toBe(0);
+    });
+
+    it("undo and cancel work through HTTP and refuse a browser that does not belong", async () => {
+      const { cookie } = await openTable();
+      await call("basket", "POST", { cookie, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+      const round = await call("send", "POST", { cookie, body: { rows: await listOf(cookie), clientRequestId: key() } });
+      expect(round.json.status).toBe("placed");
+
+      expect((await call("undo", "POST", { params: { id: round.json.submissionId } })).status).toBe(401);
+      expect((await call("undo", "POST", { cookie, params: { id: "nope" } })).status).toBe(404);
+      const undone = await call("undo", "POST", { cookie, params: { id: round.json.submissionId } });
+      expect(undone.status).toBe(200);
+      expect(undone.json).toMatchObject({ ok: true, undone: "cancelled", returnedRows: 1 });
+      expect((await call("undo", "POST", { cookie, params: { id: round.json.submissionId } })).status).toBe(409); // already taken back
+
+      const line = (await db.query(`SELECT id FROM public.order_items WHERE status = 'pending' LIMIT 1`)).rows[0];
+      expect((await call("cancel", "POST", { params: { id: line.id } })).status).toBe(401);
+      expect((await call("cancel", "POST", { cookie, params: { id: line.id } })).status).toBe(200);
+    });
+  });
+
+  describe("joining", () => {
+    it("a second phone asks, the captain allows, the guest sees the table, and the captain can remove them again", async () => {
+      const { cookie: captain } = await captainWithList();
+      const asked = await call("join", "POST", { body: { nickname: "Dorji" }, params: { token: tableToken } });
+      expect(asked.status).toBe(200);
+      expect(asked.json).not.toHaveProperty("token");
+      const guest = asked.cookie!;
+
+      // still waiting: no names, no list
+      const waiting = await call("state", "GET", { cookie: guest });
+      expect(waiting.json.view).toMatchObject({ state: "visitor", waiting: true });
+      expect(waiting.text).not.toContain("Pema");
+      expect((await call("basket", "POST", { cookie: guest, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } })).status).toBe(401);
+
+      // the captain's own state lists the request; only the captain may answer it
+      const requestId = (await call("state", "GET", { cookie: captain })).json.view.joinRequests[0].requestId;
+      expect((await call("respond", "POST", { cookie: guest, params: { id: requestId }, body: { decision: "allow" } })).status).toBe(403);
+      expect((await call("respond", "POST", { params: { id: requestId }, body: { decision: "allow" } })).status).toBe(401);
+      expect((await call("respond", "POST", { cookie: captain, params: { id: "nope" }, body: { decision: "allow" } })).status).toBe(404);
+      expect((await call("respond", "POST", { cookie: captain, params: { id: requestId }, body: { decision: "give_table" } })).status).toBe(400);
+      const allowed = await call("respond", "POST", { cookie: captain, params: { id: requestId }, body: { decision: "allow" } });
+      expect(allowed.json).toMatchObject({ ok: true, decision: "allow" });
+      expect((await call("respond", "POST", { cookie: captain, params: { id: requestId }, body: { decision: "decline" } })).status).toBe(409); // first answer wins
+
+      const joined = await call("state", "GET", { cookie: guest });
+      expect(joined.json.view).toMatchObject({ state: "member", you: { guestNumber: 2, nickname: "Dorji", isCaptain: false } });
+      expect(joined.json.view.members.map((m: { nickname: string }) => m.nickname)).toEqual(["Pema", "Dorji"]);
+
+      expect((await call("remove", "POST", { cookie: guest, params: { guestNumber: "2" } })).status).toBe(403); // only the captain removes
+      expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "1" } })).status).toBe(404); // the captain is not a member to remove
+      expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "x" } })).status).toBe(404);
+      expect((await call("remove", "POST", { params: { guestNumber: "2" } })).status).toBe(401);
+      expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "2" } })).status).toBe(200);
+      expect((await call("state", "GET", { cookie: guest })).json.view).toEqual({ state: "none" });
+    });
+  });
+
+  describe("resuming", () => {
+    it("a party whose table went idle can ask to continue, with a name given then", async () => {
+      const { cookie } = await openTable();
+      await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'idle', closed_at = now()`);
+      const state = await call("state", "GET", { cookie });
+      expect(state.json).toMatchObject({ view: { state: "none" }, resume: { state: "can_resume" } });
+      expect((await call("resume", "POST", { cookie, body: { nickname: "  " } })).status).toBe(400);
+      expect((await call("resume", "POST", { body: { nickname: "Pema" } })).status).toBe(409); // not eligible without the old cookie
+      const asked = await call("resume", "POST", { cookie, body: { nickname: "Pema" } });
+      expect(asked.status).toBe(200);
+      expect(asked.json).toMatchObject({ ok: true, replayed: false });
+      expect((await call("state", "GET", { cookie })).json.resume).toMatchObject({ state: "waiting", requestId: asked.json.requestId });
+    });
+  });
+});

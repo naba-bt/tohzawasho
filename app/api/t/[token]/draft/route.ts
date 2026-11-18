@@ -1,0 +1,20 @@
+// POST /api/t/[token]/draft: the first Add at a table with no live session. Starts the draft (a name is
+// required) and hands the browser its table cookie; it is the captain. Scanning alone never calls it.
+import type { NextRequest } from "next/server";
+import { z } from "zod";
+import { startDraft } from "@/lib/sessions/service";
+import { failed, fromResult, nickname, notFound, readJson, tableCookie, tableFor } from "@/lib/sessions/http";
+
+export const dynamic = "force-dynamic";
+
+export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
+  const table = await tableFor((await params).token);
+  if (!table) return notFound();
+  const body = await readJson(request, z.object({ nickname }).strict());
+  if (!body.ok) return body.response;
+  try {
+    return fromResult(await startDraft({ ...table, nickname: body.data.nickname, cookieToken: tableCookie(request) }));
+  } catch (error) {
+    return failed(error);
+  }
+}
