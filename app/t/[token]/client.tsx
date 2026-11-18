@@ -722,7 +722,7 @@ export default function CustomerMenuClient({
           )}
         </div>
 
-        <main className={cn("px-4", order.count > 0 ? "pb-24" : "pb-6")}>
+        <main className={cn("px-4", order.lines.length > 0 ? "pb-24" : "pb-6")}>
           {isSearching ? (
             <section aria-live="polite" className="pt-4">
               <h2 className="text-sm text-stone-600">
@@ -817,7 +817,7 @@ export default function CustomerMenuClient({
 
         <footer className="mt-6 border-t border-stone-200 px-4 py-8 text-center">
           <p className="text-sm text-stone-600">Thank you for dining with us.</p>
-          <p className={cn("mt-4 text-xs text-stone-400", order.count > 0 && "pb-20")}>
+          <p className={cn("mt-4 text-xs text-stone-400", order.lines.length > 0 && "pb-20")}>
             Toh Zawa Sho · Powered by NabaTech
           </p>
         </footer>

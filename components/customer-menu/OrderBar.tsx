@@ -13,7 +13,7 @@ import { computeReceiptTotals } from "@/lib/utils/receipt";
 import { Stepper } from "./AddControl";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
-import { MAX_NOTE, OrderList } from "./useOrderList";
+import { MAX_NOTE, MAX_QTY, OrderList } from "./useOrderList";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
 /** What the guest's list is called: an order only where it can be sent from the phone. */
@@ -34,8 +34,14 @@ export function OrderBar({
   serviceChargeRate?: number;
   onOpen: () => void;
 }) {
-  if (order.count === 0) return null;
-  const dishes = order.count === 1 ? "1 item" : `${order.count} items`;
+  // Lines that can't be ordered stay in the list so the guest can remove them: the opener stays too.
+  if (order.lines.length === 0) return null;
+  const nothingToOrder = order.count === 0;
+  const dishes = nothingToOrder
+    ? "Unavailable, please review"
+    : order.count === 1
+      ? "1 item"
+      : `${order.count} items`;
   // The same total as the order sheet (taxes included), so the two never disagree.
   const total = computeReceiptTotals(order.total, gstRate, serviceChargeRate).total;
   // One slim button, the whole width: the count, what it does and the total in one tap target.
@@ -54,7 +60,11 @@ export function OrderBar({
           type="button"
           onClick={onOpen}
           aria-haspopup="dialog"
-          aria-label={`${listTitle(orderingEnabled)}, ${dishes}, ${formatPrice(total)}`}
+          aria-label={
+            nothingToOrder
+              ? `${listTitle(orderingEnabled)}, ${dishes}`
+              : `${listTitle(orderingEnabled)}, ${dishes}, ${formatPrice(total)}`
+          }
           className="pointer-events-auto flex h-[3.25rem] w-full items-center gap-3 rounded-full bg-copper-700 px-6 text-white shadow-[0_6px_20px_-6px_rgba(94,59,30,0.55)] transition-[background-color,transform] hover:bg-copper-800 active:scale-[0.985] active:bg-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
         >
           <span
@@ -67,7 +77,7 @@ export function OrderBar({
             <span className="truncate font-medium tabular-nums opacity-90">{dishes}</span>
           </span>
           <span className="flex items-center gap-1 text-base font-bold tabular-nums">
-            {formatPrice(total)}
+            {!nothingToOrder && formatPrice(total)}
             <ChevronRight className="-mr-1.5 size-5 opacity-80" aria-hidden />
           </span>
         </button>
@@ -94,7 +104,8 @@ export function OrderSheet({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const items = order.count === 1 ? "1 item" : `${order.count} items`;
+  const items =
+    order.count === 0 ? "nothing available to order" : order.count === 1 ? "1 item" : `${order.count} items`;
   const dragRef = useDragToClose(() => onOpenChange(false));
   // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
   const bill = computeReceiptTotals(order.total, gstRate, serviceChargeRate);
@@ -110,12 +121,18 @@ export function OrderSheet({
     if (open) setConfirmClear(false);
   }
   const [draft, setDraft] = useState("");
+  // Set when a note edit would join two lines above the limit: the editor stays open and says why.
+  const [noteError, setNoteError] = useState<string | null>(null);
   const startNote = (key: string, note: string | null) => {
     setEditing(key);
     setDraft(note ?? "");
+    setNoteError(null);
   };
   const saveNote = () => {
-    if (editing) order.setNote(editing, draft);
+    if (editing && !order.setNote(editing, draft)) {
+      setNoteError(`This matches another line of the same dish, and together they pass ${MAX_QTY}. Lower one of them first.`);
+      return;
+    }
     setEditing(null);
   };
 
@@ -191,7 +208,10 @@ export function OrderSheet({
                             rows={2}
                             maxLength={MAX_NOTE}
                             value={draft}
-                            onChange={(e) => setDraft(e.target.value)}
+                            onChange={(e) => {
+                              setDraft(e.target.value);
+                              setNoteError(null);
+                            }}
                             aria-label={`Special request for ${line.item.name}`}
                             placeholder={
                               line.item.kind === "drink"
@@ -200,6 +220,11 @@ export function OrderSheet({
                             }
                             className="block w-full resize-none rounded-xl border border-stone-200 bg-white px-3 py-2 text-base leading-snug text-text placeholder:text-stone-400 transition-colors focus:border-copper-700 focus:outline-none"
                           />
+                          {noteError && (
+                            <p role="alert" className="mt-1.5 text-[0.8125rem] font-medium text-red-700">
+                              {noteError}
+                            </p>
+                          )}
                           <div className="mt-1.5 flex justify-end gap-1">
                             <button
                               type="button"
