@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MenuItem } from "@/lib/types/menu";
+import type { RoundView } from "@/lib/sessions/table-order";
 import { priceSummary, sizePrice } from "./price";
 
 export interface OrderLine {
@@ -218,5 +219,16 @@ export interface OrderList {
     locked: boolean;
     members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
     removeMember: (guestNumber: number) => Promise<void>;
+    /** Before the first send the table is a draft; then it waits for the owner; then it is open. */
+    status: "draft" | "awaiting_staff" | "open";
+    /** What this party has sent, round by round, with each line's status. */
+    rounds: RoundView[];
+    /** What has been sent so far, taxes included, or null before the table has an order. */
+    sentTotal: number | null;
+    sending: boolean;
+    sendError: string | null;
+    send: () => void;
+    undoRound: (roundId: string) => Promise<void>;
+    cancelLine: (lineId: string) => Promise<void>;
   };
 }

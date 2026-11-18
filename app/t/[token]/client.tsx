@@ -17,7 +17,7 @@ import DishCard from "@/components/customer-menu/DishCard";
 import DishLine from "@/components/customer-menu/DishLine";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
-import { OrderBar, OrderSheet } from "@/components/customer-menu/OrderBar";
+import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
@@ -732,7 +732,7 @@ export default function CustomerMenuClient({
           )}
         </div>
 
-        <main className={cn("px-4", order.lines.length > 0 ? "pb-24" : "pb-6")}>
+        <main className={cn("px-4", hasList(order) ? "pb-24" : "pb-6")}>
           {isSearching ? (
             <section aria-live="polite" className="pt-4">
               <h2 className="text-sm text-stone-600">
@@ -827,7 +827,7 @@ export default function CustomerMenuClient({
 
         <footer className="mt-6 border-t border-stone-200 px-4 py-8 text-center">
           <p className="text-sm text-stone-600">Thank you for dining with us.</p>
-          <p className={cn("mt-4 text-xs text-stone-400", order.lines.length > 0 && "pb-20")}>
+          <p className={cn("mt-4 text-xs text-stone-400", hasList(order) && "pb-20")}>
             Toh Zawa Sho · Powered by NabaTech
           </p>
         </footer>
@@ -849,6 +849,7 @@ export default function CustomerMenuClient({
       <OrderSheet
         order={order}
         tableNumber={tableNumber}
+        restaurantName={menuData.restaurant.business_name}
         orderingEnabled={menuData.restaurant.ordering_enabled}
         gstRate={menuData.restaurant.gst_rate}
         serviceChargeRate={menuData.restaurant.service_charge_rate}

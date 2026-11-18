@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { explain, groupByPerson, isAtTable, lineToStep, personName, resumeHere, shortName } from "@/components/customer-menu/tableSessionApi";
+import {
+  STATUS_WORDS,
+  explain,
+  groupByPerson,
+  isAtTable,
+  lineToStep,
+  nextRequestKey,
+  personName,
+  resumeHere,
+  rowsToSend,
+  sendWords,
+  shortName,
+  takeBackWords,
+} from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
 
 describe("explain", () => {
@@ -114,5 +127,62 @@ describe("resumeHere", () => {
     expect(resumeHere(null, "t1")).toBeNull();
     expect(resumeHere(undefined, "t1")).toBeNull();
     expect(resumeHere({ state: "none" }, "t1")).toBeNull();
+  });
+});
+
+describe("sending", () => {
+  it("names only the rows that can still be ordered, with the versions the guest reviewed", () => {
+    const rows = [
+      { id: "a", version: 3, available: true },
+      { id: "b", version: 1, available: false },
+      { id: "c", version: 7, available: true },
+    ];
+    expect(rowsToSend(rows)).toEqual([
+      { id: "a", version: 3 },
+      { id: "c", version: 7 },
+    ]);
+    expect(rowsToSend([{ id: "b", version: 1, available: false }])).toEqual([]);
+  });
+
+  it("keeps the request key while the same rows are sent again, so a retry is safe", () => {
+    const rows = [
+      { id: "a", version: 3 },
+      { id: "c", version: 7 },
+    ];
+    let n = 0;
+    const make = () => `key-${++n}`;
+    const first = nextRequestKey(null, rows, make);
+    const again = nextRequestKey(first, [...rows].reverse(), make); // the same rows in another order
+    expect(again).toBe(first);
+    expect(n).toBe(1);
+  });
+
+  it("makes a new key as soon as a row, or its version, differs: one key never names two sends", () => {
+    const first = nextRequestKey(null, [{ id: "a", version: 3 }], () => "one");
+    expect(nextRequestKey(first, [{ id: "a", version: 4 }], () => "two").id).toBe("two");
+    expect(nextRequestKey(first, [{ id: "a", version: 3 }, { id: "b", version: 1 }], () => "three").id).toBe("three");
+  });
+
+  it("gives a key the server accepts (8 to 64 characters)", () => {
+    const { id } = nextRequestKey(null, [{ id: "a", version: 1 }]);
+    expect(id.length).toBeGreaterThanOrEqual(8);
+    expect(id.length).toBeLessThanOrEqual(64);
+  });
+
+  it("has plain words for what a send, an undo or a cancel can be refused with", () => {
+    const sendReasons = [
+      "nothing_to_send", "already_waiting", "table_open", "not_open", "not_captain", "list_changed", "already_sent",
+      "bad_lines", "key_reused", "request_withdrawn", "too_many_sends", "request_pending", "order_conflict", "too_fast",
+    ];
+    for (const reason of sendReasons) expect(sendWords(reason)).not.toMatch(/went wrong|_/);
+    for (const reason of ["undo_over", "too_late", "not_undoable", "nothing_to_undo", "not_allowed", "not_found"]) {
+      expect(takeBackWords(reason)).not.toMatch(/went wrong|_/);
+    }
+    expect(sendWords("something_new")).toMatch(/went wrong/);
+  });
+
+  it("says 'waiting for staff' for a line the owner has not accepted yet", () => {
+    expect(STATUS_WORDS.waiting).toBe("Waiting for staff");
+    expect(STATUS_WORDS.sent).toBe("Sent");
   });
 });

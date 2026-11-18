@@ -11,10 +11,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import type { BasketRow } from "@/lib/sessions/basket";
+import type { BasketRow, BasketView } from "@/lib/sessions/basket";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
-import { callApi, explain, isAtTable, resumeHere } from "./tableSessionApi";
+import {
+  callApi,
+  explain,
+  isAtTable,
+  nextRequestKey,
+  resumeHere,
+  rowsToSend,
+  sendWords,
+  takeBackWords,
+  type RequestKey,
+} from "./tableSessionApi";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
@@ -68,6 +78,11 @@ export function useSharedOrder(
   const [ackDeclined, setAckDeclined] = useState(false);
   // The rows as this phone shows them, until the server's answer replaces them.
   const [overlay, setOverlay] = useState<{ base: SessionSnapshot | null; rows: BasketRow[] } | null>(null);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const sendingRef = useRef(false);
+  // The key of the send in flight or last tried: the same rows sent again (a lost answer) use the same key.
+  const sendKey = useRef<RequestKey | null>(null);
   const pending = useRef<Pending | null>(null);
   const tmpCount = useRef(0);
   // Rows shown before the server gave them an id, and the id it gave.
@@ -89,6 +104,14 @@ export function useSharedOrder(
       );
     }
     if (is === "none" && was === "member") toast(explain("not_a_member"), { duration: 6000 });
+    // The owner's answer to the table's first order arrives as a change of the table's status.
+    if (before?.view.state === "member" && after.view.state === "member" && before.view.status === "awaiting_staff") {
+      if (after.view.status === "open") {
+        toast(`Table ${after.view.tableNumber} is open and your order was sent.`, { duration: 6000 });
+      } else if (after.view.status === "draft") {
+        toast("We could not confirm your table. Please ask the owner.", { duration: 8000 });
+      }
+    }
     if (isAtTable(after.view, tableId) && pending.current) {
       const p = pending.current;
       pending.current = null;
@@ -118,6 +141,8 @@ export function useSharedOrder(
   const showRows = (next: BasketRow[]) => {
     overlayRef.current = { base: snapshotRef.current, rows: next };
     setOverlay(overlayRef.current);
+    setSendError(null); // a changed list is a new question for Send
+
   };
   const tell = (reason: string | undefined) => toast.error(explain(reason));
 
@@ -234,6 +259,48 @@ export function useSharedOrder(
     [refresh, snapshotRef, tableId],
   );
 
+  // Sends exactly the rows the server holds now, after this phone's own changes have gone through, so the
+  // versions are current. Dishes that cannot be ordered stay on the list; the rest are sent.
+  const send = () => {
+    if (sendingRef.current || !hereNow()) return;
+    sendingRef.current = true;
+    setSending(true);
+    setSendError(null);
+    // Before the table is open the send is its first order, which the owner confirms.
+    const atSend = hereNow()?.view;
+    const firstOrder = atSend?.state === "member" && atSend.status !== "open";
+    void run(async () => {
+      try {
+        const got = await callApi("/api/table-session", "GET");
+        const rows = rowsToSend((got.basket as BasketView | undefined)?.rows ?? []);
+        if (rows.length === 0) return setSendError(sendWords("nothing_to_send"));
+        sendKey.current = nextRequestKey(sendKey.current, rows);
+        const result = await callApi("/api/table-session/send", "POST", { rows, clientRequestId: sendKey.current.id });
+        if (!result.ok) return setSendError(sendWords(result.reason));
+        sendKey.current = null;
+        if (result.replayed) toast("That order was already sent.", { duration: 5000 });
+        else if (typeof result.undoSeconds === "number") toast(`Sent. You can take it back for ${result.undoSeconds} seconds.`, { duration: 5000 });
+        else if (firstOrder) toast("Staff will confirm your table in a moment. Your order is saved.", { duration: 6000 });
+        else toast("The owner will confirm this order in a moment.", { duration: 6000 });
+      } finally {
+        sendingRef.current = false;
+        setSending(false);
+      }
+    });
+  };
+
+  const undoRound = async (roundId: string) => {
+    const result = await run(() => callApi(`/api/table-session/rounds/${roundId}/undo`, "POST"));
+    if (!result.ok) return void toast.error(takeBackWords(result.reason));
+    toast(result.undone === "withdrawn" ? "Your order was taken back. Your dishes are in Our order." : "Taken back. Your dishes are in Our order.", { duration: 5000 });
+  };
+
+  const cancelLine = async (lineId: string) => {
+    const result = await run(() => callApi(`/api/table-session/lines/${lineId}/cancel`, "POST"));
+    if (!result.ok) return void toast.error(takeBackWords(result.reason));
+    toast("Cancelled.", { duration: 4000 });
+  };
+
   const me = member?.you;
   const youGuestNumber = me?.guestNumber ?? 0;
   const isCaptain = me?.isCaptain ?? false;
@@ -349,7 +416,23 @@ export function useSharedOrder(
     setQty: changeQty,
     setNote: changeNote,
     clear,
-    shared: member ? { youGuestNumber, isCaptain, locked, members: member.members, removeMember } : undefined,
+    shared: member
+      ? {
+          youGuestNumber,
+          isCaptain,
+          locked,
+          members: member.members,
+          removeMember,
+          status: member.status,
+          rounds: snapshot?.order?.rounds ?? [],
+          sentTotal: snapshot?.order?.total ?? null,
+          sending,
+          sendError,
+          send,
+          undoRound,
+          cancelLine,
+        }
+      : undefined,
     access,
     elsewhere,
     gate: shownGate,

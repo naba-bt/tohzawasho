@@ -51,6 +51,77 @@ const WORDS: Record<string, string> = {
 export const explain = (reason: string | undefined): string =>
   (reason && WORDS[reason]) || "Something went wrong. Please try again.";
 
+// Sending and taking back have their own meanings for a few of the same reasons ("already_waiting" is about
+// joining above, and about the first order here), so they get their own words, then fall back to the above.
+const SEND_WORDS: Record<string, string> = {
+  nothing_to_send: "There is nothing to send yet. Please add a dish.",
+  too_many_rows: "That is a lot of dishes to send at once. Please remove a few.",
+  already_waiting: "Your order is already waiting for staff to confirm.",
+  table_open: "This table is already open. Please check the list and send again.",
+  not_open: "The owner has not opened this table yet. Please wait for them to confirm.",
+  not_captain: "Only the person who started this order can send it.",
+  list_changed: "The list changed while you were looking. Please check it and send again.",
+  already_sent: "Those dishes were already sent.",
+  bad_lines: "Some dishes are not available any more. Please remove them and send again.",
+  key_reused: "Something changed with this send. Please check the list and send again.",
+  request_withdrawn: "That order was taken back. Please send again.",
+  too_many_sends: "You have sent a lot of orders. Please wait a few minutes.",
+  request_pending: "A large order is waiting for the owner. Please wait for them to confirm it.",
+  duplicate_rows: "Something went wrong with the list. Please try again.",
+  order_conflict: "The table was busy. Please try again.",
+};
+
+const TAKE_BACK_WORDS: Record<string, string> = {
+  undo_over: "It is too late to take this back.",
+  too_late: "The kitchen already started on this, so it cannot be taken back.",
+  not_undoable: "This order cannot be taken back. Staff will confirm it in a moment.",
+  nothing_to_undo: "That order was already answered.",
+  not_allowed: "Only the person who added this, or the person who started the order, can take it back.",
+  not_found: "That is already gone.",
+  order_conflict: "The table was busy. Please try again.",
+};
+
+export const sendWords = (reason: string | undefined): string => (reason && SEND_WORDS[reason]) || explain(reason);
+export const takeBackWords = (reason: string | undefined): string =>
+  (reason && TAKE_BACK_WORDS[reason]) || explain(reason);
+
+/** What a sent line is called on the screen (plan 8.1). */
+export const STATUS_WORDS = {
+  waiting: "Waiting for staff",
+  sent: "Sent",
+  preparing: "Preparing",
+  ready: "Ready",
+  served: "Served",
+} as const;
+
+/** The list rows a send names: those that can still be ordered. Dishes that sold out stay on the list. */
+export function rowsToSend<T extends { id: string; version: number; available: boolean }>(
+  rows: T[],
+): Array<{ id: string; version: number }> {
+  return rows.filter((r) => r.available).map((r) => ({ id: r.id, version: r.version }));
+}
+
+export type RequestKey = { signature: string; id: string };
+
+const newRequestId = (): string =>
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+
+/** The key that makes a send safe to repeat: kept while the same rows are sent again (a lost answer, a
+ *  retry), new as soon as the rows or their versions differ, so one key never names two different sends. */
+export function nextRequestKey(
+  previous: RequestKey | null,
+  rows: Array<{ id: string; version: number }>,
+  makeId: () => string = newRequestId,
+): RequestKey {
+  const signature = rows
+    .map((r) => `${r.id}:${r.version}`)
+    .sort()
+    .join("|");
+  return previous && previous.signature === signature ? previous : { signature, id: makeId() };
+}
+
 /** The browser's table cookie covers the whole restaurant, not one QR code: a guest admitted at T1 who
  *  scans T2 still has a T1 session. The shared list is only used on the menu of its own table. */
 export function isAtTable<V extends { state: string }>(view: V | null | undefined, tableId: string): boolean {
