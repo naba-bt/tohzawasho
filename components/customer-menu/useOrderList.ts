@@ -1,0 +1,152 @@
+// components/customer-menu/useOrderList.ts
+// The dishes a customer has picked, kept on this phone for this table.
+//
+// Plan phase 6 replaces the storage with the table's shared list ("Our order", plan 8.1) once the
+// customer endpoints exist; the screens only use the functions returned here, so they stay as they
+// are. Until then the list is something to show the server, and nothing is sent anywhere.
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { MenuItem } from "@/lib/types/menu";
+import { priceSummary, sizePrice } from "./price";
+
+export interface OrderLine {
+  /** One line per dish, size and note. */
+  key: string;
+  itemId: string;
+  /** The chosen size, or null for a dish with one size. */
+  size: string | null;
+  qty: number;
+  /** The guest's note for the kitchen ("less spicy"), or null. */
+  note: string | null;
+}
+
+export interface PricedLine extends OrderLine {
+  item: MenuItem;
+  unitPrice: number;
+  /** Sold out since it was added: shown, flagged and left out of the total. */
+  soldOut: boolean;
+}
+
+export const MAX_QTY = 20;
+/** Same limit as a kitchen order line's note. */
+export const MAX_NOTE = 200;
+// A list left on a phone is forgotten after this long (the next visit is a new meal).
+const KEEP_MS = 6 * 60 * 60 * 1000;
+
+/** A note as stored: trimmed, inner whitespace collapsed, at most MAX_NOTE, null when empty. */
+export function cleanNote(note: string | null | undefined): string | null {
+  const cleaned = (note ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_NOTE);
+  return cleaned || null;
+}
+
+// The same dish with a different note is a different line ("Momo, less spicy" and plain "Momo").
+export function lineKey(itemId: string, size: string | null, note: string | null = null): string {
+  const base = size ? `${itemId}::${size}` : itemId;
+  return note ? `${base}##${note}` : base;
+}
+
+function clampQty(qty: number): number {
+  return Math.max(0, Math.min(MAX_QTY, Math.floor(qty)));
+}
+
+function readStored(storageKey: string): OrderLine[] {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { savedAt?: number; lines?: unknown };
+    if (typeof parsed.savedAt !== "number" || Date.now() - parsed.savedAt > KEEP_MS) return [];
+    if (!Array.isArray(parsed.lines)) return [];
+    return parsed.lines.flatMap((l): OrderLine[] => {
+      const line = l as Partial<OrderLine>;
+      if (typeof line.itemId !== "string" || typeof line.qty !== "number") return [];
+      const size = typeof line.size === "string" ? line.size : null;
+      const note = cleanNote(typeof line.note === "string" ? line.note : null);
+      const qty = clampQty(line.qty);
+      return qty > 0
+        ? [{ key: lineKey(line.itemId, size, note), itemId: line.itemId, size, qty, note }]
+        : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
+  const storageKey = token ? `tzs-order-${token}` : null;
+  const [lines, setLines] = useState<OrderLine[]>([]);
+  // The storage key whose saved list has been read; saving waits for it, so the empty first
+  // render never overwrites a saved list.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+
+  // Read after mount (never during render) so the server and first client render agree.
+  useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- one read of browser storage per table */
+    setLines(storageKey ? readStored(storageKey) : []);
+    setLoadedKey(storageKey);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!storageKey || loadedKey !== storageKey) return;
+    try {
+      if (lines.length === 0) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, JSON.stringify({ savedAt: Date.now(), lines }));
+    } catch {
+      // Private mode or full storage: the list still works for this visit.
+    }
+  }, [lines, storageKey, loadedKey]);
+
+  const add = useCallback(
+    (itemId: string, size: string | null, qty = 1, rawNote: string | null = null) => {
+      const note = cleanNote(rawNote);
+      setLines((current) => {
+        const key = lineKey(itemId, size, note);
+        const existing = current.find((l) => l.key === key);
+        if (existing) {
+          return current.map((l) => (l.key === key ? { ...l, qty: clampQty(l.qty + qty) } : l));
+        }
+        return [...current, { key, itemId, size, qty: clampQty(qty), note }];
+      });
+    },
+    [],
+  );
+
+  const setQty = useCallback((key: string, qty: number) => {
+    setLines((current) =>
+      clampQty(qty) === 0
+        ? current.filter((l) => l.key !== key)
+        : current.map((l) => (l.key === key ? { ...l, qty: clampQty(qty) } : l)),
+    );
+  }, []);
+
+  const clear = useCallback(() => setLines([]), []);
+
+  const itemsById = useMemo(() => new Map(menuItems.map((i) => [i.id, i])), [menuItems]);
+
+  // Lines for dishes that left the menu are dropped; the rest get today's price.
+  const priced = useMemo(
+    () =>
+      lines.flatMap((line): PricedLine[] => {
+        const item = itemsById.get(line.itemId);
+        if (!item) return [];
+        const unitPrice =
+          (line.size ? sizePrice(item, line.size) : undefined) ?? priceSummary(item).from;
+        return [{ ...line, item, unitPrice, soldOut: item.isAvailable === false }];
+      }),
+    [lines, itemsById],
+  );
+
+  const qtyByItem = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const l of priced) map.set(l.itemId, (map.get(l.itemId) ?? 0) + l.qty);
+    return map;
+  }, [priced]);
+
+  const count = priced.reduce((sum, l) => sum + (l.soldOut ? 0 : l.qty), 0);
+  const total = priced.reduce((sum, l) => sum + (l.soldOut ? 0 : l.qty * l.unitPrice), 0);
+
+  return { lines: priced, count, total, qtyByItem, add, setQty, clear };
+}
+
+export type OrderList = ReturnType<typeof useOrderList>;

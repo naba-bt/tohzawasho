@@ -57,6 +57,9 @@ export interface PublicMenuData {
     description?: string;
     logo_url?: string;
     cover_photo_url?: string;
+    /** Percentages added to the bill; older cached pages may lack them. */
+    gst_rate?: number;
+    service_charge_rate?: number;
   };
   table: {
     id: string;
@@ -67,6 +70,8 @@ export interface PublicMenuData {
       id: string;
       name: string;
       description?: string;
+      /** Food or drinks, for the menu's Food / Drinks switch. Older cached pages may lack it. */
+      kind?: "food" | "drink";
       items: Array<{
         id: string;
         name: string;
@@ -74,6 +79,8 @@ export interface PublicMenuData {
         image_url?: string;
         is_available: boolean;
         is_vegetarian: boolean | null;
+        /** One of the most ordered dishes lately. Older cached pages may lack it. */
+        is_popular?: boolean;
         sizes: Array<{
           id: string;
           size_name: string;

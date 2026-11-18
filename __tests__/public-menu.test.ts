@@ -31,11 +31,13 @@ vi.mock("@/lib/supabase/server", () => {
     from(table: string) {
       const filters: Record<string, unknown> = {};
       let inFilter: [string, unknown[]] | null = null;
+      let gteFilter: [string, string] | null = null;
       const rows = () =>
         (state.tables[table] ?? []).filter(
           (row) =>
             Object.entries(filters).every(([col, val]) => row[col] === val) &&
-            (!inFilter || inFilter[1].includes(row[inFilter[0]])),
+            (!inFilter || inFilter[1].includes(row[inFilter[0]])) &&
+            (!gteFilter || String(row[gteFilter[0]]) >= gteFilter[1]),
         );
       const query = {
         select: () => query,
@@ -45,6 +47,10 @@ vi.mock("@/lib/supabase/server", () => {
         },
         in: (column: string, values: unknown[]) => {
           inFilter = [column, values];
+          return query;
+        },
+        gte: (column: string, value: string) => {
+          gteFilter = [column, value];
           return query;
         },
         order: () => query,
@@ -83,6 +89,8 @@ function seed() {
         description: "Tea house",
         logo_url: "https://example.com/logo.jpg",
         cover_photo_url: null,
+        gst_rate: "5",
+        service_charge_rate: "10",
       },
     ],
     user_profiles: [{ id: "owner-1", business_name: "The Mellow Mug" }],
@@ -115,6 +123,9 @@ describe("getPublicMenuData", () => {
       id: BUSINESS,
       business_name: "The Mellow Mug",
       location: "Thimphu",
+      // For the order summary; numeric columns arrive as strings and are read as numbers.
+      gst_rate: 5,
+      service_charge_rate: 10,
     });
     expect(result.data?.table).toEqual({ id: TABLE, table_number: "1" });
 
@@ -126,6 +137,33 @@ describe("getPublicMenuData", () => {
     ]);
     // Unavailable items are still listed so the page can mark them unavailable.
     expect(categories[0].items[1].is_available).toBe(false);
+  });
+
+  it("tags the most ordered dishes as popular, counting recent live order lines only", async () => {
+    const recent = new Date().toISOString();
+    const old = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
+    const line = (menu_item_id: string, status = "served", placed_at = recent) => ({
+      business_id: BUSINESS,
+      menu_item_id,
+      status,
+      placed_at,
+    });
+    state.tables.order_items = [
+      line("item-1"),
+      line("item-1"),
+      line("item-1", "pending"),
+      // Milk Tea: two live lines are not enough; cancelled, held and old lines never count.
+      line("item-2"),
+      line("item-2"),
+      line("item-2", "cancelled"),
+      line("item-2", "held"),
+      line("item-2", "served", old),
+    ];
+    const items = (await getPublicMenuData(BUSINESS, TABLE)).data?.menu.categories[0].items ?? [];
+    expect(items.map((i) => [i.name, i.is_popular])).toEqual([
+      ["Black Tea", true],
+      ["Milk Tea", false],
+    ]);
   });
 
   it("reports an unknown restaurant as not found", async () => {
@@ -148,7 +186,7 @@ describe("getPublicMenuData", () => {
     await getPublicMenuData(BUSINESS, TABLE);
     expect(state.cacheCalls).toHaveLength(1);
     const { key, options } = state.cacheCalls[0];
-    expect(key).toEqual([`public-menu-v2-${BUSINESS}-${TABLE}`]);
+    expect(key).toEqual([`public-menu-v3-${BUSINESS}-${TABLE}`]);
     expect(options.tags).toEqual(
       expect.arrayContaining([`menu-${BUSINESS}`, `table-${TABLE}`]),
     );

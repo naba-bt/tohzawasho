@@ -1,109 +1,90 @@
 // components/customer-menu/MenuItemRow.tsx
-// One dish in the customer menu: text on the left, photo on the right when the dish has one.
+// One dish in the List view: name, description and price on the left, the photo on the right with
+// the + on its corner. A dish without a photo shows the default dish picture there.
 "use client";
 
-import Image from "next/image";
-import { useState } from "react";
-import { MenuItem } from "@/lib/types/menu";
-import { hasMenuPhoto } from "@/lib/utils/image-url";
 import { cn } from "@/lib/utils";
+import {
+  DishImage,
+  DishProps,
+  PopularTag,
+  PriceText,
+  SoldOutOverlay,
+  dishControl,
+  soldOutFade,
+} from "./DishCard";
 import VegMark from "./VegMark";
-import { formatPrice, priceSummary } from "./price";
 
-interface MenuItemRowProps {
-  item: MenuItem;
-  onSelect: (item: MenuItem) => void;
-  prioritizeImage?: boolean;
-}
-
-export default function MenuItemRow({
-  item,
-  onSelect,
-  prioritizeImage = false,
-}: MenuItemRowProps) {
-  const [photoFailed, setPhotoFailed] = useState(false);
-  const showPhoto = hasMenuPhoto(item.image) && !photoFailed;
+export default function MenuItemRow(props: DishProps) {
+  const { item, onSelect, prioritizeImage = false } = props;
   const available = item.isAvailable ?? true;
-  const { from, sizeCount } = priceSummary(item);
+  const sizeCount = item.sizes.length;
 
-  const body = (
-    <>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start gap-2">
-          {item.isVeg !== null && (
-            <VegMark isVeg={item.isVeg} className="mt-[0.3rem]" />
-          )}
+  return (
+    <div className="flex gap-4 py-5">
+      <button
+        type="button"
+        onClick={() => onSelect(item)}
+        disabled={!available}
+        aria-haspopup="dialog"
+        className={cn(
+          "min-w-0 flex-1 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 disabled:cursor-default",
+          !available && soldOutFade,
+        )}
+      >
+        {available && item.isPopular && <PopularTag className="mb-1.5" />}
+        <span className="flex items-start gap-2">
+          {item.isVeg !== null && <VegMark isVeg={item.isVeg} className="mt-[0.1875rem]" />}
           <h3
             className={cn(
-              "text-[0.9375rem] font-semibold leading-snug text-pretty",
-              available ? "text-text" : "text-stone-500",
+              "text-base font-semibold leading-snug text-pretty",
+              available ? "text-text" : "text-copper-900",
             )}
           >
             {item.name}
           </h3>
-        </div>
-
+        </span>
         {item.description && (
-          <p className="mt-1 line-clamp-2 text-sm leading-relaxed text-stone-600">
+          <p
+            className={cn(
+              "mt-1 line-clamp-2 text-sm leading-relaxed",
+              available ? "text-stone-600" : "text-copper-900",
+            )}
+          >
             {item.description}
           </p>
         )}
-
-        <p className="mt-2 flex flex-wrap items-baseline gap-x-2 text-sm">
-          {available ? (
-            <>
-              <span className="text-[0.9375rem] font-semibold tabular-nums text-copper-800">
-                {sizeCount > 1 ? `From ${formatPrice(from)}` : formatPrice(from)}
-              </span>
-              {sizeCount > 1 && (
-                <span className="text-stone-500">{sizeCount} sizes</span>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-[0.8125rem] font-semibold text-red-700 ring-1 ring-inset ring-red-200">
-                Sold out
-              </span>
-              <span className="tabular-nums text-stone-500">
-                {sizeCount > 1 ? `From ${formatPrice(from)}` : formatPrice(from)}
-              </span>
-            </>
+        {/* Price last: name, what's in it, then what it costs, next to the + button. */}
+        <span className="mt-2 flex items-baseline gap-2">
+          <PriceText item={item} available={available} />
+          {available && sizeCount > 1 && (
+            <span className="text-[0.8125rem] text-stone-500">{sizeCount} sizes</span>
           )}
-        </p>
-      </div>
+          {!available && <span className="sr-only">Sold out</span>}
+        </span>
+      </button>
 
-      {showPhoto && (
-        <div className="relative size-24 shrink-0 overflow-hidden rounded-xl bg-copper-50">
-          <Image
-            src={item.image}
-            alt=""
-            fill
-            sizes="96px"
-            priority={prioritizeImage}
-            onError={() => setPhotoFailed(true)}
-            className={cn("object-cover", !available && "grayscale opacity-60")}
-          />
+      <div className="relative size-[6.5rem] shrink-0 self-start">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-hidden
+            onClick={() => available && onSelect(item)}
+            className={cn(
+              "relative block size-full overflow-hidden rounded-xl bg-stone-100",
+              !available && "cursor-default bg-copper-50",
+            )}
+          >
+            <DishImage
+              src={item.image}
+              kind={item.kind}
+              sizes="104px"
+              priority={prioritizeImage}
+              dim={!available}
+            />
+          </button>
+          {available ? dishControl(props, "absolute -bottom-2 right-1.5") : <SoldOutOverlay />}
         </div>
-      )}
-    </>
-  );
-
-  if (!available) {
-    return (
-      <div className="flex gap-4 py-4" aria-disabled="true">
-        {body}
-      </div>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={() => onSelect(item)}
-      aria-haspopup="dialog"
-      className="-mx-2 flex w-[calc(100%+1rem)] gap-4 rounded-xl px-2 py-4 text-left transition-colors hover:bg-copper-50/70 active:bg-copper-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-    >
-      {body}
-    </button>
+    </div>
   );
 }

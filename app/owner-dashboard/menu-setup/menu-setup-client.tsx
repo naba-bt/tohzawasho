@@ -20,7 +20,10 @@ import {
   deleteMenuCategory,
   updateMenuCategory,
 } from "@/lib/actions/menu/actions";
-import { MenuSetupData } from "@/lib/types/menu-management";
+import type {
+  MenuCategoryKind,
+  MenuSetupData,
+} from "@/lib/types/menu-management";
 import { MenuSetupLoading } from "@/components/ui/dashboard-loading";
 import { MenuSetupError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -77,6 +80,7 @@ export default function MenuSetupClient({
     Array<{
       id: string;
       title: string;
+      kind: MenuCategoryKind;
       isOpen: boolean;
       isEditing?: boolean;
     }>
@@ -84,6 +88,7 @@ export default function MenuSetupClient({
     (initialSetup?.categories ?? []).map((category) => ({
       id: category.id,
       title: category.name,
+      kind: category.kind ?? "food",
       isOpen: false,
       isEditing: false,
     })),
@@ -140,6 +145,7 @@ export default function MenuSetupClient({
           const convertedCategories = categories.map((category) => ({
             id: category.id,
             title: category.name,
+            kind: category.kind ?? "food",
             isOpen: false,
             isEditing: false,
           }));
@@ -205,7 +211,11 @@ export default function MenuSetupClient({
     );
   };
 
-  const handleSaveCategory = async (categoryId: string, newTitle: string) => {
+  const handleSaveCategory = async (
+    categoryId: string,
+    newTitle: string,
+    kind: MenuCategoryKind,
+  ) => {
     if (categoryId.startsWith("temp-")) {
       // Remove the temporary category from local state - CategoryCard will refresh the page
       setManualCategories((categories) =>
@@ -216,6 +226,7 @@ export default function MenuSetupClient({
         // First update the database
         const result = await updateMenuCategory(categoryId, {
           name: newTitle.trim(),
+          kind,
         });
 
         if (result.success) {
@@ -223,7 +234,7 @@ export default function MenuSetupClient({
           setManualCategories((categories) =>
             categories.map((category) =>
               category.id === categoryId
-                ? { ...category, title: newTitle, isEditing: false }
+                ? { ...category, title: newTitle, kind, isEditing: false }
                 : category,
             ),
           );
@@ -297,6 +308,7 @@ export default function MenuSetupClient({
         const convertedCategories = menuResult.categories.map((category) => ({
           id: category.id, // ✅ Real database ID
           title: category.name, // ✅ Real database name
+          kind: category.kind ?? "food",
           isOpen: false,
           isEditing: false,
         }));
@@ -332,6 +344,7 @@ export default function MenuSetupClient({
     const newCategory = {
       id: `temp-category-${Date.now()}`, // Use temp- prefix for local categories
       title: "",
+      kind: "food" as MenuCategoryKind,
       isOpen: true,
       isEditing: true,
     };
@@ -424,7 +437,7 @@ export default function MenuSetupClient({
   // Handler for new category creation
   const handleCategoryCreate = (
     tempId: string,
-    newCategory: { id: string; name: string },
+    newCategory: { id: string; name: string; kind: MenuCategoryKind },
   ) => {
     // Replace the temporary category with the real database category
     setManualCategories((categories) =>
@@ -433,6 +446,7 @@ export default function MenuSetupClient({
           ? {
               id: newCategory.id, // Use real database ID
               title: newCategory.name, // Use real database name
+              kind: newCategory.kind,
               isOpen: false,
               isEditing: false,
             }
@@ -591,6 +605,7 @@ export default function MenuSetupClient({
                   key={category.id}
                   id={category.id}
                   title={category.title}
+                  kind={category.kind}
                   isOpen={category.isOpen}
                   isEditing={category.isEditing}
                   existingItems={existingItems}

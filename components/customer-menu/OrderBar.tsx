@@ -1,0 +1,237 @@
+// components/customer-menu/OrderBar.tsx
+// The bar that stays at the bottom once a dish is picked, and the "Your order" sheet it opens.
+// Sending from the phone arrives with the table's shared list (plan 8.1, phase 6); until then the
+// sheet is a tidy list to show the server.
+"use client";
+
+import * as Dialog from "@radix-ui/react-dialog";
+import { ChevronRight, Plus, X } from "lucide-react";
+import { computeReceiptTotals } from "@/lib/utils/receipt";
+import { Stepper } from "./AddControl";
+import { DishImage } from "./DishCard";
+import { formatPrice } from "./price";
+import { OrderList } from "./useOrderList";
+import { sheetHandleClass, useDragToClose } from "./useDragToClose";
+
+export function OrderBar({
+  order,
+  gstRate = 0,
+  serviceChargeRate = 0,
+  onOpen,
+}: {
+  order: OrderList;
+  gstRate?: number;
+  serviceChargeRate?: number;
+  onOpen: () => void;
+}) {
+  if (order.count === 0) return null;
+  const dishes = order.count === 1 ? "1 item" : `${order.count} items`;
+  // The same total as the order sheet (taxes included), so the two never disagree.
+  const total = computeReceiptTotals(order.total, gstRate, serviceChargeRate).total;
+  // One slim button, the whole width: the count, what it does and the total in one tap target.
+  // It stays clear of the dishes' + buttons because the page ends with room for it.
+  return (
+    // Solid page colour behind the button: Safari on iOS 26 tints its toolbar to the background of
+    // a fixed bar at the bottom edge, and a see-through one makes it pick up the copper button.
+    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 bg-screen animate-in slide-in-from-bottom-full duration-200 motion-reduce:animate-none">
+      {/* A soft fade above it, not a panel, so the dishes run right down to the button. */}
+      <div
+        aria-hidden
+        className="absolute inset-x-0 bottom-full h-6 bg-gradient-to-t from-screen to-transparent"
+      />
+      <div className="relative mx-auto max-w-2xl px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2">
+        <button
+          type="button"
+          onClick={onOpen}
+          aria-haspopup="dialog"
+          aria-label={`Your order, ${dishes}, ${formatPrice(total)}`}
+          className="pointer-events-auto flex h-[3.25rem] w-full items-center gap-3 rounded-full bg-copper-700 px-6 text-white shadow-[0_6px_20px_-6px_rgba(94,59,30,0.55)] transition-[background-color,transform] hover:bg-copper-800 active:scale-[0.985] active:bg-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+        >
+          <span
+            aria-live="polite"
+            className="flex min-w-0 flex-1 items-center gap-2 text-left text-[0.9375rem]"
+          >
+            <span className="shrink-0 font-bold">Your order</span>
+            {/* A drawn dot: a text middle dot is too faint at this size. */}
+            <span aria-hidden className="size-1 shrink-0 rounded-full bg-white/80" />
+            <span className="truncate font-medium tabular-nums opacity-90">{dishes}</span>
+          </span>
+          <span className="flex items-center gap-1 text-base font-bold tabular-nums">
+            {formatPrice(total)}
+            <ChevronRight className="-mr-1.5 size-5 opacity-80" aria-hidden />
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function OrderSheet({
+  order,
+  tableNumber,
+  gstRate = 0,
+  serviceChargeRate = 0,
+  open,
+  onOpenChange,
+}: {
+  order: OrderList;
+  tableNumber: string;
+  /** The restaurant's rates in percent; a charge at 0 isn't shown. */
+  gstRate?: number;
+  serviceChargeRate?: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const items = order.count === 1 ? "1 item" : `${order.count} items`;
+  const dragRef = useDragToClose(() => onOpenChange(false));
+  // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
+  const bill = computeReceiptTotals(order.total, gstRate, serviceChargeRate);
+  const hasCharges = bill.service_charge_rate > 0 || bill.gst_rate > 0;
+
+  return (
+    <Dialog.Root open={open && order.lines.length > 0} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
+        {/* z-[51]: see MenuItemSheet; the overlay and the sheet are separate portals. */}
+        <Dialog.Content
+          ref={dragRef}
+          className="font-menu fixed inset-x-0 bottom-0 z-[51] mx-auto flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[1.75rem] bg-white shadow-[0_-8px_32px_rgba(4,4,3,0.18)] outline-none data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom data-[state=open]:duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=closed]:duration-200 sm:inset-0 sm:m-auto sm:h-fit sm:max-h-[85dvh] sm:w-[calc(100%-3rem)] sm:rounded-[1.75rem]"
+        >
+          <span aria-hidden className={`${sheetHandleClass} mt-2 shrink-0 bg-stone-300`} />
+          <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-2">
+            <div>
+              <Dialog.Title className="text-2xl font-extrabold tracking-[-0.02em] text-text">
+                Your order
+              </Dialog.Title>
+              <Dialog.Description className="mt-0.5 text-sm text-stone-600">
+                Table {tableNumber} · {items}
+              </Dialog.Description>
+            </div>
+            <Dialog.Close
+              aria-label="Close"
+              className="-mr-1 flex size-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-800 transition-colors hover:bg-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+            >
+              <X className="size-5" aria-hidden />
+            </Dialog.Close>
+          </div>
+
+          <div data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-none px-5">
+            <ul className="divide-y divide-stone-100">
+              {order.lines.map((line) => {
+                const label = [line.item.name, line.size, line.note].filter(Boolean).join(", ");
+                return (
+                  <li key={line.key} className="flex gap-3.5 py-4">
+                    <span className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-stone-100">
+                      <DishImage src={line.item.image} kind={line.item.kind} sizes="64px" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-3">
+                        <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">
+                          {line.item.name}
+                        </p>
+                        {!line.soldOut && (
+                          <span className="shrink-0 text-[0.9375rem] font-bold tabular-nums text-text">
+                            {formatPrice(line.unitPrice * line.qty)}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[0.8125rem] text-stone-500">
+                        {line.size && <span>{line.size} · </span>}
+                        {line.soldOut ? (
+                          <span className="font-semibold text-red-700">Sold out, please remove</span>
+                        ) : (
+                          <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
+                        )}
+                      </p>
+                      {line.note && (
+                        <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">
+                          &ldquo;{line.note}&rdquo;
+                        </p>
+                      )}
+                      <div className="mt-2 flex justify-end">
+                        <Stepper
+                          name={label}
+                          qty={line.qty}
+                          onChange={(qty) => order.setQty(line.key, qty)}
+                          className="h-9 bg-copper-50 shadow-none ring-0"
+                        />
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="flex items-center justify-between border-t border-stone-100 py-1">
+              <Dialog.Close className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700">
+                <Plus className="size-4" strokeWidth={2.5} aria-hidden />
+                Add more dishes
+              </Dialog.Close>
+              <button
+                type="button"
+                onClick={() => {
+                  order.clear();
+                  onOpenChange(false);
+                }}
+                className="-mr-2 h-11 rounded-full px-2 text-sm font-medium text-stone-500 transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+              >
+                Clear list
+              </button>
+            </div>
+
+            {hasCharges && (
+              <section aria-label="Bill details" className="mb-4 rounded-2xl bg-stone-50 px-4 py-3.5">
+                <dl className="space-y-2 text-[0.9375rem]">
+                  <BillRow label="Subtotal" amount={bill.subtotal} />
+                  {bill.service_charge_rate > 0 && (
+                    <BillRow
+                      label={`Service charge (${formatRate(bill.service_charge_rate)})`}
+                      amount={bill.service_charge_amount}
+                    />
+                  )}
+                  {bill.gst_rate > 0 && (
+                    <BillRow label={`GST (${formatRate(bill.gst_rate)})`} amount={bill.gst_amount} />
+                  )}
+                </dl>
+              </section>
+            )}
+          </div>
+
+          {/* Always in view: what the table will pay, and what to do with the list. */}
+          <div className="border-t border-stone-100 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5">
+            <div className="flex items-baseline justify-between gap-4">
+              <span className="text-base font-bold text-text">
+                Total
+                {hasCharges && (
+                  <span className="ml-1.5 text-[0.8125rem] font-medium text-stone-500">
+                    incl. taxes
+                  </span>
+                )}
+              </span>
+              <span className="text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-text">
+                {formatPrice(bill.total)}
+              </span>
+            </div>
+            <p className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
+              Show this list to your server to place the order.
+            </p>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function BillRow({ label, amount }: { label: string; amount: number }) {
+  return (
+    <div className="flex items-baseline justify-between gap-4">
+      <dt className="text-stone-600">{label}</dt>
+      <dd className="tabular-nums text-text">{formatPrice(amount)}</dd>
+    </div>
+  );
+}
+
+/** 5 -> "5%", 2.5 -> "2.5%". */
+function formatRate(rate: number) {
+  return `${Number.isInteger(rate) ? rate : rate.toFixed(1)}%`;
+}

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1389 1024" width="1389" height="1024">
+  <!-- Default picture for a drink with no photo; same style as default-food-img.png. -->
+  <rect width="1389" height="1024" fill="#FEFCF0"/>
+  <!-- Straw, drawn first so the glass hides the part inside it -->
+  <line x1="770" y1="640" x2="955" y2="105" stroke="#23292D" stroke-width="48" stroke-linecap="round"/>
+  <!-- Bubbles -->
+  <ellipse cx="1060" cy="330" rx="38" ry="42" fill="#E8E6E0"/>
+  <ellipse cx="1125" cy="235" rx="28" ry="31" fill="#E8E6E0"/>
+  <!-- Glass -->
+  <path d="M478 330 H912 Q932 330 930 350 L874 940 Q871 970 841 970 H549 Q519 970 516 940 L460 350 Q458 330 478 330 Z" fill="#FF9238"/>
+  <!-- Highlight -->
+  <path d="M508 380 H550 L594 905 H571 Q560 905 558 893 Z" fill="#FFB078"/>
+</svg>
