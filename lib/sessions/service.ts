@@ -30,6 +30,8 @@ export type CloseReason =
   | "declined";
 
 export const MAX_NAME_LENGTH = 20;
+// How long after the first order is accepted the owner may still say "nobody is here" (plan 7.5).
+export const NOBODY_THERE_MINUTES = 2;
 const JOIN_OWNER_AFTER_SECONDS = 60;
 const MAX_DRAFTS_PER_TABLE = 5;
 export const MAX_REQUESTS_PER_TABLE = 5;
@@ -895,7 +897,7 @@ export async function listOwnerRequests(businessId: string): Promise<OwnerReques
        JOIN public.table_session_devices d ON d.id = r.device_id
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status <> 'closed'
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
-      WHERE r.business_id = $1 AND r.status = 'pending' AND r.expires_at > now()
+      WHERE r.business_id = $1 AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
         AND NOT public.table_session_expired(s)
         AND r.created_at <= now() - make_interval(secs => $2)
       ORDER BY r.created_at`,
@@ -910,6 +912,10 @@ export type StaffSession = {
   table_number: string;
   status: "draft" | "awaiting_staff" | "open";
   guest_numbers: number[];
+  // the guest who holds the table; it is not removed like the others
+  captain_guest_number: number | null;
+  // "Nobody at this table?" is offered for two minutes after the first order was accepted
+  can_check_nobody: boolean;
 };
 
 // Live sessions for the owner's tables screen. A draft is not shown to staff (nothing in it is theirs
@@ -919,11 +925,14 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
     `SELECT s.id AS session_id, s.table_id, coalesce(t.table_number, '?') AS table_number, s.status,
             coalesce((SELECT array_agg(d.guest_number ORDER BY d.guest_number)
                         FROM public.table_session_devices d
-                       WHERE d.session_id = s.id AND d.role IN ('captain','member')), '{}') AS guest_numbers
+                       WHERE d.session_id = s.id AND d.role IN ('captain','member')), '{}') AS guest_numbers,
+            (SELECT d.guest_number FROM public.table_session_devices d WHERE d.id = s.captain_device_id) AS captain_guest_number,
+            (s.status = 'open' AND s.first_sent_at IS NOT NULL
+              AND s.first_sent_at > now() - make_interval(mins => $2)) AS can_check_nobody
        FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
       WHERE s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)
       ORDER BY t.table_number`,
-    [businessId],
+    [businessId, NOBODY_THERE_MINUTES],
   );
   return rows;
 }

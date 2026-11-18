@@ -201,7 +201,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.closeTable({ tableId: T1, reset: true })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
-        .toEqual({ success: true, data: { firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
+        .toEqual({ success: true, data: { orderingEnabled: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
       expect(await requestStatus(requestId)).toBe("pending");
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
     });
@@ -220,6 +220,36 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       const text = JSON.stringify(board.data);
       expect(text).not.toContain("Pema");
       expect(text).not.toContain("Dorji");
+    });
+  });
+
+  describe("tables ordering", () => {
+    it("say who holds the table, and offer 'Nobody here?' only for two minutes after the first order was accepted", async () => {
+      await openTable();
+      const sessionsOf = async () => {
+        const board = await actions.getSessionBoard();
+        if (!board.success) throw new Error(board.error);
+        return board.data.sessions;
+      };
+      expect(await sessionsOf()).toMatchObject([{ table_number: "T1", status: "open", guest_numbers: [1], captain_guest_number: 1, can_check_nobody: true }]);
+      await db.query(`UPDATE public.table_sessions SET first_sent_at = now() - interval '3 minutes'`);
+      expect(await sessionsOf()).toMatchObject([{ can_check_nobody: false }]);
+      expect(await actions.nobodyAtThisTable({ tableId: T1 })).toMatchObject({ success: false, reason: "too_late" });
+    });
+  });
+
+  describe("join cards", () => {
+    it("are only for joins: a first order or a large order that has waited past 60 seconds is not a join", async () => {
+      const { captain, requestId } = await askFirstOrder();
+      await db.query(`UPDATE public.table_access_requests SET created_at = created_at - interval '5 minutes' WHERE id = $1`, [requestId]);
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      expect(board.data.firstOrders).toHaveLength(1);
+      expect(board.data.joins).toEqual([]); // the old first-order request is not "guest 1 wants to join"
+      expect(captain.ok).toBe(true);
+      // and answering the first order as if it were a join changes nothing
+      expect(await actions.answerJoin({ requestId, decision: "give_table" })).toMatchObject({ success: false });
+      expect(await requestStatus(requestId)).toBe("pending");
     });
   });
 
