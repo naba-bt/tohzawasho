@@ -360,11 +360,12 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       expect((await sessionRows())).toHaveLength(2); // the draft only: nothing was reopened
     });
 
-    it("even a request that was somehow still pending cannot reopen a table that has a newer session", async () => {
+    it("a request that was somehow still pending cannot reopen a table while a draft holds it", async () => {
       const { request, card } = await asked();
       await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "New" });
       await db.query(`UPDATE public.table_access_requests SET status = 'pending' WHERE id = $1`, [request.requestId]); // as if it had not been cancelled
-      expect(await resume.decideResume({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total })).toEqual({ ok: false, reason: "superseded" });
+      expect(await resume.decideResume({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total })).toEqual({ ok: false, reason: "table_in_use" });
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.table_sessions WHERE status IN ('draft','awaiting_staff','open')`)).rows[0].n).toBe(1); // still just the draft
     });
 
     it("a table that was paid cannot be resumed", async () => {
@@ -713,12 +714,46 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
         expect(await resume.requestResume({ cookieToken: t.guestJoin.token, nickname: "Dorji" })).toEqual({ ok: false, reason: "superseded" });
       });
 
-      it("a new party at the table (a draft, then it ends) leaves the earlier idle session behind", async () => {
+      it("a draft that never sent a first order does not end the old party's right: it blocks the table while it lives, then the old phone asks again", async () => {
         const t = await openTable();
         await idleLock();
-        const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "New" });
+        const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Passer-by" });
         if (!stranger.ok) throw new Error(stranger.reason);
+        // while the draft lives the table is in use
+        expect(await resume.readResumeOffer(t.captain.token)).toEqual({ state: "none" });
+        expect(await resume.requestResume({ cookieToken: t.captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "session_exists" });
+        // the passer-by walks away: the draft ends (an owner reset would end it too, but takes resume back, so use the draft rules)
         await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'draft_ended', closed_at = now() WHERE status = 'draft'`);
+        expect(await resume.readResumeOffer(t.captain.token)).toEqual({ state: "can_resume" });
+        expect(await resumeAs(t.captain.token)).toMatchObject({ ok: true });
+        expect((await sessionRows()).map((r) => r.status)).toEqual(["closed", "closed", "open"]);
+      });
+
+      it("a draft whose first order the owner declined does not end it either", async () => {
+        const t = await openTable();
+        await idleLock();
+        const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Prankster" });
+        if (!stranger.ok) throw new Error(stranger.reason);
+        await add(stranger.token, TEA, TEA_R, 1);
+        const sent = await first.sendFirstOrder({ cookieToken: stranger.token, rows: await rowsOf(stranger.token), clientRequestId: key() });
+        if (!sent.ok) throw new Error(sent.reason);
+        expect(await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "decline" })).toMatchObject({ ok: true });
+        await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'declined', closed_at = now() WHERE status = 'awaiting_staff'`);
+        expect(await resume.readResumeOffer(t.captain.token)).toEqual({ state: "can_resume" });
+      });
+
+      it("a new party whose first order was accepted DOES end it: its session ordered", async () => {
+        const t = await openTable();
+        await idleLock();
+        const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "New party" });
+        if (!stranger.ok) throw new Error(stranger.reason);
+        await add(stranger.token, TEA, TEA_R, 1);
+        const sent = await first.sendFirstOrder({ cookieToken: stranger.token, rows: await rowsOf(stranger.token), clientRequestId: key() });
+        if (!sent.ok) throw new Error(sent.reason);
+        const card = (await first.listFirstOrderCards(BIZ_A))[0];
+        // the old tab is still unpaid, so the owner continues it for the new party
+        expect(await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total })).toMatchObject({ ok: true });
+        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
         expect(await resume.readResumeOffer(t.captain.token)).toEqual({ state: "none" });
         expect(await resume.requestResume({ cookieToken: t.captain.token, nickname: "Pema" })).toEqual({ ok: false, reason: "superseded" });
       });

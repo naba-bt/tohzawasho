@@ -21,8 +21,11 @@
 //   - its own tab: table_sessions.order_id (set when its first order was accepted, carried into a resumed
 //     session). A tab that was paid, written off or moved away, and another party's order that now sits at
 //     the table, are not it, however the phone's old record looks.
-//   - only the table's newest session counts: once a later session exists (a resume of the same tab, or a
-//     new party), earlier ones cannot resume, so a phone that was not restored cannot ride on the next resume.
+//   - only the table's newest session counts: once a later session that actually ordered exists (a resume of
+//     the same tab, or a new party whose first order was sent), earlier ones cannot resume, so a phone that
+//     was not restored cannot ride on the next resume. A draft that never sent a first order does not count:
+//     a passer-by who starts one and walks away does not end the old party's right (while it is live the
+//     table is in use, and the old phone asks again once it has ended).
 //   - an owner reset, a replaced or archived QR take it back from every earlier idle-closed session of the
 //     table and cancel the pending requests (migration 021).
 //
@@ -82,7 +85,8 @@ async function resumableSession(db: Db, sessionId: string): Promise<Resumable> {
             (s.last_activity_at > now() - make_interval(hours => $2)) AS in_window,
             (s.resume_revoked_at IS NOT NULL) AS revoked,
             EXISTS (SELECT 1 FROM public.table_sessions n
-                     WHERE n.table_id = s.table_id AND n.id <> s.id AND (n.created_at, n.id) > (s.created_at, s.id)) AS superseded
+                     WHERE n.table_id = s.table_id AND n.id <> s.id AND n.first_sent_at IS NOT NULL
+                       AND (n.created_at, n.id) > (s.created_at, s.id)) AS superseded
        FROM public.table_sessions s WHERE s.id = $1`,
     [sessionId, RESUME_WINDOW_HOURS],
   );
@@ -263,7 +267,8 @@ export async function listResumeCards(businessId: string): Promise<ResumeCard[]>
       WHERE r.business_id = $1 AND r.kind = 'resume' AND r.status = 'pending' AND r.expires_at > now()
         AND ${HAS_LIVE_LINE("o")}
         AND NOT EXISTS (SELECT 1 FROM public.table_sessions n
-                         WHERE n.table_id = s.table_id AND n.id <> s.id AND (n.created_at, n.id) > (s.created_at, s.id))
+                         WHERE n.table_id = s.table_id AND n.id <> s.id AND n.first_sent_at IS NOT NULL
+                           AND (n.created_at, n.id) > (s.created_at, s.id))
       ORDER BY r.created_at`,
     [businessId],
   );
@@ -304,6 +309,7 @@ export type DecideResumeResult =
         | "too_late"
         | "revoked"
         | "superseded"
+        | "table_in_use"
         | "no_tab"
         | "tab_changed"
         | "price_changed"
@@ -368,8 +374,10 @@ export async function decideResume(input: {
     const resumable = await resumableSession(db, request.session_id);
     if (!resumable.ok) return { ok: false, reason: resumable.why === "not_eligible" ? "too_late" : resumable.why };
     const old = resumable.session;
-    // A live session at the table would be newer than this one, so "superseded" above already covers it; the
-    // table row is locked, so a draft cannot start between that check and the insert below.
+    // A session that ordered would make this one "superseded" above. A draft that has not sent anything yet does
+    // not, but it holds the table while it lives: an expired one is closed first, a live one blocks the answer.
+    // The table row is locked, so a draft cannot start between this check and the insert below.
+    if (await closeIfExpired(db, await liveSession(db, tableId, true))) return { ok: false, reason: "table_in_use" };
 
     const device = await db.query<{ id: string }>(
       `SELECT id FROM public.table_session_devices
