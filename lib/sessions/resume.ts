@@ -175,7 +175,8 @@ export async function requestResume(input: { cookieToken: string | undefined; ni
     if (!available.ok) return available;
 
     // like a first Add: serialise with anyone starting a draft here, then order before session
-    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR UPDATE`, [device.table_id]);
+    // FOR NO KEY UPDATE: see startDraft. It excludes other starts and resumes, not an order insert's foreign key.
+    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [device.table_id]);
     const live = await closeIfExpired(db, await liveSession(db, device.table_id, true));
     if (live) return { ok: false, reason: "session_exists" };
 
@@ -337,7 +338,9 @@ export async function decideResume(input: {
     if (!tableId) return { ok: false, reason: "not_found" };
 
     // the table row, then the tab, then the sessions (the order a first Add and every payment use)
-    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR UPDATE`, [tableId, input.businessId]);
+    // (FOR NO KEY UPDATE: see startDraft. An Accept that writes off a tab and opens a fresh order holds the old
+    // order and needs a KEY SHARE on this row; FOR UPDATE here made the two wait for each other.)
+    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR NO KEY UPDATE`, [tableId, input.businessId]);
     const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; status: string; expired: boolean; payload_hash: string;

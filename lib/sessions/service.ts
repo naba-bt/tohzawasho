@@ -463,7 +463,11 @@ export async function startDraft(input: {
 
     // Serialise first Adds on one table: the row lock on the table row makes the second wait, then
     // see the first one's draft.
-    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR UPDATE`, [input.tableId]);
+    // FOR NO KEY UPDATE, not FOR UPDATE: this must exclude another start or resume at this table (and a QR
+    // change), but must NOT block an order being created for the table, whose foreign key takes a KEY SHARE
+    // on this row. Accept with "write off" holds the old order and then inserts a fresh one; with FOR UPDATE
+    // here the two would wait for each other (order lock vs table lock).
+    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [input.tableId]);
 
     const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (live) return { ok: false, reason: "session_exists" } as const;

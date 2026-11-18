@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -766,6 +766,115 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       await db.query(file);
       await db.query(file);
       expect((await db.query(`SELECT order_id FROM public.table_sessions`)).rows[0].order_id).toBe(orderId);
+    });
+  });
+
+  describe("review fixes (PR 49): the table row and the order never wait for each other", () => {
+    // The next service call that opens its own transaction is parked right after the first query containing
+    // `match` returns, until resume() is called. The query ran for real; nothing is faked.
+    async function parkNextTransaction(match: string) {
+      const { pool } = await import("@/lib/db");
+      let reached!: () => void;
+      const paused = new Promise<void>((r) => (reached = r));
+      let release!: () => void;
+      const barrier = new Promise<void>((r) => (release = r));
+      const original = pool.connect.bind(pool) as unknown as () => Promise<pg.PoolClient>;
+      vi.spyOn(pool, "connect").mockImplementationOnce((async () => {
+        const client = await original();
+        const query = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+        let armed = true;
+        (client as unknown as { query: unknown }).query = async (sql: unknown, params?: unknown) => {
+          const result = await query(sql, params);
+          if (armed && typeof sql === "string" && sql.includes(match)) {
+            armed = false;
+            reached();
+            await barrier;
+            delete (client as unknown as { query?: unknown }).query; // one stop only: the connection behaves normally afterwards
+          }
+          return result;
+        };
+        return client;
+      }) as never);
+      return { paused, resume: () => release() };
+    }
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    // the Accept stops right after it has locked the old order and the session
+    const ACCEPT_HOLDS_ORDER = "SELECT business_id, table_id, status FROM public.table_sessions";
+    const RESUME_READ_REQUEST = "SELECT table_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'resume'";
+
+    // an old party idle-closed with a resume request waiting, and a NEW party whose first order waits for the owner
+    async function staleResumeAndNewParty() {
+      const t = await openTable();
+      await idleLock();
+      const asked = await ask(t.captain.token);
+      return { ...t, asked, startNewParty };
+    }
+    async function startNewParty() {
+      const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "New party" });
+      if (!stranger.ok) throw new Error(stranger.reason);
+      await add(stranger.token, TEA, TEA_R, 1);
+      const sent = await first.sendFirstOrder({ cookieToken: stranger.token, rows: await rowsOf(stranger.token), clientRequestId: key() });
+      if (!sent.ok) throw new Error(sent.reason);
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      return { sent, card };
+    }
+    const writeOffAccept = (requestId: string, total: number) =>
+      first.decideFirstOrder({ requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: total });
+
+    it("a stale resume card answered while the new party's Accept writes off the old tab and opens a fresh order: no deadlock", async () => {
+      const t = await staleResumeAndNewParty();
+      const { sent, card } = await t.startNewParty(); // starting the draft cancelled the resume request
+      expect(await requestRow(t.asked.requestId)).toMatchObject({ status: "cancelled" });
+
+      const parkedAccept = await parkNextTransaction(ACCEPT_HOLDS_ORDER);
+      const accepting = writeOffAccept(sent.requestId, card.total);
+      await parkedAccept.paused; // the Accept holds the old order and the session
+      const answering = resume.decideResume({ requestId: t.asked.requestId, ...owner, decision: "accept", expectedTotal: 1 });
+      await sleep(400); // the stale answer has the table row and waits for the order
+      parkedAccept.resume(); // the Accept now writes off the tab and inserts a fresh order for the table
+
+      const [accepted, answered] = await Promise.all([accepting, answering]);
+      expect(accepted).toMatchObject({ ok: true }); // the valid acceptance is not aborted
+      expect(answered).toEqual({ ok: false, reason: "superseded" }); // the stale card gets its normal answer, not a database error
+      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [t.orderId])).rows[0].payment_status).toBe("written_off");
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.orders WHERE payment_status = 'pending'`)).rows[0].n).toBe(1);
+    });
+
+    it("the same when the stale answer read its request BEFORE the new draft cancelled it", async () => {
+      const t = await staleResumeAndNewParty();
+      const parkedAnswer = await parkNextTransaction(RESUME_READ_REQUEST);
+      const answering = resume.decideResume({ requestId: t.asked.requestId, ...owner, decision: "accept", expectedTotal: 1 });
+      await parkedAnswer.paused; // it has read its request (still pending) and has not taken any lock yet
+
+      const { sent, card } = await t.startNewParty(); // now the draft cancels the request
+      expect(await requestRow(t.asked.requestId)).toMatchObject({ status: "cancelled" });
+      const parkedAccept = await parkNextTransaction(ACCEPT_HOLDS_ORDER);
+      const accepting = writeOffAccept(sent.requestId, card.total);
+      await parkedAccept.paused; // the Accept holds the old order and the session
+
+      parkedAnswer.resume();
+      await sleep(400); // the answer takes the table row and waits for the order
+      parkedAccept.resume();
+
+      const [accepted, answered] = await Promise.all([accepting, answering]);
+      expect(accepted).toMatchObject({ ok: true });
+      expect(answered).toEqual({ ok: false, reason: "superseded" });
+    });
+
+    it("a first Add at the table while an Accept is writing off the old tab: no deadlock either", async () => {
+      const t = await openTable();
+      await idleLock();
+      const { sent, card } = await startNewParty(); // a new party, its first order waiting
+      const parkedAccept = await parkNextTransaction(ACCEPT_HOLDS_ORDER);
+      const accepting = writeOffAccept(sent.requestId, card.total);
+      await parkedAccept.paused;
+      const adding = sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Another" }); // takes the table row, waits for the order
+      await sleep(400);
+      parkedAccept.resume();
+      const [accepted, added] = await Promise.all([accepting, adding]);
+      expect(accepted).toMatchObject({ ok: true });
+      expect(added).toEqual({ ok: false, reason: "session_exists" }); // the table is open now: it asks to join instead
+      void t;
     });
   });
 });
