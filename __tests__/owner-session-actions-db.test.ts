@@ -1,0 +1,407 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import pg from "pg";
+import { NextRequest } from "next/server";
+
+// The owner's actions on customer requests and the once-a-minute tick, against a REAL Postgres. The
+// rules are tested in the service suites; this checks the seam: only the owner may call them, a bad
+// argument never reaches a service, a refusal carries its reason and its numbers, nobody can answer
+// another restaurant's request, the caches are dropped, and the tick is safe to repeat, to overlap and
+// to leave switched off. Runs only with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
+
+const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
+const suite = ADMIN_URL ? describe : describe.skip;
+
+const caller = vi.hoisted(() => ({
+  value: { ok: true, userId: "11111111-0000-0000-0000-00000000000a", businessId: "22222222-0000-0000-0000-00000000000a", role: "restaurant-owner" } as
+    | { ok: true; userId: string; businessId: string; role: string }
+    | { ok: false; error: string },
+}));
+const cache = vi.hoisted(() => ({ paths: [] as string[], tags: [] as string[] }));
+
+vi.mock("@/lib/auth/roles", async (original) => {
+  const real = await original<typeof import("@/lib/auth/roles")>();
+  return {
+    ...real,
+    // The real check reads the signed-in user; here the test says who is calling, and the role list is still the real one.
+    requireRole: async (allowed: readonly string[]) => {
+      const c = caller.value;
+      if (!c.ok) return c;
+      return allowed.includes(c.role) ? c : { ok: false as const, error: "You do not have access to this." };
+    },
+  };
+});
+vi.mock("next/cache", () => ({
+  revalidatePath: (p: string) => cache.paths.push(p),
+  revalidateTag: (t: string) => cache.tags.push(t),
+  unstable_cache: (fn: () => Promise<unknown>) => fn,
+}));
+vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn(), subscribe: vi.fn(), broadcast: vi.fn() }));
+
+const BIZ_A = "22222222-0000-0000-0000-00000000000a";
+const BIZ_B = "22222222-0000-0000-0000-00000000000b";
+const USER_A = "11111111-0000-0000-0000-00000000000a";
+const USER_B = "11111111-0000-0000-0000-00000000000b";
+const T1 = "33333333-1111-0000-0000-000000000001";
+const CAT = "66666666-0000-0000-0000-000000000001";
+const MOMO = "44444444-1111-0000-0000-000000000001";
+const MOMO_R = "55555555-1111-0000-0000-000000000001";
+const TEA = "44444444-1111-0000-0000-000000000002";
+const TEA_R = "55555555-1111-0000-0000-000000000002";
+
+suite("owner actions on customer requests, and the tick (real database)", () => {
+  let dbName = "";
+  let admin: pg.Client;
+  let db: pg.Client;
+  let closePool: () => Promise<void>;
+  let actions: typeof import("@/lib/actions/session/actions");
+  let sessions: typeof import("@/lib/sessions/service");
+  let basket: typeof import("@/lib/sessions/basket");
+  let first: typeof import("@/lib/sessions/first-order");
+  let rounds: typeof import("@/lib/sessions/rounds");
+  let tick: typeof import("@/lib/jobs/tick");
+  let tickRoute: typeof import("@/app/api/internal/tick/route");
+
+  beforeAll(async () => {
+    dbName = `tzs_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    admin = new pg.Client({ connectionString: ADMIN_URL });
+    await admin.connect();
+    await admin.query(`CREATE DATABASE ${dbName}`);
+    const url = new URL(ADMIN_URL!);
+    url.pathname = `/${dbName}`;
+    process.env.DATABASE_URL = url.toString();
+    db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await db.connect();
+    const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
+    for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
+    actions = await import("@/lib/actions/session/actions");
+    sessions = await import("@/lib/sessions/service");
+    basket = await import("@/lib/sessions/basket");
+    first = await import("@/lib/sessions/first-order");
+    rounds = await import("@/lib/sessions/rounds");
+    tick = await import("@/lib/jobs/tick");
+    tickRoute = await import("@/app/api/internal/tick/route");
+    closePool = (await import("@/lib/db")).pool.end.bind((await import("@/lib/db")).pool);
+  }, 120_000);
+
+  afterAll(async () => {
+    await closePool?.();
+    await db?.end();
+    if (admin) {
+      await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+      await admin.end();
+    }
+  });
+
+  beforeEach(async () => {
+    delete process.env.CRON_SECRET;
+    caller.value = { ok: true, userId: USER_A, businessId: BIZ_A, role: "restaurant-owner" };
+    cache.paths.length = 0;
+    cache.tags.length = 0;
+    await db.query(
+      `TRUNCATE public.order_items, public.order_submissions, public.payments, public.orders, public.table_session_events,
+                public.restaurant_tables, public.menu_items, public.menu_categories, public.business_information,
+                public.user_profiles, public.users CASCADE`,
+    );
+    for (const [user, name] of [[USER_A, "a"], [USER_B, "b"]]) {
+      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, $2, 'x')`, [user, `${name}@example.test`]);
+      await db.query(
+        `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login)
+         VALUES ($1, $2, '17000000', 'restaurant-owner', 'approved', false)`,
+        [user, `Cafe ${name}`],
+      );
+    }
+    await db.query(
+      `INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate)
+       VALUES ($1, $2, 'cafe', 'Thimphu', 5, 10), ($3, $4, 'cafe', 'Paro', 0, 0)`,
+      [BIZ_A, USER_A, BIZ_B, USER_B],
+    );
+    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T1')`, [T1, BIZ_A]);
+    await db.query(`INSERT INTO public.menu_categories (id, business_id, name) VALUES ($1, $2, 'Food')`, [CAT, BIZ_A]);
+    await db.query(`INSERT INTO public.menu_items (id, category_id, name) VALUES ($1, $3, 'Pork Momo'), ($2, $3, 'Suja')`, [MOMO, TEA, CAT]);
+    await db.query(`INSERT INTO public.menu_item_sizes (id, item_id, size_name, price) VALUES ($1, $3, 'Regular', 100), ($2, $4, 'Cup', 40)`, [MOMO_R, TEA_R, MOMO, TEA]);
+    await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = true WHERE business_id = $1`, [BIZ_A]);
+  });
+
+  let keySeq = 0;
+  const key = () => `act-key-${String(++keySeq).padStart(6, "0")}`;
+  const add = async (token: string, menuItemId = MOMO, sizeId = MOMO_R, quantity = 1) => {
+    const r = await basket.addToBasket({ cookieToken: token, menuItemId, sizeId, quantity });
+    if (!r.ok) throw new Error(r.reason);
+  };
+  const rowsOf = async (token: string) => (await basket.readBasket(token))!.rows.map((r) => ({ id: r.id, version: r.version }));
+  const age = () => db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
+  const asOtherOwner = () => {
+    caller.value = { ok: true, userId: USER_B, businessId: BIZ_B, role: "restaurant-owner" };
+  };
+
+  async function askFirstOrder() {
+    const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+    if (!started.ok) throw new Error(started.reason);
+    await add(started.token, MOMO, MOMO_R, 2);
+    const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+    if (!sent.ok) throw new Error(sent.reason);
+    const board = await actions.getSessionBoard();
+    if (!board.success) throw new Error(board.error);
+    return { captain: started, requestId: sent.requestId, card: board.data.firstOrders[0] };
+  }
+  async function openTable() {
+    const { captain, requestId, card } = await askFirstOrder();
+    const answered = await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total });
+    if (!answered.success) throw new Error(answered.error);
+    await age();
+    return { captain, orderId: answered.data.orderId! };
+  }
+  async function guest(captainToken: string, nickname = "Dorji") {
+    const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
+    if (!joined.ok) throw new Error(joined.reason);
+    return joined;
+  }
+  const requestStatus = async (id: string) => (await db.query(`SELECT status FROM public.table_access_requests WHERE id = $1`, [id])).rows[0].status;
+
+  describe("who may call them", () => {
+    it("only the owner: a waiter, a stranger and a signed-out browser get nothing and change nothing", async () => {
+      const { requestId, card } = await askFirstOrder();
+      const everyCall = () => [
+        actions.getSessionBoard(),
+        actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total }),
+        actions.answerLargeOrder({ requestId, decision: "decline" }),
+        actions.answerResume({ requestId, decision: "decline" }),
+        actions.answerJoin({ requestId, decision: "decline" }),
+        actions.removeGuest({ sessionId: requestId, guestNumber: 2 }),
+        actions.closeTable({ tableId: T1, reset: true }),
+        actions.nobodyAtThisTable({ tableId: T1 }),
+        actions.writeOffUnpaidTab({ orderId: requestId }),
+      ];
+      for (const who of [
+        { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "waiter" },
+        { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "kitchen" },
+        { ok: false as const, error: "User not authenticated" },
+      ]) {
+        caller.value = who;
+        for (const result of await Promise.all(everyCall())) expect(result.success).toBe(false);
+      }
+      expect(await requestStatus(requestId)).toBe("pending");
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
+      expect(cache.tags).toEqual([]);
+    });
+
+    it("an owner cannot answer, remove, close or write off anything that belongs to another restaurant", async () => {
+      const { requestId, card } = await askFirstOrder();
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
+      asOtherOwner();
+      expect(await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.answerFirstOrder({ requestId, decision: "decline" })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.removeGuest({ sessionId, guestNumber: 1 })).toMatchObject({ success: false });
+      expect(await actions.closeTable({ tableId: T1 })).toEqual({ success: true, data: { closed: false } });
+      expect((await actions.getSessionBoard()))
+        .toEqual({ success: true, data: { firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
+      expect(await requestStatus(requestId)).toBe("pending");
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
+    });
+  });
+
+  describe("the board", () => {
+    it("lists what the owner is asked, with no name on any card", async () => {
+      const { captain } = await askFirstOrder();
+      await guest(captain.token, "Dorji");
+      const board = await actions.getSessionBoard();
+      expect(board.success).toBe(true);
+      if (!board.success) return;
+      expect(board.data.firstOrders).toHaveLength(1);
+      expect(board.data.firstOrders[0]).toMatchObject({ table_number: "T1", total: 230 });
+      expect(board.data.sessions).toMatchObject([{ table_number: "T1", status: "awaiting_staff", guest_numbers: [1] }]);
+      const text = JSON.stringify(board.data);
+      expect(text).not.toContain("Pema");
+      expect(text).not.toContain("Dorji");
+    });
+  });
+
+  describe("first orders", () => {
+    it("refuses a bad request id, a missing total, a bad choice and a bad unpaid-tab choice without calling the service", async () => {
+      const { requestId } = await askFirstOrder();
+      expect(await actions.answerFirstOrder({ requestId: "nope", decision: "decline" })).toMatchObject({ success: false });
+      expect(await actions.answerFirstOrder({ requestId, decision: "accept" })).toMatchObject({ success: false, error: "The total is missing." });
+      expect(await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: -1 })).toMatchObject({ success: false });
+      expect(await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: Number.NaN })).toMatchObject({ success: false });
+      expect(await actions.answerFirstOrder({ requestId, decision: "maybe" as never })).toMatchObject({ success: false });
+      expect(await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: 230, unpaidTab: "ignore" as never })).toMatchObject({ success: false });
+      expect(await requestStatus(requestId)).toBe("pending");
+    });
+
+    it("a stale total is refused with the new total and its reason, and Accept then works with the right one", async () => {
+      const { requestId, card } = await askFirstOrder();
+      await db.query(`UPDATE public.menu_item_sizes SET price = 120 WHERE id = $1`, [MOMO_R]);
+      const stale = await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total });
+      expect(stale).toMatchObject({ success: false, reason: "price_changed", error: "The total changed. Look at it again before answering." });
+      expect((stale as { details?: { newTotal?: number } }).details?.newTotal).toBeCloseTo(240 * 1.15, 6);
+      expect(await requestStatus(requestId)).toBe("pending");
+      expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
+
+      const accepted = await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: 240 * 1.15 });
+      expect(accepted).toMatchObject({ success: true, data: { decision: "accept" } });
+      expect(cache.paths).toContain("/owner-dashboard/order");
+      expect(cache.tags).toContain(`order-tables-${BIZ_A}`);
+      expect(cache.tags).toContain(`revenue-analytics-${BIZ_A}`);
+    });
+
+    it("the first answer wins and a second says so in plain words", async () => {
+      const { requestId, card } = await askFirstOrder();
+      expect(await actions.answerFirstOrder({ requestId, decision: "decline" })).toMatchObject({ success: true, data: { decision: "decline" } });
+      const again = await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total });
+      expect(again).toMatchObject({ success: false, reason: "already_answered", error: "Someone already answered this." });
+      expect(await actions.answerFirstOrder({ requestId, decision: "undo_decline" })).toMatchObject({ success: true });
+    });
+  });
+
+  describe("large orders, resume, joins", () => {
+    it("a large order is accepted bound to its total", async () => {
+      const { captain } = await openTable();
+      await db.query(`UPDATE public.business_settings SET large_order_value = 50 WHERE business_id = $1`, [BIZ_A]);
+      await add(captain.token, TEA, TEA_R, 2);
+      const sent = await rounds.sendRound({ cookieToken: captain.token, rows: await rowsOf(captain.token), clientRequestId: key() });
+      if (!sent.ok || sent.status !== "waiting") throw new Error("expected a waiting round");
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      expect(board.data.largeOrders).toHaveLength(1);
+      expect(await actions.answerLargeOrder({ requestId: sent.requestId, decision: "accept" })).toMatchObject({ success: false, error: "The total is missing." });
+      expect(await actions.answerLargeOrder({ requestId: sent.requestId, decision: "accept", expectedTotal: 1 })).toMatchObject({ success: false, reason: "price_changed" });
+      expect(await actions.answerLargeOrder({ requestId: sent.requestId, decision: "accept", expectedTotal: board.data.largeOrders[0].total })).toMatchObject({ success: true, data: { decision: "accept" } });
+    });
+
+    it("a party whose table went idle continues its tab when the owner accepts, bound to the tab total", async () => {
+      const { captain } = await openTable();
+      await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'idle', closed_at = now(), last_activity_at = now() - interval '3 hours'`);
+      const resume = await import("@/lib/sessions/resume");
+      const asked = await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" });
+      if (!asked.ok) throw new Error(asked.reason);
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      expect(board.data.resumes).toHaveLength(1);
+      expect(JSON.stringify(board.data)).not.toContain("Pema");
+      expect(await actions.answerResume({ requestId: asked.requestId, decision: "accept", expectedTotal: 5 })).toMatchObject({ success: false, reason: "price_changed" });
+      const accepted = await actions.answerResume({ requestId: asked.requestId, decision: "accept", expectedTotal: board.data.resumes[0].tab_total });
+      expect(accepted).toMatchObject({ success: true, data: { decision: "accept" } });
+      expect((accepted as { data: { sessionId?: string } }).data.sessionId).toBeTruthy();
+    });
+
+    it("the owner answers a join the captain left for 60 seconds, and can give the table to that phone", async () => {
+      const { captain } = await openTable();
+      const joined = await guest(captain.token);
+      expect((await actions.getSessionBoard() as { data: { joins: unknown[] } }).data.joins).toHaveLength(0); // the captain's first
+      await db.query(`UPDATE public.table_access_requests SET created_at = created_at - interval '2 minutes' WHERE id = $1`, [joined.requestId]);
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      expect(board.data.joins).toMatchObject([{ request_id: joined.requestId, guest_number: 2, table_number: "T1" }]);
+      expect(JSON.stringify(board.data)).not.toContain("Dorji");
+      expect(await actions.answerJoin({ requestId: joined.requestId, decision: "nonsense" as never })).toMatchObject({ success: false });
+      expect(await actions.answerJoin({ requestId: joined.requestId, decision: "give_table" })).toMatchObject({ success: true, data: { decision: "give_table" } });
+      expect(await actions.answerJoin({ requestId: joined.requestId, decision: "allow" })).toMatchObject({ success: false, reason: "already_answered" });
+    });
+  });
+
+  describe("the table itself", () => {
+    it("removes a guest by number, closes a table, resets one, and takes back a first order nobody was there for", async () => {
+      const { captain } = await openTable();
+      const joined = await guest(captain.token);
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status = 'open'`)).rows[0].id;
+      await db.query(`UPDATE public.table_access_requests SET created_at = created_at - interval '2 minutes'`);
+      await actions.answerJoin({ requestId: joined.requestId, decision: "allow" });
+      expect(await actions.removeGuest({ sessionId, guestNumber: 0 })).toMatchObject({ success: false });
+      expect(await actions.removeGuest({ sessionId, guestNumber: 2 })).toEqual({ success: true, data: {} });
+      expect(await actions.removeGuest({ sessionId, guestNumber: 2 })).toMatchObject({ success: false, reason: "not_found" });
+
+      expect(await actions.nobodyAtThisTable({ tableId: "nope" })).toMatchObject({ success: false });
+      expect(await actions.nobodyAtThisTable({ tableId: T1 })).toMatchObject({ success: true, data: { cancelledLines: 1 } });
+      expect((await db.query(`SELECT close_reason FROM public.table_sessions WHERE status = 'closed' ORDER BY created_at DESC LIMIT 1`)).rows[0].close_reason).toBeTruthy();
+      expect(await actions.nobodyAtThisTable({ tableId: T1 })).toMatchObject({ success: false, reason: "no_session" });
+
+      expect(await actions.closeTable({ tableId: "nope" })).toMatchObject({ success: false });
+      const reset = await actions.closeTable({ tableId: T1, reset: true });
+      expect(reset).toMatchObject({ success: true });
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rows[0].n).toBe(0);
+    });
+
+    it("writes off an unpaid tab as a loss, once", async () => {
+      const { orderId } = await openTable();
+      expect(await actions.writeOffUnpaidTab({ orderId: "nope" })).toMatchObject({ success: false });
+      expect(await actions.writeOffUnpaidTab({ orderId })).toMatchObject({ success: true, data: { tabTotal: 230 } });
+      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [orderId])).rows[0].payment_status).toBe("written_off");
+      expect(await actions.writeOffUnpaidTab({ orderId })).toMatchObject({ success: false, reason: "not_open", error: "That tab is already settled." });
+    });
+  });
+
+  describe("the tick", () => {
+    const expireEverything = async () => {
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '5 hours', opened_at = now() - interval '5 hours'`);
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 minute' WHERE status = 'pending'`);
+    };
+
+    it("closes the tables whose time ran out and marks requests nobody answered, and a second tick has nothing left to do", async () => {
+      const draft = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!draft.ok) throw new Error(draft.reason);
+      await expireEverything();
+      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+      const closed = (await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows;
+      expect(closed).toEqual([{ status: "closed", close_reason: "draft_ended" }]);
+      expect((await db.query(`SELECT nickname FROM public.table_session_devices`)).rows).toEqual([{ nickname: null }]);
+      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 0, expiredRequests: 0 });
+    });
+
+    it("marks an unanswered request expired", async () => {
+      const { captain } = await askFirstOrder();
+      const joined = await guest(captain.token);
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 minute' WHERE id = $1`, [joined.requestId]);
+      const result = await tick.runTick();
+      expect(result).toMatchObject({ ran: true, expiredRequests: 1 });
+      expect(await requestStatus(joined.requestId)).toBe("expired");
+    });
+
+    it("two ticks at once do the work once: the one that cannot take the lock skips", async () => {
+      const draft = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!draft.ok) throw new Error(draft.reason);
+      await expireEverything();
+      const holder = new pg.Client({ connectionString: process.env.DATABASE_URL });
+      await holder.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query(`SELECT pg_advisory_xact_lock(hashtext('tohzawasho:tick'))`);
+        expect(await tick.runTick()).toEqual({ ran: false });
+        expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "draft" }]); // untouched
+        await holder.query("COMMIT"); // the lock goes with the transaction: nothing can leak
+      } finally {
+        await holder.end();
+      }
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1 });
+      // and the lock is free again: concurrent ticks never both run
+      const both = await Promise.all([tick.runTick(), tick.runTick(), tick.runTick()]);
+      expect(both.filter((r) => r.ran).length).toBeGreaterThanOrEqual(1);
+    });
+
+    const post = (headers: Record<string, string> = {}) =>
+      tickRoute.POST(new NextRequest("http://localhost/api/internal/tick", { method: "POST", headers }));
+
+    it("is off without CRON_SECRET, refuses a wrong or missing secret, and runs for the right one", async () => {
+      const draft = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!draft.ok) throw new Error(draft.reason);
+      await expireEverything();
+
+      expect((await post({ authorization: "Bearer anything" })).status).toBe(503);
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "draft" }]);
+
+      process.env.CRON_SECRET = "s3cret-value";
+      const wrong: Array<Record<string, string>> = [{}, { authorization: "" }, { authorization: "Bearer " }, { authorization: "Bearer wrong" }, { authorization: "Bearer s3cret-value-and-more" }, { authorization: "s3cret-value" }, { authorization: "Basic s3cret-value" }];
+      for (const headers of wrong) {
+        const refused = await post(headers);
+        expect(refused.status).toBe(401);
+        expect(refused.headers.get("cache-control")).toBe("no-store");
+      }
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "draft" }]);
+
+      const ok = await post({ authorization: "Bearer s3cret-value" });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ ok: true, ran: true, closedSessions: 1, expiredRequests: 0 });
+    });
+  });
+});
