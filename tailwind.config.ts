@@ -12,6 +12,8 @@ export default {
     extend: {
       fontFamily: {
         poppins: ["var(--font-poppins)"],
+        // Customer menu only (app/t/layout.tsx); falls back to Poppins elsewhere.
+        menu: ["var(--font-menu, var(--font-poppins))", "system-ui", "sans-serif"],
       },
       colors: {
         primary: "#C78853",

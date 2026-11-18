@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+// A category's kind (food or drink) decides which page of the customer menu it is on. These pin
+// the rules in the owner's menu actions: only "food" and "drink" are accepted, and a category made
+// from a beverage template starts as a drink.
+
+const state = vi.hoisted(() => ({
+  inserts: [] as Array<Record<string, unknown>>,
+  updates: [] as Array<Record<string, unknown>>,
+}));
+
+vi.mock("next/cache", () => ({
+  revalidatePath: vi.fn(),
+  revalidateTag: vi.fn(),
+  unstable_cache: (fn: () => Promise<unknown>) => fn,
+}));
+vi.mock("@/lib/auth/business", () => ({ getOwnedBusinessId: vi.fn(async () => "biz-1") }));
+vi.mock("@/lib/auth/roles", () => ({ OWNER_ONLY: [], requireRole: vi.fn() }));
+vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn() }));
+vi.mock("@/lib/menu/availability", () => ({ invalidateAvailability: vi.fn() }));
+vi.mock("@/lib/storage/local", () => ({ extractStoragePath: vi.fn() }));
+vi.mock("@/lib/supabase/storage", () => ({
+  deleteFileFromSupabase: vi.fn(),
+  generateUniqueFileName: vi.fn(),
+  uploadFileToSupabase: vi.fn(),
+  validateMenuItemImage: vi.fn(),
+}));
+vi.mock("@/lib/supabase/server", () => {
+  // Every query finds the category (so the ownership check passes) and records what is written.
+  const client = () => ({
+    from() {
+      let written: Record<string, unknown> = {};
+      const query = {
+        select: () => query,
+        eq: () => query,
+        insert: (row: Record<string, unknown>) => {
+          state.inserts.push(row);
+          written = row;
+          return query;
+        },
+        update: (row: Record<string, unknown>) => {
+          state.updates.push(row);
+          written = row;
+          return query;
+        },
+        single: async () => ({ data: { id: "cat-1", ...written }, error: null }),
+        maybeSingle: async () => ({ data: { id: "cat-1" }, error: null }),
+      };
+      return query;
+    },
+  });
+  return { createSupabaseServerClient: async () => client(), supabaseAdmin: client() };
+});
+
+import { createMenuCategory, updateMenuCategory } from "@/lib/actions/menu/actions";
+
+beforeEach(() => {
+  state.inserts = [];
+  state.updates = [];
+});
+
+describe("createMenuCategory kind", () => {
+  it("starts a beverage template's category as a drink", async () => {
+    for (const template_id of ["cold-beverages", "hot-beverages", "alcoholic-beverages"]) {
+      await createMenuCategory({ name: "Drinks", template_id });
+    }
+    expect(state.inserts.map((row) => row.kind)).toEqual(["drink", "drink", "drink"]);
+  });
+
+  it("starts any other category as food", async () => {
+    await createMenuCategory({ name: "Starters", template_id: "starters" });
+    await createMenuCategory({ name: "Our specials" });
+    expect(state.inserts.map((row) => row.kind)).toEqual(["food", "food"]);
+  });
+
+  it("keeps the kind the owner chose over the template's", async () => {
+    await createMenuCategory({ name: "Tea Time Snacks", template_id: "hot-beverages", kind: "food" });
+    expect(state.inserts[0].kind).toBe("food");
+  });
+
+  it("refuses a kind that is neither food nor drink", async () => {
+    const result = await createMenuCategory({
+      name: "Odd",
+      kind: "dessert" as unknown as "food",
+    });
+    expect(result).toEqual({ success: false, error: "Invalid category kind" });
+    expect(state.inserts).toHaveLength(0);
+  });
+});
+
+describe("updateMenuCategory kind", () => {
+  it("saves a change of kind", async () => {
+    const result = await updateMenuCategory("cat-1", { kind: "drink" });
+    expect(result.success).toBe(true);
+    expect(state.updates[0].kind).toBe("drink");
+  });
+
+  it("refuses a kind that is neither food nor drink", async () => {
+    const result = await updateMenuCategory("cat-1", { kind: "bar" as unknown as "drink" });
+    expect(result).toEqual({ success: false, error: "Invalid category kind" });
+    expect(state.updates).toHaveLength(0);
+  });
+});

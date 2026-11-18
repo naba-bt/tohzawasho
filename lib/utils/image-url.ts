@@ -1,4 +1,6 @@
-const DEFAULT_MENU_IMAGE = "/default-food-img.png";
+export const DEFAULT_MENU_IMAGE = "/default-food-img.png";
+/** The same kind of picture with a glass, for drinks with no photo. */
+export const DEFAULT_DRINK_IMAGE = "/default-drink-img.svg";
 
 function ensureHttpsForSupabase(url: string): string {
   if (url.startsWith("http://") && url.includes(".supabase.co")) {

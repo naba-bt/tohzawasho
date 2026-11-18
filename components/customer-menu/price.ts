@@ -2,7 +2,11 @@
 import { MenuItem } from "@/lib/types/menu";
 
 export function formatPrice(amount: number): string {
-  return `Nu. ${amount.toLocaleString("en-IN")}`;
+  // Whole ngultrum as "Nu. 150"; taxes can have chhertum, shown as "Nu. 7.50".
+  const cents = Number.isInteger(amount)
+    ? {}
+    : { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+  return `Nu. ${amount.toLocaleString("en-IN", cents)}`;
 }
 
 /** Lowest price and number of sizes, ignoring the "regular" alias the transform adds. */
