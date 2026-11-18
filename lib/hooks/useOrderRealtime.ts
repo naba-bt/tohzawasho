@@ -25,19 +25,27 @@ interface UseOrderRealtimeOptions {
   onInsert?: (order: Order) => void;
   /** Fired when an existing order row is updated. */
   onUpdate?: (order: Order) => void;
+  /**
+   * Fired when a table session or a customer request changed. The event carries nothing: the screen
+   * asks the server again (the owner's actions), which is where the data is checked.
+   */
+  onSessions?: () => void;
 }
 
 export function useOrderRealtime({
   businessId,
   onInsert,
   onUpdate,
+  onSessions,
 }: UseOrderRealtimeOptions) {
   // Sync refs synchronously so the latest callback is always used
   // without ever needing to re-subscribe.
   const onInsertRef = useRef<((order: Order) => void) | undefined>(onInsert);
   const onUpdateRef = useRef<((order: Order) => void) | undefined>(onUpdate);
+  const onSessionsRef = useRef<(() => void) | undefined>(onSessions);
   onInsertRef.current = onInsert;
   onUpdateRef.current = onUpdate;
+  onSessionsRef.current = onSessions;
 
   useEffect(() => {
     if (!businessId) return;
@@ -60,6 +68,8 @@ export function useOrderRealtime({
       const order = parse(e as MessageEvent);
       if (order) onUpdateRef.current?.(order);
     });
+
+    source.addEventListener("sessions", () => onSessionsRef.current?.());
 
     return () => source.close();
   }, [businessId]);

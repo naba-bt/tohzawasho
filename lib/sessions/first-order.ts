@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
-import { audit, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
+import { audit, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
 
 const BLOCK_HOURS = 24;
 
@@ -25,6 +25,7 @@ export type SendResult =
       ok: false;
       reason:
         | "not_a_member"
+        | "not_available"
         | "not_captain"
         | "already_waiting"
         | "table_open"
@@ -73,6 +74,8 @@ export async function sendFirstOrder(input: {
       [member.device.id, input.clientRequestId],
     );
 
+    // the kill switches (7.11); a retry of a send that already happened still gets its first answer
+    if (!previous.rows[0] && !(await customerOrderingOn(db, member.session.businessId))) return { ok: false, reason: "not_available" };
     if (member.device.role !== "captain") return { ok: false, reason: "not_captain" };
     if (member.session.status === "awaiting_staff" && !previous.rows[0]) return { ok: false, reason: "already_waiting" };
     if (member.session.status === "open" && !previous.rows[0]) return { ok: false, reason: "table_open" };
@@ -159,17 +162,26 @@ export type FirstOrderCard = {
   total: number;
   // an unpaid tab already on this table: Accept needs the owner's choice to continue it
   unpaid_tab_total: number | null;
+  // What Accept costs if the owner continues that tab: its dishes are billed at the TAB's own rates, which
+  // can differ from `total` (the restaurant's current rates, what a fresh order or a write-off would use).
+  // Null when there is no unpaid tab. The total the owner sends back with Accept is the one for their choice.
+  total_if_continued: number | null;
 };
 
 export async function listFirstOrderCards(businessId: string): Promise<FirstOrderCard[]> {
   const requests = await pool.query<{
     request_id: string; table_id: string; table_number: string; asked_at: string; expires_at: string;
     submission_id: string; unpaid_tab_total: number | null; gst_rate: number; service_charge_rate: number;
+    tab_gst_rate: number | null; tab_service_charge_rate: number | null;
   }>(
     `SELECT r.id AS request_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
             r.created_at AS asked_at, r.expires_at, r.submission_id,
             (SELECT o.total FROM public.orders o
               WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS unpaid_tab_total,
+            (SELECT o.gst_rate FROM public.orders o
+              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS tab_gst_rate,
+            (SELECT o.service_charge_rate FROM public.orders o
+              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS tab_service_charge_rate,
             bi.gst_rate, bi.service_charge_rate
        FROM public.table_access_requests r
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status = 'awaiting_staff'
@@ -202,6 +214,10 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
       lines: lines.rows.map((l) => ({ ...l, unit_price: Number(l.unit_price) })),
       total: totalWithCharges(subtotal, r.gst_rate, r.service_charge_rate),
       unpaid_tab_total: r.unpaid_tab_total === null ? null : Number(r.unpaid_tab_total),
+      total_if_continued:
+        r.unpaid_tab_total === null
+          ? null
+          : totalWithCharges(subtotal, Number(r.tab_gst_rate ?? r.gst_rate), Number(r.tab_service_charge_rate ?? r.service_charge_rate)),
     });
   }
   return cards;
@@ -357,18 +373,36 @@ export async function decideFirstOrder(
     }
     if (unavailable.length > 0) return { ok: false, reason: "dishes_unavailable", unavailable };
 
-    const rates = await db.query<{ gst_rate: number; service_charge_rate: number }>(
-      `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
-      [input.businessId],
-    );
-    const newTotal = totalWithCharges(
-      lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0),
-      rates.rows[0]?.gst_rate ?? 0,
-      rates.rows[0]?.service_charge_rate ?? 0,
-    );
-    if (input.decision !== "accept" || Math.abs(newTotal - input.expectedTotal) > 0.005) {
-      return { ok: false, reason: "price_changed", newTotal };
-    }
+    // The rates the lines will be billed at: the open tab's own when the owner continues it (the order bills
+    // everything on it at its stored rates), the restaurant's current rates for a fresh order or after a
+    // write-off. The order is locked here, so this is what refreshOrder will use.
+    type Rates = { gst_rate: number; service_charge_rate: number };
+    const restaurantRates = (
+      await db.query<Rates>(`SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`, [input.businessId])
+    ).rows[0];
+    const tabRates =
+      input.decision === "accept" && input.unpaidTab === "continue"
+        ? (
+            await db.query<Rates>(
+              `SELECT gst_rate, service_charge_rate FROM public.orders
+                WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+              [input.businessId, request.table_id],
+            )
+          ).rows[0]
+        : undefined;
+    const subtotal = lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
+    const totalAt = (rates: Rates | undefined) => totalWithCharges(subtotal, Number(rates?.gst_rate ?? 0), Number(rates?.service_charge_rate ?? 0));
+    const newTotal = totalAt(tabRates ?? restaurantRates); // what will be billed
+    const close = (a: number, b: number) => Math.abs(a - b) <= 0.005;
+    // What the owner confirmed must be what is billed. Continuing a tab accepts the total at the tab's rates
+    // (total_if_continued on the card) and, for callers that send the card's main total, the total at the
+    // restaurant's rates, but only if that is not LESS than what will be billed: the owner is never asked
+    // to approve a smaller number than the one the customer is charged.
+    if (input.decision !== "accept") return { ok: false, reason: "price_changed", newTotal };
+    const confirmed =
+      close(newTotal, input.expectedTotal) ||
+      (tabRates !== undefined && close(totalAt(restaurantRates), input.expectedTotal) && newTotal <= totalAt(restaurantRates) + 0.005);
+    if (!confirmed) return { ok: false, reason: "price_changed", newTotal };
 
     if (input.unpaidTab === "write_off") {
       await db.query(
@@ -397,8 +431,9 @@ export async function decideFirstOrder(
       [request.id, input.userId],
     );
     await db.query(
-      `UPDATE public.table_sessions SET status = 'open', first_sent_at = now(), last_activity_at = now() WHERE id = $1`,
-      [sessionId],
+      // order_id: the tab this session sits over, which a later resume is bound to (migration 021)
+      `UPDATE public.table_sessions SET status = 'open', first_sent_at = now(), last_activity_at = now(), order_id = $2 WHERE id = $1`,
+      [sessionId, placed.order.id],
     );
     await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "accepted", detail: { appended: placed.appended } });
     return { ok: true, decision: "accept", orderId: placed.order.id };

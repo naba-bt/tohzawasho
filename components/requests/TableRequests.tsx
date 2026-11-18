@@ -1,0 +1,478 @@
+"use client";
+
+// The owner's Requests view (plan 14.5): what customers at the tables are asking, and the tables that are
+// ordering. A first order, a large order, a party asking to continue its tab and a join the captain left
+// unanswered each get a card with one clear answer. No card has a name: a guest is a number, an order is its
+// dishes and total. The screen only shows and asks; every rule is checked again on the server, and a
+// refusal (the total changed, someone else answered first) is shown in plain words and the board reloads.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import toast from "react-hot-toast";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import {
+  answerFirstOrder,
+  answerJoin,
+  answerLargeOrder,
+  answerResume,
+  closeTable,
+  getSessionBoard,
+  nobodyAtThisTable,
+  removeGuest,
+  type SessionActionResult,
+  type SessionBoard,
+} from "@/lib/actions/session/actions";
+import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
+import { playNewOrderSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { formatElapsed } from "@/lib/utils/ticket-age";
+import { endsIn, pendingCount } from "./helpers";
+
+const REFRESH_MS = 15_000;
+// How long the Undo after a decline stays on screen. The server's window is 5 to 15 seconds (the restaurant's
+// undo setting); a tap after it is refused in plain words, so being a little long is harmless.
+const UNDO_TOAST_MS = 8_000;
+
+type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
+
+const money = (n: number) => `Nu. ${n.toFixed(2)}`;
+
+
+export type RequestsState = { count: number; visible: boolean };
+
+type Confirm = { title: string; description: string; label: string; run: () => Promise<void> } | null;
+
+export default function TableRequests({
+  businessId,
+  active,
+  onState,
+}: {
+  businessId: string | null;
+  /** Whether this view is the one on screen. It stays mounted while hidden so the count and the sound keep working. */
+  active: boolean;
+  onState?: (state: RequestsState) => void;
+}) {
+  const [board, setBoard] = useState<SessionBoard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<Confirm>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const seen = useRef<Set<string> | null>(null);
+  // Only the newest refresh may change the screen: an answer's reload and a stream's reload can overlap, and
+  // the older one finishing last would bring back a request that was just answered, and ring for it.
+  const latest = useRef(0);
+  // Customer ordering is off and nothing is live: there is nothing to poll for until the owner turns it on
+  // (the tab appears on the next visit or when the window regains focus).
+  const idle = useRef(false);
+
+  const refresh = useCallback(async () => {
+    const mine = ++latest.current;
+    const result = await getSessionBoard();
+    if (mine !== latest.current) return;
+    if (!result.success) {
+      setError(result.error);
+      return;
+    }
+    setError(null);
+    setBoard(result.data);
+    idle.current = !result.data.orderingEnabled && pendingCount(result.data) === 0 && result.data.sessions.length === 0;
+    // Ring once for a request that was not on the board before; the first load only fills the set.
+    const ids = new Set([
+      ...result.data.firstOrders.map((c) => c.request_id),
+      ...result.data.largeOrders.map((c) => c.request_id),
+      ...result.data.resumes.map((c) => c.request_id),
+      ...result.data.joins.map((c) => c.request_id),
+    ]);
+    if (seen.current && [...ids].some((id) => !seen.current!.has(id))) playNewOrderSound();
+    seen.current = ids;
+  }, []);
+
+  useEffect(() => {
+    const first = setTimeout(refresh, 0);
+    const poll = setInterval(() => {
+      if (!idle.current) refresh();
+    }, REFRESH_MS);
+    const clock = setInterval(() => setNow(Date.now()), 20_000);
+    const onFocus = () => refresh();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearTimeout(first);
+      clearInterval(poll);
+      clearInterval(clock);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [refresh]);
+
+  useOrderRealtime({ businessId, onSessions: refresh });
+
+  const count = pendingCount(board);
+  const visible = board !== null && (board.orderingEnabled || count > 0 || board.sessions.length > 0);
+  useEffect(() => {
+    onState?.({ count, visible });
+  }, [count, visible, onState]);
+
+  // One answer: lock the card's buttons, ask the server, say what happened, and load the board again either way.
+  // `done` is the message for a success, or a function that says it its own way.
+  const answer = async <T,>(id: string, ask: () => Promise<SessionActionResult<T>>, done: string | (() => void)) => {
+    primeAudioContext();
+    setBusy(id);
+    try {
+      const result = await ask();
+      if (!result.success) toast.error(result.error);
+      else if (typeof done === "string") toast.success(done);
+      else done();
+    } catch {
+      toast.error("Something went wrong. Try again.");
+    } finally {
+      setBusy(null);
+      refresh();
+    }
+  };
+
+  // A first order is declined with one tap, so a mistaken tap is taken back here, for the few seconds the
+  // server allows. The table's phone gets its question back as if nothing happened.
+  const declinedFirstOrder = (requestId: string, tableNumber: string) =>
+    toast(
+      (t) => (
+        <span className="flex items-center gap-3">
+          <span>Table {tableNumber}: order declined</span>
+          <button
+            className="rounded bg-gray-900 px-3 py-1 text-sm font-semibold text-white"
+            onClick={() => {
+              toast.dismiss(t.id);
+              void answer(requestId, () => answerFirstOrder({ requestId, decision: "undo_decline" }), `Table ${tableNumber}: decline taken back`);
+            }}
+          >
+            Undo
+          </button>
+        </span>
+      ),
+      { duration: UNDO_TOAST_MS },
+    );
+
+  const sorted = useMemo(() => {
+    if (!board) return [];
+    return [
+      ...board.firstOrders.map((card) => ({ kind: "first" as const, at: card.asked_at, card })),
+      ...board.largeOrders.map((card) => ({ kind: "large" as const, at: card.asked_at, card })),
+      ...board.resumes.map((card) => ({ kind: "resume" as const, at: card.asked_at, card })),
+      ...board.joins.map((card) => ({ kind: "join" as const, at: card.asked_at, card })),
+    ].sort((a, b) => a.at.localeCompare(b.at));
+  }, [board]);
+
+  if (!active) return null;
+
+  return (
+    <div className="space-y-6 p-3 sm:p-4">
+      {error && (
+        <p role="alert" className="rounded bg-orange-100 px-3 py-1 text-sm text-orange-800">
+          {error}
+        </p>
+      )}
+
+      <section aria-label="Needs your answer">
+        <h2 className="mb-2 text-lg font-semibold">Needs your answer</h2>
+        {board && sorted.length === 0 && <p className="py-8 text-center text-gray-400">Nothing is waiting for you</p>}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {sorted.map((item) => {
+            if (item.kind === "first") {
+              const card = item.card;
+              const hasTab = card.unpaid_tab_total !== null;
+              return (
+                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
+                  <Lines lines={card.lines} />
+                  {hasTab ? (
+                    <>
+                      <p className="mb-2 rounded bg-orange-50 px-2 py-1.5 text-sm text-orange-800">
+                        This table has an unpaid tab of {money(card.unpaid_tab_total!)}. Choose what happens to it.
+                      </p>
+                      <Buttons>
+                        <Primary
+                          disabled={busy === card.request_id}
+                          onClick={() =>
+                            answer(
+                              card.request_id,
+                              () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total_if_continued ?? card.total, unpaidTab: "continue" }),
+                              `Table ${card.table_number}: added to the tab`,
+                            )
+                          }
+                        >
+                          Add to that tab · {money(card.total_if_continued ?? card.total)}
+                        </Primary>
+                        <Secondary
+                          disabled={busy === card.request_id}
+                          onClick={() =>
+                            setConfirm({
+                              title: `Write off the unpaid tab at Table ${card.table_number}?`,
+                              description: `The ${money(card.unpaid_tab_total!)} tab is cleared as a loss and this order starts a new tab. This cannot be undone.`,
+                              label: "Write off and accept",
+                              run: () =>
+                                answer(
+                                  card.request_id,
+                                  () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total, unpaidTab: "write_off" }),
+                                  `Table ${card.table_number}: accepted on a new tab`,
+                                ),
+                            })
+                          }
+                        >
+                          Write it off · {money(card.total)}
+                        </Secondary>
+                      </Buttons>
+                    </>
+                  ) : (
+                    <Buttons>
+                      <Primary
+                        disabled={busy === card.request_id}
+                        onClick={() =>
+                          answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total }), `Table ${card.table_number}: order accepted`)
+                        }
+                      >
+                        Accept · {money(card.total)}
+                      </Primary>
+                    </Buttons>
+                  )}
+                  <Decline
+                    disabled={busy === card.request_id}
+                    onClick={() => answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "decline" }), () => declinedFirstOrder(card.request_id, card.table_number))}
+                  />
+                </Card>
+              );
+            }
+            if (item.kind === "large") {
+              const card = item.card;
+              return (
+                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
+                  <Lines lines={card.lines} />
+                  <Buttons>
+                    <Primary
+                      disabled={busy === card.request_id}
+                      onClick={() => answer(card.request_id, () => answerLargeOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total }), `Table ${card.table_number}: order accepted`)}
+                    >
+                      Accept · {money(card.total)}
+                    </Primary>
+                  </Buttons>
+                  <Decline
+                    disabled={busy === card.request_id}
+                    hint="The table gets the dishes back to split the order."
+                    onClick={() => answer(card.request_id, () => answerLargeOrder({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: order declined`)}
+                  />
+                </Card>
+              );
+            }
+            if (item.kind === "resume") {
+              const card = item.card;
+              return (
+                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
+                  <p className="mb-1 text-sm text-gray-600">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
+                  <Lines lines={card.lines} />
+                  <p className="mb-2 text-sm font-medium">Tab so far {money(card.tab_total)}</p>
+                  <Buttons>
+                    <Primary
+                      disabled={busy === card.request_id}
+                      onClick={() => answer(card.request_id, () => answerResume({ requestId: card.request_id, decision: "accept", expectedTotal: card.tab_total }), `Table ${card.table_number}: tab continued`)}
+                    >
+                      Let them continue
+                    </Primary>
+                  </Buttons>
+                  <Decline
+                    disabled={busy === card.request_id}
+                    onClick={() => answer(card.request_id, () => answerResume({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: request declined`)}
+                  />
+                </Card>
+              );
+            }
+            const card = item.card;
+            return (
+              <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
+                <p className="mb-2 text-sm text-gray-600">Guest {card.guest_number} asked to join and the person ordering has not answered.</p>
+                <Buttons>
+                  <Primary
+                    disabled={busy === card.request_id}
+                    onClick={() => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "allow" }), `Table ${card.table_number}: guest ${card.guest_number} allowed`)}
+                  >
+                    Allow
+                  </Primary>
+                  <Secondary
+                    disabled={busy === card.request_id}
+                    onClick={() =>
+                      setConfirm({
+                        title: `Give Table ${card.table_number} to guest ${card.guest_number}?`,
+                        description: "This phone takes over ordering for the table. Use it when the person who started it has left.",
+                        label: "Give the table",
+                        run: () => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "give_table" }), `Table ${card.table_number}: handed to guest ${card.guest_number}`),
+                      })
+                    }
+                  >
+                    Give the table
+                  </Secondary>
+                </Buttons>
+                <Decline
+                  disabled={busy === card.request_id}
+                  onClick={() => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: guest ${card.guest_number} declined`)}
+                />
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      <section aria-label="Tables ordering">
+        <h2 className="mb-2 text-lg font-semibold">Tables ordering</h2>
+        {board && board.sessions.length === 0 && <p className="py-4 text-center text-gray-400">No table is ordering from their phones</p>}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {board?.sessions.map((s) => (
+            <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
+              <header className="mb-2 flex items-baseline justify-between">
+                <span className="text-lg font-bold">Table {s.table_number}</span>
+                <span className={`text-sm font-medium ${s.status === "open" ? "text-green-700" : "text-orange-700"}`}>
+                  {s.status === "open" ? "Ordering" : "Waiting for you"}
+                </span>
+              </header>
+              <ul className="mb-2 divide-y">
+                {s.guest_numbers.map((n) => (
+                  <li key={n} className="flex items-center justify-between py-1.5 text-sm">
+                    <span>
+                      Guest {n}
+                      {n === s.captain_guest_number && <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">holds the table</span>}
+                    </span>
+                    {n !== s.captain_guest_number && (
+                      <button
+                        className="text-sm text-red-600 underline disabled:opacity-40"
+                        disabled={busy === s.session_id}
+                        onClick={() =>
+                          setConfirm({
+                            title: `Remove guest ${n} from Table ${s.table_number}?`,
+                            description: "That phone can no longer order or see the table, and cannot ask to join again.",
+                            label: "Remove",
+                            run: () => answer(s.session_id, () => removeGuest({ sessionId: s.session_id, guestNumber: n }), `Guest ${n} removed`),
+                          })
+                        }
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                {s.can_check_nobody && (
+                  <Secondary
+                    disabled={busy === s.session_id}
+                    onClick={() =>
+                      setConfirm({
+                        title: `Nobody at Table ${s.table_number}?`,
+                        description: "The order that was just accepted is cancelled, the table is closed and that phone is blocked for a day. Use it when no one is there.",
+                        label: "Nobody is here",
+                        run: () => answer(s.session_id, () => nobodyAtThisTable({ tableId: s.table_id }), `Table ${s.table_number}: order taken back`),
+                      })
+                    }
+                  >
+                    Nobody here?
+                  </Secondary>
+                )}
+                <Secondary
+                  disabled={busy === s.session_id}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Close Table ${s.table_number}?`,
+                      description: "The phones at this table are signed out of it. The bill is not changed; take payment as usual.",
+                      label: "Close the table",
+                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id }), `Table ${s.table_number} closed`),
+                    })
+                  }
+                >
+                  Close
+                </Secondary>
+                <Secondary
+                  disabled={busy === s.session_id}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Reset Table ${s.table_number}?`,
+                      description: "Closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
+                      label: "Reset the table",
+                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true }), `Table ${s.table_number} reset`),
+                    })
+                  }
+                >
+                  Reset
+                </Secondary>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <ConfirmDialog
+        open={confirm !== null}
+        title={confirm?.title ?? ""}
+        description={confirm?.description}
+        confirmLabel={confirm?.label}
+        destructive
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => {
+          const run = confirm?.run;
+          setConfirm(null);
+          void run?.();
+        }}
+      />
+    </div>
+  );
+}
+
+function Card({ title, tag, age, ends, now, children }: { title: string; tag: string; age: string; ends: string; now: number; children: React.ReactNode }) {
+  return (
+    <article className="rounded-lg border bg-white p-3 shadow-sm">
+      <header className="mb-2 flex items-baseline justify-between gap-2">
+        <span className="text-lg font-bold">{title}</span>
+        <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">{tag}</span>
+      </header>
+      <p className="mb-2 text-xs text-gray-500">
+        Asked {formatElapsed(now - new Date(age).getTime())} ago · {endsIn(ends, now)}
+      </p>
+      {children}
+    </article>
+  );
+}
+
+function Lines({ lines }: { lines: Line[] }) {
+  return (
+    <ul className="mb-2 divide-y">
+      {lines.map((l, i) => (
+        <li key={i} className="flex justify-between gap-2 py-1.5 text-sm">
+          <span>
+            {l.quantity} × {l.item_name}
+            {l.size_name !== "Regular" && <span className="text-gray-500"> ({l.size_name})</span>}
+          </span>
+          <span className="tabular-nums text-gray-600">{money(l.unit_price * l.quantity)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const Buttons = ({ children }: { children: React.ReactNode }) => <div className="mb-2 flex flex-col gap-2">{children}</div>;
+
+function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button {...rest} className="h-12 w-full rounded-lg bg-green-600 px-3 font-semibold text-white active:bg-green-700 disabled:opacity-40">
+      {children}
+    </button>
+  );
+}
+
+function Secondary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button {...rest} className="min-h-10 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-800 active:bg-gray-100 disabled:opacity-40">
+      {children}
+    </button>
+  );
+}
+
+function Decline({ hint, ...rest }: { hint?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <div>
+      <button {...rest} className="w-full rounded-lg py-2 text-sm font-medium text-red-600 underline disabled:opacity-40">
+        Decline
+      </button>
+      {hint && <p className="text-center text-xs text-gray-400">{hint}</p>}
+    </div>
+  );
+}

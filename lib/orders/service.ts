@@ -607,6 +607,43 @@ export async function cancelSubmissionLines(
   return { ok: true, cancelled: result.rowCount ?? 0 };
 }
 
+// A customer cancels one line they can still take back (plan 8.2, S40): only while it is still Sent (not
+// started), only a line of their own session, and only by the device that added it or the captain. Rights
+// follow added_by_device_id, not who pressed Send and not a nickname. The line's list row does not come
+// back (only the whole-send undo returns rows). Runs inside the caller's transaction.
+export async function cancelCustomerLine(
+  client: PoolClient,
+  input: { businessId: string; sessionId: string; lineId: string; deviceId: string; isCaptain: boolean; reason: string },
+): Promise<{ ok: true } | { ok: false; code: "not_found" | "not_allowed" | "too_late" } | ServiceError> {
+  const found = await client.query<{ order_id: string }>(
+    `SELECT i.order_id FROM public.order_items i
+       JOIN public.order_submissions s ON s.id = i.submission_id AND s.business_id = i.business_id
+      WHERE i.id = $1 AND i.business_id = $2 AND s.session_id = $3`,
+    [input.lineId, input.businessId, input.sessionId],
+  );
+  const orderId = found.rows[0]?.order_id;
+  if (!orderId) return { ok: false, code: "not_found" };
+  const order = await lockOrder(client, input.businessId, orderId);
+  if (!order || order.payment_status !== "pending") return { ok: false, code: "not_found" };
+  const conflict = await syncFromLegacyWriter(client, orderId);
+  if (conflict) return conflict;
+  // read again under the lock: the line may have been started or cancelled since
+  const line = await client.query<{ status: string; added_by_device_id: string | null }>(
+    `SELECT status, added_by_device_id FROM public.order_items WHERE id = $1 AND business_id = $2`,
+    [input.lineId, input.businessId],
+  );
+  if (!line.rows[0]) return { ok: false, code: "not_found" };
+  if (line.rows[0].added_by_device_id !== input.deviceId && !input.isCaptain) return { ok: false, code: "not_allowed" };
+  if (line.rows[0].status !== "pending") return { ok: false, code: "too_late" };
+  await client.query(
+    `UPDATE public.order_items SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+      WHERE id = $1 AND business_id = $2 AND status = 'pending'`,
+    [input.lineId, input.businessId, input.reason],
+  );
+  await refreshOrder(client, input.businessId, orderId);
+  return { ok: true };
+}
+
 // pg errors that have a plain-words answer.
 function describeDbError(error: unknown): ServiceError | null {
   const code = (error as { code?: string } | null)?.code;

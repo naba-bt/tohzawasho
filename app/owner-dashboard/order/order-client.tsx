@@ -4,6 +4,7 @@ import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import OwnerStations from "@/components/station/OwnerStations";
 import ToServeList from "@/components/station/ToServeList";
+import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
 import TableGridView from "@/components/order/TableGridView";
@@ -75,7 +76,10 @@ export default function OrderClient({
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
-  const [view, setView] = useState<"tables" | "stations" | "serve">("tables");
+  const [view, setView] = useState<"tables" | "stations" | "serve" | "requests">("tables");
+  // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
+  // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
+  const [requests, setRequests] = useState<RequestsState>({ count: 0, visible: false });
   // Per-table unread count — incremented on new events, cleared when the user opens the table
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   // Per-table notification history — populated alongside the top banner so
@@ -644,7 +648,7 @@ export default function OrderClient({
   return (
     <div className="p-6 space-y-6">
       {/* Page header */}
-      <div className="flex items-start justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">
             Order Management
@@ -658,22 +662,31 @@ export default function OrderClient({
           </p>
         </div>
         {role === "restaurant-owner" && !activePanel && (
-          <div className="flex rounded-lg border p-0.5 text-sm">
+          <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
             {(
               [
                 ["tables", "Tables"],
                 ["stations", "Stations"],
                 ["serve", "To serve"],
+                ...(requests.visible ? ([["requests", "Requests"]] as const) : []),
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 onClick={() => setView(key)}
-                className={`rounded-md px-3 py-1.5 ${
+                className={`shrink-0 rounded-md px-2.5 py-1.5 sm:px-3 ${
                   view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
                 }`}
               >
                 {label}
+                {key === "requests" && requests.count > 0 && (
+                  <span
+                    aria-label={`${requests.count} waiting`}
+                    className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white"
+                  >
+                    {requests.count}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -685,6 +698,14 @@ export default function OrderClient({
       )}
       {role === "restaurant-owner" && !activePanel && view === "serve" && (
         <ToServeList businessId={businessId} />
+      )}
+
+      {role === "restaurant-owner" && (
+        <TableRequests
+          businessId={businessId}
+          active={!activePanel && view === "requests"}
+          onState={setRequests}
+        />
       )}
 
       {/* Content */}

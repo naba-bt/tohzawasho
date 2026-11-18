@@ -15,16 +15,24 @@
 // service.ts) before anything else here.
 
 import { pool, withTransaction } from "@/lib/db";
-import { cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
+import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
-import { audit, closeExpiredSession, lockSessionOrderFirst, resolveMember, returnRowsToList, type Db } from "@/lib/sessions/service";
+import {
+  audit,
+  closeExpiredSession,
+  customerOrderingOn,
+  lockSessionOrderFirst,
+  MAX_OPEN_REQUESTS_PER_TABLE,
+  resolveMember,
+  returnRowsToList,
+  type Db,
+} from "@/lib/sessions/service";
 
 export const MAX_SENDS_PER_DEVICE = 6;
 export const SEND_WINDOW_MINUTES = 10;
 export const MIN_SECONDS_BETWEEN_SENDS = 10;
 export const MAX_SENDS_PER_TABLE_PER_HOUR = 40;
-export const MAX_OPEN_REQUESTS_PER_TABLE = 3;
 
 export type BadLine = { rowId: string; reason: "unavailable" };
 
@@ -134,6 +142,7 @@ export type SendRoundResult =
       reason:
         | "bad_request_id"
         | "not_a_member"
+        | "not_available"
         | "not_open"
         | "not_captain"
         | "nothing_to_send"
@@ -203,6 +212,7 @@ export async function sendRound(input: {
       return { ok: false, reason: "request_withdrawn" };
     }
 
+    if (!(await customerOrderingOn(db, businessId))) return { ok: false, reason: "not_available" }; // the kill switches (7.11)
     if (member.session.status !== "open") return { ok: false, reason: "not_open" };
     const settings = await settingsOf(db, businessId);
     if (settings.who_can_send === "captain" && member.device.role !== "captain") return { ok: false, reason: "not_captain" };
@@ -363,6 +373,41 @@ export async function undoRound(input: { cookieToken: string | undefined; submis
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [member.session.id]);
     await audit(db, { businessId, sessionId: member.session.id, deviceId: member.device.id, kind: "round_undone" });
     return { ok: true, undone: "cancelled", returnedRows: returned };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Cancelling one sent line (the customer, plan 8.2)
+// ---------------------------------------------------------------------------
+
+export type CancelLineResult =
+  | { ok: true }
+  | { ok: false; reason: "not_a_member" | "not_found" | "not_allowed" | "too_late" | "order_conflict" };
+
+// While a line is still Sent (not started), the device that added it, or the captain, cancels just that
+// line. Its list row does not come back (only the undo of a whole send returns rows), and the bill adjusts.
+// Allowed while ordering is paused: taking something back is never new work for the kitchen.
+export async function cancelMyLine(input: { cookieToken: string | undefined; lineId: string }): Promise<CancelLineResult> {
+  return withTransaction(async (db): Promise<CancelLineResult> => {
+    const member = await resolveMember(db, input.cookieToken);
+    if (!member) return { ok: false, reason: "not_a_member" };
+    const result = await cancelCustomerLine(db, {
+      businessId: member.session.businessId,
+      sessionId: member.session.id,
+      lineId: input.lineId,
+      deviceId: member.device.id,
+      isCaptain: member.device.role === "captain",
+      reason: "Cancelled by the customer",
+    });
+    if (!result.ok) {
+      if ("code" in result && (result.code === "not_found" || result.code === "not_allowed" || result.code === "too_late")) {
+        return { ok: false, reason: result.code };
+      }
+      return { ok: false, reason: "order_conflict" };
+    }
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [member.session.id]);
+    await audit(db, { businessId: member.session.businessId, sessionId: member.session.id, deviceId: member.device.id, kind: "line_cancelled" });
+    return { ok: true };
   });
 }
 
