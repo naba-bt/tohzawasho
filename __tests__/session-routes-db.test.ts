@@ -110,12 +110,12 @@ suite("customer endpoints (real database)", () => {
   async function call(
     route: string,
     method: string,
-    opts: { cookie?: string; body?: unknown; raw?: string; params?: Record<string, string> } = {},
+    opts: { cookie?: string; body?: unknown; raw?: string; contentType?: string | null; params?: Record<string, string> } = {},
   ) {
     const headers: Record<string, string> = {};
     if (opts.cookie) headers.cookie = `tzs_table=${opts.cookie}`;
     const body = opts.raw ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body));
-    if (body !== undefined) headers["content-type"] = "application/json";
+    if (body !== undefined && opts.contentType !== null) headers["content-type"] = opts.contentType ?? "application/json";
     const request = new NextRequest("http://localhost/api/x", { method, headers, body });
     const response = await routes[route][method](request, { params: Promise.resolve(opts.params ?? {}) });
     const text = await response.text();
@@ -190,6 +190,41 @@ suite("customer endpoints (real database)", () => {
       expect((await db.query(`SELECT 1 FROM public.table_sessions`)).rowCount).toBe(0);
     });
 
+    it("takes only application/json, so a plain cross-site form post cannot start a draft or a join", async () => {
+      const at = { params: { token: tableToken }, body: { nickname: "Pema" } };
+      expect((await call("draft", "POST", { ...at, contentType: "text/plain" })).status).toBe(400);
+      expect((await call("draft", "POST", { ...at, contentType: "application/x-www-form-urlencoded" })).status).toBe(400);
+      expect((await call("draft", "POST", { ...at, contentType: null })).status).toBe(400);
+      expect((await call("join", "POST", { ...at, contentType: "text/plain" })).status).toBe(400);
+      expect((await db.query(`SELECT 1 FROM public.table_sessions`)).rowCount).toBe(0);
+      expect((await call("draft", "POST", { ...at, contentType: "Application/JSON; charset=utf-8" })).status).toBe(200);
+    });
+
+    it("cuts a body off at the cap by what arrives, with or without a Content-Length", async () => {
+      const at = { params: { token: tableToken } };
+      const big = JSON.stringify({ nickname: "A".repeat(40_000) });
+      expect((await call("draft", "POST", { raw: big, ...at })).status).toBe(400); // no Content-Length header
+      // a body made of many small chunks, never one big one
+      const chunk = new TextEncoder().encode("x".repeat(1024));
+      let sent = 0;
+      const stream = new ReadableStream({
+        pull(controller) {
+          if (sent++ < 64) controller.enqueue(chunk);
+          else controller.close();
+        },
+      });
+      const request = new NextRequest("http://localhost/api/x", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: stream,
+        duplex: "half",
+      } as ConstructorParameters<typeof NextRequest>[1]);
+      const response = await routes.draft.POST(request, { params: Promise.resolve({ token: tableToken }) });
+      expect(response.status).toBe(400);
+      expect(sent).toBeLessThan(40); // it stopped reading once past 16 KB
+      expect((await db.query(`SELECT 1 FROM public.table_sessions`)).rowCount).toBe(0);
+    });
+
     it("gives each refusal its status", async () => {
       expect((await startAt("   ")).status).toBe(400); // bad_name
       expect((await call("basket", "POST", { body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 } })).status).toBe(401); // no cookie
@@ -202,6 +237,7 @@ suite("customer endpoints (real database)", () => {
       expect(http.statusFor("expired")).toBe(410);
       expect(http.statusFor("too_fast")).toBe(429);
       expect(http.statusFor("not_available")).toBe(503);
+      expect(http.statusFor("busy")).toBe(503); // nothing was decided: try again
       expect(http.statusFor("list_changed")).toBe(409);
       expect(http.statusFor("something_new")).toBe(409); // an unlisted reason is a conflict, never a 200
     });

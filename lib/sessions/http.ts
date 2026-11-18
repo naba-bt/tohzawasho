@@ -35,7 +35,8 @@ const STATUS: Record<number, readonly string[]> = {
   404: ["not_found", "table_unknown", "no_session"],
   410: ["expired"],
   429: ["too_fast", "too_many_sends", "table_busy", "too_many_requests", "too_many_drafts"],
-  503: ["not_available"],
+  // "busy" is a lock that could not be taken: nothing was decided, and trying again is the right answer.
+  503: ["not_available", "busy"],
 };
 
 // Everything else a service can refuse with (a list that changed, a request already answered, a send
@@ -72,20 +73,43 @@ export function fromResult(result: { ok: boolean; reason?: string } & Record<str
 
 export const notFound = () => reply({ ok: false, reason: "not_found" }, 404);
 
+// Reads at most MAX_BODY_BYTES. The count is of what actually arrives, so a request that sends no
+// Content-Length (or lies in it) is cut off as soon as it passes the cap instead of being read whole.
+async function readCapped(request: NextRequest): Promise<string | null> {
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 export async function readJson<S extends z.ZodTypeAny>(
   request: NextRequest,
   schema: S,
 ): Promise<{ ok: true; data: z.infer<S> } | { ok: false; response: NextResponse }> {
   const bad = () => ({ ok: false as const, response: reply({ ok: false, reason: "bad_request" }, 400) });
-  const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > MAX_BODY_BYTES) return bad();
-  let text: string;
+  // Only a script can send application/json across sites (and it needs permission to); a plain form
+  // post cannot, so a page on another site cannot make a visitor's browser start a draft or join.
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") return bad();
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return bad();
+  let text: string | null;
   try {
-    text = await request.text();
+    text = await readCapped(request);
   } catch {
     return bad();
   }
-  if (text.length > MAX_BODY_BYTES) return bad();
+  if (text === null) return bad();
   let raw: unknown;
   try {
     raw = JSON.parse(text);
