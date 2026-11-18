@@ -9,7 +9,7 @@
 
 import { pool } from "@/lib/db";
 import { totalWithCharges } from "@/lib/sessions/basket";
-import { deviceByToken } from "@/lib/sessions/service";
+import { deviceByToken, type Db } from "@/lib/sessions/service";
 
 export type LineStatus = "waiting" | "sent" | "preparing" | "ready" | "served";
 
@@ -61,14 +61,32 @@ type SubmissionRow = {
 
 const STATUS: Record<string, LineStatus> = { pending: "sent", preparing: "preparing", ready: "ready", served: "served" };
 
+// The view is built from several reads (the session, the party, the rounds, the lines, the waiting rows).
+// They run in one read-only snapshot so a change between them cannot show a line without its round or a
+// total that does not match the lines. Nothing here writes or takes a lock.
 export async function readTableOrder(cookieToken: string | undefined): Promise<TableOrderView | null> {
-  const device = await deviceByToken(pool, cookieToken);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const view = await readTableOrderIn(client, cookieToken);
+    await client.query("COMMIT");
+    return view;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promise<TableOrderView | null> {
+  const device = await deviceByToken(db, cookieToken);
   if (!device || !device.session_id || device.blocked) return null;
   if (device.role !== "captain" && device.role !== "member") return null;
   const sessionId = device.session_id;
   const isCaptain = device.role === "captain";
 
-  const live = await pool.query<{ order_id: string | null; gst_rate: number | null; service_rate: number | null }>(
+  const live = await db.query<{ order_id: string | null; gst_rate: number | null; service_rate: number | null }>(
     `SELECT s.order_id, o.gst_rate::float8 AS gst_rate, o.service_charge_rate::float8 AS service_rate
        FROM public.table_sessions s LEFT JOIN public.orders o ON o.id = s.order_id
       WHERE s.id = $1 AND s.status <> 'closed' AND NOT public.table_session_expired(s)`,
@@ -79,7 +97,7 @@ export async function readTableOrder(cookieToken: string | undefined): Promise<T
   // One party can span several sessions: when its table goes idle and the owner lets it continue, the new
   // session records which one it picked up. Those sends are all "ours". A different party the owner
   // continues an unpaid tab for starts a session of its own, so the tab's earlier lines are not shown.
-  const party = await pool.query<{ id: string }>(
+  const party = await db.query<{ id: string }>(
     `WITH RECURSIVE party AS (
        SELECT id, resumed_from FROM public.table_sessions WHERE id = $1
        UNION ALL
@@ -90,7 +108,7 @@ export async function readTableOrder(cookieToken: string | undefined): Promise<T
   );
   const sessionIds = party.rows.map((r) => r.id);
 
-  const submissions = await pool.query<SubmissionRow>(
+  const submissions = await db.query<SubmissionRow>(
     `SELECT s.id, s.status, s.created_at, s.actor_device_id, d.guest_number AS sender_guest, d.nickname AS sender_name,
             r.kind AS request_kind,
             CASE WHEN s.status = 'accepted' AND s.decided_at IS NOT NULL
@@ -108,7 +126,7 @@ export async function readTableOrder(cookieToken: string | undefined): Promise<T
   const accepted = submissions.rows.filter((s) => s.status === "accepted").map((s) => s.id);
   const held = submissions.rows.filter((s) => s.status === "held").map((s) => s.id);
 
-  const placed = await pool.query<{
+  const placed = await db.query<{
     id: string; submission_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
     unit_price: number; status: string; added_by_device_id: string | null; guest_number: number | null; nickname: string | null;
   }>(
@@ -120,7 +138,7 @@ export async function readTableOrder(cookieToken: string | undefined): Promise<T
       ORDER BY i.seq`,
     [accepted, sessionId],
   );
-  const waiting = await pool.query<{
+  const waiting = await db.query<{
     id: string; submission_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
     unit_price: number; device_id: string; guest_number: number | null; nickname: string | null;
   }>(

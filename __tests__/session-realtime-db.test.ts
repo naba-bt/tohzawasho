@@ -326,6 +326,48 @@ suite("session change signals and the member's order view (real database)", () =
     }, 20_000);
   });
 
+  describe("how many streams one browser may hold", () => {
+    it("closes the oldest when a browser opens more than its share, and counts each one only while it is open", async () => {
+      const captain = await startTable();
+      const route = await import("@/app/api/table-session/stream/route");
+      const open = async () => {
+        const abort = new AbortController();
+        const response = await route.GET(
+          new NextRequest("http://localhost/api/table-session/stream", { headers: { cookie: `tzs_table=${captain.token}` }, signal: abort.signal }),
+        );
+        return { abort, reader: response.body!.getReader() };
+      };
+      const text = async (reader: ReadableStreamDefaultReader<Uint8Array>, ms = 400) => {
+        let out = "";
+        const decoder = new TextDecoder();
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          const chunk = await Promise.race([reader.read(), new Promise<{ done: true; value: undefined }>((r) => setTimeout(() => r({ done: true, value: undefined }), 100))]);
+          if (chunk.value) out += decoder.decode(chunk.value);
+          if (chunk.done && out.includes("ended")) break;
+        }
+        return out;
+      };
+
+      const deviceId = (await stream.streamTarget(captain.token))!.deviceId;
+      const streams = [];
+      for (let i = 0; i < stream.MAX_STREAMS_PER_DEVICE; i++) streams.push(await open());
+      expect(stream.openStreamCount(deviceId)).toBe(stream.MAX_STREAMS_PER_DEVICE);
+
+      const extra = await open(); // one more than its share
+      expect(stream.openStreamCount(deviceId)).toBe(stream.MAX_STREAMS_PER_DEVICE);
+      expect(await text(streams[0].reader)).toContain("event: ended"); // the oldest was let go
+      expect(await text(extra.reader, 200)).not.toContain("event: ended");
+
+      for (const s of [...streams.slice(1), extra]) {
+        s.abort.abort();
+        await s.reader.cancel().catch(() => undefined);
+      }
+      await new Promise((r) => setTimeout(r, 100));
+      expect(stream.openStreamCount(deviceId)).toBe(0);
+    }, 20_000);
+  });
+
   describe("our order (what this party has sent)", () => {
     it("is nothing for a browser that is not an admitted member", async () => {
       const captain = await startTable();

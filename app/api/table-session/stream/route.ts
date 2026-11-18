@@ -8,7 +8,7 @@
 // the screen asks the server what is true now.
 import type { NextRequest } from "next/server";
 import { coalesce, subscribeToSessionChanges } from "@/lib/realtime/sessionChanges";
-import { streamTarget } from "@/lib/sessions/stream";
+import { holdStream, streamTarget } from "@/lib/sessions/stream";
 import { tableCookie } from "@/lib/sessions/http";
 
 export const runtime = "nodejs";
@@ -52,7 +52,15 @@ export async function GET(request: NextRequest) {
         write(":keepalive\n\n");
       }, TICK_MS);
 
+      const release = holdStream(target.deviceId, {
+        close: () => {
+          write("event: ended\ndata: {}\n\n");
+          cleanup();
+        },
+      });
+
       cleanup = () => {
+        release();
         clearInterval(tick);
         changed.cancel();
         unsubscribe();
