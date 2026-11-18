@@ -974,6 +974,23 @@ export async function sweepExpiredSessions(inside?: Db): Promise<{ closed: numbe
   return withTransaction(sweep);
 }
 
+// One session that cannot be closed (a lock it could not get, a row it could not change) must not stop the
+// rest from being tidied, and in the tick the whole sweep is one transaction. So each session is its own
+// savepoint: a failure rolls back just that session, is logged, and the next tick tries it again.
+async function sweepOne(db: Db, what: string, id: string, work: () => Promise<boolean | void>): Promise<boolean> {
+  await db.query("SAVEPOINT sweep_one");
+  try {
+    const done = await work();
+    await db.query("RELEASE SAVEPOINT sweep_one");
+    return done === true;
+  } catch (error) {
+    await db.query("ROLLBACK TO SAVEPOINT sweep_one");
+    await db.query("RELEASE SAVEPOINT sweep_one");
+    console.error(`[sweep] ${what} ${id} failed; the next tick tries again:`, error);
+    return false;
+  }
+}
+
 async function sweep(db: Db): Promise<{ closed: number; expiredRequests: number }> {
   const due = await db.query<{ id: string }>(
     `SELECT s.id FROM public.table_sessions s
@@ -985,10 +1002,12 @@ async function sweep(db: Db): Promise<{ closed: number; expiredRequests: number 
       WHERE kind = 'large_order' AND status = 'pending' AND expires_at <= now() AND session_id IS NOT NULL
       ORDER BY session_id`,
   );
-  for (const { session_id } of largeDue.rows) await settleLargeOrders(db, session_id);
+  for (const { session_id } of largeDue.rows) {
+    await sweepOne(db, "large orders of session", session_id, () => settleLargeOrders(db, session_id));
+  }
   let closed = 0;
   for (const s of due.rows) {
-    if (await closeExpiredSession(db, s.id)) closed++;
+    if (await sweepOne(db, "session", s.id, () => closeExpiredSession(db, s.id))) closed++;
   }
   const expired = await db.query(
     `UPDATE public.table_access_requests SET status = 'expired'

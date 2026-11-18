@@ -96,6 +96,8 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
 
   beforeEach(async () => {
     delete process.env.CRON_SECRET;
+    // a test that injects a failure must not leave it behind for the next one, even when it fails
+    await db.query(`DROP TRIGGER IF EXISTS test_refuse_close ON public.table_sessions; DROP FUNCTION IF EXISTS public.test_refuse_close()`);
     caller.value = { ok: true, userId: USER_A, businessId: BIZ_A, role: "restaurant-owner" };
     cache.paths.length = 0;
     cache.tags.length = 0;
@@ -194,7 +196,10 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total })).toMatchObject({ success: false, reason: "not_found" });
       expect(await actions.answerFirstOrder({ requestId, decision: "decline" })).toMatchObject({ success: false, reason: "not_found" });
       expect(await actions.removeGuest({ sessionId, guestNumber: 1 })).toMatchObject({ success: false });
-      expect(await actions.closeTable({ tableId: T1 })).toEqual({ success: true, data: { closed: false } });
+      cache.tags.length = 0;
+      expect(await actions.closeTable({ tableId: T1 })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.closeTable({ tableId: T1, reset: true })).toMatchObject({ success: false, reason: "not_found" });
+      expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
         .toEqual({ success: true, data: { firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
       expect(await requestStatus(requestId)).toBe("pending");
@@ -347,6 +352,35 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(closed).toEqual([{ status: "closed", close_reason: "draft_ended" }]);
       expect((await db.query(`SELECT nickname FROM public.table_session_devices`)).rows).toEqual([{ nickname: null }]);
       expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 0, expiredRequests: 0 });
+    });
+
+    it("a session that cannot be closed does not stop the others, and is tried again on the next tick", async () => {
+      const T2 = "33333333-1111-0000-0000-000000000002";
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T2')`, [T2, BIZ_A]);
+      for (const table of [T1, T2]) {
+        const draft = await sessions.startDraft({ businessId: BIZ_A, tableId: table, nickname: "Pema" });
+        if (!draft.ok) throw new Error(draft.reason);
+      }
+      await expireEverything();
+      // T1's session cannot be closed: its update raises, as a lock timeout or a bad row would
+      await db.query(`
+        CREATE FUNCTION public.test_refuse_close() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'cannot close this one'; END $$ LANGUAGE plpgsql;
+        CREATE TRIGGER test_refuse_close BEFORE UPDATE OF status ON public.table_sessions
+          FOR EACH ROW WHEN (OLD.table_id = '${T1}' AND NEW.status = 'closed') EXECUTE FUNCTION public.test_refuse_close();`);
+      const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+        expect(logged).toHaveBeenCalledWith(expect.stringContaining("[sweep] session"), expect.anything());
+      } finally {
+        logged.mockRestore();
+      }
+      const state = async () =>
+        Object.fromEntries((await db.query(`SELECT table_id, status FROM public.table_sessions`)).rows.map((r) => [r.table_id, r.status]));
+      expect(await state()).toEqual({ [T1]: "draft", [T2]: "closed" });
+
+      await db.query(`DROP TRIGGER test_refuse_close ON public.table_sessions; DROP FUNCTION public.test_refuse_close()`);
+      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await state()).toEqual({ [T1]: "closed", [T2]: "closed" });
     });
 
     it("marks an unanswered request expired", async () => {

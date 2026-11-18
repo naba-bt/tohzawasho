@@ -9,6 +9,7 @@
 // any numbers the screen needs to ask again (a new total, the dishes that sold out).
 
 import { revalidatePath, revalidateTag } from "next/cache";
+import { pool } from "@/lib/db";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { listFirstOrderCards, decideFirstOrder, type FirstOrderCard } from "@/lib/sessions/first-order";
@@ -246,6 +247,9 @@ export async function closeTable(data: { tableId: string; reset?: boolean }): Pr
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
+    // Another restaurant's table is "not found" here like everywhere else, and changes nothing.
+    const mine = await pool.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`, [data.tableId, who.businessId]);
+    if (!mine.rowCount) return refused({ ok: false, reason: "not_found" });
     const result = await closeTableSession({ ...who, tableId: data.tableId, reason: data.reset ? "owner_reset" : "owner_closed" });
     invalidate(who.businessId);
     return { success: true, data: result };
