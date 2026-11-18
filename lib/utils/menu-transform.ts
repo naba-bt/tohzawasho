@@ -7,6 +7,7 @@ import { normalizeMenuImageUrl } from "@/lib/utils/image-url";
 export interface MenuSection {
   id: string;
   name: string;
+  kind: "food" | "drink";
   items: MenuItem[];
 }
 
@@ -62,6 +63,8 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
         image: normalizeMenuImageUrl(item.image_url),
         isVeg: item.is_vegetarian ?? null,
         isAvailable: item.is_available ?? true,
+        isPopular: item.is_popular ?? false,
+        kind: category.kind === "drink" ? "drink" : "food",
         category: category.id,
       };
 
@@ -75,6 +78,7 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
     .map((category) => ({
       id: category.id,
       name: category.name,
+      kind: category.kind === "drink" ? ("drink" as const) : ("food" as const),
       items: menuItems.filter((item) => item.category === category.id),
     }))
     .filter((section) => section.items.length > 0);

@@ -8,6 +8,10 @@ export interface MenuItem {
   image: string;
   isVeg: boolean | null;
   isAvailable: boolean;
+  /** Among the restaurant's most ordered dishes lately (see getPublicMenuData). */
+  isPopular?: boolean;
+  /** Food or drink, from the dish's category (picks the default picture). */
+  kind?: "food" | "drink";
   category: string;
 }
 

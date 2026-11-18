@@ -1,5 +1,7 @@
 // lib/types/menu-management.ts
 
+export type MenuCategoryKind = "food" | "drink";
+
 export interface MenuCategory {
   id: string;
   business_id: string;
@@ -8,6 +10,8 @@ export interface MenuCategory {
   display_order: number;
   is_active: boolean;
   template_id?: string;
+  /** Which side of the customer menu's Food / Drinks switch this category is shown under. */
+  kind: MenuCategoryKind;
   created_at: string;
   updated_at: string;
 }
@@ -60,6 +64,7 @@ export interface CreateMenuCategoryDTO {
   description?: string;
   display_order?: number;
   template_id?: string;
+  kind?: MenuCategoryKind;
 }
 
 export interface UpdateMenuCategoryDTO {
@@ -67,6 +72,7 @@ export interface UpdateMenuCategoryDTO {
   description?: string;
   display_order?: number;
   is_active?: boolean;
+  kind?: MenuCategoryKind;
 }
 
 export interface CreateMenuItemDTO {

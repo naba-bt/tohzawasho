@@ -46,6 +46,13 @@ import {
   updateMenuItem,
 } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
+import type { MenuCategoryKind } from "@/lib/types/menu-management";
+
+const CATEGORY_KIND_OPTIONS: Array<{ value: MenuCategoryKind; label: string }> =
+  [
+    { value: "food", label: "Food" },
+    { value: "drink", label: "Drinks" },
+  ];
 
 // Database menu item interface (with sizes) - matches parent component type
 interface DatabaseMenuItem {
@@ -66,16 +73,18 @@ interface DatabaseMenuItem {
 interface CategoryCardProps {
   id: string;
   title: string;
+  /** Which side of the customer menu's Food / Drinks switch the category sits on. */
+  kind?: MenuCategoryKind;
   isOpen: boolean;
   isEditing?: boolean;
   existingItems?: DatabaseMenuItem[];
   onOpenChange: (isOpen: boolean) => void;
   onDelete?: (id: string) => void;
-  onSave?: (id: string, newTitle: string) => void;
+  onSave?: (id: string, newTitle: string, kind: MenuCategoryKind) => void;
   // New callback for category creation
   onCategoryCreate?: (
     tempId: string,
-    newCategory: { id: string; name: string },
+    newCategory: { id: string; name: string; kind: MenuCategoryKind },
   ) => void;
   // New callbacks for menu item operations
   onMenuItemAdd?: (categoryId: string, newItem: DatabaseMenuItem) => void;
@@ -527,6 +536,7 @@ function MenuItemForm({
 export default function CategoryCard({
   id,
   title,
+  kind = "food",
   isOpen,
   isEditing = false,
   existingItems = [],
@@ -540,6 +550,7 @@ export default function CategoryCard({
 }: CategoryCardProps) {
   const [isEditingLocal, setIsEditingLocal] = useState(isEditing);
   const [editedTitle, setEditedTitle] = useState(title);
+  const [editedKind, setEditedKind] = useState<MenuCategoryKind>(kind);
   const [showNewItemForm, setShowNewItemForm] = useState(false);
   const [editingItem, setEditingItem] = useState<DatabaseMenuItem | null>(null);
 
@@ -702,6 +713,7 @@ export default function CategoryCard({
           setIsCreatingCategory(true);
           const result = await createMenuCategory({
             name: editedTitle.trim(),
+            kind: editedKind,
           });
           if (result.success && result.category) {
             setIsEditingLocal(false);
@@ -719,12 +731,13 @@ export default function CategoryCard({
           setIsCreatingCategory(false);
         }
       } else if (onSave) {
-        onSave(id, editedTitle.trim());
+        onSave(id, editedTitle.trim(), editedKind);
         setIsEditingLocal(false);
       } else {
         try {
           const result = await updateMenuCategory(id, {
             name: editedTitle.trim(),
+            kind: editedKind,
           });
           if (result.success) {
             setIsEditingLocal(false);
@@ -742,6 +755,7 @@ export default function CategoryCard({
 
   const handleCancelEdit = () => {
     setEditedTitle(title);
+    setEditedKind(kind);
     setIsEditingLocal(false);
     if (!title) {
       onDelete?.(id);
@@ -788,6 +802,37 @@ export default function CategoryCard({
             autoFocus
             disabled={isCreatingCategory}
           />
+          <div>
+            <span
+              id={`category-kind-label-${id}`}
+              className="text-sm font-medium"
+            >
+              Shown under
+            </span>
+            <div
+              role="radiogroup"
+              aria-labelledby={`category-kind-label-${id}`}
+              className="flex gap-2 mt-2"
+            >
+              {CATEGORY_KIND_OPTIONS.map((option) => (
+                <Button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={editedKind === option.value}
+                  variant={editedKind === option.value ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setEditedKind(option.value)}
+                  disabled={isCreatingCategory}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Customers can switch between Food and Drinks on the menu.
+            </p>
+          </div>
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
@@ -839,9 +884,16 @@ export default function CategoryCard({
                 <span className="text-lg font-medium">=</span>
               </div>
               <div className="flex-1">
-                <span className="text-base font-medium">
-                  {title || "Untitled Category"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-base font-medium">
+                    {title || "Untitled Category"}
+                  </span>
+                  {kind === "drink" && (
+                    <Badge variant="outline" className="text-xs">
+                      Drinks
+                    </Badge>
+                  )}
+                </div>
                 {!isOpen && existingItems.length > 0 && (
                   <p className="text-sm text-muted-foreground">
                     {existingItems
@@ -869,7 +921,11 @@ export default function CategoryCard({
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
                   <DropdownMenuItem
-                    onClick={() => setIsEditingLocal(true)}
+                    onClick={() => {
+                      setEditedTitle(title);
+                      setEditedKind(kind);
+                      setIsEditingLocal(true);
+                    }}
                     className="cursor-pointer"
                   >
                     <Edit className="mr-2 h-4 w-4" />

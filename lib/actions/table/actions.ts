@@ -17,6 +17,7 @@ import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
+import { query } from "@/lib/db";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
 // or deleting it must show up on the QR link straight away, including a cached 404
@@ -488,6 +489,70 @@ export async function getPublicMenuDataByToken(
   return getPublicMenuData(ids.businessId, ids.tableId);
 }
 
+// "Popular" on the customer menu: the dishes ordered most over the last 30 days, a few for
+// food and a few for drinks so both tabs get some. An order line counts once whatever its
+// quantity (one big table order shouldn't crown a dish), and a dish needs a few orders before
+// it can be called popular at all.
+const POPULAR_WINDOW_DAYS = 30;
+const POPULAR_PER_KIND = 3;
+const POPULAR_MIN_ORDERS = 3;
+
+// The database counts (a handful of rows back, not every order line), and the counts are cached
+// per restaurant for an hour: they barely move, and the per-table menu cache, which is dropped on
+// every menu edit, then never has to count again.
+async function countRecentOrders(businessId: string): Promise<Array<[string, number]>> {
+  const rows = await query<{ menu_item_id: string; n: number }>(
+    `SELECT menu_item_id, count(*)::int AS n
+       FROM public.order_items
+      WHERE business_id = $1
+        AND status IN ('pending', 'preparing', 'ready', 'served')
+        AND placed_at >= now() - make_interval(days => $2)
+      GROUP BY menu_item_id
+     HAVING count(*) >= $3`,
+    [businessId, POPULAR_WINDOW_DAYS, POPULAR_MIN_ORDERS],
+  );
+  return rows.map((r) => [r.menu_item_id, r.n]);
+}
+
+async function getPopularItemIds(
+  businessId: string,
+  categories: Array<{ id: string; kind?: string | null }>,
+  items: Array<{ id: string; category_id: string }>,
+): Promise<Set<string>> {
+  // A nice-to-have: whatever goes wrong here, the menu still loads, just without the tags.
+  let counted: Array<[string, number]> = [];
+  try {
+    counted = await unstable_cache(
+      () => countRecentOrders(businessId),
+      [`popular-dishes-v1-${businessId}`],
+      { revalidate: 3600 },
+    )();
+  } catch (error) {
+    console.error("Popular dishes fetch error:", error);
+    return new Set();
+  }
+  const counts = new Map(counted);
+
+  const kindOfCategory = new Map(
+    categories.map((c) => [c.id, c.kind === "drink" ? "drink" : "food"]),
+  );
+  const ranked = { food: [] as Array<[string, number]>, drink: [] as Array<[string, number]> };
+  for (const item of items) {
+    const n = counts.get(item.id) ?? 0;
+    if (n < POPULAR_MIN_ORDERS) continue;
+    ranked[kindOfCategory.get(item.category_id) === "drink" ? "drink" : "food"].push([item.id, n]);
+  }
+
+  const popular = new Set<string>();
+  for (const list of [ranked.food, ranked.drink]) {
+    list
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, POPULAR_PER_KIND)
+      .forEach(([id]) => popular.add(id));
+  }
+  return popular;
+}
+
 // PUBLIC: Get menu data for customers scanning QR codes - FIXED ORDERING
 export async function getPublicMenuData(
   businessId: string,
@@ -510,7 +575,9 @@ export async function getPublicMenuData(
             location,
             description,
             logo_url,
-            cover_photo_url
+            cover_photo_url,
+            gst_rate,
+            service_charge_rate
           `,
           )
           .eq("id", businessId)
@@ -557,6 +624,7 @@ export async function getPublicMenuData(
             id,
             name,
             description,
+            kind,
             display_order
           `,
           )
@@ -609,11 +677,25 @@ export async function getPublicMenuData(
 
         if (sizesError) throw sizesError;
 
+        const popularIds = await getPopularItemIds(businessId, categories || [], menuItems || []);
+
+        // Whether guests can send orders from their phones (off by default). When off, the list
+        // they build is only a shortlist to show the server ("Your picks").
+        const { data: settingsRows } = await supabase
+          .from("business_settings")
+          .select("customer_ordering_enabled")
+          .eq("business_id", businessId);
+        const orderingEnabled = Boolean(
+          (settingsRows as Array<{ customer_ordering_enabled?: boolean }> | null)?.[0]
+            ?.customer_ordering_enabled,
+        );
+
         // Organize data into the expected structure
         const organizedCategories = (categories || []).map((category) => ({
           id: category.id,
           name: category.name,
           description: category.description,
+          kind: category.kind === "drink" ? ("drink" as const) : ("food" as const),
           items: (menuItems || [])
             .filter((item) => item.category_id === category.id)
             .map((item) => ({
@@ -623,6 +705,7 @@ export async function getPublicMenuData(
               image_url: item.image_url,
               is_available: item.is_available,
               is_vegetarian: item.is_vegetarian,
+              is_popular: popularIds.has(item.id),
               sizes: (itemSizes || [])
                 .filter((size) => size.item_id === item.id)
                 .map((size) => ({
@@ -642,6 +725,10 @@ export async function getPublicMenuData(
             description: businessData.description,
             logo_url: businessData.logo_url,
             cover_photo_url: businessData.cover_photo_url,
+            // Shown on the customer's order summary; the bill uses the same rates.
+            gst_rate: Number(businessData.gst_rate ?? 0),
+            service_charge_rate: Number(businessData.service_charge_rate ?? 0),
+            ordering_enabled: orderingEnabled,
           },
           table: {
             id: tableData.id,
@@ -658,8 +745,10 @@ export async function getPublicMenuData(
         throw error;
       }
     },
-    // v2: the cached value is now the menu itself, not a { success, data } wrapper
-    [`public-menu-v2-${businessId}-${tableId}`],
+    // v2: the cached value is now the menu itself, not a { success, data } wrapper.
+    // v3: carries the GST and service charge rates for the order summary.
+    // v4: carries whether guests can send orders (their list is "Your picks" when not).
+    [`public-menu-v4-${businessId}-${tableId}`],
     {
       revalidate: 900, // 15 minutes
       tags: [`menu-${businessId}`, `table-${tableId}`],

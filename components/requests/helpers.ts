@@ -1,0 +1,15 @@
+// The small pure parts of the owner's Requests view, apart from the component so they can be tested.
+
+import type { SessionBoard } from "@/lib/actions/session/actions";
+import { formatElapsed } from "@/lib/utils/ticket-age";
+
+// "ends in 3 min" for a request that runs out, so the owner knows how long it will wait for them.
+export const endsIn = (expiresAt: string, now: number): string => {
+  const left = new Date(expiresAt).getTime() - now;
+  if (left <= 0) return "ending now";
+  return left < 60_000 ? "ends in under a minute" : `ends in ${formatElapsed(left)}`;
+};
+
+// What the badge on the Requests tab counts: everything the owner is being asked, nothing that is only a table.
+export const pendingCount = (board: SessionBoard | null): number =>
+  board ? board.firstOrders.length + board.largeOrders.length + board.resumes.length + board.joins.length : 0;

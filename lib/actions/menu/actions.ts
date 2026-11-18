@@ -12,6 +12,7 @@ import {
   CreateMenuCategoryDTO,
   CreateMenuItemDTO,
   MenuCategory,
+  MenuCategoryKind,
   MenuItem,
   MenuItemSize,
   MenuSetupData,
@@ -24,6 +25,21 @@ import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+
+// Templates whose categories belong under "Drinks" on the customer menu's Food / Drinks switch.
+const DRINK_TEMPLATE_IDS = new Set([
+  "cold-beverages",
+  "hot-beverages",
+  "alcoholic-beverages",
+]);
+
+function isMenuCategoryKind(value: unknown): value is MenuCategoryKind {
+  return value === "food" || value === "drink";
+}
+
+function defaultCategoryKind(templateId?: string): MenuCategoryKind {
+  return templateId && DRINK_TEMPLATE_IDS.has(templateId) ? "drink" : "food";
+}
 
 function invalidateMenuCache(businessId: string) {
   revalidateTag(`menu-${businessId}`, { expire: 0 });
@@ -177,6 +193,10 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
       return { success: false, error: "Business not found" };
     }
 
+    if (data.kind !== undefined && !isMenuCategoryKind(data.kind)) {
+      return { success: false, error: "Invalid category kind" };
+    }
+
     const supabase = await createSupabaseServerClient();
 
     const { data: category, error } = await supabase
@@ -187,6 +207,7 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
         description: data.description,
         display_order: data.display_order || 0,
         template_id: data.template_id,
+        kind: data.kind ?? defaultCategoryKind(data.template_id),
       })
       .select()
       .single();
@@ -263,6 +284,10 @@ export async function updateMenuCategory(
   error?: string;
 }> {
   try {
+    if (data.kind !== undefined && !isMenuCategoryKind(data.kind)) {
+      return { success: false, error: "Invalid category kind" };
+    }
+
     const supabase = await createSupabaseServerClient();
 
     const guardBusinessId = await getCurrentUserBusinessId();
@@ -683,6 +708,7 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
             description: categoryData.description,
             display_order: index,
             template_id: categoryData.template_id,
+            kind: defaultCategoryKind(categoryData.template_id),
           })
           .select()
           .single();

@@ -314,6 +314,20 @@ async function lockOrder(
   return rows[0] ?? null;
 }
 
+// For code outside this file that must classify or change an order only after the same preparation
+// every mutation here does: lock the order, bring it up to date with anything the previous app version
+// wrote (converting a JSON-only order), and refuse if the rows still do not agree with the JSON.
+export async function reconcileOrderForChange(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string,
+): Promise<ServiceError | null> {
+  if (!(await lockOrder(client as PoolClient, businessId, orderId))) {
+    return { ok: false, code: "not_found", error: "Order not found" };
+  }
+  return syncFromLegacyWriter(client as PoolClient, orderId);
+}
+
 // The previous app version (a deploy window, a rollback) writes only the JSON. The new app writes the
 // rows and the JSON together, so if the JSON differs from the rows it was written later by that
 // older version and is the newer truth: the rows are brought up to date BEFORE anything is changed,
@@ -406,12 +420,17 @@ async function insertSubmission(
 
 async function insertLines(
   client: PoolClient,
-  args: { businessId: string; orderId: string; submissionId: string; lines: NewLine[] },
+  args: {
+    businessId: string;
+    orderId: string;
+    submissionId: string;
+    lines: Array<NewLine & { addedByDeviceId?: string | null }>;
+  },
 ): Promise<void> {
   if (args.lines.length === 0) return;
   const values: unknown[] = [];
   const tuples = args.lines.map((l, i) => {
-    const base = i * 10;
+    const base = i * 11;
     values.push(
       args.businessId,
       args.orderId,
@@ -423,8 +442,9 @@ async function insertLines(
       l.unit_price,
       l.quantity,
       l.note ?? null,
+      l.addedByDeviceId ?? null,
     );
-    const slots = Array.from({ length: 10 }, (_, k) => `$${base + k + 1}`);
+    const slots = Array.from({ length: 11 }, (_, k) => `$${base + k + 1}`);
     // The station is decided now, when the line is placed, and copied onto it like the name and
     // price snapshot: a later menu change never moves work that is already in a queue (plan 12).
     return `(${slots.join(", ")}, 'pending', public.effective_station($${base + 1}, $${base + 4}))`;
@@ -432,10 +452,196 @@ async function insertLines(
   await client.query(
     `INSERT INTO public.order_items
        (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
-        unit_price, quantity, note, status, station)
+        unit_price, quantity, note, added_by_device_id, status, station)
      VALUES ${tuples.join(", ")}`,
     values,
   );
+}
+
+// ---------------------------------------------------------------------------
+// Customer orders: the lines of an accepted submission (plan 7.2, 8.2)
+// ---------------------------------------------------------------------------
+
+// What the owner's Accept does to the orders: the held submission's lines become the table's order.
+// Runs inside the caller's transaction, so Accept, the order and the session change together.
+// A table that already has an unpaid tab (a staff order, or an earlier party's) is not silently added
+// to: the owner has to choose to continue it (plan 7.4), so the answer is "unpaid_tab" with the sum.
+export async function placeAcceptedCustomerLines(
+  client: PoolClient,
+  input: {
+    businessId: string;
+    tableId: string;
+    submissionId: string;
+    // the owner who accepted it; null when the table's own rules let it through (a later round)
+    decidedBy: string | null;
+    lines: Array<NewLine & { addedByDeviceId: string }>;
+    continueExistingTab: boolean;
+  },
+): Promise<
+  | { ok: true; order: Order; appended: boolean }
+  | { ok: false; code: "unpaid_tab"; tabTotal: number }
+  | ServiceError
+> {
+  const existing = await client.query<{ id: string; total: number }>(
+    `SELECT id, total FROM public.orders
+      WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' FOR UPDATE`,
+    [input.businessId, input.tableId],
+  );
+
+  let orderId: string;
+  let appended = false;
+  if (existing.rows[0]) {
+    if (!input.continueExistingTab) {
+      return { ok: false, code: "unpaid_tab", tabTotal: Number(existing.rows[0].total) };
+    }
+    orderId = existing.rows[0].id;
+    const conflict = await syncFromLegacyWriter(client, orderId);
+    if (conflict) return conflict;
+    appended = true;
+  } else {
+    const rates = await client.query<{ gst_rate: number; service_charge_rate: number }>(
+      `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
+      [input.businessId],
+    );
+    try {
+      // A savepoint, so a staff order created at this very moment (the one-open-order index) does not
+      // poison the transaction: the answer is then the same as for any unpaid tab.
+      await client.query("SAVEPOINT place_customer_order");
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO public.orders
+           (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, '[]'::jsonb, NULL, 0, $3, $4, 0, 'pending')
+         RETURNING id`,
+        [input.businessId, input.tableId, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0],
+      );
+      orderId = inserted.rows[0].id;
+    } catch (error) {
+      if ((error as { code?: string }).code !== "23505") throw error;
+      await client.query("ROLLBACK TO SAVEPOINT place_customer_order");
+      const raced = await client.query<{ total: number }>(
+        `SELECT total FROM public.orders
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+        [input.businessId, input.tableId],
+      );
+      return { ok: false, code: "unpaid_tab", tabTotal: Number(raced.rows[0]?.total ?? 0) };
+    }
+  }
+
+  await client.query(
+    `UPDATE public.order_submissions
+        SET status = 'accepted', order_id = $3, decided_at = now(), decided_by = $4
+      WHERE id = $1 AND business_id = $2`,
+    [input.submissionId, input.businessId, orderId, input.decidedBy],
+  );
+  await insertLines(client, {
+    businessId: input.businessId,
+    orderId,
+    submissionId: input.submissionId,
+    lines: input.lines,
+  });
+  const order = await refreshOrder(client, input.businessId, orderId);
+  return { ok: true, order, appended };
+}
+
+// "Nobody at this table?" (plan 7.5): every line that the session's submissions put on the order(s) is
+// cancelled while it is still in play (pending, preparing or ready; a served line stays, the food is
+// gone). Runs inside the caller's transaction. Returns the number of lines cancelled.
+export async function cancelSessionLines(
+  client: PoolClient,
+  input: { businessId: string; sessionId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const orders = await client.query<{ order_id: string }>(
+    `SELECT DISTINCT i.order_id FROM public.order_items i
+       JOIN public.order_submissions s ON s.id = i.submission_id AND s.business_id = i.business_id
+      WHERE s.session_id = $1 AND i.business_id = $2`,
+    [input.sessionId, input.businessId],
+  );
+  let cancelled = 0;
+  for (const { order_id } of orders.rows) {
+    if (!(await lockOrder(client, input.businessId, order_id))) continue;
+    const conflict = await syncFromLegacyWriter(client, order_id);
+    if (conflict) return conflict;
+    const result = await client.query(
+      `UPDATE public.order_items i
+          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+         FROM public.order_submissions s
+        WHERE s.id = i.submission_id AND s.business_id = i.business_id AND s.session_id = $1
+          AND i.business_id = $2 AND i.order_id = $4 AND i.status IN ('pending','preparing','ready')`,
+      [input.sessionId, input.businessId, input.reason, order_id],
+    );
+    cancelled += result.rowCount ?? 0;
+    await refreshOrder(client, input.businessId, order_id);
+  }
+  return { ok: true, cancelled };
+}
+
+// The customer's undo of one send (plan 8.2): every line the submission put on its order is cancelled,
+// as long as none of them has been started. All or nothing: one started line and nothing is touched, so
+// the kitchen is never left with half a send. Runs inside the caller's transaction.
+export async function cancelSubmissionLines(
+  client: PoolClient,
+  input: { businessId: string; submissionId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | { ok: false; code: "too_late" | "not_found" } | ServiceError> {
+  const found = await client.query<{ order_id: string | null }>(
+    `SELECT order_id FROM public.order_submissions WHERE id = $1 AND business_id = $2`,
+    [input.submissionId, input.businessId],
+  );
+  const orderId = found.rows[0]?.order_id;
+  if (!orderId) return { ok: false, code: "not_found" };
+  if (!(await lockOrder(client, input.businessId, orderId))) return { ok: false, code: "not_found" };
+  const conflict = await syncFromLegacyWriter(client, orderId);
+  if (conflict) return conflict;
+  const started = await client.query(
+    `SELECT 1 FROM public.order_items
+      WHERE business_id = $1 AND submission_id = $2 AND status IN ('preparing','ready','served') LIMIT 1`,
+    [input.businessId, input.submissionId],
+  );
+  if (started.rows.length > 0) return { ok: false, code: "too_late" };
+  const result = await client.query(
+    `UPDATE public.order_items
+        SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+      WHERE business_id = $1 AND submission_id = $2 AND status = 'pending'`,
+    [input.businessId, input.submissionId, input.reason],
+  );
+  await refreshOrder(client, input.businessId, orderId);
+  return { ok: true, cancelled: result.rowCount ?? 0 };
+}
+
+// A customer cancels one line they can still take back (plan 8.2, S40): only while it is still Sent (not
+// started), only a line of their own session, and only by the device that added it or the captain. Rights
+// follow added_by_device_id, not who pressed Send and not a nickname. The line's list row does not come
+// back (only the whole-send undo returns rows). Runs inside the caller's transaction.
+export async function cancelCustomerLine(
+  client: PoolClient,
+  input: { businessId: string; sessionId: string; lineId: string; deviceId: string; isCaptain: boolean; reason: string },
+): Promise<{ ok: true } | { ok: false; code: "not_found" | "not_allowed" | "too_late" } | ServiceError> {
+  const found = await client.query<{ order_id: string }>(
+    `SELECT i.order_id FROM public.order_items i
+       JOIN public.order_submissions s ON s.id = i.submission_id AND s.business_id = i.business_id
+      WHERE i.id = $1 AND i.business_id = $2 AND s.session_id = $3`,
+    [input.lineId, input.businessId, input.sessionId],
+  );
+  const orderId = found.rows[0]?.order_id;
+  if (!orderId) return { ok: false, code: "not_found" };
+  const order = await lockOrder(client, input.businessId, orderId);
+  if (!order || order.payment_status !== "pending") return { ok: false, code: "not_found" };
+  const conflict = await syncFromLegacyWriter(client, orderId);
+  if (conflict) return conflict;
+  // read again under the lock: the line may have been started or cancelled since
+  const line = await client.query<{ status: string; added_by_device_id: string | null }>(
+    `SELECT status, added_by_device_id FROM public.order_items WHERE id = $1 AND business_id = $2`,
+    [input.lineId, input.businessId],
+  );
+  if (!line.rows[0]) return { ok: false, code: "not_found" };
+  if (line.rows[0].added_by_device_id !== input.deviceId && !input.isCaptain) return { ok: false, code: "not_allowed" };
+  if (line.rows[0].status !== "pending") return { ok: false, code: "too_late" };
+  await client.query(
+    `UPDATE public.order_items SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+      WHERE id = $1 AND business_id = $2 AND status = 'pending'`,
+    [input.lineId, input.businessId, input.reason],
+  );
+  await refreshOrder(client, input.businessId, orderId);
+  return { ok: true };
 }
 
 // pg errors that have a plain-words answer.
@@ -745,6 +951,14 @@ export async function setLineStatus(input: {
       const refused = checkStatusChange(input.role, line.status, input.status);
       if (refused) return { ok: false as const, error: refused };
 
+      if (input.status === "preparing" && line.status === "pending") {
+        const fresh = await client.query(
+          `SELECT 1 FROM public.order_items i WHERE i.business_id = $1 AND i.id = $2 AND ${inUndoWindow("i")}`,
+          [input.businessId, line.id],
+        );
+        if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
+      }
+
       await client.query(
         `UPDATE public.order_items
             SET status = $3,
@@ -873,6 +1087,20 @@ export async function readStationQueue(
   return tickets;
 }
 
+// A customer's send has an undo time after it was sent (plan 9.2, S48): its lines are "just sent" and
+// cannot be started until it has passed, so an order the customer takes back is never cooked by mistake.
+// The window starts when the send became an order line (decided_at: at once for a later round, at Accept
+// for the first order) and is business_settings.undo_seconds long. Staff orders have no such window.
+// `line` is the alias of the order_items row being tested.
+const inUndoWindow = (line: string) => `EXISTS (
+  SELECT 1 FROM public.order_submissions sub
+  LEFT JOIN public.business_settings bs ON bs.business_id = sub.business_id
+  WHERE sub.id = ${line}.submission_id AND sub.business_id = ${line}.business_id AND sub.source = 'customer'
+    AND sub.decided_at IS NOT NULL
+    AND sub.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) > now())`;
+
+const JUST_SENT = "Just sent. Start is available in a few seconds, while the customer can still take it back.";
+
 // The ticket's one big button (plan 9.2): Start moves every pending line of this station forward to
 // preparing, Ready every preparing line to ready. The whole ticket moves at once; single lines are
 // not moved from the station screen (the owner's per-line dropdown stays for corrections).
@@ -903,16 +1131,27 @@ export async function advanceStationTicket(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
+      // Start leaves out a line that is still inside its customer's undo time; older lines of the same
+      // ticket move on, and the fresh ones are started by the next tap.
       const { rows } = await client.query<{ id: string }>(
-        `UPDATE public.order_items
+        `UPDATE public.order_items i
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
-          WHERE business_id = $1 AND order_id = $2 AND station = $3 AND status = $5
-          RETURNING id`,
+          WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
+            AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
+          RETURNING i.id`,
         [input.businessId, input.orderId, input.station, input.to, from],
       );
       if (rows.length === 0) {
+        if (input.to === "preparing") {
+          const fresh = await client.query(
+            `SELECT 1 FROM public.order_items i
+              WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending' AND ${inUndoWindow("i")} LIMIT 1`,
+            [input.businessId, input.orderId, input.station],
+          );
+          if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
+        }
         return { ok: false as const, code: "conflict" as const, error: "Already done" };
       }
       return {

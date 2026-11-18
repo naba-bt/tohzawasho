@@ -14,6 +14,7 @@
 
 import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
+import { reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
 
 export type CloseReason =
@@ -29,15 +30,17 @@ export type CloseReason =
   | "declined";
 
 export const MAX_NAME_LENGTH = 20;
+// How long after the first order is accepted the owner may still say "nobody is here" (plan 7.5).
+export const NOBODY_THERE_MINUTES = 2;
 const JOIN_OWNER_AFTER_SECONDS = 60;
 const MAX_DRAFTS_PER_TABLE = 5;
-const MAX_REQUESTS_PER_TABLE = 5;
-const MAX_OPEN_REQUESTS_PER_TABLE = 3;
-const TABLE_WINDOW_MINUTES = 10;
+export const MAX_REQUESTS_PER_TABLE = 5;
+export const MAX_OPEN_REQUESTS_PER_TABLE = 3;
+export const TABLE_WINDOW_MINUTES = 10;
 
-type Db = Pick<PoolClient, "query">;
+export type Db = Pick<PoolClient, "query">;
 
-type SessionRow = {
+export type SessionRow = {
   id: string;
   business_id: string;
   table_id: string;
@@ -46,8 +49,9 @@ type SessionRow = {
   expired: boolean;
 };
 
-type DeviceRow = {
+export type DeviceRow = {
   id: string;
+  table_id: string;
   session_id: string | null;
   role: "captain" | "member" | "visitor" | "removed";
   blocked: boolean;
@@ -57,12 +61,12 @@ type DeviceRow = {
   admitted_by_device: string | null;
 };
 
-const cleanName = (raw: string): string | null => {
+export const cleanName = (raw: string): string | null => {
   const name = raw.trim().replace(/\s+/g, " ");
   return name.length >= 1 && name.length <= MAX_NAME_LENGTH ? name : null;
 };
 
-async function audit(
+export async function audit(
   db: Db,
   event: { businessId: string; sessionId: string | null; deviceId?: string | null; userId?: string | null; kind: string; detail?: object },
 ): Promise<void> {
@@ -93,30 +97,250 @@ export async function closeSession(
   return true;
 }
 
-// The live session of a table, with whether its time has run out.
-async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
-  const { rows } = await db.query<SessionRow>(
-    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id,
-            public.table_session_expired(s) AS expired
+// What happens to a session that is waiting for the owner when the owner is slow or has said No
+// (plan 7.2). Both are decided where the session is read, like expiry, so nothing depends on a timer:
+//   - the request was not answered within its expiry: the first order is withdrawn, the list is
+//     unlocked with every row back as it was (version bumped, so a stale send is refused) and the
+//     session is a draft again ("please ask at the counter");
+//   - the owner said No and the undo window has passed: the session closes as 'declined' (names
+//     cleared by the close trigger). The owner's undo is handled in first-order.ts.
+export async function settleSession(db: Db, sessionId: string): Promise<void> {
+  const { rows } = await db.query<{
+    req_id: string | null;
+    req_status: string | null;
+    submission_id: string | null;
+    req_expired: boolean | null;
+    undo_over: boolean | null;
+  }>(
+    `SELECT r.id AS req_id, r.status AS req_status, r.submission_id,
+            (r.expires_at <= now()) AS req_expired,
+            (r.decided_at IS NOT NULL
+               AND r.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) <= now()) AS undo_over
        FROM public.table_sessions s
-      WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
-      ${lock ? "FOR UPDATE" : ""}`,
+       LEFT JOIN LATERAL (
+         SELECT * FROM public.table_access_requests
+          WHERE session_id = s.id AND kind = 'first_order' ORDER BY created_at DESC LIMIT 1) r ON true
+       LEFT JOIN public.business_settings bs ON bs.business_id = s.business_id
+      WHERE s.id = $1 AND s.status = 'awaiting_staff'
+      FOR UPDATE OF s`,
+    [sessionId],
+  );
+  const row = rows[0];
+  if (!row) return;
+  if (row.req_status === "declined" && row.undo_over) {
+    await closeSession(db, sessionId, "declined");
+    return;
+  }
+  if (row.req_status === "pending" && row.req_expired) {
+    await db.query(`UPDATE public.table_access_requests SET status = 'expired' WHERE id = $1`, [row.req_id]);
+    await returnFirstOrderToDraft(db, sessionId, row.submission_id);
+  }
+}
+
+// A submission that did not go ahead gives its rows back to the shared list. The version is bumped, so
+// nobody's pending send can mistake them for the rows it reviewed (plan 8.2).
+export async function returnRowsToList(db: Db, sessionId: string, submissionId: string): Promise<number> {
+  const result = await db.query(
+    `UPDATE public.basket_items
+        SET consumed_by_submission_id = NULL, consumed_at = NULL, version = version + 1, updated_at = now()
+      WHERE session_id = $1 AND consumed_by_submission_id = $2`,
+    [sessionId, submissionId],
+  );
+  return result.rowCount ?? 0;
+}
+
+// A large order nobody answered in time (kind 'large_order', plan 7.5): the request expires, the send is
+// cancelled and its rows go back to the list ("please ask at the counter"). Like every expiry it is decided
+// where the session is read, so nothing depends on a timer. The order and the session are locked first
+// (LOCK ORDER above), but only when something is actually due.
+export async function settleLargeOrders(db: Db, sessionId: string): Promise<void> {
+  const due = await db.query(
+    `SELECT 1 FROM public.table_access_requests
+      WHERE session_id = $1 AND kind = 'large_order' AND status = 'pending' AND expires_at <= now() LIMIT 1`,
+    [sessionId],
+  );
+  if (!due.rows[0]) return;
+  const locked = await lockSessionOrderFirst(db, sessionId);
+  if (locked === "gone" || locked === "busy") return;
+  const expired = await db.query<{ submission_id: string | null }>(
+    `UPDATE public.table_access_requests SET status = 'expired', decided_at = now()
+      WHERE session_id = $1 AND kind = 'large_order' AND status = 'pending' AND expires_at <= now()
+      RETURNING submission_id`,
+    [sessionId],
+  );
+  for (const { submission_id } of expired.rows) {
+    if (!submission_id) continue;
+    await returnRowsToList(db, sessionId, submission_id);
+    await db.query(
+      `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
+      [submission_id],
+    );
+  }
+}
+
+// The first order did not go ahead (expired, or taken back): its rows return to the list and the
+// session is a draft again. Also used when a Decline is undone into a withdrawn order.
+export async function returnFirstOrderToDraft(db: Db, sessionId: string, submissionId: string | null): Promise<void> {
+  if (submissionId) {
+    await returnRowsToList(db, sessionId, submissionId);
+    await db.query(
+      `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
+      [submissionId],
+    );
+  }
+  await db.query(
+    `UPDATE public.table_sessions SET status = 'draft', last_activity_at = now() WHERE id = $1 AND status = 'awaiting_staff'`,
+    [sessionId],
+  );
+}
+
+// The live session of a table, with whether its time has run out.
+export async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
+  if (lock) await lockTableOrders(db, tableId); // order before session
+  const select = () =>
+    db.query<SessionRow>(
+      `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id,
+              public.table_session_expired(s) AS expired
+         FROM public.table_sessions s
+        WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
+        ${lock ? "FOR UPDATE" : ""}`,
+      [tableId],
+    );
+  const first = (await select()).rows[0] ?? null;
+  if (first?.status === "awaiting_staff") {
+    await settleSession(db, first.id);
+    return (await select()).rows[0] ?? null;
+  }
+  return first;
+}
+
+// LOCK ORDER. Everything that needs both a table's open order and its session takes the ORDER first,
+// then the session. Payment (an UPDATE of the order, whose trigger then updates the session) and the
+// table-move trigger already work in that order, so any code that locked the session first could
+// deadlock with a payment at the same moment. The helpers below are how session code takes the order.
+
+// Lock the table's open order, if it has one.
+export async function lockTableOrders(db: Db, tableId: string): Promise<Array<{ id: string; business_id: string }>> {
+  const { rows } = await db.query<{ id: string; business_id: string }>(
+    `SELECT id, business_id FROM public.orders WHERE table_id = $1 AND payment_status = 'pending' ORDER BY id FOR UPDATE`,
     [tableId],
   );
-  return rows[0] ?? null;
+  return rows;
+}
+
+// Lock the table's open order and bring it up to date with anything the previous app version wrote
+// (plan 14.9), so a decision about what is on it is made on the real lines. A tab that cannot be
+// reconciled is reported, and nothing may be cleared on it.
+export async function lockAndReconcileTableOrders(db: Db, tableId: string): Promise<{ reconciled: boolean }> {
+  let reconciled = true;
+  for (const order of await lockTableOrders(db, tableId)) {
+    if (await reconcileOrderForChange(db, order.business_id, order.id)) reconciled = false;
+  }
+  return { reconciled };
+}
+
+// Lock a session the canonical way when only its id is known: the table's open order first, then the
+// session. The table is read before the locks, and a table move (the order and its session move
+// together, see 018) can change it while we wait, so it is read again under the session lock. When it
+// differs, everything this attempt locked is released (a savepoint rollback) BEFORE the next attempt
+// waits for the new table's order: keeping the session lock while waiting for an order would reverse
+// the lock order and could deadlock with a payment. A caller that already holds the order and the
+// session (the callers that take them through this helper first) cannot see a mismatch, because a
+// move needs the order they hold. Callers must therefore come here BEFORE any session lock, and not
+// lock orders from a table id they read earlier. "gone" is a session that is closed or missing, "busy" a
+// session that kept moving between tables.
+export type LockedSession = { business_id: string; table_id: string; status: string };
+
+export async function lockSessionOrderFirst(
+  db: Db,
+  sessionId: string,
+  options: { reconcile?: boolean } = {},
+): Promise<LockedSession | "gone" | "busy"> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await db.query(`SAVEPOINT lock_session_order`);
+    const before = await db.query<{ table_id: string }>(
+      `SELECT table_id FROM public.table_sessions WHERE id = $1 AND status <> 'closed'`,
+      [sessionId],
+    );
+    let result: LockedSession | "gone" | null = null;
+    if (!before.rows[0]) {
+      result = "gone";
+    } else {
+      const tableId = before.rows[0].table_id;
+      if (options.reconcile) await lockAndReconcileTableOrders(db, tableId);
+      else await lockTableOrders(db, tableId);
+      const locked = await db.query<LockedSession>(
+        `SELECT business_id, table_id, status FROM public.table_sessions WHERE id = $1 AND status <> 'closed' FOR UPDATE`,
+        [sessionId],
+      );
+      if (!locked.rows[0]) result = "gone";
+      else if (locked.rows[0].table_id === tableId) result = locked.rows[0];
+    }
+    if (result) {
+      await db.query(`RELEASE SAVEPOINT lock_session_order`);
+      return result;
+    }
+    await db.query(`ROLLBACK TO SAVEPOINT lock_session_order`);
+    await db.query(`RELEASE SAVEPOINT lock_session_order`);
+  }
+  return "busy";
+}
+
+// An empty tab (everything on it was cancelled or undone) is closed at Nu. 0 as written off with the
+// reason 'empty', so it never blocks the next party and never shows in revenue (plan 7.4). It is only
+// called an empty tab after the order has been locked and reconciled: an order the previous app
+// version created, or changed after its rows were made, still has dishes in its JSON that no line row
+// shows yet, and clearing it would lose the bill.
+export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string): Promise<void> {
+  const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
+  if (!reconciled) return;
+  await db.query(
+    `UPDATE public.orders o
+        SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty',
+            items = '[]'::jsonb, subtotal = 0, total = 0, updated_at = now()
+      WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'
+        AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id AND i.status <> 'cancelled')
+        AND public.order_lines_fingerprint_json(o.items) = public.order_lines_fingerprint_rows(o.id)`,
+    [businessId, tableId],
+  );
+}
+
+// Close a session whose time has run out, for the reason the database gives (draft_ended, idle or
+// empty_timeout). Whatever the reason, an open session that ran out leaves a tab with nothing live on
+// it written off at Nu. 0, so a late sweep that finds both the idle and the empty deadline passed
+// clears it just like an early one. Returns whether it closed anything.
+export async function closeExpiredSession(db: Db, sessionId: string): Promise<boolean> {
+  const info = await db.query<{ status: string }>(
+    `SELECT status FROM public.table_sessions WHERE id = $1 AND status <> 'closed'`,
+    [sessionId],
+  );
+  if (!info.rows[0]) return false;
+  // order first, then the session (see LOCK ORDER above); only an open session has a tab of its own to
+  // bring up to date. The table is the one the session has once the locks are held: a move may have
+  // changed it while this waited.
+  const session = await lockSessionOrderFirst(db, sessionId, { reconcile: info.rows[0].status === "open" });
+  if (session === "gone" || session === "busy") return false;
+  const { rows } = await db.query<{ reason: CloseReason | null }>(
+    `SELECT public.table_session_expiry_reason(s) AS reason FROM public.table_sessions s WHERE s.id = $1 AND s.status <> 'closed'`,
+    [sessionId],
+  );
+  const reason = rows[0]?.reason;
+  if (!reason) return false;
+  if (session.status === "open") await writeOffEmptyTab(db, session.business_id, session.table_id);
+  return closeSession(db, sessionId, reason);
 }
 
 // An expired live session is closed (names cleared) before anything else looks at the table.
-async function closeIfExpired(db: Db, session: SessionRow | null): Promise<SessionRow | null> {
+export async function closeIfExpired(db: Db, session: SessionRow | null): Promise<SessionRow | null> {
   if (!session || !session.expired) return session;
-  await closeSession(db, session.id, session.status === "open" ? "idle" : "draft_ended");
+  await closeExpiredSession(db, session.id);
   return null;
 }
 
-async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceRow | null> {
+export async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceRow | null> {
   if (!token) return null;
   const { rows } = await db.query<DeviceRow>(
-    `SELECT id, session_id, role, (blocked_until IS NOT NULL AND blocked_until > now()) AS blocked,
+    `SELECT id, table_id, session_id, role, (blocked_until IS NOT NULL AND blocked_until > now()) AS blocked,
             guest_number, nickname, verified_by, admitted_by_device
        FROM public.table_session_devices WHERE token_hash = $1`,
     [hashTableToken(token)],
@@ -127,7 +351,7 @@ async function deviceByToken(db: Db, token: string | undefined): Promise<DeviceR
 type TableCheck = { ok: true } | { ok: false; reason: "not_available" | "table_unknown" };
 
 // Customer ordering must be on and not paused, and the table must be this restaurant's active table.
-async function checkOrderingAvailable(db: Db, businessId: string, tableId: string): Promise<TableCheck> {
+export async function checkOrderingAvailable(db: Db, businessId: string, tableId: string): Promise<TableCheck> {
   const { rows } = await db.query<{ ok: boolean }>(
     `SELECT true AS ok FROM public.restaurant_tables t WHERE t.id = $1 AND t.business_id = $2 AND t.is_active`,
     [tableId, businessId],
@@ -139,6 +363,18 @@ async function checkOrderingAvailable(db: Db, businessId: string, tableId: strin
     [businessId],
   );
   return settings.rows[0]?.on ? { ok: true } : { ok: false, reason: "not_available" };
+}
+
+// The kill switches for what customers SEND (plan 7.11): the feature must be on for the restaurant and not
+// paused. Open sessions keep running under the mode they started with, so unlike a new table this does not
+// look at the start mode. The owner still answers requests and orders for the table while it is paused, and a
+// customer can still take back what was already sent (undo, cancel a line): pausing stops new work.
+export async function customerOrderingOn(db: Db, businessId: string): Promise<boolean> {
+  const { rows } = await db.query<{ on: boolean }>(
+    `SELECT (customer_ordering_enabled AND NOT ordering_paused) AS "on" FROM public.business_settings WHERE business_id = $1`,
+    [businessId],
+  );
+  return rows[0]?.on === true;
 }
 
 // A browser the captain or owner said No to, or removed, stays out of THAT session only (plan 7.3):
@@ -157,6 +393,40 @@ async function deviceInLiveSession(db: Db, device: DeviceRow | null): Promise<De
   );
   const s = rows[0];
   return s && s.status !== "closed" && !s.expired && device.role !== "removed" ? device : null;
+}
+
+export type Member = {
+  device: { id: string; role: "captain" | "member"; guestNumber: number };
+  session: { id: string; businessId: string; tableId: string; status: "draft" | "awaiting_staff" | "open" };
+};
+
+// What every customer endpoint does first (plan 7.8): the cookie must belong to an admitted member of a
+// live session that has not run out. An expired session is closed here, names and all.
+export async function resolveMember(db: Db, cookieToken: string | undefined): Promise<Member | null> {
+  const device = await deviceByToken(db, cookieToken);
+  if (!device || !device.session_id || device.blocked) return null;
+  if (device.role !== "captain" && device.role !== "member") return null;
+  // The order, then the session, for the table the session is at NOW (the device row's table may be
+  // stale: a move can commit after it was read).
+  const locked = await lockSessionOrderFirst(db, device.session_id);
+  if (locked === "gone" || locked === "busy") return null;
+  await settleSession(db, device.session_id);
+  await settleLargeOrders(db, device.session_id);
+  const { rows } = await db.query<SessionRow>(
+    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
+       FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,
+    [device.session_id],
+  );
+  const session = rows[0];
+  if (!session || session.status === "closed") return null;
+  if (session.expired) {
+    await closeExpiredSession(db, session.id);
+    return null;
+  }
+  return {
+    device: { id: device.id, role: device.role, guestNumber: device.guest_number ?? 0 },
+    session: { id: session.id, businessId: session.business_id, tableId: session.table_id, status: session.status as Member["session"]["status"] },
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -195,7 +465,11 @@ export async function startDraft(input: {
 
     // Serialise first Adds on one table: the row lock on the table row makes the second wait, then
     // see the first one's draft.
-    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR UPDATE`, [input.tableId]);
+    // FOR NO KEY UPDATE, not FOR UPDATE: this must exclude another start or resume at this table (and a QR
+    // change), but must NOT block an order being created for the table, whose foreign key takes a KEY SHARE
+    // on this row. Accept with "write off" holds the old order and then inserts a fresh one; with FOR UPDATE
+    // here the two would wait for each other (order lock vs table lock).
+    await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [input.tableId]);
 
     const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (live) return { ok: false, reason: "session_exists" } as const;
@@ -222,6 +496,8 @@ export async function startDraft(input: {
       [input.businessId, input.tableId, sessionId, hashTableToken(token), nickname],
     );
     await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [sessionId, device.rows[0].id]);
+    // a new party at the table: a request to resume the old one is over (its name is cleared with it)
+    await db.query(`SELECT public.cancel_table_resume_requests($1)`, [input.tableId]);
     await audit(db, { businessId: input.businessId, sessionId, deviceId: device.rows[0].id, kind: "draft_started" });
     return { ok: true, token, sessionId, deviceId: device.rows[0].id, guestNumber: 1 } as const;
   });
@@ -328,7 +604,7 @@ export type Answerer =
 
 export type DecideResult =
   | { ok: true; decision: "allow" | "decline" | "give_table" }
-  | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" };
+  | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" | "busy" };
 
 // "Allow", "Decline", and for the owner "Give the table to this phone". The first answer wins; an
 // answer to an expired or already answered request changes nothing and says so.
@@ -342,12 +618,13 @@ export async function decideJoinRequest(input: {
       id: string;
       business_id: string;
       session_id: string | null;
+      table_id: string;
       device_id: string;
       kind: string;
       status: string;
       expired: boolean;
     }>(
-      `SELECT id, business_id, session_id, device_id, kind, status, (expires_at <= now()) AS expired
+      `SELECT id, business_id, session_id, table_id, device_id, kind, status, (expires_at <= now()) AS expired
          FROM public.table_access_requests WHERE id = $1`,
       [input.requestId],
     );
@@ -369,8 +646,13 @@ export async function decideJoinRequest(input: {
     }
 
     if (request.status === "cancelled") return { ok: false, reason: "session_closed" } as const;
+    if (request.status === "expired") return { ok: false, reason: "expired" } as const;
     if (request.status !== "pending") return { ok: false, reason: "already_answered" } as const;
 
+    // order, then session, for the table the session is at now (the request's table may be stale)
+    const locked = await lockSessionOrderFirst(db, request.session_id);
+    if (locked === "busy") return { ok: false, reason: "busy" } as const;
+    if (locked === "gone") return { ok: false, reason: "session_closed" } as const;
     const session = await db.query<SessionRow>(
       `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
          FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,
@@ -444,7 +726,7 @@ export async function decideJoinRequest(input: {
 
 export type RemoveResult =
   | { ok: true }
-  | { ok: false; reason: "not_found" | "not_allowed" };
+  | { ok: false; reason: "not_found" | "not_allowed" | "busy" };
 
 // The captain removes a member they admitted themselves; a member admitted by the owner or by an
 // earlier captain can be removed only by the owner, so a newcomer cannot push out the people who
@@ -455,6 +737,11 @@ export async function removeMember(input: {
   by: Answerer;
 }): Promise<RemoveResult> {
   return withTransaction(async (db) => {
+    // Order, then session, then the device: the close trigger that payment fires locks the session
+    // and then its devices, so a removal that took the device first could deadlock with a payment.
+    const live = await lockSessionOrderFirst(db, input.sessionId);
+    if (live === "busy") return { ok: false, reason: "busy" } as const;
+    if (live === "gone") return { ok: false, reason: "not_found" } as const;
     const target = await db.query<{
       id: string;
       business_id: string;
@@ -526,6 +813,11 @@ export type MemberView =
 export async function readMemberView(cookieToken: string | undefined): Promise<MemberView> {
   const device = await deviceByToken(pool, cookieToken);
   if (!device || !device.session_id || device.blocked || device.role === "removed") return { state: "none" };
+  const sessionIdOfDevice = device.session_id;
+  await withTransaction(async (db) => {
+    await settleLargeOrders(db, sessionIdOfDevice); // takes the order, then the session, only when one is due
+    await settleSession(db, sessionIdOfDevice);
+  });
 
   const { rows } = await pool.query<{
     status: SessionRow["status"];
@@ -605,7 +897,7 @@ export async function listOwnerRequests(businessId: string): Promise<OwnerReques
        JOIN public.table_session_devices d ON d.id = r.device_id
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status <> 'closed'
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
-      WHERE r.business_id = $1 AND r.status = 'pending' AND r.expires_at > now()
+      WHERE r.business_id = $1 AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
         AND NOT public.table_session_expired(s)
         AND r.created_at <= now() - make_interval(secs => $2)
       ORDER BY r.created_at`,
@@ -620,6 +912,10 @@ export type StaffSession = {
   table_number: string;
   status: "draft" | "awaiting_staff" | "open";
   guest_numbers: number[];
+  // the guest who holds the table; it is not removed like the others
+  captain_guest_number: number | null;
+  // "Nobody at this table?" is offered for two minutes after the first order was accepted
+  can_check_nobody: boolean;
 };
 
 // Live sessions for the owner's tables screen. A draft is not shown to staff (nothing in it is theirs
@@ -629,11 +925,14 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
     `SELECT s.id AS session_id, s.table_id, coalesce(t.table_number, '?') AS table_number, s.status,
             coalesce((SELECT array_agg(d.guest_number ORDER BY d.guest_number)
                         FROM public.table_session_devices d
-                       WHERE d.session_id = s.id AND d.role IN ('captain','member')), '{}') AS guest_numbers
+                       WHERE d.session_id = s.id AND d.role IN ('captain','member')), '{}') AS guest_numbers,
+            (SELECT d.guest_number FROM public.table_session_devices d WHERE d.id = s.captain_device_id) AS captain_guest_number,
+            (s.status = 'open' AND s.first_sent_at IS NOT NULL
+              AND s.first_sent_at > now() - make_interval(mins => $2)) AS can_check_nobody
        FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
       WHERE s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)
       ORDER BY t.table_number`,
-    [businessId],
+    [businessId, NOBODY_THERE_MINUTES],
   );
   return rows;
 }
@@ -655,8 +954,16 @@ export async function closeTableSession(input: {
     let closed = false;
     if (session && session.business_id === input.businessId) {
       closed = await closeSession(db, session.id, input.reason, { userId: input.userId });
+      // a table that was ordering and has nothing live on its tab does not keep the table blocked
+      if (closed && session.status === "open") await writeOffEmptyTab(db, input.businessId, input.tableId);
     }
     if (input.reason === "owner_reset") {
+      // "Intended to revoke access: no recovery" (7.4): also for the idle-closed sessions that came before
+      // this one, and for any request to resume them, whether or not there was a live session just now
+      await db.query(
+        `SELECT public.revoke_table_resume(t.id) FROM public.restaurant_tables t WHERE t.id = $1 AND t.business_id = $2`,
+        [input.tableId, input.businessId],
+      );
       await db.query(
         `UPDATE public.table_session_devices SET blocked_until = NULL
           WHERE table_id = $1 AND business_id = $2 AND blocked_until IS NOT NULL`,
@@ -670,20 +977,50 @@ export async function closeTableSession(input: {
 // The scheduler's follow-up: close every session whose time has run out and mark requests that were
 // not answered in time. Nothing a person can see depends on this running promptly (reads check
 // expiry themselves).
-export async function sweepExpiredSessions(): Promise<{ closed: number; expiredRequests: number }> {
-  return withTransaction(async (db) => {
-    const due = await db.query<{ id: string; status: SessionRow["status"] }>(
-      `SELECT s.id, s.status FROM public.table_sessions s
-        WHERE s.status IN ('draft','awaiting_staff','open') AND public.table_session_expired(s) FOR UPDATE`,
-    );
-    let closed = 0;
-    for (const s of due.rows) {
-      if (await closeSession(db, s.id, s.status === "open" ? "idle" : "draft_ended")) closed++;
-    }
-    const expired = await db.query(
-      `UPDATE public.table_access_requests SET status = 'expired'
-        WHERE status = 'pending' AND expires_at <= now()`,
-    );
-    return { closed, expiredRequests: expired.rowCount ?? 0 };
-  });
+export async function sweepExpiredSessions(inside?: Db): Promise<{ closed: number; expiredRequests: number }> {
+  // The tick runs it inside its own transaction, under the advisory lock that keeps two ticks apart.
+  if (inside) return sweep(inside);
+  return withTransaction(sweep);
+}
+
+// One session that cannot be closed (a lock it could not get, a row it could not change) must not stop the
+// rest from being tidied, and in the tick the whole sweep is one transaction. So each session is its own
+// savepoint: a failure rolls back just that session, is logged, and the next tick tries it again.
+async function sweepOne(db: Db, what: string, id: string, work: () => Promise<boolean | void>): Promise<boolean> {
+  await db.query("SAVEPOINT sweep_one");
+  try {
+    const done = await work();
+    await db.query("RELEASE SAVEPOINT sweep_one");
+    return done === true;
+  } catch (error) {
+    await db.query("ROLLBACK TO SAVEPOINT sweep_one");
+    await db.query("RELEASE SAVEPOINT sweep_one");
+    console.error(`[sweep] ${what} ${id} failed; the next tick tries again:`, error);
+    return false;
+  }
+}
+
+async function sweep(db: Db): Promise<{ closed: number; expiredRequests: number }> {
+  const due = await db.query<{ id: string }>(
+    `SELECT s.id FROM public.table_sessions s
+      WHERE s.status IN ('draft','awaiting_staff','open') AND public.table_session_expired(s)
+      ORDER BY s.id`,
+  );
+  const largeDue = await db.query<{ session_id: string }>(
+    `SELECT DISTINCT session_id FROM public.table_access_requests
+      WHERE kind = 'large_order' AND status = 'pending' AND expires_at <= now() AND session_id IS NOT NULL
+      ORDER BY session_id`,
+  );
+  for (const { session_id } of largeDue.rows) {
+    await sweepOne(db, "large orders of session", session_id, () => settleLargeOrders(db, session_id));
+  }
+  let closed = 0;
+  for (const s of due.rows) {
+    if (await sweepOne(db, "session", s.id, () => closeExpiredSession(db, s.id))) closed++;
+  }
+  const expired = await db.query(
+    `UPDATE public.table_access_requests SET status = 'expired'
+      WHERE status = 'pending' AND expires_at <= now()`,
+  );
+  return { closed, expiredRequests: expired.rowCount ?? 0 };
 }
