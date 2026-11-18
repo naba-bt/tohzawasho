@@ -3,12 +3,11 @@
 
 import { withTransaction } from "@/lib/db";
 import { cancelSessionLines } from "@/lib/orders/service";
-import { audit, closeSession, lockAndReconcileTableOrders, writeOffEmptyTab } from "@/lib/sessions/service";
+import { audit, closeSession, lockAndReconcileTableOrders, NOBODY_THERE_MINUTES, writeOffEmptyTab } from "@/lib/sessions/service";
 import { reconcileOrderForChange } from "@/lib/orders/service";
 
 const BLOCK_HOURS = 24;
-// How long after the first order is accepted the owner may still say "nobody is here" (plan 7.5).
-export const NOBODY_THERE_MINUTES = 2;
+export { NOBODY_THERE_MINUTES };
 
 export type WriteOffResult =
   | { ok: true; tabTotal: number }

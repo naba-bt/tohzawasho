@@ -93,6 +93,9 @@ const unexpected = (what: string, error: unknown): SessionActionResult<never> =>
 };
 
 export type SessionBoard = {
+  // customer ordering is switched on for this restaurant; the screen shows the Requests tab only then
+  // (or while something is still live after it was switched off)
+  orderingEnabled: boolean;
   firstOrders: FirstOrderCard[];
   largeOrders: LargeOrderCard[];
   resumes: ResumeCard[];
@@ -106,14 +109,18 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
-    const [firstOrders, largeOrders, resumes, joins, sessions] = await Promise.all([
+    const [enabled, firstOrders, largeOrders, resumes, joins, sessions] = await Promise.all([
+      pool.query<{ on: boolean }>(
+        `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on`,
+        [who.businessId],
+      ),
       listFirstOrderCards(who.businessId),
       listLargeOrderCards(who.businessId),
       listResumeCards(who.businessId),
       listOwnerRequests(who.businessId),
       readStaffSessions(who.businessId),
     ]);
-    return { success: true, data: { firstOrders, largeOrders, resumes, joins, sessions } };
+    return { success: true, data: { orderingEnabled: enabled.rows[0].on, firstOrders, largeOrders, resumes, joins, sessions } };
   } catch (error) {
     return unexpected("reading the session board", error);
   }
