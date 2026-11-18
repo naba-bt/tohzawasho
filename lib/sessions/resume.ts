@@ -17,6 +17,15 @@
 // in 7.4 says which closes can be resumed: only 'idle'. After payment, an owner close or reset, a
 // removal, a replaced QR and "Nobody at this table?" there is no resume at all.
 //
+// What a session may resume is decided by the SESSION, not by whatever is at the table today:
+//   - its own tab: table_sessions.order_id (set when its first order was accepted, carried into a resumed
+//     session). A tab that was paid, written off or moved away, and another party's order that now sits at
+//     the table, are not it, however the phone's old record looks.
+//   - only the table's newest session counts: once a later session exists (a resume of the same tab, or a
+//     new party), earlier ones cannot resume, so a phone that was not restored cannot ride on the next resume.
+//   - an owner reset, a replaced or archived QR take it back from every earlier idle-closed session of the
+//     table and cancel the pending requests (migration 021).
+//
 // Locks, in the canonical order (service.ts): the table row (like a first Add), then the table's open
 // order, then the sessions.
 
@@ -48,17 +57,42 @@ const tabHash = (tableId: string, orderId: string) =>
 const HAS_LIVE_LINE = (o: string) =>
   `EXISTS (SELECT 1 FROM public.order_items li WHERE li.order_id = ${o}.id AND li.status <> 'cancelled')`;
 
-type OldSession = { id: string; business_id: string; start_mode: string; is_test: boolean; first_sent_at: string | null };
+type OldSession = {
+  id: string;
+  business_id: string;
+  table_id: string;
+  order_id: string;
+  start_mode: string;
+  is_test: boolean;
+  first_sent_at: string | null;
+};
 
-// The closed session this browser was in, if it is one that may still be resumed.
-async function resumableSession(db: Db, sessionId: string): Promise<OldSession | null> {
-  const { rows } = await db.query<OldSession>(
-    `SELECT id, business_id, start_mode, is_test, first_sent_at FROM public.table_sessions
-      WHERE id = $1 AND status = 'closed' AND close_reason = 'idle'
-        AND last_activity_at > now() - make_interval(hours => $2)`,
+type Resumable =
+  | { ok: true; session: OldSession }
+  | { ok: false; why: "not_eligible" | "revoked" | "superseded" | "too_late" | "no_tab" };
+
+// The closed session this browser was in, if it may still be resumed: closed as idle, not taken back by a
+// reset or a replaced QR, the newest session its table has had, within 6 hours of its last activity, and
+// linked to the tab it sat over.
+async function resumableSession(db: Db, sessionId: string): Promise<Resumable> {
+  const { rows } = await db.query<
+    OldSession & { status: string; close_reason: string | null; in_window: boolean; revoked: boolean; superseded: boolean; order_id: string | null }
+  >(
+    `SELECT s.id, s.business_id, s.table_id, s.order_id, s.start_mode, s.is_test, s.first_sent_at, s.status, s.close_reason,
+            (s.last_activity_at > now() - make_interval(hours => $2)) AS in_window,
+            (s.resume_revoked_at IS NOT NULL) AS revoked,
+            EXISTS (SELECT 1 FROM public.table_sessions n
+                     WHERE n.table_id = s.table_id AND n.id <> s.id AND (n.created_at, n.id) > (s.created_at, s.id)) AS superseded
+       FROM public.table_sessions s WHERE s.id = $1`,
     [sessionId, RESUME_WINDOW_HOURS],
   );
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row || row.status !== "closed" || row.close_reason !== "idle") return { ok: false, why: "not_eligible" };
+  if (row.revoked) return { ok: false, why: "revoked" };
+  if (row.superseded) return { ok: false, why: "superseded" };
+  if (!row.in_window) return { ok: false, why: "too_late" };
+  if (!row.order_id) return { ok: false, why: "no_tab" };
+  return { ok: true, session: { ...row, order_id: row.order_id } };
 }
 
 // ---------------------------------------------------------------------------
@@ -75,8 +109,9 @@ export async function readResumeOffer(cookieToken: string | undefined): Promise<
   if (!device || !device.session_id || device.blocked || (device.role !== "captain" && device.role !== "member")) {
     return { state: "none" };
   }
-  const old = await resumableSession(pool, device.session_id);
-  if (!old) return { state: "none" };
+  const resumable = await resumableSession(pool, device.session_id);
+  if (!resumable.ok || resumable.session.table_id !== device.table_id) return { state: "none" };
+  const old = resumable.session;
   const pending = await pool.query<{ id: string; expires_at: string }>(
     `SELECT id, expires_at FROM public.table_access_requests
       WHERE device_id = $1 AND kind = 'resume' AND status = 'pending' AND expires_at > now()`,
@@ -89,9 +124,11 @@ export async function readResumeOffer(cookieToken: string | undefined): Promise<
     [device.table_id],
   );
   if (open.rows.length > 0) return { state: "none" }; // the table is in use: this phone asks to join instead
+  // the session's own tab, still open, still at this table and with something on it
   const tab = await pool.query(
-    `SELECT 1 FROM public.orders o WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
-    [old.business_id, device.table_id],
+    `SELECT 1 FROM public.orders o
+      WHERE o.id = $1 AND o.business_id = $2 AND o.table_id = $3 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
+    [old.order_id, old.business_id, old.table_id],
   );
   return tab.rows.length > 0 ? { state: "can_resume" } : { state: "none" };
 }
@@ -110,6 +147,7 @@ export type RequestResumeResult =
         | "not_available"
         | "table_unknown"
         | "session_exists"
+        | "superseded"
         | "too_late"
         | "no_tab"
         | "too_many_requests";
@@ -137,16 +175,20 @@ export async function requestResume(input: { cookieToken: string | undefined; ni
     const live = await closeIfExpired(db, await liveSession(db, device.table_id, true));
     if (live) return { ok: false, reason: "session_exists" };
 
-    if (closed.rows[0].close_reason !== "idle") return { ok: false, reason: "not_eligible" }; // no resume after any other close
-    const old = await resumableSession(db, device.session_id);
-    if (!old) return { ok: false, reason: "too_late" };
+    // no resume after any close but the idle lock, nor after a reset or a replaced QR, nor once a later
+    // session exists, nor late, nor without the tab this session sat over
+    const resumable = await resumableSession(db, device.session_id);
+    if (!resumable.ok) return { ok: false, reason: resumable.why === "revoked" ? "not_eligible" : resumable.why };
+    const old = resumable.session;
+    if (old.table_id !== device.table_id) return { ok: false, reason: "not_eligible" };
 
-    // the tab, brought up to date with anything the previous app version wrote (locked by liveSession above)
-    const { reconciled } = await lockAndReconcileTableOrders(db, device.table_id);
+    // THE session's tab (not whichever order is at the table now), brought up to date with anything the
+    // previous app version wrote (locked by liveSession above)
+    const { reconciled } = await lockAndReconcileTableOrders(db, old.table_id);
     const tab = await db.query<{ id: string }>(
       `SELECT o.id FROM public.orders o
-        WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
-      [businessId, device.table_id],
+        WHERE o.id = $1 AND o.business_id = $2 AND o.table_id = $3 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
+      [old.order_id, businessId, old.table_id],
     );
     if (!reconciled || !tab.rows[0]) return { ok: false, reason: "no_tab" };
 
@@ -214,10 +256,14 @@ export async function listResumeCards(businessId: string): Promise<ResumeCard[]>
             o.id AS order_id, o.total::float8 AS tab_total
        FROM public.table_access_requests r
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status = 'closed' AND s.close_reason = 'idle'
-       JOIN public.orders o ON o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending'
+                                   AND s.resume_revoked_at IS NULL
+       JOIN public.orders o ON o.id = s.order_id AND o.business_id = r.business_id AND o.table_id = r.table_id
+                           AND o.payment_status = 'pending'
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
       WHERE r.business_id = $1 AND r.kind = 'resume' AND r.status = 'pending' AND r.expires_at > now()
         AND ${HAS_LIVE_LINE("o")}
+        AND NOT EXISTS (SELECT 1 FROM public.table_sessions n
+                         WHERE n.table_id = s.table_id AND n.id <> s.id AND (n.created_at, n.id) > (s.created_at, s.id))
       ORDER BY r.created_at`,
     [businessId],
   );
@@ -256,7 +302,8 @@ export type DecideResumeResult =
         | "already_answered"
         | "expired"
         | "too_late"
-        | "table_in_use"
+        | "revoked"
+        | "superseded"
         | "no_tab"
         | "tab_changed"
         | "price_changed"
@@ -297,6 +344,7 @@ export async function decideResume(input: {
     const request = found.rows[0];
     if (!request || !request.session_id) return { ok: false, reason: "not_found" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
+    if (request.status === "cancelled") return { ok: false, reason: "superseded" }; // a new party, a reset or a replaced QR ended it
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
     if (request.expired) {
       // mark it, so the name it holds is cleared now and not whenever the sweep next runs
@@ -317,10 +365,11 @@ export async function decideResume(input: {
 
     if (!reconciled) return { ok: false, reason: "order_conflict" };
     // a phone's request is valid for 6 hours from the session's last activity, at the answer as well
-    const old = await resumableSession(db, request.session_id);
-    if (!old) return { ok: false, reason: "too_late" };
-    // the table must be free: someone may have started a draft since (an expired live session is closed first)
-    if (await closeIfExpired(db, await liveSession(db, tableId, true))) return { ok: false, reason: "table_in_use" };
+    const resumable = await resumableSession(db, request.session_id);
+    if (!resumable.ok) return { ok: false, reason: resumable.why === "not_eligible" ? "too_late" : resumable.why };
+    const old = resumable.session;
+    // A live session at the table would be newer than this one, so "superseded" above already covers it; the
+    // table row is locked, so a draft cannot start between that check and the insert below.
 
     const device = await db.query<{ id: string }>(
       `SELECT id FROM public.table_session_devices
@@ -332,8 +381,8 @@ export async function decideResume(input: {
 
     const tab = await db.query<{ id: string; total: number }>(
       `SELECT o.id, o.total::float8 AS total FROM public.orders o
-        WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
-      [input.businessId, tableId],
+        WHERE o.id = $3 AND o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
+      [input.businessId, tableId, old.order_id],
     );
     if (!tab.rows[0]) return { ok: false, reason: "no_tab" };
     if (tabHash(tableId, tab.rows[0].id) !== request.payload_hash) return { ok: false, reason: "tab_changed" };
@@ -344,9 +393,9 @@ export async function decideResume(input: {
 
     // The phone's own session is new; the tab it sits over is the old one. Opened by the owner's answer.
     const session = await db.query<{ id: string }>(
-      `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode, is_test, first_sent_at, captain_device_id)
-       VALUES ($1, $2, 'open', $3, $4, $5, $6) RETURNING id`,
-      [input.businessId, tableId, old.start_mode, old.is_test, old.first_sent_at, request.device_id],
+      `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode, is_test, first_sent_at, captain_device_id, order_id)
+       VALUES ($1, $2, 'open', $3, $4, $5, $6, $7) RETURNING id`,
+      [input.businessId, tableId, old.start_mode, old.is_test, old.first_sent_at, request.device_id, old.order_id],
     );
     const sessionId = session.rows[0].id;
     // Only this phone comes back, as the captain, under the name it just gave: the old session's names are
@@ -362,6 +411,9 @@ export async function decideResume(input: {
       `UPDATE public.table_access_requests SET status = 'approved', decided_at = now(), decided_by = $2 WHERE id = $1`,
       [request.id, input.userId],
     );
+    // accepting one request never authorizes another phone: the others for this table are over, and the
+    // earlier session is no longer the newest, so none of them could be accepted anyway
+    await db.query(`SELECT public.cancel_table_resume_requests($1)`, [tableId]);
     await audit(db, {
       businessId: input.businessId,
       sessionId,

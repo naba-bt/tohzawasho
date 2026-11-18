@@ -490,6 +490,8 @@ export async function startDraft(input: {
       [input.businessId, input.tableId, sessionId, hashTableToken(token), nickname],
     );
     await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [sessionId, device.rows[0].id]);
+    // a new party at the table: a request to resume the old one is over (its name is cleared with it)
+    await db.query(`SELECT public.cancel_table_resume_requests($1)`, [input.tableId]);
     await audit(db, { businessId: input.businessId, sessionId, deviceId: device.rows[0].id, kind: "draft_started" });
     return { ok: true, token, sessionId, deviceId: device.rows[0].id, guestNumber: 1 } as const;
   });
@@ -943,6 +945,12 @@ export async function closeTableSession(input: {
       if (closed && session.status === "open") await writeOffEmptyTab(db, input.businessId, input.tableId);
     }
     if (input.reason === "owner_reset") {
+      // "Intended to revoke access: no recovery" (7.4): also for the idle-closed sessions that came before
+      // this one, and for any request to resume them, whether or not there was a live session just now
+      await db.query(
+        `SELECT public.revoke_table_resume(t.id) FROM public.restaurant_tables t WHERE t.id = $1 AND t.business_id = $2`,
+        [input.tableId, input.businessId],
+      );
       await db.query(
         `UPDATE public.table_session_devices SET blocked_until = NULL
           WHERE table_id = $1 AND business_id = $2 AND blocked_until IS NOT NULL`,

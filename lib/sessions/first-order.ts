@@ -431,8 +431,9 @@ export async function decideFirstOrder(
       [request.id, input.userId],
     );
     await db.query(
-      `UPDATE public.table_sessions SET status = 'open', first_sent_at = now(), last_activity_at = now() WHERE id = $1`,
-      [sessionId],
+      // order_id: the tab this session sits over, which a later resume is bound to (migration 021)
+      `UPDATE public.table_sessions SET status = 'open', first_sent_at = now(), last_activity_at = now(), order_id = $2 WHERE id = $1`,
+      [sessionId, placed.order.id],
     );
     await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "accepted", detail: { appended: placed.appended } });
     return { ok: true, decision: "accept", orderId: placed.order.id };
