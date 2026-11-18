@@ -404,9 +404,9 @@ export async function decideResume(input: {
 
     // The phone's own session is new; the tab it sits over is the old one. Opened by the owner's answer.
     const session = await db.query<{ id: string }>(
-      `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode, is_test, first_sent_at, captain_device_id, order_id)
-       VALUES ($1, $2, 'open', $3, $4, $5, $6, $7) RETURNING id`,
-      [input.businessId, tableId, old.start_mode, old.is_test, old.first_sent_at, request.device_id, old.order_id],
+      `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode, is_test, first_sent_at, captain_device_id, order_id, resumed_from)
+       VALUES ($1, $2, 'open', $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [input.businessId, tableId, old.start_mode, old.is_test, old.first_sent_at, request.device_id, old.order_id, old.id],
     );
     const sessionId = session.rows[0].id;
     // Only this phone comes back, as the captain, under the name it just gave: the old session's names are

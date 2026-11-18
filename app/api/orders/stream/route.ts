@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { queryOne } from "@/lib/db";
 import { getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import { subscribeToOrderChanges } from "@/lib/realtime/orderChanges";
+import { coalesce, subscribeToSessionChanges } from "@/lib/realtime/sessionChanges";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,6 +48,13 @@ export async function GET(request: Request) {
       const unsubscribe = subscribeToOrderChanges(businessId, ({ op, order }) => {
         write(`event: ${op.toLowerCase()}\ndata: ${JSON.stringify(order)}\n\n`);
       });
+      // A table started, was answered, closed or asked something: "ask again" and nothing else, so the
+      // owner's screens refetch their cards. Names and lists never travel here.
+      const sessionsChanged = coalesce(() => write("event: sessions\ndata: {}\n\n"));
+      const unsubscribeSessions = subscribeToSessionChanges(
+        { businessId, kinds: ["table_sessions", "table_access_requests"] },
+        () => sessionsChanged.call(),
+      );
       // The stream outlives the request that authorised it, so check the session again on every
       // tick: logging out, suspending or rejecting the account, or a password change ends it.
       const keepAlive = setInterval(async () => {
@@ -66,6 +74,8 @@ export async function GET(request: Request) {
 
       cleanup = () => {
         clearInterval(keepAlive);
+        sessionsChanged.cancel();
+        unsubscribeSessions();
         unsubscribe();
         try {
           controller.close();
