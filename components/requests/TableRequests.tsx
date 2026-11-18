@@ -27,6 +27,9 @@ import { formatElapsed } from "@/lib/utils/ticket-age";
 import { endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
+// How long the Undo after a decline stays on screen. The server's window is 5 to 15 seconds (the restaurant's
+// undo setting); a tap after it is refused in plain words, so being a little long is harmless.
+const UNDO_TOAST_MS = 8_000;
 
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
 
@@ -53,15 +56,24 @@ export default function TableRequests({
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [now, setNow] = useState(() => Date.now());
   const seen = useRef<Set<string> | null>(null);
+  // Only the newest refresh may change the screen: an answer's reload and a stream's reload can overlap, and
+  // the older one finishing last would bring back a request that was just answered, and ring for it.
+  const latest = useRef(0);
+  // Customer ordering is off and nothing is live: there is nothing to poll for until the owner turns it on
+  // (the tab appears on the next visit or when the window regains focus).
+  const idle = useRef(false);
 
   const refresh = useCallback(async () => {
+    const mine = ++latest.current;
     const result = await getSessionBoard();
+    if (mine !== latest.current) return;
     if (!result.success) {
       setError(result.error);
       return;
     }
     setError(null);
     setBoard(result.data);
+    idle.current = !result.data.orderingEnabled && pendingCount(result.data) === 0 && result.data.sessions.length === 0;
     // Ring once for a request that was not on the board before; the first load only fills the set.
     const ids = new Set([
       ...result.data.firstOrders.map((c) => c.request_id),
@@ -74,12 +86,15 @@ export default function TableRequests({
   }, []);
 
   useEffect(() => {
-    refresh();
-    const poll = setInterval(refresh, REFRESH_MS);
+    const first = setTimeout(refresh, 0);
+    const poll = setInterval(() => {
+      if (!idle.current) refresh();
+    }, REFRESH_MS);
     const clock = setInterval(() => setNow(Date.now()), 20_000);
     const onFocus = () => refresh();
     window.addEventListener("focus", onFocus);
     return () => {
+      clearTimeout(first);
       clearInterval(poll);
       clearInterval(clock);
       window.removeEventListener("focus", onFocus);
@@ -95,13 +110,15 @@ export default function TableRequests({
   }, [count, visible, onState]);
 
   // One answer: lock the card's buttons, ask the server, say what happened, and load the board again either way.
-  const answer = async <T,>(id: string, ask: () => Promise<SessionActionResult<T>>, done: string) => {
+  // `done` is the message for a success, or a function that says it its own way.
+  const answer = async <T,>(id: string, ask: () => Promise<SessionActionResult<T>>, done: string | (() => void)) => {
     primeAudioContext();
     setBusy(id);
     try {
       const result = await ask();
-      if (result.success) toast.success(done);
-      else toast.error(result.error);
+      if (!result.success) toast.error(result.error);
+      else if (typeof done === "string") toast.success(done);
+      else done();
     } catch {
       toast.error("Something went wrong. Try again.");
     } finally {
@@ -109,6 +126,27 @@ export default function TableRequests({
       refresh();
     }
   };
+
+  // A first order is declined with one tap, so a mistaken tap is taken back here, for the few seconds the
+  // server allows. The table's phone gets its question back as if nothing happened.
+  const declinedFirstOrder = (requestId: string, tableNumber: string) =>
+    toast(
+      (t) => (
+        <span className="flex items-center gap-3">
+          <span>Table {tableNumber}: order declined</span>
+          <button
+            className="rounded bg-gray-900 px-3 py-1 text-sm font-semibold text-white"
+            onClick={() => {
+              toast.dismiss(t.id);
+              void answer(requestId, () => answerFirstOrder({ requestId, decision: "undo_decline" }), `Table ${tableNumber}: decline taken back`);
+            }}
+          >
+            Undo
+          </button>
+        </span>
+      ),
+      { duration: UNDO_TOAST_MS },
+    );
 
   const sorted = useMemo(() => {
     if (!board) return [];
@@ -193,7 +231,7 @@ export default function TableRequests({
                   )}
                   <Decline
                     disabled={busy === card.request_id}
-                    onClick={() => answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: order declined`)}
+                    onClick={() => answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "decline" }), () => declinedFirstOrder(card.request_id, card.table_number))}
                   />
                 </Card>
               );
