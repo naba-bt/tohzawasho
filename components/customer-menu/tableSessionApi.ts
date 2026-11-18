@@ -50,6 +50,18 @@ const WORDS: Record<string, string> = {
 export const explain = (reason: string | undefined): string =>
   (reason && WORDS[reason]) || "Something went wrong. Please try again.";
 
+/** The browser's table cookie covers the whole restaurant, not one QR code: a guest admitted at T1 who
+ *  scans T2 still has a T1 session. The shared list is only used on the menu of its own table. */
+export function isAtTable<V extends { state: string }>(view: V | null | undefined, tableId: string): boolean {
+  const member = view as { state: string; tableId?: string } | null | undefined;
+  return member?.state === "member" && member.tableId === tableId;
+}
+
+/** The line a + or - on the menu steps: the guest's plain one (no note) if there is one, else the newest. */
+export function lineToStep<T extends { note: string | null }>(own: T[]): T | undefined {
+  return own.find((l) => l.note === null) ?? own.at(-1);
+}
+
 export type Person = { guestNumber: number; nickname: string | null };
 
 /** "You (Karma)" for the reader, the nickname for a friend, "Guest 3" when there is none. */

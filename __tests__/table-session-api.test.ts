@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { explain, groupByPerson, personName, shortName } from "@/components/customer-menu/tableSessionApi";
+import { explain, groupByPerson, isAtTable, lineToStep, personName, shortName } from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
 
 describe("explain", () => {
@@ -51,5 +51,47 @@ describe("groupByPerson", () => {
     const groups = groupByPerson([line("a", null), line("b", 1)], 5);
     expect(groups.map((g) => g.person?.guestNumber ?? null)).toEqual([null, 1]);
     expect(groups.flatMap((g) => g.lines).length).toBe(2);
+  });
+});
+
+describe("isAtTable", () => {
+  const member = { state: "member", tableId: "t1" } as const;
+
+  it("is true only for a member of the table whose menu is on screen", () => {
+    expect(isAtTable(member, "t1")).toBe(true);
+  });
+
+  it("is false for a member of another table: scanning T2 while admitted at T1", () => {
+    expect(isAtTable(member, "t2")).toBe(false);
+  });
+
+  it("is false for someone who is not a member, or before the first answer", () => {
+    expect(isAtTable({ state: "none" }, "t1")).toBe(false);
+    expect(isAtTable({ state: "visitor" }, "t1")).toBe(false);
+    expect(isAtTable(null, "t1")).toBe(false);
+    expect(isAtTable(undefined, "t1")).toBe(false);
+  });
+});
+
+describe("lineToStep", () => {
+  const line = (id: string, note: string | null) => ({ id, note });
+
+  it("steps the plain line, even when a noted one came after it", () => {
+    const own = [line("plain", null), line("noted", "less spicy")];
+    expect(lineToStep(own)?.id).toBe("plain");
+  });
+
+  it("steps the plain line when the noted ones came first", () => {
+    const own = [line("noted", "less spicy"), line("plain", null)];
+    expect(lineToStep(own)?.id).toBe("plain");
+  });
+
+  it("falls back to the newest line when none is plain", () => {
+    const own = [line("a", "no onion"), line("b", "less spicy")];
+    expect(lineToStep(own)?.id).toBe("b");
+  });
+
+  it("has nothing to step for an empty list", () => {
+    expect(lineToStep([])).toBeUndefined();
   });
 });

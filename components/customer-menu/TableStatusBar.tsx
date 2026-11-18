@@ -11,7 +11,8 @@ const barClass =
 
 export function TableStatusBar({ order }: { order: SharedOrder }) {
   const view = order.snapshot?.view;
-  if (view?.state === "member" && view.joinRequests.length > 0) {
+  // Join requests are for the table on screen: another table's are not shown over this menu.
+  if (order.access === "member" && view?.state === "member" && view.joinRequests.length > 0) {
     return (
       <div className={barClass} role="status">
         <ul className="mx-auto flex max-w-2xl flex-col gap-2">

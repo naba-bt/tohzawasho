@@ -74,6 +74,19 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         </button>
       </>
     );
+  } else if (gate === "elsewhere") {
+    title = `You are already at Table ${order.elsewhere ?? ""}`.trim();
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">
+          Your order is on Table {order.elsewhere}, so dishes cannot be added to Table {tableNumber}. Please ask
+          the owner to close the other table first, or order from Table {order.elsewhere}&apos;s menu.
+        </p>
+        <button type="button" onClick={order.closeGate} className={`${buttonClass} mt-4`}>
+          OK
+        </button>
+      </>
+    );
   } else if (gate === "declined") {
     title = "We could not confirm your table";
     body = (

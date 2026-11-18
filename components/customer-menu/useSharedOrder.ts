@@ -14,18 +14,20 @@ import toast from "react-hot-toast";
 import type { BasketRow } from "@/lib/sessions/basket";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
-import { callApi, explain } from "./tableSessionApi";
+import { callApi, explain, isAtTable } from "./tableSessionApi";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
 type Pending = { itemId: string; size: string | null; qty: number; note: string | null };
 
 /** The question the screen is asking this guest, or null. */
-export type Gate = "name" | "join" | "waiting" | "declined" | null;
+export type Gate = "name" | "join" | "waiting" | "declined" | "elsewhere" | null;
 
 export type SharedOrder = OrderList & {
   /** The guest's place at the table: none yet, waiting to be let in, or at the table. */
-  access: "unknown" | "none" | "waiting" | "declined" | "member";
+  access: "unknown" | "none" | "waiting" | "declined" | "member" | "elsewhere";
+  /** The number of the table this browser is at, when it is not the one on screen (else null). */
+  elsewhere: string | null;
   gate: Gate;
   gateError: string | null;
   busy: boolean;
@@ -51,7 +53,13 @@ const STAND_IN = (row: BasketRow): MenuItem => ({
   category: "",
 });
 
-export function useSharedOrder(token: string | undefined, menuItems: MenuItem[], enabled: boolean): SharedOrder {
+export function useSharedOrder(
+  token: string | undefined,
+  menuItems: MenuItem[],
+  enabled: boolean,
+  /** The table whose menu is on screen: the shared list is only this table's list. */
+  tableId: string,
+): SharedOrder {
   const [gate, setGate] = useState<Gate>(null);
   const [gateError, setGateError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -79,7 +87,7 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
       );
     }
     if (is === "none" && was === "member") toast(explain("not_a_member"), { duration: 6000 });
-    if (is === "member" && pending.current) {
+    if (isAtTable(after.view, tableId) && pending.current) {
       const p = pending.current;
       pending.current = null;
       addNowRef.current(p);
@@ -88,13 +96,20 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
 
   const itemsById = useMemo(() => new Map(menuItems.map((i) => [i.id, i])), [menuItems]);
   const view = snapshot?.view;
-  const member = view?.state === "member" ? view : null;
-  const serverRows = snapshot?.basket?.rows;
+  // Admitted at the table on screen. A member of another table sees none of its list here, and none of
+  // the changes below reach it: its cookie would otherwise write to that table from this menu.
+  const member = view?.state === "member" && isAtTable(view, tableId) ? view : null;
+  const elsewhere = view?.state === "member" && !member ? view.tableNumber : null;
+  const serverRows = member ? snapshot?.basket?.rows : undefined;
   const rows = overlay && overlay.base === snapshot ? overlay.rows : (serverRows ?? []);
-  const locked = snapshot?.basket?.locked ?? false;
+  const locked = member ? (snapshot?.basket?.locked ?? false) : false;
 
-  const currentRows = (): BasketRow[] => {
+  const hereNow = (): SessionSnapshot | null => {
     const now = snapshotRef.current;
+    return now && isAtTable(now.view, tableId) ? now : null;
+  };
+  const currentRows = (): BasketRow[] => {
+    const now = hereNow();
     const shown = overlayRef.current;
     return shown && shown.base === now ? shown.rows : (now?.basket?.rows ?? []);
   };
@@ -104,7 +119,19 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
   };
   const tell = (reason: string | undefined) => toast.error(explain(reason));
 
+  // A change is refused up front, not shown and then taken back: the server would refuse it anyway.
+  const refused = (): boolean => {
+    const now = hereNow();
+    if (!now) return true;
+    if (now.basket?.locked) {
+      tell("list_locked");
+      return true;
+    }
+    return false;
+  };
+
   const changeQty = (id: string, qty: number) => {
+    if (refused()) return;
     const rowsNow = currentRows();
     const row = rowsNow.find((r) => r.id === id);
     if (!row) return;
@@ -123,6 +150,7 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
   };
 
   const changeNote = (id: string, rawNote: string | null) => {
+    if (refused()) return;
     const note = cleanNote(rawNote);
     const rowsNow = currentRows();
     const row = rowsNow.find((r) => r.id === id);
@@ -137,7 +165,7 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
   };
 
   const addNow = (p: Pending) => {
-    const now = snapshotRef.current;
+    const now = hereNow();
     if (!now || now.view.state !== "member") return;
     if (now.basket?.locked) return tell("list_locked");
     const item = itemsById.get(p.itemId);
@@ -183,8 +211,13 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
     (itemId: string, size: string | null, qty = 1, note: string | null = null) => {
       const p = { itemId, size, qty, note };
       const go = (now: SessionSnapshot | null) => {
-        const state = now?.view.state;
-        if (state === "member") return addNowRef.current(p);
+        if (isAtTable(now?.view, tableId)) return addNowRef.current(p);
+        if (now?.view.state === "member") {
+          // Admitted at another table: the dish is not added here, and the guest is told why.
+          pending.current = null;
+          setGateError(null);
+          return setGate("elsewhere");
+        }
         pending.current = p;
         setGateError(null);
         // Someone who asked to join is waiting; anyone else is asked for a name.
@@ -193,7 +226,7 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
       if (snapshotRef.current) go(snapshotRef.current);
       else void refresh().then(go); // the first answer has not arrived yet
     },
-    [refresh, snapshotRef],
+    [refresh, snapshotRef, tableId],
   );
 
   const me = member?.you;
@@ -225,13 +258,16 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
   for (const l of lines) if (l.mine) qtyByItem.set(l.itemId, (qtyByItem.get(l.itemId) ?? 0) + l.qty);
 
   const clear = () => {
+    if (refused()) return;
     for (const row of currentRows()) if (row.mine || isCaptain) changeQty(row.id, 0);
   };
 
   const access: SharedOrder["access"] = !snapshot
     ? "unknown"
     : snapshot.view.state === "member"
-      ? "member"
+      ? member
+        ? "member"
+        : "elsewhere"
       : snapshot.view.state === "visitor"
         ? snapshot.view.waiting
           ? "waiting"
@@ -295,7 +331,9 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
   // left, and a wait that ended in a no is shown as the no.
   const declinedNow = access === "declined" && !ackDeclined;
   const shownGate: Gate =
-    access === "member" ? null : gate === "waiting" && access !== "waiting" ? (declinedNow ? "declined" : null) : (gate ?? (declinedNow ? "declined" : null));
+    access === "member" || (gate === "elsewhere" && access !== "elsewhere")
+      ? null
+      : gate === "waiting" && access !== "waiting" ? (declinedNow ? "declined" : null) : (gate ?? (declinedNow ? "declined" : null));
 
   return {
     lines,
@@ -308,6 +346,7 @@ export function useSharedOrder(token: string | undefined, menuItems: MenuItem[],
     clear,
     shared: member ? { youGuestNumber, isCaptain, locked, members: member.members, removeMember } : undefined,
     access,
+    elsewhere,
     gate: shownGate,
     gateError,
     busy,

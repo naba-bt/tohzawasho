@@ -21,8 +21,9 @@ import { OrderBar, OrderSheet } from "@/components/customer-menu/OrderBar";
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
-import { lineKey, useOrderList } from "@/components/customer-menu/useOrderList";
+import { useOrderList } from "@/components/customer-menu/useOrderList";
 import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
+import { lineToStep } from "@/components/customer-menu/tableSessionApi";
 import {
   useSoldOutIds,
   withLiveAvailability,
@@ -92,7 +93,7 @@ export default function CustomerMenuClient({
   // keeps it); otherwise it is a list kept on this phone to show the server.
   const orderingEnabled = menuData.restaurant.ordering_enabled === true;
   const ownList = useOrderList(token, menuItems);
-  const tableList = useSharedOrder(token, menuItems, orderingEnabled);
+  const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
   const order = orderingEnabled ? tableList : ownList;
   const [orderOpen, setOrderOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
@@ -417,7 +418,7 @@ export default function CustomerMenuClient({
   const changeQty = (item: MenuItem, qty: number) => {
     // On the table's list only the guest's own lines are theirs to step.
     const own = order.lines.filter((l) => l.itemId === item.id && l.size === null && l.mine !== false);
-    const line = own.find((l) => l.key === lineKey(item.id, null)) ?? own.at(-1);
+    const line = lineToStep(own);
     if (!line) return;
     const total = own.reduce((sum, l) => sum + l.qty, 0);
     order.setQty(line.key, line.qty + (qty - total));
