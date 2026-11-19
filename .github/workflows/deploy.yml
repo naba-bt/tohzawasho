@@ -103,6 +103,18 @@ jobs:
 
       - run: npm ci
 
+      # A compose file that does not parse fails every compose command in deploy.sh, the migrate step
+      # included, so it is caught here, before the image is built and sent. The app service reads its own
+      # .env, which is not in git, so the check runs on a copy of the folder with env.example as that .env
+      # (the real one stays on the server and is never touched). Unset variables only warn.
+      - name: Check the compose file
+        run: |
+          check="$RUNNER_TEMP/compose-check"
+          mkdir -p "$check"
+          cp deploy/app/docker-compose.yml deploy/app/Caddyfile "$check/"
+          cp deploy/app/env.example "$check/.env"
+          docker compose --project-directory "$check" -f "$check/docker-compose.yml" config -q
+
       - name: Test
         run: npm test
 
