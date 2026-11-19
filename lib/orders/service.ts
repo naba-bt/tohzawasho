@@ -1014,7 +1014,7 @@ const isoOf = (value: string | Date): string =>
 // mutation may never come, so the read does what the mutations do. Fingerprints agree for every
 // order the new app wrote, so this costs one cheap comparison per active order and locks nothing
 // when nothing differs.
-async function resyncStaleOrders(businessId: string): Promise<void> {
+export async function resyncStaleOrders(businessId: string): Promise<void> {
   const stale = await pool.query<{ id: string }>(
     `SELECT o.id FROM public.orders o
       WHERE o.business_id = $1 AND o.payment_status = 'pending'
@@ -1092,7 +1092,7 @@ export async function readStationQueue(
 // The window starts when the send became an order line (decided_at: at once for a later round, at Accept
 // for the first order) and is business_settings.undo_seconds long. Staff orders have no such window.
 // `line` is the alias of the order_items row being tested.
-const inUndoWindow = (line: string) => `EXISTS (
+export const inUndoWindow = (line: string) => `EXISTS (
   SELECT 1 FROM public.order_submissions sub
   LEFT JOIN public.business_settings bs ON bs.business_id = sub.business_id
   WHERE sub.id = ${line}.submission_id AND sub.business_id = ${line}.business_id AND sub.source = 'customer'
@@ -1112,6 +1112,8 @@ export async function advanceStationTicket(input: {
   role: "restaurant-owner" | StationRole;
   station: Station;
   to: "preparing" | "ready";
+  // Only the lines of this batch (the prep list's Start batch and Mark all ready); omitted: the whole ticket.
+  batchId?: string;
 }): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1139,16 +1141,18 @@ export async function advanceStationTicket(input: {
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
+            AND ($6::uuid IS NULL OR i.batch_id = $6)
             AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
           RETURNING i.id`,
-        [input.businessId, input.orderId, input.station, input.to, from],
+        [input.businessId, input.orderId, input.station, input.to, from, input.batchId ?? null],
       );
       if (rows.length === 0) {
         if (input.to === "preparing") {
           const fresh = await client.query(
             `SELECT 1 FROM public.order_items i
-              WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending' AND ${inUndoWindow("i")} LIMIT 1`,
-            [input.businessId, input.orderId, input.station],
+              WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending'
+                AND ($4::uuid IS NULL OR i.batch_id = $4) AND ${inUndoWindow("i")} LIMIT 1`,
+            [input.businessId, input.orderId, input.station, input.batchId ?? null],
           );
           if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
         }

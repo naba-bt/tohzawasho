@@ -19,7 +19,15 @@ const TICK_LOCK = "tohzawasho:tick";
 
 export type TickResult =
   | { ran: false }
-  | { ran: true; closedSessions: number; expiredRequests: number; closedBatches: number; outbox: OutboxResult };
+  | {
+      ran: true;
+      closedSessions: number;
+      expiredRequests: number;
+      closedBatches: number;
+      finishedBatches: number;
+      pruned: { outbox: number; batches: number };
+      outbox: OutboxResult;
+    };
 
 export async function runTick(): Promise<TickResult> {
   const swept = await withTransaction(async (db) => {
@@ -29,7 +37,16 @@ export async function runTick(): Promise<TickResult> {
     // Batches whose window ran out and no new line came to close them. Decided by one SQL statement, so a
     // second instance, or a line arriving at the same moment, cannot close the same batch twice.
     const batches = await db.query<{ closed: number }>(`SELECT public.close_due_batches() AS closed`);
-    return { sessions, closedBatches: batches.rows[0].closed };
+    // Closed batches whose lines are all ready or served become history, and history past its retention
+    // (7 days; 30 for an announcement that never got through) is deleted, a bounded amount per tick.
+    const finished = await db.query<{ finished: number }>(`SELECT public.finish_done_batches() AS finished`);
+    const pruned = await db.query<{ outbox_rows: number; batches: number }>(`SELECT * FROM public.prune_batch_history()`);
+    return {
+      sessions,
+      closedBatches: batches.rows[0].closed,
+      finishedBatches: finished.rows[0].finished,
+      pruned: { outbox: pruned.rows[0].outbox_rows, batches: pruned.rows[0].batches },
+    };
   });
   if (!swept) return { ran: false };
   // After the lock: the sends wait on the network and must not hold a transaction or the tick lock.
@@ -39,6 +56,8 @@ export async function runTick(): Promise<TickResult> {
     closedSessions: swept.sessions.closed,
     expiredRequests: swept.sessions.expiredRequests,
     closedBatches: swept.closedBatches,
+    finishedBatches: swept.finishedBatches,
+    pruned: swept.pruned,
     outbox,
   };
 }

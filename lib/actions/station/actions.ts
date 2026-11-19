@@ -14,6 +14,14 @@ import { invalidateAvailability } from "@/lib/menu/availability";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import type { Order } from "@/lib/types/order";
 import {
+  advanceBatch,
+  readPrepList,
+  sendBatchNow as sendBatchNowService,
+  undoBatchMoves,
+  type BatchMove,
+  type PrepBatch,
+} from "@/lib/orders/batches";
+import {
   advanceStationTicket,
   cancelPendingLine,
   readReadyLines,
@@ -81,6 +89,85 @@ export async function getStationQueue(
   } catch (error) {
     console.error("Error reading station queue:", error);
     return { success: false, error: "Failed to load the queue" };
+  }
+}
+
+// The prep list (plan 13): what the station has to make, added up across tables, batch by batch.
+export async function getPrepList(
+  station?: Station,
+): Promise<{ success: true; station: Station; batches: PrepBatch[] } | { success: false; error: string }> {
+  try {
+    const caller = await stationCaller(station);
+    if ("error" in caller) return { success: false, error: caller.error };
+    return { success: true, station: caller.station, batches: await readPrepList(caller.businessId, caller.station) };
+  } catch (error) {
+    console.error("Error reading the prep list:", error);
+    return { success: false, error: "Failed to load the prep list" };
+  }
+}
+
+// Start batch and Mark all ready: the ticket's one big button, for every table of the batch at once.
+export async function advanceBatchLines(data: {
+  batch_id: string;
+  to: "preparing" | "ready";
+  station?: Station;
+}): Promise<{ success: true; moves: BatchMove[]; skipped: number } | { success: false; error: string }> {
+  try {
+    const caller = await stationCaller(data.station);
+    if ("error" in caller) return { success: false, error: caller.error };
+    const moved = await advanceBatch({
+      businessId: caller.businessId,
+      batchId: data.batch_id,
+      role: caller.role,
+      station: caller.station,
+      to: data.to,
+    });
+    if (!moved.ok) return { success: false, error: moved.error };
+    invalidate(caller.businessId);
+    return { success: true, moves: moved.moves, skipped: moved.skipped };
+  } catch (error) {
+    console.error("Error advancing batch:", error);
+    return { success: false, error: "Failed to update the batch" };
+  }
+}
+
+export async function undoBatchLines(data: {
+  moves: BatchMove[];
+  undo_of: "preparing" | "ready";
+  station?: Station;
+}): Promise<{ success: true } | { success: false; error: string }> {
+  try {
+    const caller = await stationCaller(data.station);
+    if ("error" in caller) return { success: false, error: caller.error };
+    const undone = await undoBatchMoves({
+      businessId: caller.businessId,
+      role: caller.role,
+      station: caller.station,
+      undoOf: data.undo_of,
+      moves: data.moves,
+    });
+    if (!undone.ok) return { success: false, error: undone.error };
+    invalidate(caller.businessId);
+    return { success: true };
+  } catch (error) {
+    console.error("Error undoing batch:", error);
+    return { success: false, error: "Failed to undo" };
+  }
+}
+
+// "Send now": close the open batch before its time runs out.
+export async function sendBatchNow(data: {
+  station?: Station;
+}): Promise<{ success: true; closed: boolean } | { success: false; error: string }> {
+  try {
+    const caller = await stationCaller(data.station);
+    if ("error" in caller) return { success: false, error: caller.error };
+    const sent = await sendBatchNowService({ businessId: caller.businessId, role: caller.role, station: caller.station });
+    if (!sent.ok) return { success: false, error: sent.error };
+    return { success: true, closed: sent.batchId !== null };
+  } catch (error) {
+    console.error("Error sending the batch:", error);
+    return { success: false, error: "Failed to send the batch" };
   }
 }
 
