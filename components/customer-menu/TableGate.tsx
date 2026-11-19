@@ -1,0 +1,152 @@
+// components/customer-menu/TableGate.tsx
+// The steps between tapping Add and having a place at the table's shared list (plan 8.1, 8.3): a name,
+// the question "this table already has an order, ask to join?", and the wait for an answer. Plain words,
+// one question at a time.
+"use client";
+
+import * as Dialog from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import type { SharedOrder } from "./useSharedOrder";
+
+const MAX_NAME = 20;
+
+const buttonClass =
+  "flex h-12 w-full items-center justify-center rounded-full bg-copper-700 px-6 text-base font-bold text-white transition-colors hover:bg-copper-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2";
+const quietButtonClass =
+  "flex h-12 w-full items-center justify-center rounded-full px-6 text-base font-semibold text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700";
+
+export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNumber: string }) {
+  const { gate } = order;
+  // One name for the whole walk from "your name" to "ask to join": it is typed once.
+  const [name, setName] = useState("");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void order.submitName(name);
+  };
+
+  const visitor = order.snapshot?.view.state === "visitor" ? order.snapshot.view : null;
+  const resumeWaiting = order.resumeWaiting;
+
+  let title = "";
+  let body: React.ReactNode = null;
+  if (gate === "name") {
+    title = order.canResume ? "Open this table again?" : "Your name for this table";
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">
+          {order.canResume
+            ? "Your table was closed after a while. The owner will confirm in a moment. "
+            : ""}
+          Your friends see it next to your dishes. It is deleted when the table closes.
+        </p>
+        <NameField name={name} setName={setName} error={order.gateError} />
+        <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
+          {order.canResume ? "Ask the owner" : "Continue"}
+        </button>
+      </>
+    );
+  } else if (gate === "join") {
+    title = `Table ${tableNumber} already has an order`;
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">
+          Ask to join. The person who started it will let you in, and your dishes go on the same list.
+        </p>
+        <NameField name={name} setName={setName} error={order.gateError} />
+        <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
+          Ask to join
+        </button>
+      </>
+    );
+  } else if (gate === "waiting") {
+    title = resumeWaiting ? "The owner will confirm in a moment" : "Waiting to be let in";
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">
+          {resumeWaiting
+            ? "Your table opens as soon as they answer. If it takes long, please ask at the counter."
+            : "Waiting for the person who started this order to let you in. Your dish will be added once you are in."}
+        </p>
+        {visitor && <p className="mt-3 text-sm font-semibold text-text">You are Guest {visitor.guestNumber}</p>}
+        <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-3`}>
+          Keep browsing the menu
+        </button>
+      </>
+    );
+  } else if (gate === "elsewhere") {
+    title = `You are already at Table ${order.elsewhere ?? ""}`.trim();
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">
+          Your order is on Table {order.elsewhere}, so dishes cannot be added to Table {tableNumber}. Please ask
+          the owner to close the other table first, or order from Table {order.elsewhere}&apos;s menu.
+        </p>
+        <button type="button" onClick={order.closeGate} className={`${buttonClass} mt-4`}>
+          OK
+        </button>
+      </>
+    );
+  } else if (gate === "declined") {
+    title = "We could not confirm your table";
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">Please ask the owner.</p>
+        <button type="button" onClick={order.closeGate} className={`${buttonClass} mt-4`}>
+          OK
+        </button>
+      </>
+    );
+  }
+
+  return (
+    <Dialog.Root open={gate !== null} onOpenChange={(open) => !open && order.closeGate()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="font-menu fixed inset-x-0 bottom-0 z-[51] mx-auto w-full max-w-lg rounded-t-[1.75rem] bg-white px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-5 shadow-[0_-8px_32px_rgba(4,4,3,0.18)] outline-none data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom data-[state=open]:duration-300 data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=closed]:duration-200 sm:inset-0 sm:m-auto sm:h-fit sm:w-[calc(100%-3rem)] sm:rounded-[1.75rem]"
+        >
+          <form onSubmit={submit}>
+            <div className="flex items-start justify-between gap-4">
+              <Dialog.Title className="text-xl font-extrabold tracking-[-0.02em] text-text">{title}</Dialog.Title>
+              <Dialog.Close
+                aria-label="Close"
+                className="-mr-1 -mt-1 flex size-11 shrink-0 items-center justify-center rounded-full bg-stone-100 text-stone-800 transition-colors hover:bg-stone-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+              >
+                <X className="size-5" aria-hidden />
+              </Dialog.Close>
+            </div>
+            {body}
+          </form>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function NameField({ name, setName, error }: { name: string; setName: (name: string) => void; error: string | null }) {
+  return (
+    <div className="mt-4">
+      <label htmlFor="table-name" className="sr-only">
+        Your name
+      </label>
+      <input
+        id="table-name"
+        autoFocus
+        autoComplete="off"
+        maxLength={MAX_NAME}
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        placeholder="Your name"
+        // 16px at least: a smaller field makes iPhones zoom in.
+        className="block h-12 w-full rounded-xl border border-stone-200 bg-white px-3.5 text-base text-text placeholder:text-stone-400 transition-colors focus:border-copper-700 focus:outline-none"
+      />
+      {error && (
+        <p role="alert" className="mt-2 text-sm font-medium text-red-700">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

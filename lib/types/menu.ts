@@ -5,6 +5,8 @@ export interface MenuItem {
   description: string;
   price: { [key: string]: number };
   sizes: string[];
+  /** Each size's id, by lowercase size name: the table's shared list names a dish by size id. */
+  sizeIds?: { [key: string]: string };
   image: string;
   isVeg: boolean | null;
   isAvailable: boolean;

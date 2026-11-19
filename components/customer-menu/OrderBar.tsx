@@ -13,11 +13,13 @@ import { computeReceiptTotals } from "@/lib/utils/receipt";
 import { Stepper } from "./AddControl";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
-import { MAX_NOTE, MAX_QTY, OrderList } from "./useOrderList";
+import { MAX_NOTE, MAX_QTY, type OrderList, type PricedLine } from "./useOrderList";
+import { groupByPerson, personName, shortName } from "./tableSessionApi";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
 /** What the guest's list is called: an order only where it can be sent from the phone. */
-export function listTitle(orderingEnabled: boolean) {
+export function listTitle(orderingEnabled: boolean, shared = false) {
+  if (shared) return "Our order";
   return orderingEnabled ? "Your order" : "Your picks";
 }
 
@@ -62,8 +64,8 @@ export function OrderBar({
           aria-haspopup="dialog"
           aria-label={
             nothingToOrder
-              ? `${listTitle(orderingEnabled)}, ${dishes}`
-              : `${listTitle(orderingEnabled)}, ${dishes}, ${formatPrice(total)}`
+              ? `${listTitle(orderingEnabled, !!order.shared)}, ${dishes}`
+              : `${listTitle(orderingEnabled, !!order.shared)}, ${dishes}, ${formatPrice(total)}`
           }
           className="pointer-events-auto flex h-[3.25rem] w-full items-center gap-3 rounded-full bg-copper-700 px-6 text-white shadow-[0_6px_20px_-6px_rgba(94,59,30,0.55)] transition-[background-color,transform] hover:bg-copper-800 active:scale-[0.985] active:bg-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
         >
@@ -71,7 +73,7 @@ export function OrderBar({
             aria-live="polite"
             className="flex min-w-0 flex-1 items-center gap-2 text-left text-[0.9375rem]"
           >
-            <span className="shrink-0 font-bold">{listTitle(orderingEnabled)}</span>
+            <span className="shrink-0 font-bold">{listTitle(orderingEnabled, !!order.shared)}</span>
             {/* A drawn dot: a text middle dot is too faint at this size. */}
             <span aria-hidden className="size-1 shrink-0 rounded-full bg-white/80" />
             <span className="truncate font-medium tabular-nums opacity-90">{dishes}</span>
@@ -123,6 +125,8 @@ export function OrderSheet({
   const [draft, setDraft] = useState("");
   // Set when a note edit would join two lines above the limit: the editor stays open and says why.
   const [noteError, setNoteError] = useState<string | null>(null);
+  // The friend's dish the captain is about to remove (it takes one more tap, plan 8.1).
+  const [removing, setRemoving] = useState<string | null>(null);
   const startNote = (key: string, note: string | null) => {
     setEditing(key);
     setDraft(note ?? "");
@@ -134,6 +138,148 @@ export function OrderSheet({
       return;
     }
     setEditing(null);
+  };
+
+  // A plain function (not a component): it uses this sheet's note editing state, and a component made
+  // inside another would start over on every keystroke.
+  const renderLine = (line: PricedLine) => {
+    const label = [line.item.name, line.size, line.note].filter(Boolean).join(", ");
+    // On the table's list a friend's dish is read-only, except that the captain may remove it.
+    const editable = line.editable !== false;
+    const friend = order.shared && !line.mine && line.addedBy ? shortName(line.addedBy) : null;
+    return (
+      <li key={line.key} className="flex gap-3.5 py-4">
+        <span className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-stone-100">
+          <DishImage src={line.item.image} kind={line.item.kind} sizes="64px" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-3">
+            <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">{line.item.name}</p>
+            {!line.soldOut && (
+              <span className="shrink-0 text-[0.9375rem] font-bold tabular-nums text-text">
+                {formatPrice(line.unitPrice * line.qty)}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[0.8125rem] text-stone-500">
+            {line.size && <span>{line.size} · </span>}
+            {line.soldOut ? (
+              <span className="font-semibold text-red-700">
+                {line.sizeGone ? "This size is no longer available, please remove" : "Sold out, please remove"}
+              </span>
+            ) : (
+              <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
+            )}
+          </p>
+          {line.note && editing !== line.key && (
+            <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>
+          )}
+          {editing === line.key ? (
+            // Written here when it was missed in the dish sheet, or to change it.
+            <div className="mt-2">
+              <textarea
+                autoFocus
+                rows={2}
+                maxLength={MAX_NOTE}
+                value={draft}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  setNoteError(null);
+                }}
+                aria-label={`Special request for ${line.item.name}`}
+                placeholder={line.item.kind === "drink" ? "E.g. no ice, less sugar" : "E.g. less spicy, no onion"}
+                className="block w-full resize-none rounded-xl border border-stone-200 bg-white px-3 py-2 text-base leading-snug text-text placeholder:text-stone-400 transition-colors focus:border-copper-700 focus:outline-none"
+              />
+              {noteError && (
+                <p role="alert" className="mt-1.5 text-[0.8125rem] font-medium text-red-700">
+                  {noteError}
+                </p>
+              )}
+              <div className="mt-1.5 flex justify-end gap-1">
+                <button
+                  type="button"
+                  onClick={() => setEditing(null)}
+                  className="h-9 rounded-full px-3 text-sm font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={saveNote}
+                  className="h-9 rounded-full bg-copper-700 px-4 text-sm font-semibold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+                >
+                  Save note
+                </button>
+              </div>
+            </div>
+          ) : (line.mine ?? true) ? (
+            <div className="mt-2 flex items-center justify-between gap-3">
+              {line.soldOut ? (
+                <span />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startNote(line.key, line.note)}
+                  className="-ml-1 flex h-9 items-center gap-1.5 rounded-full px-1 text-[0.8125rem] font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                >
+                  <Pencil className="size-3.5" strokeWidth={2.25} aria-hidden />
+                  {line.note ? "Edit note" : "Add a note"}
+                </button>
+              )}
+              <Stepper
+                name={label}
+                qty={line.qty}
+                onChange={(qty) => {
+                  // Removing the last dish closes the sheet for good, so adding a dish
+                  // later doesn't pop it open again over the menu.
+                  if (qty <= 0 && order.lines.length === 1) onOpenChange(false);
+                  order.setQty(line.key, qty);
+                }}
+                className="h-9 bg-copper-50 shadow-none ring-0"
+              />
+            </div>
+          ) : (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 text-[0.8125rem]">
+              <span className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-stone-600">× {line.qty}</span>
+              {editable &&
+                (removing === line.key ? (
+                  <span role="group" aria-label={`Remove ${friend}'s ${line.item.name}?`} className="flex basis-full items-center justify-between gap-1">
+                    <span className="min-w-0 text-stone-600">Remove {friend}&apos;s {line.item.name}?</span>
+                    <span className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setRemoving(null)}
+                      className="h-9 rounded-full px-2.5 font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                    >
+                      Keep
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRemoving(null);
+                        if (order.lines.length === 1) onOpenChange(false);
+                        order.setQty(line.key, 0);
+                      }}
+                      className="h-9 rounded-full bg-red-700 px-3 font-semibold text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2"
+                    >
+                      Remove
+                    </button>
+                    </span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setRemoving(line.key)}
+                    className="h-9 rounded-full px-2.5 font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
+                  >
+                    Remove
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      </li>
+    );
   };
 
   return (
@@ -149,10 +295,11 @@ export function OrderSheet({
           <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-2">
             <div>
               <Dialog.Title className="text-2xl font-extrabold tracking-[-0.02em] text-text">
-                {listTitle(orderingEnabled)}
+                {listTitle(orderingEnabled, !!order.shared)}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-sm text-stone-600">
                 Table {tableNumber} · {items}
+                {order.shared && ` · You are Guest ${order.shared.youGuestNumber}`}
               </Dialog.Description>
             </div>
             <Dialog.Close
@@ -164,116 +311,18 @@ export function OrderSheet({
           </div>
 
           <div data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-none px-5">
-            <ul className="divide-y divide-stone-100">
-              {order.lines.map((line) => {
-                const label = [line.item.name, line.size, line.note].filter(Boolean).join(", ");
-                return (
-                  <li key={line.key} className="flex gap-3.5 py-4">
-                    <span className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-stone-100">
-                      <DishImage src={line.item.image} kind={line.item.kind} sizes="64px" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">
-                          {line.item.name}
-                        </p>
-                        {!line.soldOut && (
-                          <span className="shrink-0 text-[0.9375rem] font-bold tabular-nums text-text">
-                            {formatPrice(line.unitPrice * line.qty)}
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-0.5 text-[0.8125rem] text-stone-500">
-                        {line.size && <span>{line.size} · </span>}
-                        {line.soldOut ? (
-                          <span className="font-semibold text-red-700">
-                            {line.sizeGone
-                              ? "This size is no longer available, please remove"
-                              : "Sold out, please remove"}
-                          </span>
-                        ) : (
-                          <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
-                        )}
-                      </p>
-                      {line.note && editing !== line.key && (
-                        <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">
-                          &ldquo;{line.note}&rdquo;
-                        </p>
-                      )}
-                      {editing === line.key ? (
-                        // Written here when it was missed in the dish sheet, or to change it.
-                        <div className="mt-2">
-                          <textarea
-                            autoFocus
-                            rows={2}
-                            maxLength={MAX_NOTE}
-                            value={draft}
-                            onChange={(e) => {
-                              setDraft(e.target.value);
-                              setNoteError(null);
-                            }}
-                            aria-label={`Special request for ${line.item.name}`}
-                            placeholder={
-                              line.item.kind === "drink"
-                                ? "E.g. no ice, less sugar"
-                                : "E.g. less spicy, no onion"
-                            }
-                            className="block w-full resize-none rounded-xl border border-stone-200 bg-white px-3 py-2 text-base leading-snug text-text placeholder:text-stone-400 transition-colors focus:border-copper-700 focus:outline-none"
-                          />
-                          {noteError && (
-                            <p role="alert" className="mt-1.5 text-[0.8125rem] font-medium text-red-700">
-                              {noteError}
-                            </p>
-                          )}
-                          <div className="mt-1.5 flex justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setEditing(null)}
-                              className="h-9 rounded-full px-3 text-sm font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              onClick={saveNote}
-                              className="h-9 rounded-full bg-copper-700 px-4 text-sm font-semibold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
-                            >
-                              Save note
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="mt-2 flex items-center justify-between gap-3">
-                          {line.soldOut ? (
-                            <span />
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => startNote(line.key, line.note)}
-                              className="-ml-1 flex h-9 items-center gap-1.5 rounded-full px-1 text-[0.8125rem] font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-                            >
-                              <Pencil className="size-3.5" strokeWidth={2.25} aria-hidden />
-                              {line.note ? "Edit note" : "Add a note"}
-                            </button>
-                          )}
-                          <Stepper
-                            name={label}
-                            qty={line.qty}
-                            onChange={(qty) => {
-                              // Removing the last dish closes the sheet for good, so adding a dish
-                              // later doesn't pop it open again over the menu.
-                              if (qty <= 0 && order.lines.length === 1) onOpenChange(false);
-                              order.setQty(line.key, qty);
-                            }}
-                            className="h-9 bg-copper-50 shadow-none ring-0"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
+            {groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
+              <section key={group.person?.guestNumber ?? "own"} aria-label={group.person && order.shared ? personName(group.person, order.shared.youGuestNumber) : undefined}>
+                {order.shared && group.person && (
+                  <h3 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
+                    {personName(group.person, order.shared.youGuestNumber)}
+                  </h3>
+                )}
+                <ul className="divide-y divide-stone-100">
+                  {group.lines.map(renderLine)}
+                </ul>
+              </section>
+            ))}
 
             <div className="flex items-center justify-between border-t border-stone-100 py-1">
               <Dialog.Close className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700">
@@ -282,7 +331,7 @@ export function OrderSheet({
               </Dialog.Close>
               {confirmClear ? (
                 <div role="group" aria-label="Remove all dishes?" className="-mr-1 flex items-center gap-1">
-                  <span className="mr-1 text-sm text-stone-600">Remove all?</span>
+                  <span className="mr-1 text-sm text-stone-600">{order.shared && !order.shared.isCaptain ? "Remove yours?" : "Remove all?"}</span>
                   <button
                     type="button"
                     onClick={() => setConfirmClear(false)}
@@ -307,10 +356,32 @@ export function OrderSheet({
                   onClick={() => setConfirmClear(true)}
                   className="-mr-2 h-11 rounded-full px-2 text-sm font-medium text-stone-500 transition-colors hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
                 >
-                  Clear list
+                  {order.shared && !order.shared.isCaptain ? "Clear my dishes" : "Clear list"}
                 </button>
               )}
             </div>
+
+            {order.shared?.isCaptain && order.shared.members.some((m) => !m.isCaptain) && (
+              <section aria-label="People at this table" className="mb-3 border-t border-stone-100 pt-3">
+                <h3 className="text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">At this table</h3>
+                <ul className="mt-1 divide-y divide-stone-100">
+                  {order.shared.members
+                    .filter((m) => !m.isCaptain)
+                    .map((m) => (
+                      <li key={m.guestNumber} className="flex items-center justify-between gap-3 py-1.5 text-sm">
+                        <span className="min-w-0 truncate text-text">{shortName(m)}</span>
+                        <button
+                          type="button"
+                          onClick={() => void order.shared?.removeMember(m.guestNumber)}
+                          className="h-9 rounded-full px-3 font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
+                        >
+                          Remove from table
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </section>
+            )}
 
             {hasCharges && (
               <section aria-label="Bill details" className="mb-4 rounded-2xl bg-stone-50 px-4 py-3.5">
