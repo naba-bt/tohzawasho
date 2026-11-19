@@ -32,6 +32,11 @@ services:
       - app
     environment:
       CRON_SECRET: ${CRON_SECRET}
+    # The image's HEALTHCHECK asks port 3000 of the app, and this container listens on nothing, so it would
+    # turn unhealthy and `up --wait` in deploy.sh would fail the deploy. The loop cannot hang (every call has
+    # a 20 s timeout) and restart: unless-stopped covers a crash, so no check is needed.
+    healthcheck:
+      disable: true
     command:
       - node
       - -e
