@@ -105,9 +105,12 @@ used between the two containers), and the tick answers are visible with
 docker exec tohzawasho-app-app-1 node -e "fetch('http://127.0.0.1:3000/api/internal/tick',{method:'POST',headers:{authorization:'Bearer '+process.env.CRON_SECRET}}).then(r=>r.text()).then(console.log)"
 ```
 
-The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N,"closedBatches":N,"outbox":{...}}`
-(the outbox part counts rows claimed, sent, retried and failed); `"ran":false` means another tick was
-running. Customer ordering is off by default per restaurant, so the timer can be set up before
+The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N,"closedBatches":N,"finishedBatches":N,
+"pruned":{"outbox":N,"batches":N},"outbox":{...}}` (the outbox part counts rows claimed, sent, retried and failed);
+`"ran":false` means another tick was running. `finishedBatches` are closed batches whose lines are all ready or
+served, now history; `pruned` is the history deleted by retention: sent announcements after 7 days, failed ones
+after 30, finished batches after 7 (a line only forgets which batch it was in), at most 1000 of each kind per
+tick. An announcement that is still pending is never deleted. Customer ordering is off by default per restaurant, so the timer can be set up before
 anyone turns it on.
 
 ## Known limits
