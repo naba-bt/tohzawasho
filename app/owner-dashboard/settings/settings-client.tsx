@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -139,6 +140,9 @@ export default function SettingsClient({
         <p className="text-muted-foreground text-sm">
           Configure tax rates applied to your restaurant orders
         </p>
+        <Link href="/owner-dashboard/setup" className="mt-1 inline-block text-sm font-medium underline">
+          New here? Set up in 3 steps
+        </Link>
       </div>
 
       {/* Tax Settings Card */}
