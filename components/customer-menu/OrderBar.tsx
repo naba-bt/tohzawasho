@@ -2,8 +2,8 @@
 // The bar that stays at the bottom once a dish is picked, and the sheet it opens. It is "Your order"
 // where guests can send orders from their phones, and "Your picks" (a list to show the server)
 // where the restaurant hasn't turned that on.
-// Sending from the phone arrives with the table's shared list (plan 8.1, phase 6); until then the
-// sheet is a tidy list to show the server.
+// On the table's shared list the sheet also sends the order and shows what was sent, line by line; on a
+// phone's own list it is a tidy list to show the server.
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
@@ -14,6 +14,7 @@ import { Stepper } from "./AddControl";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
 import { MAX_NOTE, MAX_QTY, type OrderList, type PricedLine } from "./useOrderList";
+import { AwaitingStaff, SentRounds } from "./OrderSent";
 import { groupByPerson, personName, shortName } from "./tableSessionApi";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
@@ -21,6 +22,11 @@ import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 export function listTitle(orderingEnabled: boolean, shared = false) {
   if (shared) return "Our order";
   return orderingEnabled ? "Your order" : "Your picks";
+}
+
+/** The bar and the sheet are there while there is a list to send or an order that was sent. */
+export function hasList(order: OrderList): boolean {
+  return order.lines.length > 0 || (order.shared?.rounds.length ?? 0) > 0;
 }
 
 export function OrderBar({
@@ -36,16 +42,24 @@ export function OrderBar({
   serviceChargeRate?: number;
   onOpen: () => void;
 }) {
+  if (!hasList(order)) return null;
   // Lines that can't be ordered stay in the list so the guest can remove them: the opener stays too.
-  if (order.lines.length === 0) return null;
-  const nothingToOrder = order.count === 0;
-  const dishes = nothingToOrder
-    ? "Unavailable, please review"
-    : order.count === 1
-      ? "1 item"
-      : `${order.count} items`;
+  const nothingToOrder = order.lines.length > 0 && order.count === 0;
+  // Everything was sent: the bar is the way back to the status of what the table ordered.
+  const sentOnly = order.lines.length === 0 && !!order.shared;
+  const dishes = sentOnly
+    ? order.shared?.status === "awaiting_staff"
+      ? "Waiting for staff"
+      : "Sent"
+    : nothingToOrder
+      ? "Unavailable, please review"
+      : order.count === 1
+        ? "1 item"
+        : `${order.count} items`;
   // The same total as the order sheet (taxes included), so the two never disagree.
-  const total = computeReceiptTotals(order.total, gstRate, serviceChargeRate).total;
+  const total = sentOnly
+    ? (order.shared?.sentTotal ?? 0)
+    : computeReceiptTotals(order.total, gstRate, serviceChargeRate).total;
   // One slim button, the whole width: the count, what it does and the total in one tap target.
   // It stays clear of the dishes' + buttons because the page ends with room for it.
   return (
@@ -91,6 +105,7 @@ export function OrderBar({
 export function OrderSheet({
   order,
   tableNumber,
+  restaurantName = "",
   orderingEnabled = false,
   gstRate = 0,
   serviceChargeRate = 0,
@@ -99,6 +114,7 @@ export function OrderSheet({
 }: {
   order: OrderList;
   tableNumber: string;
+  restaurantName?: string;
   orderingEnabled?: boolean;
   /** The restaurant's rates in percent; a charge at 0 isn't shown. */
   gstRate?: number;
@@ -107,7 +123,17 @@ export function OrderSheet({
   onOpenChange: (open: boolean) => void;
 }) {
   const items =
-    order.count === 0 ? "nothing available to order" : order.count === 1 ? "1 item" : `${order.count} items`;
+    order.lines.length > 0 && order.count === 0
+      ? "nothing available to order"
+      : order.count === 1
+        ? "1 item"
+        : `${order.count} items`;
+  const shared = order.shared;
+  // While the owner confirms the table the list is locked and the screen to show staff takes its place.
+  const awaiting = shared?.status === "awaiting_staff";
+  // The unsent list: always on a phone's own list; on the table's list only while there are dishes on it.
+  const showList = !shared || (order.lines.length > 0 && !awaiting);
+  const captain = shared?.members.find((m) => m.isCaptain);
   const dragRef = useDragToClose(() => onOpenChange(false));
   // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
   const bill = computeReceiptTotals(order.total, gstRate, serviceChargeRate);
@@ -283,7 +309,7 @@ export function OrderSheet({
   };
 
   return (
-    <Dialog.Root open={open && order.lines.length > 0} onOpenChange={onOpenChange}>
+    <Dialog.Root open={open && hasList(order)} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
         {/* z-[51]: see MenuItemSheet; the overlay and the sheet are separate portals. */}
@@ -298,7 +324,8 @@ export function OrderSheet({
                 {listTitle(orderingEnabled, !!order.shared)}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-sm text-stone-600">
-                Table {tableNumber} · {items}
+                Table {tableNumber}
+                {showList && ` · ${items}`}
                 {order.shared && ` · You are Guest ${order.shared.youGuestNumber}`}
               </Dialog.Description>
             </div>
@@ -311,7 +338,8 @@ export function OrderSheet({
           </div>
 
           <div data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-none px-5">
-            {groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
+            {awaiting && <AwaitingStaff tableNumber={tableNumber} />}
+            {showList && groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
               <section key={group.person?.guestNumber ?? "own"} aria-label={group.person && order.shared ? personName(group.person, order.shared.youGuestNumber) : undefined}>
                 {order.shared && group.person && (
                   <h3 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
@@ -324,6 +352,7 @@ export function OrderSheet({
               </section>
             ))}
 
+            {showList && (
             <div className="flex items-center justify-between border-t border-stone-100 py-1">
               <Dialog.Close className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700">
                 <Plus className="size-4" strokeWidth={2.5} aria-hidden />
@@ -360,6 +389,7 @@ export function OrderSheet({
                 </button>
               )}
             </div>
+            )}
 
             {order.shared?.isCaptain && order.shared.members.some((m) => !m.isCaptain) && (
               <section aria-label="People at this table" className="mb-3 border-t border-stone-100 pt-3">
@@ -383,7 +413,7 @@ export function OrderSheet({
               </section>
             )}
 
-            {hasCharges && (
+            {showList && hasCharges && (
               <section aria-label="Bill details" className="mb-4 rounded-2xl bg-stone-50 px-4 py-3.5">
                 <dl className="space-y-2 text-[0.9375rem]">
                   <BillRow label="Subtotal" amount={bill.subtotal} />
@@ -399,26 +429,84 @@ export function OrderSheet({
                 </dl>
               </section>
             )}
+
+            {shared && (
+              <SentRounds
+                rounds={shared.rounds}
+                youGuestNumber={shared.youGuestNumber}
+                onUndo={shared.undoRound}
+                onCancelLine={shared.cancelLine}
+              />
+            )}
           </div>
 
           {/* Always in view: what the table will pay, and what to do with the list. */}
           <div className="border-t border-stone-100 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5">
-            <div className="flex items-baseline justify-between gap-4">
-              <span className="text-base font-bold text-text">
-                Total
-                {hasCharges && (
-                  <span className="ml-1.5 text-[0.8125rem] font-medium text-stone-500">
-                    incl. taxes
-                  </span>
+            {shared && !showList ? (
+              // Before the owner confirms the table nothing is on the bill yet, so there is no total to show.
+              shared.sentTotal !== null && (
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="text-base font-bold text-text">
+                  Sent so far
+                  <span className="ml-1.5 text-[0.8125rem] font-medium text-stone-500">incl. taxes</span>
+                </span>
+                <span className="text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-text">
+                  {formatPrice(shared.sentTotal)}
+                </span>
+              </div>
+              )
+            ) : (
+              <div className="flex items-baseline justify-between gap-4">
+                <span className="text-base font-bold text-text">
+                  {shared ? "To send" : "Total"}
+                  {hasCharges && (
+                    <span className="ml-1.5 text-[0.8125rem] font-medium text-stone-500">
+                      incl. taxes
+                    </span>
+                  )}
+                </span>
+                <span className="text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-text">
+                  {formatPrice(bill.total)}
+                </span>
+              </div>
+            )}
+            {!shared && (
+              <p className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
+                Show this list to your server to place the order.
+              </p>
+            )}
+            {shared && showList && (shared.isCaptain || shared.status === "open") && (
+              <>
+                {/* A guest who sat at table 6 and scanned table 5's sticker sees it here, before sending. */}
+                <p className="mt-3 text-lg font-bold leading-snug text-text">
+                  You are ordering for Table {tableNumber}
+                  {restaurantName && ` at ${restaurantName}`}
+                </p>
+                <button
+                  type="button"
+                  onClick={shared.send}
+                  disabled={shared.sending || order.count === 0}
+                  className="mt-2.5 flex h-12 w-full items-center justify-center rounded-full bg-copper-700 px-6 text-base font-bold text-white transition-colors hover:bg-copper-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+                >
+                  {shared.sending ? "Sending..." : shared.status === "open" ? "Send to kitchen" : "Send order"}
+                </button>
+                {shared.status !== "open" && (
+                  <p className="mt-2 text-[0.8125rem] leading-relaxed text-stone-600">
+                    Staff will confirm your table first. Your order is saved while they do.
+                  </p>
                 )}
-              </span>
-              <span className="text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-text">
-                {formatPrice(bill.total)}
-              </span>
-            </div>
-            <p className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
-              Show this list to your server to place the order.
-            </p>
+              </>
+            )}
+            {shared && showList && !shared.isCaptain && shared.status !== "open" && (
+              <p className="mt-3 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
+                {captain ? shortName(captain) : "The person who started this order"} sends the first order. Add your dishes and they will go with it.
+              </p>
+            )}
+            {shared?.sendError && (
+              <p role="alert" className="mt-2 text-sm font-medium text-red-700">
+                {shared.sendError}
+              </p>
+            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>
