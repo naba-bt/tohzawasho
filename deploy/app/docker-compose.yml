@@ -32,11 +32,20 @@ services:
       - app
     environment:
       CRON_SECRET: ${CRON_SECRET}
-    # The image's HEALTHCHECK asks port 3000 of the app, and this container listens on nothing, so it would
-    # turn unhealthy and `up --wait` in deploy.sh would fail the deploy. The loop cannot hang (every call has
-    # a 20 s timeout) and restart: unless-stopped covers a crash, so no check is needed.
+    # The image's HEALTHCHECK asks port 3000 of the app, and this container listens on nothing, so the
+    # inherited one would turn unhealthy. It cannot just be disabled either: `up --wait` in deploy.sh refuses a
+    # service that has no healthcheck at all. So the loop writes /tmp/tick-alive after every attempt (answered
+    # or not) and the check passes while that file is under 3 minutes old, i.e. while the loop is turning.
     healthcheck:
-      disable: true
+      test:
+        - CMD
+        - node
+        - -e
+        - process.exit(Date.now() - require('fs').statSync('/tmp/tick-alive').mtimeMs < 180000 ? 0 : 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     command:
       - node
       - -e
@@ -51,6 +60,7 @@ services:
             } catch (error) {
               console.error('tick failed:', error.message);
             }
+            require('fs').writeFileSync('/tmp/tick-alive', '');
             await new Promise((resolve) => setTimeout(resolve, 60000));
           }
         })();
