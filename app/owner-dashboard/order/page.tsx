@@ -14,7 +14,7 @@ import OrderClient from "./order-client";
 export default async function OrderPage() {
   const context = await getCurrentUserContext().catch(() => null);
   if (context?.role === "kitchen" || context?.role === "bar") {
-    return <StationScreen station={context.role} businessId={context.businessId} />;
+    return <StationScreen station={context.role} businessId={context.businessId} showConnection />;
   }
 
   const result = await getOrderPageBootstrap().catch(() => null);

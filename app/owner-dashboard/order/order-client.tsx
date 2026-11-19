@@ -11,7 +11,9 @@ import TableGridView from "@/components/order/TableGridView";
 import { OrderError } from "@/components/ui/dashboard-error";
 import { OrderLoading } from "@/components/ui/dashboard-loading";
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
+import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
+import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   playItemReadySound,
@@ -77,6 +79,7 @@ export default function OrderClient({
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
   const [view, setView] = useState<"tables" | "stations" | "serve" | "requests">("tables");
+  useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
   const [requests, setRequests] = useState<RequestsState>({ count: 0, visible: false });
@@ -647,6 +650,7 @@ export default function OrderClient({
 
   return (
     <div className="p-6 space-y-6">
+      <ConnectionBanner />
       {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

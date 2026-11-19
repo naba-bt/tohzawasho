@@ -21,8 +21,9 @@ import {
   type SessionActionResult,
   type SessionBoard,
 } from "@/lib/actions/session/actions";
+import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
-import { playNewOrderSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
 import { endsIn, pendingCount } from "./helpers";
 
@@ -37,6 +38,8 @@ const money = (n: number) => `Nu. ${n.toFixed(2)}`;
 
 
 export type RequestsState = { count: number; visible: boolean };
+
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
 
 type Confirm = { title: string; description: string; label: string; run: () => Promise<void> } | null;
 
@@ -81,7 +84,7 @@ export default function TableRequests({
       ...result.data.resumes.map((c) => c.request_id),
       ...result.data.joins.map((c) => c.request_id),
     ]);
-    if (seen.current && [...ids].some((id) => !seen.current!.has(id))) playNewOrderSound();
+    if (seen.current && [...ids].some((id) => !seen.current!.has(id))) playRequestSound();
     seen.current = ids;
   }, []);
 
@@ -102,6 +105,26 @@ export default function TableRequests({
   }, [refresh]);
 
   useOrderRealtime({ businessId, onSessions: refresh });
+
+  // A request rings again every 60 seconds until the owner taps its card (or answers it), at most 3 more times;
+  // after that only the badge stays, so a flood cannot keep the phone ringing (plan 7.5).
+  const waiting = useMemo(
+    () =>
+      board
+        ? [...board.firstOrders, ...board.largeOrders, ...board.resumes, ...board.joins].map((c) => ({
+            id: c.request_id,
+            kind: "request" as const,
+          }))
+        : [],
+    [board],
+  );
+  const alarm = useAlarm(waiting, ALARM_SOUNDS);
+  const unacknowledged = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
+  useEffect(() => {
+    // Back online: read what was missed (the focus refresh above covers a phone woken from sleep).
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+  }, [refresh]);
 
   const count = pendingCount(board);
   const visible = board !== null && (board.orderingEnabled || count > 0 || board.sessions.length > 0);
@@ -177,7 +200,7 @@ export default function TableRequests({
               const card = item.card;
               const hasTab = card.unpaid_tab_total !== null;
               return (
-                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <Lines lines={card.lines} />
                   {hasTab ? (
                     <>
@@ -239,7 +262,7 @@ export default function TableRequests({
             if (item.kind === "large") {
               const card = item.card;
               return (
-                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <Lines lines={card.lines} />
                   <Buttons>
                     <Primary
@@ -260,7 +283,7 @@ export default function TableRequests({
             if (item.kind === "resume") {
               const card = item.card;
               return (
-                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
                   <p className="mb-1 text-sm text-gray-600">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
                   <Lines lines={card.lines} />
                   <p className="mb-2 text-sm font-medium">Tab so far {money(card.tab_total)}</p>
@@ -281,7 +304,7 @@ export default function TableRequests({
             }
             const card = item.card;
             return (
-              <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
+              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
                 <p className="mb-2 text-sm text-gray-600">Guest {card.guest_number} asked to join and the person ordering has not answered.</p>
                 <Buttons>
                   <Primary
@@ -417,9 +440,33 @@ export default function TableRequests({
   );
 }
 
-function Card({ title, tag, age, ends, now, children }: { title: string; tag: string; age: string; ends: string; now: number; children: React.ReactNode }) {
+function Card({
+  id,
+  fresh,
+  onTap,
+  title,
+  tag,
+  age,
+  ends,
+  now,
+  children,
+}: {
+  id: string;
+  /** Not tapped yet: its alarm is still repeating. */
+  fresh: boolean;
+  onTap: (id: string) => void;
+  title: string;
+  tag: string;
+  age: string;
+  ends: string;
+  now: number;
+  children: React.ReactNode;
+}) {
   return (
-    <article className="rounded-lg border bg-white p-3 shadow-sm">
+    <article
+      onClick={() => onTap(id)}
+      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "ring-2 ring-orange-400" : ""}`}
+    >
       <header className="mb-2 flex items-baseline justify-between gap-2">
         <span className="text-lg font-bold">{title}</span>
         <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">{tag}</span>
