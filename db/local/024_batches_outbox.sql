@@ -26,12 +26,18 @@
 -- migration moves the default and every untouched row (no screen has ever set the value, so a 5 is the old
 -- default and not a choice) to 0 = off. The migration that ships the prep list sets the default back to 5.
 --
--- Safe to run again.
+-- Safe to run again: the switch-off below happens only on the run that creates the batches table. A rerun
+-- after the prep list shipped (default back to 5, owners choosing their own window) leaves every choice alone.
 
 BEGIN;
 
-ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0;
-UPDATE public.business_settings SET batch_window_minutes = 0 WHERE batch_window_minutes = 5;
+DO $$
+BEGIN
+  IF to_regclass('public.batches') IS NULL THEN
+    ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0;
+    UPDATE public.business_settings SET batch_window_minutes = 0 WHERE batch_window_minutes = 5;
+  END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS public.batches (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

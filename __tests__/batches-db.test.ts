@@ -137,6 +137,23 @@ suite("batches and the outbox (real database)", () => {
       expect(rows[0].batch_window_minutes).toBe(0);
     });
 
+    it("running 024 again leaves a window an owner chose, and the default the prep list set, alone", async () => {
+      // what the world looks like after the prep list shipped: default 5, an owner on 5 by choice
+      await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 5`);
+      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 5 WHERE business_id = $1`, [BIZ_A]);
+      try {
+        await db.query(readFileSync(path.join(process.cwd(), "db", "local", "024_batches_outbox.sql"), "utf8"));
+        const { rows } = await db.query(`SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`, [BIZ_A]);
+        expect(rows[0].batch_window_minutes).toBe(5);
+        const def = await db.query(
+          `SELECT column_default FROM information_schema.columns WHERE table_name = 'business_settings' AND column_name = 'batch_window_minutes'`,
+        );
+        expect(def.rows[0].column_default).toBe("5");
+      } finally {
+        await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0`);
+      }
+    });
+
     it("has its foreign key from order_items to batches, checked for the existing rows too", async () => {
       const { rows } = await db.query(`SELECT convalidated FROM pg_constraint WHERE conname = 'order_items_batch_fk'`);
       expect(rows).toEqual([{ convalidated: true }]);
