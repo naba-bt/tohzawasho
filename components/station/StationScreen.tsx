@@ -18,6 +18,7 @@ import {
 } from "@/lib/actions/station/actions";
 import type { Station, StationTicket } from "@/lib/orders/service";
 import { playNewOrderSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import PrepList from "./PrepList";
 import { ticketAgeText } from "@/lib/utils/ticket-age";
 
 const REFRESH_MS = 10_000;
@@ -50,6 +51,14 @@ export default function StationScreen({
   const [cancelFor, setCancelFor] = useState<{ orderId: string; lineId: string } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"tickets" | "prep">("tickets");
+  const [prepSignal, setPrepSignal] = useState(0);
+  // 0 = the owner has not turned the prep list on: no tab, no second bell, the screen is as it was.
+  const [windowMinutes, setWindowMinutes] = useState(0);
+
+  // An announcement can reach this screen more than once (delivery is at least once): the event id says
+  // whether it was already heard, so a batch rings once however many times it is delivered.
+  const heardEvents = useRef<Set<string>>(new Set());
 
   // New pending lines ring once: remember which line ids this screen has already seen.
   const seenLineIds = useRef<Set<string> | null>(null);
@@ -64,6 +73,7 @@ export default function StationScreen({
     setError(null);
     setLoaded(true);
     setTickets(result.tickets);
+    setWindowMinutes(result.windowMinutes);
     const ids = new Set(result.tickets.flatMap((t) => t.lines.map((l) => l.id)));
     if (seenLineIds.current !== null) {
       const fresh = result.tickets.some((t) =>
@@ -91,6 +101,17 @@ export default function StationScreen({
     businessId,
     onInsert: refresh,
     onUpdate: refresh,
+    onStation: (event) => {
+      if (event.station && event.station !== station) return;
+      if (heardEvents.current.has(event.id)) return;
+      heardEvents.current.add(event.id);
+      if (heardEvents.current.size > 500) heardEvents.current.delete(heardEvents.current.values().next().value as string);
+      if (event.kind === "batch_ready" && windowMinutes > 0) {
+        playNewOrderSound();
+        setPrepSignal((n) => n + 1);
+        refresh();
+      }
+    },
   });
 
   const showUndo = (state: UndoState) => {
@@ -165,9 +186,13 @@ export default function StationScreen({
     { key: "ready", title: "Ready", accent: "border-t-green-600" },
   ];
 
+  // An owner who turns the prep list off while a screen shows it sends that screen back to the tickets.
+  const prepOn = windowMinutes > 0;
+  const shown = prepOn ? view : "tickets";
+
   return (
     <div className="flex h-full min-h-0 flex-col p-3 sm:p-4" onClick={primeAudioContext}>
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-3">
         <h1 className="text-xl font-semibold capitalize">{station} orders</h1>
         {error && (
           <p role="alert" className="rounded bg-orange-100 px-3 py-1 text-sm text-orange-800">
@@ -176,7 +201,31 @@ export default function StationScreen({
         )}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible">
+      {prepOn && (
+        <div role="group" aria-label="View" className="mb-3 flex gap-2">
+          {(
+            [
+              ["tickets", "Tickets"],
+              ["prep", "Prep list"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              aria-pressed={shown === key}
+              onClick={() => setView(key)}
+              className={`rounded-lg border px-4 py-2 text-sm font-medium ${
+                shown === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {shown === "prep" && <PrepList station={station} refreshSignal={prepSignal} onChanged={refresh} />}
+
+      <div className={shown === "prep" ? "hidden" : "grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible"}>
         {columns.map((col) => {
           const colTickets = tickets.filter((t) => columnOf(t) === col.key);
           return (

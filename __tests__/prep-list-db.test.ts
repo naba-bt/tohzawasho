@@ -494,7 +494,10 @@ suite("the prep list and batch actions (real database)", () => {
       expect((await batchesService.sendBatchNow({ ...owner, station: "kitchen" })).ok).toBe(true);
     });
 
-    it("leaves batching off for new restaurants: the screens that show it come with the next migration", async () => {
+    it("a restaurant that never chose a window has batching off, and placing an order opens no batch", async () => {
+      await db.query(`DELETE FROM public.business_settings WHERE business_id = $1`, [BIZ_A]);
+      await place([momo(1)]);
+      expect(await db.query(`SELECT 1 FROM public.batches`).then((r) => r.rowCount)).toBe(0);
       const { rows } = await db.query(
         `SELECT column_default FROM information_schema.columns WHERE table_name = 'business_settings' AND column_name = 'batch_window_minutes'`,
       );

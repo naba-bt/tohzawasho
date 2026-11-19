@@ -60,7 +60,21 @@ export default function OwnerStations({ businessId }: { businessId: string | nul
     return () => clearInterval(poll);
   }, [refresh]);
 
-  useOrderRealtime({ businessId, onInsert: refresh, onUpdate: refresh });
+  // A batch announced to the station whose screen is NOT open also rings here (the open screen rings for its
+  // own), once per event id: delivery is at least once.
+  const heardEvents = useRef<Set<string>>(new Set());
+  useOrderRealtime({
+    businessId,
+    onInsert: refresh,
+    onUpdate: refresh,
+    onStation: (event) => {
+      if (event.kind !== "batch_ready" || !event.station || event.station === activeRef.current) return;
+      if (heardEvents.current.has(event.id)) return;
+      heardEvents.current.add(event.id);
+      playNewOrderSound();
+      refresh();
+    },
+  });
 
   const choose = (station: Station) => {
     setChosen(station);

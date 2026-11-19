@@ -13,8 +13,8 @@
 --                        by the foreign key (ON DELETE SET NULL), exactly as 024 says. Each call removes at
 --                        most p_limit rows of each kind, so one tick never holds a long delete.
 --
--- BATCHING STAYS OFF. The default of batch_window_minutes is still 0 here. The migration that turns it back
--- on ships with the screens that show the prep list (the next PR), so no restaurant batches before then.
+-- BATCHING STAYS OFF. The default of batch_window_minutes is still 0 here, and nothing turns it on for a
+-- restaurant: an owner chooses a window on the Settings card (the next PR), so no restaurant batches before.
 --
 -- Safe to run again.
 

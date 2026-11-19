@@ -126,7 +126,7 @@ suite("batches and the outbox (real database)", () => {
   const settle = () => new Promise((r) => setTimeout(r, 150)); // a notification arrives after the statement returns
 
   describe("how it ships", () => {
-    it("starts switched off for every restaurant, old and new, until the prep list exists", async () => {
+    it("starts a new restaurant with batching off: only an owner's choice in Settings turns it on", async () => {
       // beforeEach turned the window on for BIZ_A; a business created now gets the column default
       const user = randomUUID();
       await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, 'c@example.test', 'x')`, [user]);
@@ -137,21 +137,15 @@ suite("batches and the outbox (real database)", () => {
       expect(rows[0].batch_window_minutes).toBe(0);
     });
 
-    it("running 024 again leaves a window an owner chose, and the default the prep list set, alone", async () => {
-      // what the world looks like after the prep list shipped: default 5, an owner on 5 by choice
-      await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 5`);
-      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 5 WHERE business_id = $1`, [BIZ_A]);
-      try {
-        await db.query(readFileSync(path.join(process.cwd(), "db", "local", "024_batches_outbox.sql"), "utf8"));
-        const { rows } = await db.query(`SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`, [BIZ_A]);
-        expect(rows[0].batch_window_minutes).toBe(5);
-        const def = await db.query(
-          `SELECT column_default FROM information_schema.columns WHERE table_name = 'business_settings' AND column_name = 'batch_window_minutes'`,
-        );
-        expect(def.rows[0].column_default).toBe("5");
-      } finally {
-        await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0`);
-      }
+    it("running 024 again leaves a window an owner chose, and the default of 0, alone", async () => {
+      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 10 WHERE business_id = $1`, [BIZ_A]);
+      await db.query(readFileSync(path.join(process.cwd(), "db", "local", "024_batches_outbox.sql"), "utf8"));
+      const { rows } = await db.query(`SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`, [BIZ_A]);
+      expect(rows[0].batch_window_minutes).toBe(10);
+      const def = await db.query(
+        `SELECT column_default FROM information_schema.columns WHERE table_name = 'business_settings' AND column_name = 'batch_window_minutes'`,
+      );
+      expect(def.rows[0].column_default).toBe("0");
     });
 
     it("has its foreign key from order_items to batches, checked for the existing rows too", async () => {

@@ -272,3 +272,49 @@ export async function updateStationSettings(settings: {
     return { success: false, error: "Failed to save the bar settings" };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Batch window (plan 13.2): how long the kitchen's prep list collects orders before it announces a batch
+// ---------------------------------------------------------------------------
+
+const BATCH_WINDOWS = [0, 5, 10, 15] as const;
+export type BatchWindow = (typeof BATCH_WINDOWS)[number];
+
+/** Minutes the prep list collects orders into one batch; 0 is off. Owner only: it is a settings screen. */
+export async function getBatchWindow(): Promise<{ success: boolean; minutes?: number; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const { rows } = await pool.query<{ batch_window_minutes: number }>(
+      `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
+      [access.businessId],
+    );
+    // A missing row means "all defaults": the prep list is off until an owner chooses a window (migration 024).
+    return { success: true, minutes: rows[0]?.batch_window_minutes ?? 0 };
+  } catch (error) {
+    console.error("Error fetching the batch window:", error);
+    return { success: false, error: "Failed to fetch the prep list setting" };
+  }
+}
+
+/** Off, 5, 10 or 15 minutes. A batch already collecting orders keeps the time it opened with. Owner only. */
+export async function updateBatchWindow(minutes: number): Promise<{ success: boolean; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    if (!(BATCH_WINDOWS as readonly number[]).includes(minutes)) {
+      return { success: false, error: "Choose Off, 5, 10 or 15 minutes" };
+    }
+    await pool.query(
+      `INSERT INTO public.business_settings (business_id, batch_window_minutes)
+       VALUES ($1, $2)
+       ON CONFLICT (business_id) DO UPDATE SET batch_window_minutes = $2, updated_at = now()`,
+      [access.businessId, minutes],
+    );
+    revalidatePath("/owner-dashboard/settings");
+    return { success: true };
+  } catch (error) {
+    console.error("Error updating the batch window:", error);
+    return { success: false, error: "Failed to save the prep list setting" };
+  }
+}
