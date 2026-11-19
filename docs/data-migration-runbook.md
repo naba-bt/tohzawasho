@@ -93,10 +93,16 @@ the same `CRON_SECRET` and is off while it is unset (it answers 503). Nothing a 
 sees depends on it being prompt, because every read checks expiry itself and a line placed after a
 batch's time opens the next batch by itself; without the tick, closed tables and expired requests are
 tidied late and a quiet station hears about its last batch late. Two ticks at once are safe (one skips
-the database work; the outbox claims never overlap). Run it every minute from cron on the VPS:
+the database work; the outbox claims never overlap).
+
+The timer is the `tick` service of the app stack (`deploy/app/docker-compose.yml`): a container that runs the
+app image and calls the endpoint once a minute inside the compose network, started by every deploy. No cron
+entry is needed. `deploy.sh` makes a `CRON_SECRET` in the server's `.env` when it has none (it is only ever
+used between the two containers), and the tick answers are visible with
+`docker logs tohzawasho-app-tick-1` (only failures are logged). To run it by hand from the host instead:
 
 ```
-* * * * * curl -fsS -m 20 -X POST -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/internal/tick
+docker exec tohzawasho-app-app-1 node -e "fetch('http://127.0.0.1:3000/api/internal/tick',{method:'POST',headers:{authorization:'Bearer '+process.env.CRON_SECRET}}).then(r=>r.text()).then(console.log)"
 ```
 
 The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N,"closedBatches":N,"outbox":{...}}`
