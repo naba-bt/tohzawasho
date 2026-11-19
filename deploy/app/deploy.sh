@@ -42,6 +42,27 @@ if ! grep -Eq '^CRON_SECRET=.+' .env; then
   echo "generated CRON_SECRET in .env (it protects the tick endpoint)"
 fi
 
+# Push notifications (plan 10): the server's own VAPID key pair. Made once, from the app image's own Node (no
+# extra tool on the server), and kept in .env: a changed key would end every phone's subscription, so an
+# existing pair is never replaced. The private key stays in .env, owner-only, and is never printed.
+if ! grep -Eq '^VAPID_PUBLIC_KEY=.+' .env || ! grep -Eq '^VAPID_PRIVATE_KEY=.+' .env; then
+  keys=$(docker run --rm --entrypoint node "tohzawasho-app:$TAG" -e "
+    const c = require('crypto');
+    const jwk = c.generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey.export({ format: 'jwk' });
+    const part = (s) => Buffer.from(s, 'base64url');
+    console.log(Buffer.concat([Buffer.from([4]), part(jwk.x), part(jwk.y)]).toString('base64url'));
+    console.log(jwk.d);")
+  vapid_public=$(printf '%s\n' "$keys" | sed -n 1p)
+  vapid_private=$(printf '%s\n' "$keys" | sed -n 2p)
+  if [ -z "$vapid_public" ] || [ -z "$vapid_private" ]; then
+    echo "could not generate the push keys; not deploying" >&2
+    exit 1
+  fi
+  sed -i '/^VAPID_PUBLIC_KEY=/d; /^VAPID_PRIVATE_KEY=/d' .env
+  printf '\nVAPID_PUBLIC_KEY=%s\nVAPID_PRIVATE_KEY=%s\n' "$vapid_public" "$vapid_private" >> .env
+  echo "generated the push (VAPID) keys in .env"
+fi
+
 export APP_TAG="$TAG"
 app --profile tools run --rm migrate
 

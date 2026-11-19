@@ -10,6 +10,7 @@
 // screens hide the second by the row's dedupe_key.
 
 import { pool } from "@/lib/db";
+import { pushOutboxRow } from "@/lib/push/service";
 
 // Short enough that a crashed worker's rows come back within the next tick or two, long enough that a
 // normal batch (CLAIM_LIMIT rows, SEND_TIMEOUT_MS each) always finishes inside it.
@@ -81,25 +82,40 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-// The screens' channel: a signal with ids only, which an open station screen answers by asking the
-// server what is new. The row's dedupe_key rides along as the event id the screen deduplicates by.
-// Push (phase 8b) will be a second sender next to this one.
-export const sendToScreens: Sender = async (row) => {
-  if (row.kind === "batch_ready") {
-    // Nothing to prepare, nothing to announce: the batch's lines were all cancelled before it closed.
-    // Read now, not when the batch closed, so a line committed at the last moment still counts.
-    const live = await pool.query(
-      `SELECT 1 FROM public.order_items WHERE batch_id = $1 AND business_id = $2 AND status <> 'cancelled' LIMIT 1`,
-      [row.payload.batch_id, row.business_id],
-    );
-    if (live.rows.length === 0) return;
-  }
+// Nothing to prepare, nothing to announce: the batch's lines were all cancelled before it closed. Read now,
+// not when the batch closed, so a line committed at the last moment still counts.
+async function nothingToAnnounce(row: OutboxRow): Promise<boolean> {
+  if (row.kind !== "batch_ready") return false;
+  const live = await pool.query(
+    `SELECT 1 FROM public.order_items WHERE batch_id = $1 AND business_id = $2 AND status <> 'cancelled' LIMIT 1`,
+    [row.payload.batch_id, row.business_id],
+  );
+  return live.rows.length === 0;
+}
+
+const broadcast: Sender = async (row) => {
   await pool.query(`SELECT pg_notify('station_events', $1)`, [
     JSON.stringify({ id: row.dedupe_key, kind: row.kind, business_id: row.business_id, station: row.station, ...row.payload }),
   ]);
 };
 
-export async function deliverOutbox(send: Sender = sendToScreens): Promise<OutboxResult> {
+// The screens' channel: a signal with ids only, which an open station screen answers by asking the
+// server what is new. The row's dedupe_key rides along as the event id the screen deduplicates by.
+export const sendToScreens: Sender = async (row) => {
+  if (await nothingToAnnounce(row)) return;
+  await broadcast(row);
+};
+
+// Everything a row is announced on: the open screens first (they carry the bell), then the phones with
+// notifications on (phase 8b), best effort. A push that needs another try makes the row retry, which
+// signals the screens again; they hide the second signal by the event id.
+export const sendEverywhere: Sender = async (row) => {
+  if (await nothingToAnnounce(row)) return;
+  await broadcast(row);
+  await pushOutboxRow(row);
+};
+
+export async function deliverOutbox(send: Sender = sendEverywhere): Promise<OutboxResult> {
   const rows = await claimOutbox();
   const result: OutboxResult = { claimed: rows.length, sent: 0, retried: 0, failed: 0 };
   for (const row of rows) {

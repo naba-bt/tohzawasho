@@ -113,6 +113,26 @@ after 30, finished batches after 7 (a line only forgets which batch it was in), 
 tick; `practice` is pretend orders from the owner's "Try it" that nobody ended, removed 3 hours after their last line. An announcement that is still pending is never deleted. Customer ordering is off by default per restaurant, so the timer can be set up before
 anyone turns it on.
 
+### Push notifications
+
+Staff phones can be notified of a new order while the screen is closed (plan 10, phase 8b). The screen's own bell
+and repeating alarm stay the main channel; push is the backup, and best effort (a phone in battery saver may get
+it late or never).
+
+- **Keys.** `deploy.sh` makes the server's VAPID key pair on the first deploy and keeps it in `app/.env`
+  (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`). **Never replace or delete it afterwards**: every phone's subscription
+  is tied to the public key, and each phone would have to turn notifications on again. Back `.env` up with the rest
+  of the server's settings. Without keys, push is simply off.
+- **Speed.** Announcements go out with the tick, so a notification can arrive up to a minute after the order.
+- **Who hears what.** The owner's devices hear every new order (kitchen and bar) and batches; a kitchen login hears
+  the kitchen, a bar login the bar. A waiter has no notification. The text says only "A new order for the kitchen":
+  no dish, name or table.
+- **Subscriptions** are in `push_subscriptions` (at most 5 per person; the oldest goes). A phone that was
+  uninstalled or turned notifications off is forgotten the first time its push service answers 404 or 410.
+- **Which services.** Only the browsers' own push services are accepted as an address (Google, Mozilla, Apple,
+  Microsoft), so a signed-in user cannot make the server call any other address.
+- **Check by hand.** `docker exec tohzawasho-db psql -U <user> <db> -c "select station, count(*), max(last_success_at) from push_subscriptions group by 1"`.
+
 ## Known limits
 
 - Orders placed on Supabase after the final export are not carried over, hence the freeze.
