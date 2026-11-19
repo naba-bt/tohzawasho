@@ -16,6 +16,7 @@ import {
 import PaymentQrCard from "./payment-qr-card";
 import SeparateBarCard from "./separate-bar-card";
 import BatchWindowCard from "./batch-window-card";
+import PracticeCard from "./practice-card";
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
 
@@ -203,6 +204,7 @@ export default function SettingsClient({
 
       <SeparateBarCard />
       <BatchWindowCard />
+      <PracticeCard />
 
       <PaymentQrCard initial={initialPaymentQr} />
     </div>
