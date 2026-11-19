@@ -53,6 +53,32 @@ function clampQty(qty: number): number {
   return Math.max(0, Math.min(MAX_QTY, Math.floor(qty)));
 }
 
+/**
+ * The list after a line's note is changed. The line moves to its noted key; when a line with that
+ * key already exists the two are joined, unless together they pass MAX_QTY: then nothing changes
+ * (ok is false), so a note edit never drops dishes the guest picked.
+ */
+export function changeNote(
+  lines: OrderLine[],
+  key: string,
+  rawNote: string | null,
+): { lines: OrderLine[]; ok: boolean } {
+  const note = cleanNote(rawNote);
+  const line = lines.find((l) => l.key === key);
+  if (!line) return { lines, ok: true };
+  const nextKey = lineKey(line.itemId, line.size, note);
+  if (nextKey === key) return { lines, ok: true };
+  const twin = lines.find((l) => l.key === nextKey);
+  if (!twin) {
+    return { lines: lines.map((l) => (l.key === key ? { ...l, key: nextKey, note } : l)), ok: true };
+  }
+  if (twin.qty + line.qty > MAX_QTY) return { lines, ok: false };
+  return {
+    lines: lines.filter((l) => l.key !== key).map((l) => (l.key === nextKey ? { ...l, qty: twin.qty + line.qty } : l)),
+    ok: true,
+  };
+}
+
 function readStored(storageKey: string): OrderLine[] {
   try {
     const raw = window.localStorage.getItem(storageKey);
@@ -124,23 +150,16 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
   }, []);
 
   // Adding or changing a note after the fact moves the dish to its noted line; when that line
-  // already exists (same dish, size and note), the two are joined.
-  const setNote = useCallback((key: string, rawNote: string | null) => {
-    const note = cleanNote(rawNote);
-    setLines((current) => {
-      const line = current.find((l) => l.key === key);
-      if (!line) return current;
-      const nextKey = lineKey(line.itemId, line.size, note);
-      if (nextKey === key) return current;
-      const twin = current.find((l) => l.key === nextKey);
-      if (twin) {
-        return current
-          .filter((l) => l.key !== key)
-          .map((l) => (l.key === nextKey ? { ...l, qty: clampQty(l.qty + line.qty) } : l));
-      }
-      return current.map((l) => (l.key === key ? { ...l, key: nextKey, note } : l));
-    });
-  }, []);
+  // already exists (same dish, size and note), the two are joined. Returns false, and leaves the
+  // list as it was, when the join would pass MAX_QTY.
+  const setNote = useCallback(
+    (key: string, rawNote: string | null): boolean => {
+      const result = changeNote(lines, key, rawNote);
+      if (result.ok) setLines((current) => changeNote(current, key, rawNote).lines);
+      return result.ok;
+    },
+    [lines],
+  );
 
   const clear = useCallback(() => setLines([]), []);
 
