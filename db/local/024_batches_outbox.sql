@@ -21,13 +21,14 @@
 -- outside any transaction and marks them sent. Delivery is at least once; screens hide duplicates by
 -- dedupe_key, which is also unique here so the same event can never be queued twice.
 --
--- BATCHING SHIPS SWITCHED OFF. batch_window_minutes defaulted to 5 (015), so every restaurant would have
--- started batching the moment this deployed, with nothing to show for it until the prep list exists. This
--- migration moves the default and every untouched row (no screen has ever set the value, so a 5 is the old
--- default and not a choice) to 0 = off. The migration that ships the prep list sets the default back to 5.
+-- BATCHING SHIPS SWITCHED OFF, AND STAYS OFF UNTIL AN OWNER CHOOSES. batch_window_minutes defaulted to 5
+-- (015), so every restaurant would have started batching the moment this deployed, with nothing to show for
+-- it. This migration moves the default and every untouched row (no screen has ever set the value, so a 5 is
+-- the old default and not a choice) to 0 = off. No later migration turns it back on: live restaurants keep
+-- today's behaviour (plan 16, step 4) and an owner picks 5, 10 or 15 minutes on the Settings card.
 --
 -- Safe to run again: the switch-off below happens only on the run that creates the batches table. A rerun
--- after the prep list shipped (default back to 5, owners choosing their own window) leaves every choice alone.
+-- after owners chose their own window leaves every choice alone.
 
 BEGIN;
 

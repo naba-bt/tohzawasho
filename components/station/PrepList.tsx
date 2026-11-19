@@ -41,7 +41,7 @@ export default function PrepList({
   const [batches, setBatches] = useState<PrepBatch[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [windowMinutes, setWindowMinutes] = useState(5);
+  const [windowMinutes, setWindowMinutes] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState<Undo | null>(null);

@@ -80,7 +80,8 @@ export default function BatchWindowCard() {
           </div>
           <p className="text-xs text-muted-foreground">
             Orders always reach the kitchen at once; this only decides how they are grouped on the prep list.
-            Off means no groups.
+            Off means no groups, no Prep list tab and no extra bell. With a window on, the station rings
+            again when a batch is sent.
           </p>
           <Button onClick={save} disabled={isPending || chosen === saved} className="w-full">
             {isPending ? "Saving..." : "Save prep list setting"}

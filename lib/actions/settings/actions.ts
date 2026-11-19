@@ -289,8 +289,8 @@ export async function getBatchWindow(): Promise<{ success: boolean; minutes?: nu
       `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
       [access.businessId],
     );
-    // A missing row means "all defaults" (migration 015): the column default is 5.
-    return { success: true, minutes: rows[0]?.batch_window_minutes ?? 5 };
+    // A missing row means "all defaults": the prep list is off until an owner chooses a window (migration 024).
+    return { success: true, minutes: rows[0]?.batch_window_minutes ?? 0 };
   } catch (error) {
     console.error("Error fetching the batch window:", error);
     return { success: false, error: "Failed to fetch the prep list setting" };

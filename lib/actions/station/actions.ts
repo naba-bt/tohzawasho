@@ -78,14 +78,30 @@ function invalidateMenu(businessId: string) {
   revalidatePath("/owner-dashboard/menu-setup");
 }
 
+// The restaurant's prep list window, 0 = off. A missing row means the defaults, which is off (migration 024):
+// a restaurant batches only after its owner chose a window in Settings.
+async function readWindowMinutes(businessId: string): Promise<number> {
+  const { rows } = await pool.query<{ batch_window_minutes: number }>(
+    `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
+    [businessId],
+  );
+  return rows[0]?.batch_window_minutes ?? 0;
+}
+
+// windowMinutes tells the screen whether to show the Prep list tab at all.
 export async function getStationQueue(
   station?: Station,
-): Promise<{ success: true; station: Station; tickets: StationTicket[] } | { success: false; error: string }> {
+): Promise<
+  { success: true; station: Station; tickets: StationTicket[]; windowMinutes: number } | { success: false; error: string }
+> {
   try {
     const caller = await stationCaller(station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const tickets = await readStationQueue(caller.businessId, caller.station);
-    return { success: true, station: caller.station, tickets };
+    const [tickets, windowMinutes] = await Promise.all([
+      readStationQueue(caller.businessId, caller.station),
+      readWindowMinutes(caller.businessId),
+    ]);
+    return { success: true, station: caller.station, tickets, windowMinutes };
   } catch (error) {
     console.error("Error reading station queue:", error);
     return { success: false, error: "Failed to load the queue" };
@@ -101,15 +117,11 @@ export async function getPrepList(
   try {
     const caller = await stationCaller(station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const [batches, window] = await Promise.all([
+    const [batches, windowMinutes] = await Promise.all([
       readPrepList(caller.businessId, caller.station),
-      pool.query<{ batch_window_minutes: number }>(
-        `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
-        [caller.businessId],
-      ),
+      readWindowMinutes(caller.businessId),
     ]);
-    // 0 is "Off". A missing row means the defaults of migration 015/027: 5 minutes.
-    return { success: true, station: caller.station, batches, windowMinutes: window.rows[0]?.batch_window_minutes ?? 5 };
+    return { success: true, station: caller.station, batches, windowMinutes };
   } catch (error) {
     console.error("Error reading the prep list:", error);
     return { success: false, error: "Failed to load the prep list" };
