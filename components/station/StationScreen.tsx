@@ -11,6 +11,7 @@ import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
+import PushToggle from "@/components/staff/PushToggle";
 import {
   advanceTicket,
   cancelLine,
@@ -47,12 +48,13 @@ const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
 export default function StationScreen({
   station,
   businessId,
-  showConnection = false,
+  standalone = false,
 }: {
   station: Station;
   businessId: string | null;
-  // The owner's page already shows the connection banner above the stations; a kitchen or bar login does not.
-  showConnection?: boolean;
+  // A kitchen or bar login sees this screen on its own and gets the connection banner and the notification
+  // switch here. The owner's page already shows both above the stations, so inside it they are not repeated.
+  standalone?: boolean;
 }) {
   const [tickets, setTickets] = useState<StationTicket[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -228,7 +230,8 @@ export default function StationScreen({
         )}
       </div>
 
-      {showConnection && <ConnectionBanner />}
+      {standalone && <ConnectionBanner />}
+      {standalone && <PushToggle />}
 
       {unheardTickets > 0 && (
         <div

@@ -12,6 +12,7 @@ import { OrderError } from "@/components/ui/dashboard-error";
 import { OrderLoading } from "@/components/ui/dashboard-loading";
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
+import PushToggle from "@/components/staff/PushToggle";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -651,6 +652,7 @@ export default function OrderClient({
   return (
     <div className="p-6 space-y-6">
       <ConnectionBanner />
+      <PushToggle />
       {/* Page header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
