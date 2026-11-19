@@ -79,7 +79,7 @@ suite("customer endpoints (real database)", () => {
       await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
       await admin.end();
     }
-  });
+  }, 30_000); // the pool and the drop can be slow when the whole suite runs at once
 
   beforeEach(async () => {
     await db.query(

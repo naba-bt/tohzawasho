@@ -86,17 +86,22 @@ curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/
 ```
 
 `POST /api/internal/tick` is the once-a-minute runner for customer ordering (it closes tables whose time
-ran out and marks requests nobody answered). It uses the same `CRON_SECRET` and is off while it is unset
-(it answers 503). Nothing a customer or the owner sees depends on it being prompt, because every read
-checks expiry itself; without it, closed tables and expired requests are tidied late. Two ticks at once
-are safe (one skips). Run it every minute from cron on the VPS:
+ran out and marks requests nobody answered). It also closes the kitchen's and the bar's prep-list batches
+whose window ran out, and delivers the queued station announcements (the notification outbox: rows are
+claimed with a two-minute lease, so a tick that crashed halfway is picked up by the next one). It uses
+the same `CRON_SECRET` and is off while it is unset (it answers 503). Nothing a customer or the owner
+sees depends on it being prompt, because every read checks expiry itself and a line placed after a
+batch's time opens the next batch by itself; without the tick, closed tables and expired requests are
+tidied late and a quiet station hears about its last batch late. Two ticks at once are safe (one skips
+the database work; the outbox claims never overlap). Run it every minute from cron on the VPS:
 
 ```
 * * * * * curl -fsS -m 20 -X POST -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/internal/tick
 ```
 
-The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N}`; `"ran":false` means another
-tick was running. Customer ordering is off by default per restaurant, so the timer can be set up before
+The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N,"closedBatches":N,"outbox":{...}}`
+(the outbox part counts rows claimed, sent, retried and failed); `"ran":false` means another tick was
+running. Customer ordering is off by default per restaurant, so the timer can be set up before
 anyone turns it on.
 
 ## Known limits

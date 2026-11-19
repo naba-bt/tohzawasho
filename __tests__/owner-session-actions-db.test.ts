@@ -377,11 +377,11 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       const draft = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
       if (!draft.ok) throw new Error(draft.reason);
       await expireEverything();
-      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1, expiredRequests: 0 });
       const closed = (await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows;
       expect(closed).toEqual([{ status: "closed", close_reason: "draft_ended" }]);
       expect((await db.query(`SELECT nickname FROM public.table_session_devices`)).rows).toEqual([{ nickname: null }]);
-      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 0, expiredRequests: 0 });
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 0, expiredRequests: 0 });
     });
 
     it("a session that cannot be closed does not stop the others, and is tried again on the next tick", async () => {
@@ -399,7 +399,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
           FOR EACH ROW WHEN (OLD.table_id = '${T1}' AND NEW.status = 'closed') EXECUTE FUNCTION public.test_refuse_close();`);
       const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
       try {
-        expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+        expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1, expiredRequests: 0 });
         expect(logged).toHaveBeenCalledWith(expect.stringContaining("[sweep] session"), expect.anything());
       } finally {
         logged.mockRestore();
@@ -409,7 +409,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await state()).toEqual({ [T1]: "draft", [T2]: "closed" });
 
       await db.query(`DROP TRIGGER test_refuse_close ON public.table_sessions; DROP FUNCTION public.test_refuse_close()`);
-      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1, expiredRequests: 0 });
       expect(await state()).toEqual({ [T1]: "closed", [T2]: "closed" });
     });
 
@@ -465,7 +465,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
 
       const ok = await post({ authorization: "Bearer s3cret-value" });
       expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ ok: true, ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await ok.json()).toMatchObject({ ok: true, ran: true, closedSessions: 1, expiredRequests: 0 });
     });
   });
 });
