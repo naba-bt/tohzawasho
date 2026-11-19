@@ -6,8 +6,11 @@
 // updates come from the existing per-business stream; a 10-second refresh runs regardless, so a
 // dropped connection degrades to polling instead of an error (rule 8).
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
+import { useWakeLock } from "@/lib/hooks/useWakeLock";
+import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import {
   advanceTicket,
   cancelLine,
@@ -17,7 +20,7 @@ import {
   undoTicket,
 } from "@/lib/actions/station/actions";
 import type { Station, StationTicket } from "@/lib/orders/service";
-import { playNewOrderSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import PrepList from "./PrepList";
 import { ticketAgeText } from "@/lib/utils/ticket-age";
 
@@ -36,12 +39,20 @@ function columnOf(ticket: StationTicket): "new" | "preparing" | "ready" {
   return "ready";
 }
 
+// The alarm follows the waiting LINES, not the ticket: tapping a ticket acknowledges the lines it has now, so
+// a second round on the same table is new to tap, while cancelling one of two waiting lines raises nothing.
+const waitingLineIds = (ticket: StationTicket) => ticket.lines.filter((l) => l.status === "pending").map((l) => l.id);
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+
 export default function StationScreen({
   station,
   businessId,
+  showConnection = false,
 }: {
   station: Station;
   businessId: string | null;
+  // The owner's page already shows the connection banner above the stations; a kitchen or bar login does not.
+  showConnection?: boolean;
 }) {
   const [tickets, setTickets] = useState<StationTicket[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +94,22 @@ export default function StationScreen({
     }
     seenLineIds.current = ids;
   }, [station]);
+
+  // New tickets ring again every 60 seconds until someone taps them (plan 9.5 rule 5). The screen stays awake
+  // while it is open (rule 6), and catches up the moment the connection returns.
+  const waiting = useMemo(
+    () => tickets.flatMap(waitingLineIds).map((id) => ({ id, kind: "order" as const })),
+    [tickets],
+  );
+  const alarm = useAlarm(waiting, ALARM_SOUNDS);
+  const unheard = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
+  const isUnheard = (ticket: StationTicket) => waitingLineIds(ticket).some((id) => unheard.has(id));
+  const unheardTickets = tickets.filter(isUnheard).length;
+  useWakeLock();
+  useEffect(() => {
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+  }, [refresh]);
 
   // First load, the 10-second fallback refresh, and the minute counter on every ticket.
   useEffect(() => {
@@ -201,6 +228,25 @@ export default function StationScreen({
         )}
       </div>
 
+      {showConnection && <ConnectionBanner />}
+
+      {unheardTickets > 0 && (
+        <div
+          role="status"
+          className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-orange-100 px-3 py-2 text-orange-900"
+        >
+          <span className="font-semibold">
+            {unheardTickets} new {unheardTickets === 1 ? "order" : "orders"}. The bell rings again until you tap.
+          </span>
+          <button
+            onClick={alarm.acknowledgeAll}
+            className="h-12 shrink-0 rounded-lg bg-orange-500 px-5 font-semibold text-white active:bg-orange-600"
+          >
+            Got it
+          </button>
+        </div>
+      )}
+
       {prepOn && (
         <div role="group" aria-label="View" className="mb-3 flex gap-2">
           {(
@@ -242,7 +288,11 @@ export default function StationScreen({
                   <p className="px-2 py-6 text-center text-sm text-gray-400">Nothing here</p>
                 )}
                 {colTickets.map((ticket) => (
-                  <article key={ticket.order_id} className="rounded-lg border bg-white p-3 shadow-sm">
+                  <article
+                    key={ticket.order_id}
+                    onClick={() => alarm.acknowledge(...waitingLineIds(ticket))}
+                    className={`rounded-lg border bg-white p-3 shadow-sm ${isUnheard(ticket) ? "ring-2 ring-orange-400" : ""}`}
+                  >
                     <header className="mb-2 flex items-baseline justify-between">
                       <span className="text-lg font-bold">Table {ticket.table_number}</span>
                       <span className="text-sm text-gray-500">

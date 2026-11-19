@@ -131,6 +131,19 @@ export function playNewOrderSound() {
 }
 
 /**
+ * Three soft notes, up and back down (a different shape and timbre from the new-order pings): a customer
+ * or table is asking the owner something.
+ */
+export function playRequestSound() {
+  playTones([
+    { frequency: 523, duration: 0.14, offset: 0, type: "triangle", volume: 0.45 },
+    { frequency: 698, duration: 0.14, offset: 0.17, type: "triangle", volume: 0.45 },
+    { frequency: 523, duration: 0.2, offset: 0.34, type: "triangle", volume: 0.45 },
+  ]);
+  vibrate([60, 40, 60, 40, 120]);
+}
+
+/**
  * Single bright ping — an item is ready for pickup.
  */
 export function playItemReadySound() {
