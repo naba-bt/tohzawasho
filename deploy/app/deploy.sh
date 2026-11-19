@@ -33,10 +33,19 @@ if ! ( umask 077; docker exec tohzawasho-db sh -c 'pg_dump -U "$POSTGRES_USER" "
 fi
 ls -1t ../backups/pre-*.sql.gz | tail -n +11 | xargs -r rm --
 
+# The tick (compose service "tick") and the app share CRON_SECRET. If .env has none yet, make one: it is
+# only ever sent from the tick container to the app inside the compose network, so nobody has to know it.
+if ! grep -Eq '^CRON_SECRET=.+' .env; then
+  secret=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+  sed -i '/^CRON_SECRET=/d' .env
+  printf '\nCRON_SECRET=%s\n' "$secret" >> .env
+  echo "generated CRON_SECRET in .env (it protects the tick endpoint)"
+fi
+
 export APP_TAG="$TAG"
 app --profile tools run --rm migrate
 
-if app up -d --wait --wait-timeout 120 app caddy; then
+if app up -d --wait --wait-timeout 120 app tick caddy; then
   docker tag "tohzawasho-app:$TAG" tohzawasho-app:latest
   echo "deployed $TAG"
 else
@@ -45,7 +54,7 @@ else
   if [ -n "$PREV" ] && [ "$PREV" != "$TAG" ]; then
     echo "rolling back to $PREV" >&2
     docker tag "tohzawasho-app:$PREV" tohzawasho-app:latest
-    APP_TAG="$PREV" app up -d --wait app caddy
+    APP_TAG="$PREV" app up -d --wait app tick caddy
   fi
   exit 1
 fi

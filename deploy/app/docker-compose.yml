@@ -20,6 +20,42 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
+  # The once-a-minute job runner (plan 14.8): closes tables and batches whose time ran out and delivers the
+  # queued station announcements by calling the app's tick endpoint with CRON_SECRET. It runs the app image
+  # (Node is already there) and talks to the app inside the compose network, so it needs no host cron and
+  # no root. Each call waits for the last one to finish; a failed call is logged and the next minute tries
+  # again, so the loop never exits.
+  tick:
+    image: tohzawasho-app:${APP_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      CRON_SECRET: ${CRON_SECRET}
+    # The image's HEALTHCHECK asks port 3000 of the app, and this container listens on nothing, so it would
+    # turn unhealthy and `up --wait` in deploy.sh would fail the deploy. The loop cannot hang (every call has
+    # a 20 s timeout) and restart: unless-stopped covers a crash, so no check is needed.
+    healthcheck:
+      disable: true
+    command:
+      - node
+      - -e
+      - |
+        const url = 'http://app:3000/api/internal/tick';
+        const headers = { authorization: 'Bearer ' + process.env.CRON_SECRET };
+        (async () => {
+          for (;;) {
+            try {
+              const res = await fetch(url, { method: 'POST', headers, signal: AbortSignal.timeout(20000) });
+              if (!res.ok) console.error('tick answered', res.status);
+            } catch (error) {
+              console.error('tick failed:', error.message);
+            }
+            await new Promise((resolve) => setTimeout(resolve, 60000));
+          }
+        })();
+    logging: *logging
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
