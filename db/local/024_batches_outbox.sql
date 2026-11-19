@@ -21,9 +21,17 @@
 -- outside any transaction and marks them sent. Delivery is at least once; screens hide duplicates by
 -- dedupe_key, which is also unique here so the same event can never be queued twice.
 --
+-- BATCHING SHIPS SWITCHED OFF. batch_window_minutes defaulted to 5 (015), so every restaurant would have
+-- started batching the moment this deployed, with nothing to show for it until the prep list exists. This
+-- migration moves the default and every untouched row (no screen has ever set the value, so a 5 is the old
+-- default and not a choice) to 0 = off. The migration that ships the prep list sets the default back to 5.
+--
 -- Safe to run again.
 
 BEGIN;
+
+ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0;
+UPDATE public.business_settings SET batch_window_minutes = 0 WHERE batch_window_minutes = 5;
 
 CREATE TABLE IF NOT EXISTS public.batches (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -42,12 +50,14 @@ CREATE INDEX IF NOT EXISTS batches_business_station_closed_idx
   ON public.batches (business_id, station, closed_at DESC);
 
 -- order_items.batch_id has existed since 013 without a table to point at. Deleting a batch never deletes a
--- line (billed history), it only forgets which window it was in.
+-- line (billed history), it only forgets which window it was in. Added NOT VALID: new rows are checked at
+-- once, and the check of the existing rows (which would otherwise hold a lock on every line while it reads
+-- them all) is done by 025_batches_validate.sql in its own transaction.
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'order_items_batch_fk') THEN
     ALTER TABLE public.order_items
-      ADD CONSTRAINT order_items_batch_fk FOREIGN KEY (batch_id) REFERENCES public.batches(id) ON DELETE SET NULL;
+      ADD CONSTRAINT order_items_batch_fk FOREIGN KEY (batch_id) REFERENCES public.batches(id) ON DELETE SET NULL NOT VALID;
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS order_items_batch_idx ON public.order_items (batch_id) WHERE batch_id IS NOT NULL;
@@ -78,12 +88,20 @@ RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
   closed_count integer;
 BEGIN
-  WITH closed AS (
-    UPDATE public.batches b
-       SET status = 'sent', closed_at = now()
+  -- The rows are locked in a fixed order (restaurant, then kitchen before bar) so that two callers closing
+  -- both stations can never each hold one and wait for the other.
+  WITH due AS (
+    SELECT b.id FROM public.batches b
      WHERE b.status = 'open' AND b.closes_at <= now()
        AND (p_business IS NULL OR b.business_id = p_business)
        AND (p_station IS NULL OR b.station = p_station)
+     ORDER BY b.business_id, (b.station <> 'kitchen'), b.id
+       FOR UPDATE
+  ), closed AS (
+    UPDATE public.batches b
+       SET status = 'sent', closed_at = now()
+      FROM due
+     WHERE b.id = due.id AND b.status = 'open' AND b.closes_at <= now()
     RETURNING b.id, b.business_id, b.station
   ), queued AS (
     INSERT INTO public.notification_outbox (business_id, kind, station, payload, dedupe_key)
@@ -99,6 +117,14 @@ $$;
 
 -- The open batch a line placed now belongs to, opening one when there is none. Null when the restaurant
 -- has batching off (batch_window_minutes = 0).
+--
+-- Most lines find their batch already open and running, and join it without taking any lock. Only a line
+-- that has to close a window or open a new one takes the restaurant's batch lock, held until its
+-- transaction ends. That serialises the rare work per restaurant, so two orders that each place a kitchen
+-- and a bar line can never meet halfway (each holding one batch, one waiting on a batch the other is
+-- creating or closing), which Postgres would settle by aborting one order's placement. The lock is
+-- taken before any batch row is touched, and the rows are always taken kitchen first (close_due_batches),
+-- so there is one order of waiting and no cycle.
 CREATE OR REPLACE FUNCTION public.assign_batch(p_business uuid, p_station text)
 RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE
@@ -108,17 +134,21 @@ BEGIN
   SELECT batch_window_minutes INTO window_minutes FROM public.business_settings WHERE business_id = p_business;
   IF coalesce(window_minutes, 0) <= 0 THEN RETURN NULL; END IF;
 
-  -- A window that ran out is closed first (and announced) so this line opens the next one, even when no
-  -- tick has come yet. Another caller closing it at the same moment makes this a no-op: the UPDATE
-  -- re-checks the row once it is unlocked.
-  PERFORM public.close_due_batches(p_business, p_station);
+  SELECT id INTO batch FROM public.batches
+   WHERE business_id = p_business AND station = p_station AND status = 'open' AND closes_at > now();
+  IF batch IS NOT NULL THEN RETURN batch; END IF;
 
-  INSERT INTO public.batches (business_id, station, closes_at)
-  VALUES (p_business, p_station, now() + make_interval(mins => window_minutes))
-  ON CONFLICT (business_id, station) WHERE status = 'open' DO NOTHING
-  RETURNING id INTO batch;
+  PERFORM pg_advisory_xact_lock(hashtext('tohzawasho:batches'), hashtext(p_business::text));
+  -- A window that ran out is closed first (and announced) so this line opens the next one, even when no
+  -- tick has come yet. Both stations' due windows are closed together, in one fixed order.
+  PERFORM public.close_due_batches(p_business);
+
+  -- Looked at again: another order may have opened the batch while this one waited for the lock.
+  SELECT id INTO batch FROM public.batches WHERE business_id = p_business AND station = p_station AND status = 'open';
   IF batch IS NULL THEN
-    SELECT id INTO batch FROM public.batches WHERE business_id = p_business AND station = p_station AND status = 'open';
+    INSERT INTO public.batches (business_id, station, closes_at)
+    VALUES (p_business, p_station, now() + make_interval(mins => window_minutes))
+    RETURNING id INTO batch;
   END IF;
   RETURN batch;
 END;

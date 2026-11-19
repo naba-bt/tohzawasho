@@ -70,7 +70,7 @@ suite("batches and the outbox (real database)", () => {
       await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
       await admin.end();
     }
-  });
+  }, 30_000);
 
   beforeEach(async () => {
     await db.query(
@@ -100,6 +100,8 @@ suite("batches and the outbox (real database)", () => {
       `INSERT INTO public.menu_items (id, category_id, name, station) VALUES ($1, $3, 'Pork Momo', NULL), ($2, $4, 'Red Panda', NULL)`,
       [MOMO, BEER, CAT_FOOD, CAT_DRINKS],
     );
+    // Batching ships switched off (the column default is 0) until the prep list exists; these tests need it on.
+    await db.query(`UPDATE public.business_settings SET batch_window_minutes = 5 WHERE business_id = $1`, [BIZ_A]);
     heard = [];
   });
 
@@ -122,6 +124,24 @@ suite("batches and the outbox (real database)", () => {
   const overdue = (id?: string) =>
     db.query(`UPDATE public.batches SET closes_at = now() - interval '1 second' WHERE status = 'open' AND ($1::uuid IS NULL OR id = $1)`, [id ?? null]);
   const settle = () => new Promise((r) => setTimeout(r, 150)); // a notification arrives after the statement returns
+
+  describe("how it ships", () => {
+    it("starts switched off for every restaurant, old and new, until the prep list exists", async () => {
+      // beforeEach turned the window on for BIZ_A; a business created now gets the column default
+      const user = randomUUID();
+      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, 'c@example.test', 'x')`, [user]);
+      await db.query(`INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login) VALUES ($1, 'Cafe c', '17000000', 'restaurant-owner', 'approved', false)`, [user]);
+      const biz = randomUUID();
+      await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate) VALUES ($1, $2, 'cafe', 'Thimphu', 0, 0)`, [biz, user]);
+      const { rows } = await db.query(`SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`, [biz]);
+      expect(rows[0].batch_window_minutes).toBe(0);
+    });
+
+    it("has its foreign key from order_items to batches, checked for the existing rows too", async () => {
+      const { rows } = await db.query(`SELECT convalidated FROM pg_constraint WHERE conname = 'order_items_batch_fk'`);
+      expect(rows).toEqual([{ convalidated: true }]);
+    });
+  });
 
   describe("which window a line falls in", () => {
     it("opens a batch with the first line and puts the next lines of that station in it", async () => {
@@ -178,6 +198,49 @@ suite("batches and the outbox (real database)", () => {
       await db.query(`UPDATE public.order_items SET status = 'pending'`); // the owner's Accept
       expect((await lineBatches())[0].batch_id).toBe(original); // the same open window
     });
+  });
+
+  describe("two orders placing both stations at once", () => {
+    // Each transaction places a kitchen line and a bar line, in opposite orders, with a pause between so the
+    // two really interleave. Taking the two batches in different orders would be a deadlock, and Postgres
+    // aborts one order's placement: a customer would lose an order.
+    async function bothWays() {
+      const pool = (await import("@/lib/db")).pool;
+      const run = async (stations: string[]) => {
+        const client = await pool.connect();
+        try {
+          await client.query("BEGIN");
+          for (const station of stations) {
+            await client.query(`SELECT public.assign_batch($1, $2)`, [BIZ_A, station]);
+            await client.query(`SELECT pg_sleep(0.02)`);
+          }
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK").catch(() => {});
+          throw error;
+        } finally {
+          client.release();
+        }
+      };
+      await Promise.all([run(["bar", "kitchen"]), run(["kitchen", "bar"]), run(["bar", "kitchen"]), run(["kitchen", "bar"])]);
+    }
+
+    it("never deadlocks when both stations need a new batch", async () => {
+      for (let round = 0; round < 10; round++) {
+        await db.query(`DELETE FROM public.batches`);
+        await bothWays();
+      }
+      expect((await batches()).map((b) => b.station).sort()).toEqual(["bar", "kitchen"]);
+    }, 30_000);
+
+    it("never deadlocks when both stations' windows have just run out", async () => {
+      for (let round = 0; round < 10; round++) {
+        await db.query(`DELETE FROM public.batches`);
+        await db.query(`INSERT INTO public.batches (business_id, station, closes_at) VALUES ($1, 'kitchen', now() - interval '1 second'), ($1, 'bar', now() - interval '1 second')`, [BIZ_A]);
+        await bothWays();
+        expect((await batches()).filter((b) => b.status === "open")).toHaveLength(2);
+      }
+    }, 30_000);
   });
 
   describe("who closes a batch", () => {
