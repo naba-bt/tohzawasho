@@ -103,6 +103,11 @@ jobs:
 
       - run: npm ci
 
+      # A compose file that does not parse fails every compose command in deploy.sh, the migrate step
+      # included, so it is caught here, before the image is built and sent. Unset variables only warn.
+      - name: Check the compose file
+        run: docker compose --env-file deploy/app/env.example -f deploy/app/docker-compose.yml config -q
+
       - name: Test
         run: npm test
 
