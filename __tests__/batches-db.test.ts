@@ -55,6 +55,9 @@ suite("batches and the outbox (real database)", () => {
     listener.on("notification", (m) => {
       if (m.payload) heard.push(JSON.parse(m.payload));
     });
+    // These suites are about the batch announcements, which share the outbox with the "new order" announcements
+    // of migration 029 (tested in push-db.test.ts). Those are switched off here so the counts below stay about batches.
+    await db.query(`ALTER TABLE public.order_items DISABLE TRIGGER order_items_announce_new_lines_insert, DISABLE TRIGGER order_items_announce_new_lines_update`);
     service = await import("@/lib/orders/service");
     outbox = await import("@/lib/jobs/outbox");
     tick = await import("@/lib/jobs/tick");

@@ -48,6 +48,9 @@ suite("the prep list and batch actions (real database)", () => {
     await db.connect();
     const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
+    // These suites are about the batch announcements, which share the outbox with the "new order" announcements
+    // of migration 029 (tested in push-db.test.ts). Those are switched off here so the counts below stay about batches.
+    await db.query(`ALTER TABLE public.order_items DISABLE TRIGGER order_items_announce_new_lines_insert, DISABLE TRIGGER order_items_announce_new_lines_update`);
     service = await import("@/lib/orders/service");
     batchesService = await import("@/lib/orders/batches");
     outbox = await import("@/lib/jobs/outbox");
