@@ -207,7 +207,8 @@ export interface OrderList {
   qtyByItem: Map<string, number>;
   add: (itemId: string, size: string | null, qty?: number, note?: string | null) => void;
   setQty: (key: string, qty: number) => void;
-  setNote: (key: string, note: string | null) => void;
+  /** False when the note could not be saved here (a join of same-dish lines past the limit). */
+  setNote: (key: string, note: string | null) => boolean;
   clear: () => void;
   /** Set only for the table's shared list ("Our order"). */
   shared?: {

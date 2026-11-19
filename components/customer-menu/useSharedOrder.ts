@@ -14,7 +14,7 @@ import toast from "react-hot-toast";
 import type { BasketRow } from "@/lib/sessions/basket";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
-import { callApi, explain, isAtTable } from "./tableSessionApi";
+import { callApi, explain, isAtTable, resumeHere } from "./tableSessionApi";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
@@ -33,6 +33,8 @@ export type SharedOrder = OrderList & {
   busy: boolean;
   /** The closed table this browser could continue, when the owner may be asked. */
   canResume: boolean;
+  /** This table's own resume request is waiting for the owner. */
+  resumeWaiting: boolean;
   submitName: (name: string) => Promise<void>;
   closeGate: () => void;
   reopenWaiting: () => void;
@@ -149,12 +151,14 @@ export function useSharedOrder(
     });
   };
 
-  const changeNote = (id: string, rawNote: string | null) => {
-    if (refused()) return;
+  // The server keeps same-dish rows apart, so a note is never refused for a join here: a refusal
+  // (locked list) is told by its own message, and the editor closes.
+  const changeNote = (id: string, rawNote: string | null): boolean => {
+    if (refused()) return true;
     const note = cleanNote(rawNote);
     const rowsNow = currentRows();
     const row = rowsNow.find((r) => r.id === id);
-    if (!row || row.note === note) return;
+    if (!row || row.note === note) return true;
     showRows(rowsNow.map((r) => (r.id === id ? { ...r, note } : r)));
     void run(async () => {
       const real = realIds.current.get(id) ?? id;
@@ -162,6 +166,7 @@ export function useSharedOrder(
       const result = await callApi(`/api/table-session/basket/${real}`, "PATCH", { note });
       if (!result.ok) tell(result.reason);
     });
+    return true;
   };
 
   const addNow = (p: Pending) => {
@@ -272,7 +277,7 @@ export function useSharedOrder(
         ? snapshot.view.waiting
           ? "waiting"
           : "declined"
-        : snapshot.resume?.state === "waiting"
+        : resumeHere(snapshot.resume, tableId)?.state === "waiting"
           ? "waiting"
           : "none";
 
@@ -281,9 +286,9 @@ export function useSharedOrder(
     if (!token || !nickname) return setGateError(explain("bad_name"));
     setBusy(true);
     setGateError(null);
-    const canResume = snapshotRef.current?.resume?.state === "can_resume";
+    const canResume = resumeHere(snapshotRef.current?.resume, tableId)?.state === "can_resume";
     const result = canResume
-      ? await callApi("/api/table-session/resume", "POST", { nickname })
+      ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
       : gate === "join" || access === "declined"
         ? await callApi(`/api/t/${encodeURIComponent(token)}/join`, "POST", { nickname })
         : await callApi(`/api/t/${encodeURIComponent(token)}/draft`, "POST", { nickname });
@@ -350,7 +355,8 @@ export function useSharedOrder(
     gate: shownGate,
     gateError,
     busy,
-    canResume: snapshot?.resume?.state === "can_resume",
+    canResume: resumeHere(snapshot?.resume, tableId)?.state === "can_resume",
+    resumeWaiting: resumeHere(snapshot?.resume, tableId)?.state === "waiting",
     submitName,
     closeGate,
     reopenWaiting: () => setGate("waiting"),

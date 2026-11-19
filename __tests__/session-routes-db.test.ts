@@ -382,9 +382,14 @@ suite("customer endpoints (real database)", () => {
       await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'idle', closed_at = now()`);
       const state = await call("state", "GET", { cookie });
       expect(state.json).toMatchObject({ view: { state: "none" }, resume: { state: "can_resume" } });
-      expect((await call("resume", "POST", { cookie, body: { nickname: "  " } })).status).toBe(400);
-      expect((await call("resume", "POST", { body: { nickname: "Pema" } })).status).toBe(409); // not eligible without the old cookie
-      const asked = await call("resume", "POST", { cookie, body: { nickname: "Pema" } });
+      const tableId = (state.json.resume as { tableId: string }).tableId;
+      expect((await call("resume", "POST", { cookie, body: { nickname: "  ", tableId } })).status).toBe(400);
+      expect((await call("resume", "POST", { body: { nickname: "Pema", tableId } })).status).toBe(409); // not eligible without the old cookie
+      // a phone looking at another table's menu cannot ask to reopen this one
+      const other = await call("resume", "POST", { cookie, body: { nickname: "Pema", tableId: "66666666-0000-0000-0000-00000000ffff" } });
+      expect(other.status).toBe(409);
+      expect(other.json).toMatchObject({ ok: false, reason: "wrong_table" });
+      const asked = await call("resume", "POST", { cookie, body: { nickname: "Pema", tableId } });
       expect(asked.status).toBe(200);
       expect(asked.json).toMatchObject({ ok: true, replayed: false });
       expect((await call("state", "GET", { cookie })).json.resume).toMatchObject({ state: "waiting", requestId: asked.json.requestId });

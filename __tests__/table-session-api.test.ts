@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { explain, groupByPerson, isAtTable, lineToStep, personName, shortName } from "@/components/customer-menu/tableSessionApi";
+import { explain, groupByPerson, isAtTable, lineToStep, personName, resumeHere, shortName } from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
 
 describe("explain", () => {
   it("has plain words for the refusals a guest can meet", () => {
-    for (const reason of ["bad_name", "blocked", "list_locked", "list_full", "not_a_member", "dish_unavailable", "not_allowed"]) {
+    for (const reason of ["bad_name", "blocked", "wrong_table", "list_locked", "list_full", "not_a_member", "dish_unavailable", "not_allowed"]) {
       expect(explain(reason)).not.toMatch(/went wrong/);
     }
   });
@@ -93,5 +93,26 @@ describe("lineToStep", () => {
 
   it("has nothing to step for an empty list", () => {
     expect(lineToStep([])).toBeUndefined();
+  });
+});
+
+describe("resumeHere", () => {
+  const offer = { state: "can_resume", tableId: "t1" };
+  const waiting = { state: "waiting", tableId: "t1", requestId: "r1" };
+
+  it("offers the old table's recovery on that table's own menu", () => {
+    expect(resumeHere(offer, "t1")).toBe(offer);
+    expect(resumeHere(waiting, "t1")).toBe(waiting);
+  });
+
+  it("ignores an idle-closed T1 cookie on T2's menu, so Add starts T2 normally", () => {
+    expect(resumeHere(offer, "t2")).toBeNull();
+    expect(resumeHere(waiting, "t2")).toBeNull();
+  });
+
+  it("has nothing to offer without an offer", () => {
+    expect(resumeHere(null, "t1")).toBeNull();
+    expect(resumeHere(undefined, "t1")).toBeNull();
+    expect(resumeHere({ state: "none" }, "t1")).toBeNull();
   });
 });

@@ -26,7 +26,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
   };
 
   const visitor = order.snapshot?.view.state === "visitor" ? order.snapshot.view : null;
-  const resumeWaiting = order.snapshot?.resume?.state === "waiting";
+  const resumeWaiting = order.resumeWaiting;
 
   let title = "";
   let body: React.ReactNode = null;

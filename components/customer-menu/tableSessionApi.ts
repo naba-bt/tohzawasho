@@ -31,6 +31,7 @@ const WORDS: Record<string, string> = {
   table_busy: "That was a little fast. Please wait a moment and try again.",
   already_here: "You are already at a table. Please close the other table first.",
   already_waiting: "You already asked to join. Please wait for an answer.",
+  wrong_table: "That is a different table from the one you had. Tap Add again to start here.",
   not_a_member: "This order was closed. Tap Add to start again.",
   expired: "This order timed out. Tap Add to start again.",
   session_closed: "This order was closed. Tap Add to start again.",
@@ -55,6 +56,15 @@ export const explain = (reason: string | undefined): string =>
 export function isAtTable<V extends { state: string }>(view: V | null | undefined, tableId: string): boolean {
   const member = view as { state: string; tableId?: string } | null | undefined;
   return member?.state === "member" && member.tableId === tableId;
+}
+
+/** The resume offer of the cookie's old table, only on that table's own menu (the cookie covers the whole
+ *  restaurant). On any other table the offer is ignored and the guest goes through the normal start. */
+export function resumeHere<R extends { state: string; tableId?: string }>(
+  resume: R | null | undefined,
+  tableId: string,
+): R | null {
+  return resume && resume.state !== "none" && resume.tableId === tableId ? resume : null;
 }
 
 /** The line a + or - on the menu steps: the guest's plain one (no note) if there is one, else the newest. */
