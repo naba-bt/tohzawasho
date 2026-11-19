@@ -6,6 +6,21 @@ const nextConfig: NextConfig = {
   // Loaded from node_modules at run time, not bundled: it is the exact module the tests run, and the standalone
   // output copies it (and what it needs) into the image. Used only by the push sender (lib/push/service.ts).
   serverExternalPackages: ["web-push"],
+  async headers() {
+    return [
+      {
+        // The staff service worker lives in /staff/ but controls /owner-dashboard/ (plan 10). The browser only
+        // allows a wider scope than the file's folder when the server says so. It is never cached, so a new
+        // version reaches phones at the next visit.
+        source: "/staff/sw.js",
+        headers: [
+          { key: "Service-Worker-Allowed", value: "/owner-dashboard/" },
+          { key: "Cache-Control", value: "no-cache, max-age=0, must-revalidate" },
+          { key: "Content-Type", value: "text/javascript; charset=utf-8" },
+        ],
+      },
+    ];
+  },
   images: {
     // Resized images are cached for a week. Uploaded menu photos get a new file name
     // (timestamp) whenever they change, so a long TTL never serves a stale photo.
