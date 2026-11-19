@@ -126,7 +126,7 @@ suite("batches and the outbox (real database)", () => {
   const settle = () => new Promise((r) => setTimeout(r, 150)); // a notification arrives after the statement returns
 
   describe("how it ships", () => {
-    it("starts switched off for every restaurant, old and new, until the prep list exists", async () => {
+    it("starts a new restaurant at 5 minutes: 024 shipped batching off and 027 turned it on with the prep list", async () => {
       // beforeEach turned the window on for BIZ_A; a business created now gets the column default
       const user = randomUUID();
       await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, 'c@example.test', 'x')`, [user]);
@@ -134,11 +134,11 @@ suite("batches and the outbox (real database)", () => {
       const biz = randomUUID();
       await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate) VALUES ($1, $2, 'cafe', 'Thimphu', 0, 0)`, [biz, user]);
       const { rows } = await db.query(`SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`, [biz]);
-      expect(rows[0].batch_window_minutes).toBe(0);
+      expect(rows[0].batch_window_minutes).toBe(5);
     });
 
     it("running 024 again leaves a window an owner chose, and the default the prep list set, alone", async () => {
-      // what the world looks like after the prep list shipped: default 5, an owner on 5 by choice
+      // what the world looks like after the prep list shipped (027): default 5, an owner on 5 by choice
       await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 5`);
       await db.query(`UPDATE public.business_settings SET batch_window_minutes = 5 WHERE business_id = $1`, [BIZ_A]);
       try {
@@ -150,7 +150,7 @@ suite("batches and the outbox (real database)", () => {
         );
         expect(def.rows[0].column_default).toBe("5");
       } finally {
-        await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0`);
+        await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 5`);
       }
     });
 

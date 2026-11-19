@@ -494,11 +494,29 @@ suite("the prep list and batch actions (real database)", () => {
       expect((await batchesService.sendBatchNow({ ...owner, station: "kitchen" })).ok).toBe(true);
     });
 
-    it("leaves batching off for new restaurants: the screens that show it come with the next migration", async () => {
+    it("027 turns batching on for a restaurant created after it, at 5 minutes", async () => {
       const { rows } = await db.query(
         `SELECT column_default FROM information_schema.columns WHERE table_name = 'business_settings' AND column_name = 'batch_window_minutes'`,
       );
-      expect(rows[0].column_default).toBe("0");
+      expect(rows[0].column_default).toBe("5");
+    });
+
+    it("027 moves the switched-off rows to 5 on the run that turns it on, and keeps a window an owner chose", async () => {
+      // the world just before 027: default 0, every row 0 except one chosen value
+      await db.query(`ALTER TABLE public.business_settings ALTER COLUMN batch_window_minutes SET DEFAULT 0`);
+      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 0 WHERE business_id = $1`, [BIZ_A]);
+      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 10 WHERE business_id = $1`, [BIZ_B]);
+      await db.query(readFileSync(path.join(process.cwd(), "db", "local", "027_batching_on.sql"), "utf8"));
+      const rows = (await db.query(`SELECT business_id, batch_window_minutes FROM public.business_settings`)).rows;
+      expect(rows.find((r) => r.business_id === BIZ_A)?.batch_window_minutes).toBe(5);
+      expect(rows.find((r) => r.business_id === BIZ_B)?.batch_window_minutes).toBe(10);
+    });
+
+    it("running 027 again leaves an owner's Off alone", async () => {
+      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 0 WHERE business_id = $1`, [BIZ_A]); // the owner chose Off
+      await db.query(readFileSync(path.join(process.cwd(), "db", "local", "027_batching_on.sql"), "utf8"));
+      const { rows } = await db.query(`SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`, [BIZ_A]);
+      expect(rows[0].batch_window_minutes).toBe(0);
     });
   });
 });

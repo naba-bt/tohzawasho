@@ -170,7 +170,7 @@ suite("stations (real database)", () => {
       expect(rows[0]).toEqual({
         customer_ordering_enabled: false,
         separate_bar: false,
-        batch_window_minutes: 0, // batching ships off until the prep list exists (024)
+        batch_window_minutes: 5, // 024 shipped it off; 027 turned it on with the prep list
         undo_seconds: 10,
       });
     });

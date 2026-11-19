@@ -95,11 +95,21 @@ export async function getStationQueue(
 // The prep list (plan 13): what the station has to make, added up across tables, batch by batch.
 export async function getPrepList(
   station?: Station,
-): Promise<{ success: true; station: Station; batches: PrepBatch[] } | { success: false; error: string }> {
+): Promise<
+  { success: true; station: Station; batches: PrepBatch[]; windowMinutes: number } | { success: false; error: string }
+> {
   try {
     const caller = await stationCaller(station);
     if ("error" in caller) return { success: false, error: caller.error };
-    return { success: true, station: caller.station, batches: await readPrepList(caller.businessId, caller.station) };
+    const [batches, window] = await Promise.all([
+      readPrepList(caller.businessId, caller.station),
+      pool.query<{ batch_window_minutes: number }>(
+        `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
+        [caller.businessId],
+      ),
+    ]);
+    // 0 is "Off". A missing row means the defaults of migration 015/027: 5 minutes.
+    return { success: true, station: caller.station, batches, windowMinutes: window.rows[0]?.batch_window_minutes ?? 5 };
   } catch (error) {
     console.error("Error reading the prep list:", error);
     return { success: false, error: "Failed to load the prep list" };
