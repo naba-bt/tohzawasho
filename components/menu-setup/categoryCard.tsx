@@ -240,7 +240,7 @@ function MenuItemForm({
         (size) => size.size_name.trim() && size.price.trim(),
       );
       if (validSizes.length === 0) {
-        alert("Please add at least one valid size");
+        alert("Please add at least one option with a name and a price");
         return false;
       }
     } else {
@@ -441,7 +441,7 @@ function MenuItemForm({
               onClick={() => setHasMultipleSizes(true)}
               disabled={isLoading || isSaving || isUploadingImage}
             >
-              Multiple Sizes
+              Options
             </Button>
           </div>
         </div>
@@ -449,11 +449,11 @@ function MenuItemForm({
         {/* Pricing Input */}
         {hasMultipleSizes ? (
           <div className="space-y-3">
-            <label className="text-sm font-medium">Size & Price Options</label>
+            <label className="text-sm font-medium">Options and prices</label>
             {sizes.map((size, index) => (
               <div key={index} className="flex gap-2">
                 <Input
-                  placeholder="Size name (e.g., Small, Medium)"
+                  placeholder="Option name (e.g., Small, Half, Large)"
                   value={size.size_name}
                   onChange={(e) =>
                     updateSize(index, "size_name", e.target.value)
@@ -488,7 +488,7 @@ function MenuItemForm({
               disabled={isLoading || isSaving || isUploadingImage}
             >
               <Plus className="h-4 w-4 mr-2" />
-              Add Size
+              Add Option
             </Button>
           </div>
         ) : (

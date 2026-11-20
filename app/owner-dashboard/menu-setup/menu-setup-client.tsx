@@ -7,11 +7,12 @@ import MenuReview from "@/components/menu-setup/MenuReview";
 import CategoryCard from "@/components/menu-setup/categoryCard";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/shadcn-button";
+import { Input } from "@/components/ui/input";
 import {
   CATEGORY_TEMPLATES,
   type CategoryTemplate,
 } from "@/lib/data/menu-templates";
-import { Plus } from "lucide-react";
+import { Plus, Search } from "lucide-react";
 import * as React from "react";
 import {
   completeMenuSetup,
@@ -93,6 +94,9 @@ export default function MenuSetupClient({
       isEditing: false,
     })),
   );
+
+  // Narrows the category list on the manage screen; blank shows everything.
+  const [categorySearch, setCategorySearch] = React.useState("");
 
   // State for complete menu data (categories with items)
   const [completeMenuData, setCompleteMenuData] = React.useState<
@@ -349,12 +353,9 @@ export default function MenuSetupClient({
       isEditing: true,
     };
     // console.log("🆕 New category object:", newCategory);
-    setManualCategories((prev) => {
-      // console.log("📋 Previous categories:", prev);
-      const updated = [...prev, newCategory];
-      // console.log("📋 Updated categories:", updated);
-      return updated;
-    });
+    // The add button sits at the top, so the new card goes to the top too, where the owner is looking.
+    setManualCategories((prev) => [newCategory, ...prev]);
+    setCategorySearch("");
   };
 
   // Handler for menu item operations
@@ -528,6 +529,15 @@ export default function MenuSetupClient({
     setSelectedCategories([]);
   };
 
+  // A card that is still being filled in (no name yet) stays visible whatever is typed in the search box.
+  const searchText = categorySearch.trim().toLowerCase();
+  const visibleCategories = searchText
+    ? manualCategories.filter(
+        (category) =>
+          !category.title || category.title.toLowerCase().includes(searchText),
+      )
+    : manualCategories;
+
   // Loading state
   if (isLoading) {
     return <MenuSetupLoading />;
@@ -592,8 +602,36 @@ export default function MenuSetupClient({
             )}
           </div>
 
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                value={categorySearch}
+                onChange={(e) => setCategorySearch(e.target.value)}
+                placeholder="Search categories"
+                aria-label="Search categories"
+                className="pl-9"
+              />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="shrink-0 border-primary text-primary"
+              onClick={handleAddManualCategory}
+            >
+              <Plus className="h-4 w-4 mr-1" />
+              Add category
+            </Button>
+          </div>
+
           <div className="space-y-4">
-            {manualCategories.map((category) => {
+            {visibleCategories.length === 0 && searchText && (
+              <p className="py-8 text-center text-sm text-muted-foreground">
+                No categories match &ldquo;{categorySearch.trim()}&rdquo;.
+              </p>
+            )}
+            {visibleCategories.map((category) => {
               // Find the corresponding menu data for this category
               const menuData = completeMenuData.find(
                 (menuCat) => menuCat.id === category.id,
@@ -621,16 +659,6 @@ export default function MenuSetupClient({
                 />
               );
             })}
-
-            {/* Add Custom Category Button - Always available */}
-            <Button
-              variant="outline"
-              className="w-full border-primary text-primary"
-              onClick={handleAddManualCategory}
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Add Custom Category
-            </Button>
           </div>
         </div>
       </>
