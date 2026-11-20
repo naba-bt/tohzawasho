@@ -1,0 +1,90 @@
+# The test restaurant
+
+One restaurant on the **live** server that exists only for testing. After each deploy you run a short checklist on it,
+with real phones, before any real restaurant meets the change. It is a restaurant like any other (own owner, kitchen
+and bar logins, menu and tables), kept apart by its name: **the business name starts with `TEST`**.
+
+Nothing about it touches real restaurants: its orders, bills and reports belong to it alone. It does appear in the
+super-admin lists and counts, which is why the name starts with TEST.
+
+## Setting it up (once)
+
+You do the first three steps yourself, because they create an account and a password. Pick the password and keep it
+in your password manager. **Never put the login in the repository, in a chat or in an issue.**
+
+1. **Sign up.** On https://tohzawasho.com/signup create an owner: business name **`TEST Cafe`** (it must start with
+   TEST), an email only you read (for example a `+test` address of yours), a phone number, and a password. The form
+   asks for a business licence file: any small PDF or image will do.
+2. **Approve it.** Sign in as the super-admin, open *Pending registrations* and approve `TEST Cafe`.
+3. **Finish the setup.** Sign in as the new owner. The first sign-in asks for the restaurant's details (any values; the
+   GST and service charge rates make the totals easy to check, for example 5 and 10).
+4. **Fill it with a menu and four tables.** From your Mac, with the owner's email:
+
+   ```bash
+   ssh <server> docker exec -i tohzawasho-db psql -U <db user> -d <db name> -v ON_ERROR_STOP=1 \
+     -v owner_email='<the test owner email>' < db/ops/seed-test-restaurant.sql
+   ```
+
+   It adds *Mains* (kitchen) and *Drinks* (bar), six dishes with sizes, tables **T1 to T4**, and turns the separate bar on.
+   It prints each table's QR link (`/t/<token>`, put `https://tohzawasho.com` in front). It refuses anything that is not an
+   approved owner whose business name starts with TEST, and changes nothing when it refuses. It is safe to run again: it
+   adds only what is missing and overwrites nothing. (It is an operations script in `db/ops/`, not a migration: deploys
+   never run it.)
+5. **Make the staff logins.** As the owner, open *Staff* and create a **kitchen** and a **bar** login. Use these on two
+   other phones. (The bar login is offered only when the server's `app/.env` has `BAR_ROLE_ENABLED=true`. If it is not
+   there, create the kitchen login and ask before switching the bar role on for everyone.)
+6. **Turn the features on.** In *Settings*: **Ordering from guests' phones: On**; keep the prep list on 5 minutes if you
+   want to test batching. Leave them on: only you hold this restaurant's QR links.
+
+Keep four things written down in your password manager: the owner login, the kitchen login, the bar login, and the
+four QR links.
+
+## After every deploy (about 10 minutes)
+
+Use three phones if you can: **owner** (also the laptop), **kitchen** and **customer**. Tick as you go. If a step fails,
+note what you saw and the time, and do not switch a feature on for real restaurants.
+
+**Always**
+- [ ] The site loads, `/api/health` says ok, and the owner signs in and lands on the dashboard.
+- [ ] Orders screen: the owner sees Tables, Stations, To serve, and Requests.
+- [ ] Kitchen phone: signs in, shows the *kitchen orders* screen; the bar phone shows the bar's.
+
+**Staff screens (alarm, install, push)**
+- [ ] Place an order as the owner (a table, one dish). The kitchen phone rings, shows an orange "1 new order" bar, and the
+      ticket is outlined. Leave it alone for a minute: it rings again. Tap the ticket: the bar goes.
+- [ ] Turn the screen off. Place another order: a notification arrives within about a minute (push), and tapping it opens
+      the order screen. *Settings is not needed: use "Turn on notifications" on the kitchen phone once.*
+- [ ] On an iPhone, the app added to the Home Screen opens full screen and shows the notification switch.
+- [ ] Settings, *Practice table*, **Try it**: a TEST ticket reaches the kitchen and the bar, can be started, made ready and
+      served, and **End practice** removes it. It never shows in Transactions.
+
+**Customer ordering**
+- [ ] Customer phone: open table T1's QR link. Add a dish (the name is asked once). The list is "Our order".
+- [ ] Send. It says staff will confirm the table. The owner's *Requests* tab gets a card and rings; **Accept** it. The
+      kitchen gets the ticket (and the bar its drink, if you ordered one).
+- [ ] Start and Ready on the kitchen phone; the customer sees Sent, Preparing, Ready. Serve it from *To serve*.
+- [ ] Send a second round from the customer phone (no question this time) and take it back with **Undo**.
+- [ ] **Ask for the bill**: the owner's Requests tab shows a blue "Bill asked for" card and rings, and the owner's phone
+      gets a notification. **Not yet, take it back** clears it. Order more: the request clears by itself.
+- [ ] **Pause ordering** on the owner's Requests tab: within about 20 seconds the customer's menu shows "Ordering is
+      paused, please ask the owner". **Resume ordering** clears it.
+- [ ] Second customer phone (or a private tab): open the same table, **Ask to join**; the first phone gets "wants to join";
+      **Allow**; both see the same list.
+- [ ] Take payment on the Tables screen and close the table. The customer's phone goes back to the menu.
+
+**When a change touches something specific, also**
+- *Prep list / batching:* set the window to 5 minutes, order from two tables, open the kitchen's *Prep list* tab, **Send now**,
+  **Start batch**, **Mark all ready**.
+- *Staff or roles:* sign in as each of owner, kitchen, bar and waiter and check each sees only its own screens.
+- *Money, bills, receipts, analytics:* take a payment, open Transactions and the receipt, and check the analytics
+  dashboard counts only the real payment (the practice order never appears).
+- *Anything about the idle lock or sessions:* leave a table idle past the limit (set *session idle minutes* low in the
+  database for this restaurant only), then **Add** from the customer phone: it asks the owner to reopen the table.
+
+## Keeping it tidy
+
+- Close the tables when you finish (the Tables screen, *Close*), and **End practice** if you used it. Practice orders
+  also delete themselves after 3 hours.
+- The test restaurant's payments are real rows for it alone. They do not affect any other restaurant's reports.
+- If its data gets messy, run the seed script again (it adds what is missing), or archive tables from the Tables screen.
+- If a login is ever lost, reset the password the normal way (the *Forgot password* link); do not edit the database.
