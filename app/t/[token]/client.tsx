@@ -859,7 +859,6 @@ export default function CustomerMenuClient({
       <OrderSheet
         order={order}
         tableNumber={tableNumber}
-        restaurantName={menuData.restaurant.business_name}
         orderingEnabled={orderingEnabled}
         gstRate={menuData.restaurant.gst_rate}
         serviceChargeRate={menuData.restaurant.service_charge_rate}

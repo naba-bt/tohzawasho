@@ -105,7 +105,6 @@ export function OrderBar({
 export function OrderSheet({
   order,
   tableNumber,
-  restaurantName = "",
   orderingEnabled = false,
   gstRate = 0,
   serviceChargeRate = 0,
@@ -114,7 +113,6 @@ export function OrderSheet({
 }: {
   order: OrderList;
   tableNumber: string;
-  restaurantName?: string;
   orderingEnabled?: boolean;
   /** The restaurant's rates in percent; a charge at 0 isn't shown. */
   gstRate?: number;
@@ -142,11 +140,19 @@ export function OrderSheet({
   const [editing, setEditing] = useState<string | null>(null);
   // Clearing the list asks first: one stray tap on a phone shouldn't lose every dish.
   const [confirmClear, setConfirmClear] = useState(false);
+  // On the table's list: the dishes, or the people at the table (who the captain can remove).
+  const [tab, setTab] = useState<"orders" | "guests">("orders");
+  // The guest the captain is about to remove from the table (it takes one more tap).
+  const [removingGuest, setRemovingGuest] = useState<number | null>(null);
+  const onOrders = !shared || tab === "orders";
   // Each opening starts without the question showing (state adjusted during render).
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (open) setConfirmClear(false);
+    if (open) {
+      setConfirmClear(false);
+      setTab("orders");
+    }
   }
   const [draft, setDraft] = useState("");
   // Set when a note edit would join two lines above the limit: the editor stays open and says why.
@@ -337,9 +343,83 @@ export function OrderSheet({
             </Dialog.Close>
           </div>
 
+          {shared && (
+            <div role="tablist" aria-label="Our order" className="mx-5 mb-1 grid grid-cols-2 rounded-full bg-stone-100 p-1">
+              {(["orders", "guests"] as const).map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === name}
+                  onClick={() => setTab(name)}
+                  className={`h-9 rounded-full text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 ${
+                    tab === name ? "bg-white text-text shadow-sm" : "text-stone-600 hover:text-text"
+                  }`}
+                >
+                  {name === "orders" ? "Orders" : `Guests (${shared.members.length})`}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-none px-5">
-            {awaiting && <AwaitingStaff tableNumber={tableNumber} />}
-            {showList && groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
+            {shared && tab === "guests" && (
+              <section aria-label="People at this table" className="pb-3">
+                <ul className="divide-y divide-stone-100">
+                  {shared.members.map((m) => (
+                    <li key={m.guestNumber} className="flex min-h-12 items-center justify-between gap-3 py-1.5 text-[0.9375rem]">
+                      {removingGuest === m.guestNumber ? (
+                        <span role="group" aria-label={`Remove ${shortName(m)} from the table?`} className="flex flex-1 items-center justify-between gap-2">
+                          <span className="min-w-0 text-stone-700">Remove {shortName(m)} from the table?</span>
+                          <span className="flex shrink-0 items-center gap-1 text-sm">
+                            <button
+                              type="button"
+                              onClick={() => setRemovingGuest(null)}
+                              className="h-9 rounded-full px-3 font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                            >
+                              Keep
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRemovingGuest(null);
+                                void shared.removeMember(m.guestNumber);
+                              }}
+                              className="h-9 rounded-full bg-red-700 px-3.5 font-semibold text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2"
+                            >
+                              Remove
+                            </button>
+                          </span>
+                        </span>
+                      ) : (
+                        <>
+                          <span className="min-w-0 truncate text-text">
+                            {personName(m, shared.youGuestNumber)}
+                            {m.isCaptain && <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-600">holds the table</span>}
+                          </span>
+                          {shared.isCaptain && !m.isCaptain && (
+                            <button
+                              type="button"
+                              onClick={() => setRemovingGuest(m.guestNumber)}
+                              className="h-9 shrink-0 rounded-full px-3 text-sm font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {!shared.isCaptain && (
+                  <p className="mt-2 text-[0.8125rem] text-stone-500">
+                    {captain ? shortName(captain) : "The person who started this order"} holds the table and can remove people.
+                  </p>
+                )}
+              </section>
+            )}
+            {onOrders && awaiting && <AwaitingStaff tableNumber={tableNumber} />}
+            {onOrders && showList && groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
               <section key={group.person?.guestNumber ?? "own"} aria-label={group.person && order.shared ? personName(group.person, order.shared.youGuestNumber) : undefined}>
                 {order.shared && group.person && (
                   <h3 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
@@ -352,7 +432,7 @@ export function OrderSheet({
               </section>
             ))}
 
-            {showList && (
+            {onOrders && showList && (
             <div className="flex items-center justify-between border-t border-stone-100 py-1">
               <Dialog.Close className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700">
                 <Plus className="size-4" strokeWidth={2.5} aria-hidden />
@@ -391,29 +471,7 @@ export function OrderSheet({
             </div>
             )}
 
-            {order.shared?.isCaptain && order.shared.members.some((m) => !m.isCaptain) && (
-              <section aria-label="People at this table" className="mb-3 border-t border-stone-100 pt-3">
-                <h3 className="text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">At this table</h3>
-                <ul className="mt-1 divide-y divide-stone-100">
-                  {order.shared.members
-                    .filter((m) => !m.isCaptain)
-                    .map((m) => (
-                      <li key={m.guestNumber} className="flex items-center justify-between gap-3 py-1.5 text-sm">
-                        <span className="min-w-0 truncate text-text">{shortName(m)}</span>
-                        <button
-                          type="button"
-                          onClick={() => void order.shared?.removeMember(m.guestNumber)}
-                          className="h-9 rounded-full px-3 font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
-                        >
-                          Remove from table
-                        </button>
-                      </li>
-                    ))}
-                </ul>
-              </section>
-            )}
-
-            {showList && hasCharges && (
+            {onOrders && showList && hasCharges && (
               <section aria-label="Bill details" className="mb-4 rounded-2xl bg-stone-50 px-4 py-3.5">
                 <dl className="space-y-2 text-[0.9375rem]">
                   <BillRow label="Subtotal" amount={bill.subtotal} />
@@ -430,7 +488,7 @@ export function OrderSheet({
               </section>
             )}
 
-            {shared && (
+            {shared && tab === "orders" && (
               <SentRounds
                 rounds={shared.rounds}
                 youGuestNumber={shared.youGuestNumber}
@@ -477,11 +535,6 @@ export function OrderSheet({
             )}
             {shared && showList && (shared.isCaptain || shared.status === "open") && (
               <>
-                {/* A guest who sat at table 6 and scanned table 5's sticker sees it here, before sending. */}
-                <p className="mt-3 text-lg font-bold leading-snug text-text">
-                  You are ordering for Table {tableNumber}
-                  {restaurantName && ` at ${restaurantName}`}
-                </p>
                 <button
                   type="button"
                   onClick={shared.send}

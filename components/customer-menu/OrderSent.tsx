@@ -1,14 +1,14 @@
 // components/customer-menu/OrderSent.tsx
 // What the table has sent (plan 8.1, 8.2): the screen to show staff while they confirm the table's first
-// order, and the rounds that were sent with each line's status, the short Undo and the cancel of a line
-// that has not been started. Everything the buttons offer comes from the server's hints (canCancel,
+// order, and what was sent, under the person who added each dish, with each line's status, the short Undo
+// and the cancel of a line that has not been started. Everything the buttons offer comes from the server's hints (canCancel,
 // canWithdraw, undoSecondsLeft); the server checks again when one is pressed.
 "use client";
 
 import { useEffect, useState } from "react";
 import type { RoundView } from "@/lib/sessions/table-order";
 import { formatPrice } from "./price";
-import { STATUS_WORDS, shortName } from "./tableSessionApi";
+import { STATUS_WORDS, groupByPerson, personName, shortName } from "./tableSessionApi";
 
 const statusClass: Record<keyof typeof STATUS_WORDS, string> = {
   waiting: "bg-stone-100 text-stone-700",
@@ -44,30 +44,34 @@ export function SentRounds({
   // The line whose cancel is waiting for a second tap.
   const [cancelling, setCancelling] = useState<string | null>(null);
   if (rounds.length === 0) return null;
+  // What can still be taken back belongs to a whole send: the short Undo, and an order waiting for the owner.
+  const takeBack = rounds.filter((round) => round.undoSecondsLeft || round.canWithdraw);
+  // Every sent dish under the person who added it, whichever send it went in, so a second order by the same
+  // person lands under the same name.
+  const people = groupByPerson(
+    rounds.flatMap((round) => round.lines),
+    youGuestNumber,
+  );
+  const sender = (round: RoundView) =>
+    round.sentBy ? ` by ${round.sentBy.guestNumber === youGuestNumber ? "you" : shortName(round.sentBy)}` : "";
   return (
     <section aria-label="Sent" className="border-t border-stone-100 pb-2 pt-3">
       <h3 className="text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">Sent</h3>
-      {rounds.map((round) => (
-        <div key={round.id} className="mt-2">
-          <div className="flex items-center justify-between gap-3">
-            <p className="min-w-0 truncate text-[0.8125rem] text-stone-600">
-              {round.state === "waiting_owner" ? "Waiting for the owner" : "Sent"}
-              {round.sentBy && `${round.state === "waiting_owner" ? " · sent" : ""} by ${round.sentBy.guestNumber === youGuestNumber ? "you" : shortName(round.sentBy)}`}
-            </p>
-            {round.undoSecondsLeft ? (
-              <UndoButton key={round.id} seconds={round.undoSecondsLeft} onUndo={() => onUndo(round.id)} />
-            ) : round.canWithdraw ? (
-              <button
-                type="button"
-                onClick={() => void onUndo(round.id)}
-                className="h-9 shrink-0 rounded-full px-3 text-sm font-semibold text-copper-800 hover:bg-copper-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-              >
-                Take back
-              </button>
-            ) : null}
-          </div>
+      {takeBack.map((round) => (
+        <TakeBackRow
+          key={round.id}
+          label={`${round.state === "waiting_owner" ? "Waiting for the owner" : "Just sent"}${sender(round)}`}
+          seconds={round.undoSecondsLeft}
+          onTakeBack={() => onUndo(round.id)}
+        />
+      ))}
+      {people.map((group) => (
+        <div key={group.person?.guestNumber ?? "earlier"} className="mt-3">
+          <h4 className="text-[0.8125rem] font-semibold text-stone-600">
+            {group.person ? personName(group.person, youGuestNumber) : "Earlier at this table"}
+          </h4>
           <ul className="divide-y divide-stone-100">
-            {round.lines.map((line) => (
+            {group.lines.map((line) => (
               <li key={line.id} className="py-2.5">
                 <div className="flex items-start justify-between gap-3">
                   <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">
@@ -80,7 +84,6 @@ export function SentRounds({
                 {line.note && <p className="mt-0.5 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>}
                 <div className="mt-1.5 flex items-center justify-between gap-3">
                   <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${statusClass[line.status]}`}>{STATUS_WORDS[line.status]}</span>
-                  {line.addedBy && !line.mine && <span className="min-w-0 truncate text-xs text-stone-500">{shortName(line.addedBy)}</span>}
                   {line.canCancel &&
                     (cancelling === line.id ? (
                       <span role="group" aria-label={`Cancel ${line.itemName}?`} className="flex items-center gap-1 text-sm">
@@ -121,24 +124,31 @@ export function SentRounds({
   );
 }
 
-/** "Undo" with the seconds left, counting down on this phone from what the server said. */
-function UndoButton({ seconds, onUndo }: { seconds: number; onUndo: () => Promise<void> }) {
-  const [left, setLeft] = useState(seconds);
+/**
+ * One send that can still be taken back: the short Undo with the seconds left, counting down on this phone from
+ * what the server said (the row goes when they run out), or "Take back" for an order waiting for the owner.
+ */
+function TakeBackRow({ label, seconds, onTakeBack }: { label: string; seconds: number | null; onTakeBack: () => Promise<void> }) {
+  const [left, setLeft] = useState(seconds ?? 0);
   useEffect(() => {
+    if (!seconds) return;
     const endsAt = Date.now() + seconds * 1000;
     const tick = () => setLeft(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
     tick();
     const timer = setInterval(tick, 250);
     return () => clearInterval(timer);
   }, [seconds]);
-  if (left <= 0) return null;
+  if (seconds && left <= 0) return null;
   return (
-    <button
-      type="button"
-      onClick={() => void onUndo()}
-      className="h-9 shrink-0 rounded-full bg-copper-50 px-3.5 text-sm font-bold tabular-nums text-copper-900 hover:bg-copper-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-    >
-      Undo ({left})
-    </button>
+    <div className="mt-2 flex items-center justify-between gap-3 rounded-xl bg-copper-50 py-1 pl-3.5 pr-1">
+      <p className="min-w-0 truncate text-[0.8125rem] text-copper-900">{label}</p>
+      <button
+        type="button"
+        onClick={() => void onTakeBack()}
+        className="h-9 shrink-0 rounded-full px-3.5 text-sm font-bold tabular-nums text-copper-900 hover:bg-copper-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+      >
+        {seconds ? `Undo (${left})` : "Take back"}
+      </button>
+    </div>
   );
 }
