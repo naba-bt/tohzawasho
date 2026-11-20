@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endsIn, pendingCount } from "@/components/requests/helpers";
+import { billAskedText, billKey, endsIn, pendingCount } from "@/components/requests/helpers";
 import type { SessionBoard } from "@/lib/actions/session/actions";
 
 const board = (counts: Partial<Record<"firstOrders" | "largeOrders" | "resumes" | "joins" | "sessions", number>>): SessionBoard =>
@@ -18,6 +18,31 @@ describe("the Requests badge", () => {
     expect(pendingCount(board({}))).toBe(0);
     expect(pendingCount(board({ sessions: 4 }))).toBe(0);
     expect(pendingCount(board({ firstOrders: 2, largeOrders: 1, resumes: 1, joins: 3, sessions: 5 }))).toBe(7);
+  });
+});
+
+describe("a table asking for its bill", () => {
+  const asking = (id: string, at: string | null) => ({ session_id: id, bill_requested_at: at });
+  const withSessions = (sessions: object[]) => ({ ...board({}), sessions }) as unknown as SessionBoard;
+
+  it("adds to the badge: the owner has been asked something", () => {
+    expect(pendingCount(withSessions([asking("a", null), asking("b", "2026-11-20T10:00:00.000Z"), asking("c", "2026-11-20T10:01:00.000Z")]))).toBe(2);
+    expect(pendingCount({ ...withSessions([asking("b", "2026-11-20T10:00:00.000Z")]), firstOrders: [{}], joins: [{}] } as unknown as SessionBoard)).toBe(3);
+  });
+
+  it("names each ask by its table and its time, so asking again later is a new bill to hear", () => {
+    expect(billKey({ session_id: "s1", bill_requested_at: "2026-11-20T10:00:00.000Z" })).toBe("bill:s1:2026-11-20T10:00:00.000Z");
+    expect(billKey({ session_id: "s1", bill_requested_at: "2026-11-20T10:05:00.000Z" })).not.toBe(
+      billKey({ session_id: "s1", bill_requested_at: "2026-11-20T10:00:00.000Z" }),
+    );
+  });
+});
+
+describe("how the owner reads when a bill was asked for", () => {
+  const now = Date.parse("2026-11-20T10:10:00.000Z");
+  it("says just now under a minute, and minutes after", () => {
+    expect(billAskedText("2026-11-20T10:09:40.000Z", now)).toBe("Bill asked for just now");
+    expect(billAskedText("2026-11-20T10:06:00.000Z", now)).toBe("Bill asked for 4 min ago");
   });
 });
 

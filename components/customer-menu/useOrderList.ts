@@ -230,5 +230,9 @@ export interface OrderList {
     send: () => void;
     undoRound: (roundId: string) => Promise<void>;
     cancelLine: (lineId: string) => Promise<void>;
+    /** This table asked the owner for the bill and the owner has not come yet. */
+    billRequested: boolean;
+    askForBill: () => Promise<void>;
+    withdrawBill: () => Promise<void>;
   };
 }
