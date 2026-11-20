@@ -18,6 +18,7 @@ import {
   getSessionBoard,
   nobodyAtThisTable,
   removeGuest,
+  unblockPhones,
   type SessionActionResult,
   type SessionBoard,
 } from "@/lib/actions/session/actions";
@@ -27,7 +28,7 @@ import type { AlarmItem } from "@/lib/utils/alarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { playBillSound, playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
-import { billAskedText, billKey, endsIn, pendingCount } from "./helpers";
+import { billAskedText, billKey, blockedLeftText, endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
 // How long the Undo after a decline stays on screen. The server's window is 5 to 15 seconds (the restaurant's
@@ -134,7 +135,7 @@ export default function TableRequests({
   }, [refresh]);
 
   const count = pendingCount(board);
-  const visible = board !== null && (board.orderingEnabled || count > 0 || board.sessions.length > 0);
+  const visible = board !== null && (board.orderingEnabled || count > 0 || board.sessions.length > 0 || board.blockedTables.length > 0);
   useEffect(() => {
     onState?.({ count, visible });
   }, [count, visible, onState]);
@@ -477,6 +478,38 @@ export default function TableRequests({
           ))}
         </div>
       </section>
+
+      {board && board.blockedTables.length > 0 && (
+        <section aria-label="Blocked phones">
+          <h2 className="mb-2 text-lg font-semibold">Blocked phones</h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {board.blockedTables.map((b) => (
+              <article key={b.table_id} className="rounded-lg border bg-white p-3 shadow-sm">
+                <header className="mb-1">
+                  <span className="text-lg font-bold">Table {b.table_number}</span>
+                </header>
+                <p className="mb-2 text-sm text-gray-600">
+                  A phone here cannot order for another {blockedLeftText(b.blocked_until, now)}. The guest sees &ldquo;We could not
+                  add you to this table&rdquo;.
+                </p>
+                <Secondary
+                  disabled={busy === b.table_id}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Let the phone back in at Table ${b.table_number}?`,
+                      description: "That phone can order from this table again. Use it when the block was a mistake or the guest is really there. Nothing else at the table changes.",
+                      label: "Let it back in",
+                      run: () => answer(b.table_id, () => unblockPhones({ tableId: b.table_id }), `Table ${b.table_number}: phone let back in`),
+                    })
+                  }
+                >
+                  Let it back in
+                </Secondary>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <ConfirmDialog
         open={confirm !== null}
