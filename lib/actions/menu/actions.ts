@@ -25,6 +25,7 @@ import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { sortMenuByName } from "@/lib/utils/menu-sort";
 
 // Templates whose categories belong under "Drinks" on the customer menu's Food / Drinks switch.
 const DRINK_TEMPLATE_IDS = new Set([
@@ -854,7 +855,9 @@ export async function getCompleteMenu(): Promise<{
               })),
           })) || [];
 
-        return { success: true, categories: categoriesWithSortedItems };
+        // The management lists are alphabetical (categories, and the items in each). The customer menu does not
+        // use this query and keeps the owner's display_order.
+        return { success: true, categories: sortMenuByName(categoriesWithSortedItems) };
       },
       [`complete-menu-${businessId}`],
       { tags: [`menu-${businessId}`], revalidate: 900 }
