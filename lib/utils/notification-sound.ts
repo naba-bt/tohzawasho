@@ -144,18 +144,6 @@ export function playRequestSound() {
 }
 
 /**
- * Two low, round notes, the second held longer (unlike the order pings and the request notes): a table is
- * asking for its bill.
- */
-export function playBillSound() {
-  playTones([
-    { frequency: 392, duration: 0.2, offset: 0, type: "sine", volume: 0.45 },
-    { frequency: 523, duration: 0.4, offset: 0.24, type: "sine", volume: 0.45 },
-  ]);
-  vibrate([200, 60, 200]);
-}
-
-/**
  * Single bright ping — an item is ready for pickup.
  */
 export function playItemReadySound() {

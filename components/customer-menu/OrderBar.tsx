@@ -14,7 +14,7 @@ import { Stepper } from "./AddControl";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
 import { MAX_NOTE, MAX_QTY, type OrderList, type PricedLine } from "./useOrderList";
-import { AwaitingStaff, BillRequest, SentRounds } from "./OrderSent";
+import { AwaitingStaff, SentRounds } from "./OrderSent";
 import { groupByPerson, personName, shortName } from "./tableSessionApi";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
@@ -437,10 +437,6 @@ export function OrderSheet({
                 onUndo={shared.undoRound}
                 onCancelLine={shared.cancelLine}
               />
-            )}
-
-            {shared && shared.status === "open" && shared.rounds.length > 0 && (
-              <BillRequest requested={shared.billRequested} onAsk={shared.askForBill} onWithdraw={shared.withdrawBill} />
             )}
           </div>
 

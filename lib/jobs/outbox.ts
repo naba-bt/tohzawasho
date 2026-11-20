@@ -1,5 +1,5 @@
 // The notification outbox worker (plan 14.8). A state change that must be announced (a batch closing, later
-// a new request or a bill) writes its outbox row in the SAME transaction; this worker delivers the rows
+// a new request) writes its outbox row in the SAME transaction; this worker delivers the rows
 // afterwards, so a crash between "committed" and "sent" loses nothing.
 //
 // A lease, not a long lock: one short statement claims due rows and pushes their next_attempt_at into the

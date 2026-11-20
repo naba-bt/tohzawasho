@@ -23,7 +23,6 @@ import {
   rowsToSend,
   sendWords,
   takeBackWords,
-  billWords,
   type RequestKey,
 } from "./tableSessionApi";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
@@ -302,18 +301,6 @@ export function useSharedOrder(
     toast("Cancelled.", { duration: 4000 });
   };
 
-  const askForBill = async () => {
-    const result = await run(() => callApi("/api/table-session/bill", "POST", {}));
-    if (!result.ok) return void toast.error(billWords(result.reason));
-    toast("The owner is coming with your bill.", { duration: 5000 });
-  };
-
-  const withdrawBill = async () => {
-    const result = await run(() => callApi("/api/table-session/bill", "POST", { withdraw: true }));
-    if (!result.ok) return void toast.error(billWords(result.reason));
-    toast("Taken back. Order more, or ask again when you are ready.", { duration: 4000 });
-  };
-
   const me = member?.you;
   const youGuestNumber = me?.guestNumber ?? 0;
   const isCaptain = me?.isCaptain ?? false;
@@ -444,9 +431,6 @@ export function useSharedOrder(
           send,
           undoRound,
           cancelLine,
-          billRequested: member.billRequested,
-          askForBill,
-          withdrawBill,
         }
       : undefined,
     access,

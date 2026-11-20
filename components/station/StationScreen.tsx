@@ -21,7 +21,7 @@ import {
   undoTicket,
 } from "@/lib/actions/station/actions";
 import type { Station, StationTicket } from "@/lib/orders/service";
-import { playBillSound, playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import PrepList from "./PrepList";
 import { ticketAgeText } from "@/lib/utils/ticket-age";
 
@@ -44,7 +44,7 @@ function columnOf(ticket: StationTicket): "new" | "preparing" | "ready" {
 // a second round on the same table is new to tap, while cancelling one of two waiting lines raises nothing.
 const waitingLineIds = (ticket: StationTicket) => ticket.lines.filter((l) => l.status === "pending").map((l) => l.id);
 // A station has only orders; the other kinds are the owner's (the alarm needs a sound for each).
-const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, bill: playBillSound };
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
 
 export default function StationScreen({
   station,

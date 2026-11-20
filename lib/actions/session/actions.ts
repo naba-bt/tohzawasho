@@ -20,7 +20,6 @@ import {
   decideJoinRequest,
   listOwnerRequests,
   readBlockedTables,
-  readBillRequests,
   readStaffSessions,
   removeMember,
   unblockTablePhones,
@@ -95,17 +94,6 @@ const unexpected = (what: string, error: unknown): SessionActionResult<never> =>
   console.error(`Error ${what}:`, error);
   return { success: false, error: "Something went wrong. Try again." };
 };
-
-/** Which tables asked for the bill, and when: table id to an ISO time. Owner only. */
-export async function getBillRequests(): Promise<SessionActionResult<Record<string, string>>> {
-  try {
-    const who = await owner();
-    if ("error" in who) return { success: false, error: who.error };
-    return { success: true, data: await readBillRequests(who.businessId) };
-  } catch (error) {
-    return unexpected("reading the bill requests", error);
-  }
-}
 
 export type SessionBoard = {
   // customer ordering is switched on for this restaurant; the screen shows the Requests tab only then

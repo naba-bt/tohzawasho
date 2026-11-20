@@ -4,6 +4,8 @@ Status: **proposal for review, revision 10 (revision 8 was merged in PR #27; rev
 Base: `development` at `ded9a62` (line references are to that commit, except where F18 and section 14.9 cite the later merge `f0a6f37`).
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
 
+> **Decision of 2026-11-20 (owner):** the customer's "Ask for the bill" feature (8.1, 9.1 blue card, the bill alarm and push) was removed. Guests walk to the counter and pay. `table_sessions.bill_requested_at` and the 030 triggers stay in the database (expand-only); nothing sets them.
+
 ### What changed in revision 10
 
 Hemanthlepcha's and dnamgyal00's reviews of revision 9 (Appendix D, "Revision 10"). They accepted the owner's decisions (no invite link, no match phrase) and found places where the new draft rules contradicted each other or the privacy promise. Nothing about the owner's decisions changes.

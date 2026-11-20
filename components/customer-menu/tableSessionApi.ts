@@ -81,15 +81,6 @@ const TAKE_BACK_WORDS: Record<string, string> = {
   order_conflict: "The table was busy. Please try again.",
 };
 
-// Asking for the bill, and taking the request back.
-const BILL_WORDS: Record<string, string> = {
-  nothing_to_bill: "There is nothing to pay yet. Please send an order first.",
-  not_open: "The owner has not opened this table yet. Please wait for them to confirm.",
-  too_fast: "You just asked. Please wait a minute before asking again.",
-};
-
-export const billWords = (reason: string | undefined): string => (reason && BILL_WORDS[reason]) || explain(reason);
-
 export const sendWords = (reason: string | undefined): string => (reason && SEND_WORDS[reason]) || explain(reason);
 export const takeBackWords = (reason: string | undefined): string =>
   (reason && TAKE_BACK_WORDS[reason]) || explain(reason);
