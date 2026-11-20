@@ -22,10 +22,11 @@ import {
   type SessionBoard,
 } from "@/lib/actions/session/actions";
 import { useAlarm } from "@/lib/hooks/useAlarm";
+import type { AlarmItem } from "@/lib/utils/alarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
-import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { playBillSound, playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
-import { endsIn, pendingCount } from "./helpers";
+import { billAskedText, billKey, endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
 // How long the Undo after a decline stays on screen. The server's window is 5 to 15 seconds (the restaurant's
@@ -39,7 +40,7 @@ const money = (n: number) => `Nu. ${n.toFixed(2)}`;
 
 export type RequestsState = { count: number; visible: boolean };
 
-const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, bill: playBillSound };
 
 type Confirm = { title: string; description: string; label: string; run: () => Promise<void> } | null;
 
@@ -77,14 +78,19 @@ export default function TableRequests({
     setError(null);
     setBoard(result.data);
     idle.current = !result.data.orderingEnabled && pendingCount(result.data) === 0 && result.data.sessions.length === 0;
-    // Ring once for a request that was not on the board before; the first load only fills the set.
+    // Ring once for a request or a bill that was not on the board before; the first load only fills the set.
     const ids = new Set([
       ...result.data.firstOrders.map((c) => c.request_id),
       ...result.data.largeOrders.map((c) => c.request_id),
       ...result.data.resumes.map((c) => c.request_id),
       ...result.data.joins.map((c) => c.request_id),
+      ...result.data.sessions.filter((s) => s.bill_requested_at).map((s) => billKey({ session_id: s.session_id, bill_requested_at: s.bill_requested_at! })),
     ]);
-    if (seen.current && [...ids].some((id) => !seen.current!.has(id))) playRequestSound();
+    if (seen.current) {
+      const fresh = [...ids].filter((id) => !seen.current!.has(id));
+      if (fresh.some((id) => id.startsWith("bill:"))) playBillSound();
+      if (fresh.some((id) => !id.startsWith("bill:"))) playRequestSound();
+    }
     seen.current = ids;
   }, []);
 
@@ -108,16 +114,16 @@ export default function TableRequests({
 
   // A request rings again every 60 seconds until the owner taps its card (or answers it), at most 3 more times;
   // after that only the badge stays, so a flood cannot keep the phone ringing (plan 7.5).
-  const waiting = useMemo(
-    () =>
-      board
-        ? [...board.firstOrders, ...board.largeOrders, ...board.resumes, ...board.joins].map((c) => ({
-            id: c.request_id,
-            kind: "request" as const,
-          }))
-        : [],
-    [board],
-  );
+  const waiting = useMemo((): AlarmItem[] => {
+    if (!board) return [];
+    const requests = [...board.firstOrders, ...board.largeOrders, ...board.resumes, ...board.joins];
+    return [
+      ...requests.map((c): AlarmItem => ({ id: c.request_id, kind: "request" })),
+      ...board.sessions
+        .filter((s) => s.bill_requested_at)
+        .map((s): AlarmItem => ({ id: billKey({ session_id: s.session_id, bill_requested_at: s.bill_requested_at! }), kind: "bill" })),
+    ];
+  }, [board]);
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
   const unacknowledged = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
   useEffect(() => {
@@ -342,12 +348,26 @@ export default function TableRequests({
         {board && board.sessions.length === 0 && <p className="py-4 text-center text-gray-400">No table is ordering from their phones</p>}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {board?.sessions.map((s) => (
-            <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
+            <article
+              key={s.session_id}
+              onClick={() => s.bill_requested_at && alarm.acknowledge(billKey({ session_id: s.session_id, bill_requested_at: s.bill_requested_at }))}
+              className={`rounded-lg border bg-white p-3 shadow-sm ${
+                s.bill_requested_at
+                  ? `border-blue-300 bg-blue-50 ${unacknowledged.has(billKey({ session_id: s.session_id, bill_requested_at: s.bill_requested_at })) ? "ring-2 ring-blue-400" : ""}`
+                  : ""
+              }`}
+            >
               <header className="mb-2 flex items-baseline justify-between">
                 <span className="text-lg font-bold">Table {s.table_number}</span>
-                <span className={`text-sm font-medium ${s.status === "open" ? "text-green-700" : "text-orange-700"}`}>
-                  {s.status === "open" ? "Ordering" : "Waiting for you"}
-                </span>
+                {s.bill_requested_at ? (
+                  <span className="text-sm font-semibold text-blue-800">
+                    {billAskedText(s.bill_requested_at, now)}
+                  </span>
+                ) : (
+                  <span className={`text-sm font-medium ${s.status === "open" ? "text-green-700" : "text-orange-700"}`}>
+                    {s.status === "open" ? "Ordering" : "Waiting for you"}
+                  </span>
+                )}
               </header>
               <ul className="mb-2 divide-y">
                 {s.guest_numbers.map((n) => (

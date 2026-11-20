@@ -9,7 +9,7 @@
 export const ALARM_REPEAT_MS = 60_000;
 export const REQUEST_MAX_REPEATS = 3;
 
-export type AlarmKind = "order" | "request";
+export type AlarmKind = "order" | "request" | "bill";
 export type AlarmItem = { id: string; kind: AlarmKind };
 export type AlarmState = Map<string, { kind: AlarmKind; lastRang: number; repeats: number }>;
 
@@ -28,7 +28,8 @@ export function stepAlarm(
   const ring = new Set<AlarmKind>();
   for (const item of waiting) {
     const before = state.get(item.id) ?? { kind: item.kind, lastRang: now, repeats: 0 };
-    const spent = item.kind === "request" && before.repeats >= REQUEST_MAX_REPEATS;
+    // Only an order is chased until it is tapped; a request or a bill rings a few times and then only its badge stays.
+    const spent = item.kind !== "order" && before.repeats >= REQUEST_MAX_REPEATS;
     if (!spent && now - before.lastRang >= ALARM_REPEAT_MS) {
       ring.add(item.kind);
       next.set(item.id, { kind: item.kind, lastRang: now, repeats: before.repeats + 1 });

@@ -142,3 +142,57 @@ function UndoButton({ seconds, onUndo }: { seconds: number; onUndo: () => Promis
     </button>
   );
 }
+
+/**
+ * "Ask for the bill" once something has been sent (plan 8.1): the owner is told, the table sees that they are
+ * coming, and ordering more takes the request back by itself (the server does that). The bill itself is paid
+ * at the counter as usual; this only says "come here".
+ */
+export function BillRequest({
+  requested,
+  onAsk,
+  onWithdraw,
+}: {
+  requested: boolean;
+  onAsk: () => Promise<void>;
+  onWithdraw: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const press = async (action: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (requested) {
+    return (
+      <section aria-label="Bill" className="mt-3 rounded-2xl bg-copper-50 px-4 py-3.5 text-copper-900">
+        <p role="status" className="text-base font-bold">The owner is coming with your bill</p>
+        <p className="mt-0.5 text-sm">If you order more, ask again when you are done.</p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void press(onWithdraw)}
+          className="mt-2 h-10 rounded-full px-4 text-sm font-semibold text-copper-900 underline disabled:opacity-40"
+        >
+          Not yet, take it back
+        </button>
+      </section>
+    );
+  }
+  return (
+    <section aria-label="Bill" className="mt-3">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => void press(onAsk)}
+        className="h-12 w-full rounded-full border border-copper-300 bg-white text-base font-bold text-copper-900 hover:bg-copper-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 disabled:opacity-40"
+      >
+        Ask for the bill
+      </button>
+    </section>
+  );
+}
