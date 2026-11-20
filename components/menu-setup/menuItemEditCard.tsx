@@ -39,7 +39,7 @@ export default function MenuItemEditCard() {
         onChange={(e) => setDescription(e.target.value)}
       />
       <div className="flex justify-between items-center gap-2 ">
-        <p className="text-md underline font-semibold">Add Size</p>
+        <p className="text-md underline font-semibold">Add Option</p>
         <div className="flex justify-end items-center gap-2 ">
           <Button
             variant="outline"
