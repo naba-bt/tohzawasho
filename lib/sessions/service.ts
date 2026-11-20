@@ -984,6 +984,21 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
   });
 }
 
+// The tables that asked for their bill and are still waiting, by table id with the time they asked, for the card
+// colour on the owner's Tables screen (plan 9.1: "Blue: bill asked for"). A table whose session ran out of time
+// is not waiting for anyone, like the board above.
+export async function readBillRequests(businessId: string): Promise<Record<string, string>> {
+  const { rows } = await pool.query<{ table_id: string; asked_at: string }>(
+    `SELECT s.table_id,
+            to_char(s.bill_requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS asked_at
+       FROM public.table_sessions s
+      WHERE s.business_id = $1 AND s.status = 'open' AND s.bill_requested_at IS NOT NULL
+        AND NOT public.table_session_expired(s)`,
+    [businessId],
+  );
+  return Object.fromEntries(rows.map((r) => [r.table_id, r.asked_at]));
+}
+
 // ---------------------------------------------------------------------------
 // Owner actions and the follow-up sweep
 // ---------------------------------------------------------------------------
