@@ -93,6 +93,8 @@ function getNextStatus(
 interface ItemStatusDropdownProps {
   orderId: string;
   lineId?: string;
+  // A row that shows several identical lines as one (group-lines.ts): the change goes to every one of them.
+  lineIds?: string[];
   menuItemId: string;
   sizeId: string;
   initialStatus: ItemStatus;
@@ -104,6 +106,7 @@ interface ItemStatusDropdownProps {
 export default function ItemStatusDropdown({
   orderId,
   lineId,
+  lineIds,
   menuItemId,
   sizeId,
   initialStatus,
@@ -124,16 +127,20 @@ export default function ItemStatusDropdown({
     setStatus(newStatus); // optimistic
 
     startTransition(async () => {
-      const result = await updateItemStatus({
-        order_id: orderId,
-        line_id: lineId,
-        menu_item_id: menuItemId,
-        size_id: sizeId,
-        status: newStatus,
-      });
-      if (!result.success) {
-        setStatus(prev); // revert
-        toast.error(result.error ?? "Failed to update status");
+      // One line at a time, so each is checked against the role rules on its own; the first refusal stops the rest.
+      for (const id of lineIds && lineIds.length > 0 ? lineIds : [lineId]) {
+        const result = await updateItemStatus({
+          order_id: orderId,
+          line_id: id,
+          menu_item_id: menuItemId,
+          size_id: sizeId,
+          status: newStatus,
+        });
+        if (!result.success) {
+          setStatus(prev); // revert; the next refresh shows which lines did move
+          toast.error(result.error ?? "Failed to update status");
+          return;
+        }
       }
     });
   };

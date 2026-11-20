@@ -24,6 +24,7 @@ import type { Station, StationTicket } from "@/lib/orders/service";
 import { playBillSound, playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import PrepList from "./PrepList";
 import { ticketAgeText } from "@/lib/utils/ticket-age";
+import { groupLines, stationLineKey } from "@/lib/utils/group-lines";
 
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
@@ -62,7 +63,8 @@ export default function StationScreen({
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [undo, setUndo] = useState<UndoState | null>(null);
-  const [cancelFor, setCancelFor] = useState<{ orderId: string; lineId: string } | null>(null);
+  // One or more lines: a row that shows the same dish several times cancels all of them with one reason.
+  const [cancelFor, setCancelFor] = useState<{ orderId: string; lineIds: string[] } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"tickets" | "prep">("tickets");
@@ -189,15 +191,18 @@ export default function StationScreen({
   const onCancelConfirm = async () => {
     if (!cancelFor || !cancelReason.trim()) return;
     setBusy(true);
-    const result = await cancelLine({
-      order_id: cancelFor.orderId,
-      line_id: cancelFor.lineId,
-      reason: cancelReason.trim(),
-    });
+    let failed: string | null = null;
+    for (const lineId of cancelFor.lineIds) {
+      const result = await cancelLine({ order_id: cancelFor.orderId, line_id: lineId, reason: cancelReason.trim() });
+      if (!result.success) {
+        failed = result.error;
+        break;
+      }
+    }
     setBusy(false);
     setCancelFor(null);
     setCancelReason("");
-    if (!result.success) setError(result.error);
+    if (failed) setError(failed);
     refresh();
   };
 
@@ -304,11 +309,11 @@ export default function StationScreen({
                       </span>
                     </header>
                     <ul className="mb-2 divide-y">
-                      {ticket.lines.map((line) => (
+                      {groupLines(ticket.lines, stationLineKey).map(({ line, quantity, members }) => (
                         <li key={line.id} className="flex items-start justify-between gap-2 py-1.5">
                           <div className="min-w-0">
                             <p className="font-medium">
-                              {line.quantity} × {line.item_name}
+                              {quantity} × {line.item_name}
                               {line.size_name !== "Regular" && (
                                 <span className="text-gray-500"> ({line.size_name})</span>
                               )}
@@ -320,10 +325,10 @@ export default function StationScreen({
                               <button
                                 className="rounded px-2 py-1 text-xs text-gray-500 hover:bg-gray-100"
                                 onClick={() =>
-                                  setCancelFor({ orderId: ticket.order_id, lineId: line.id })
+                                  setCancelFor({ orderId: ticket.order_id, lineIds: members.map((m) => m.id) })
                                 }
                               >
-                                Cancel
+                                {members.length > 1 ? "Cancel all" : "Cancel"}
                               </button>
                             )}
                             <button

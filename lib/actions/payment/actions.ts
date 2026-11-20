@@ -15,6 +15,7 @@ import {
   computeReceiptTotals,
   normalizeReceiptItems,
 } from "@/lib/utils/receipt";
+import { mergeReceiptLines } from "@/lib/utils/group-lines";
 import {
   matchesPaymentSearch,
   zonedDayRange,
@@ -783,7 +784,7 @@ export async function getReceiptData(paymentId: string): Promise<{
       }
     }
 
-    const items = normalizeReceiptItems(order.items);
+    const items = mergeReceiptLines(normalizeReceiptItems(order.items));
     const totals = computeReceiptTotals(
       order.subtotal,
       order.gst_rate,
