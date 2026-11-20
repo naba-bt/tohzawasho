@@ -61,12 +61,6 @@ describe("what a notification says", () => {
     expect(messageFor(row("batch_ready", "kitchen"))?.title).toBe("A batch is ready");
   });
 
-  it("tells the owner a table would like the bill, with no table and no name", () => {
-    const message = messageFor(row("bill", null));
-    expect(message).toEqual({ title: "Bill asked for", body: "A table would like the bill.", tag: "bill:k", url: "/owner-dashboard/order" });
-    expect(JSON.stringify(message)).not.toMatch(/\d/);
-  });
-
   it("is silent for a kind that is not pushed", () => {
     expect(messageFor(row("something_new", null))).toBeNull();
   });

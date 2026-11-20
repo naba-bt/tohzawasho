@@ -64,8 +64,6 @@ note what you saw and the time, and do not switch a feature on for real restaura
       kitchen gets the ticket (and the bar its drink, if you ordered one).
 - [ ] Start and Ready on the kitchen phone; the customer sees Sent, Preparing, Ready. Serve it from *To serve*.
 - [ ] Send a second round from the customer phone (no question this time) and take it back with **Undo**.
-- [ ] **Ask for the bill**: the owner's Requests tab shows a blue "Bill asked for" card and rings, and the owner's phone
-      gets a notification. **Not yet, take it back** clears it. Order more: the request clears by itself.
 - [ ] **Pause ordering** on the owner's Requests tab: within about 20 seconds the customer's menu shows "Ordering is
       paused, please ask the owner". **Resume ordering** clears it.
 - [ ] Second customer phone (or a private tab): open the same table, **Ask to join**; the first phone gets "wants to join";

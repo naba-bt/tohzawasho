@@ -12,13 +12,12 @@ import {
 
 const order = (id: string): AlarmItem => ({ id, kind: "order" });
 const request = (id: string): AlarmItem => ({ id, kind: "request" });
-const billItem = (id: string): AlarmItem => ({ id, kind: "bill" });
 const T0 = 1_000_000;
 
 // Runs the alarm once a second for `seconds`, with the same items waiting, and counts the rings.
 function ringsOver(items: AlarmItem[], seconds: number, from: AlarmState = new Map(), start = T0) {
   let state = from;
-  const rings: Record<string, number> = { order: 0, request: 0, bill: 0 };
+  const rings: Record<string, number> = { order: 0, request: 0 };
   for (let s = 0; s <= seconds; s++) {
     const step = stepAlarm(state, items, start + s * 1000);
     state = step.state;
@@ -44,10 +43,6 @@ describe("the repeating alarm", () => {
   it("rings a request at most 3 more times, then stays silent for good", () => {
     const { rings } = ringsOver([request("r")], 60 * 60);
     expect(rings.request).toBe(REQUEST_MAX_REPEATS);
-  });
-
-  it("rings a bill at most 3 more times, like a request, then leaves only its badge", () => {
-    expect(ringsOver([billItem("b")], 60 * 60).rings.bill).toBe(REQUEST_MAX_REPEATS);
   });
 
   it("rings one sound per kind however many items are due at once", () => {

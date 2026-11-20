@@ -803,8 +803,6 @@ export type MemberView =
       tableId: string;
       tableNumber: string;
       you: { guestNumber: number; nickname: string | null; isCaptain: boolean };
-      // The table asked the owner for the bill and the owner has not come yet (plan 8.1).
-      billRequested: boolean;
       members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
       // join requests only the captain's own phone sees (names are for the people at the table)
       joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
@@ -826,10 +824,8 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     table_id: string;
     table_number: string;
     expired: boolean;
-    bill_requested: boolean;
   }>(
-    `SELECT s.status, s.table_id, coalesce(t.table_number, '?') AS table_number, public.table_session_expired(s) AS expired,
-            (s.bill_requested_at IS NOT NULL) AS bill_requested
+    `SELECT s.status, s.table_id, coalesce(t.table_number, '?') AS table_number, public.table_session_expired(s) AS expired
        FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
       WHERE s.id = $1`,
     [device.session_id],
@@ -867,7 +863,6 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     tableId: session.table_id,
     tableNumber: session.table_number,
     you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain },
-    billRequested: session.bill_requested,
     members: members.rows.map((m) => ({ guestNumber: m.guest_number, nickname: m.nickname, isCaptain: m.role === "captain" })),
     joinRequests: joinRequests.rows.map((r) => ({
       requestId: r.id,
@@ -921,8 +916,6 @@ export type StaffSession = {
   captain_guest_number: number | null;
   // "Nobody at this table?" is offered for two minutes after the first order was accepted
   can_check_nobody: boolean;
-  // When the table asked for the bill, until the owner comes (or the table orders more); null when it has not.
-  bill_requested_at: string | null;
 };
 
 // Live sessions for the owner's tables screen. A draft is not shown to staff (nothing in it is theirs
@@ -935,8 +928,7 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
                        WHERE d.session_id = s.id AND d.role IN ('captain','member')), '{}') AS guest_numbers,
             (SELECT d.guest_number FROM public.table_session_devices d WHERE d.id = s.captain_device_id) AS captain_guest_number,
             (s.status = 'open' AND s.first_sent_at IS NOT NULL
-              AND s.first_sent_at > now() - make_interval(mins => $2)) AS can_check_nobody,
-            to_char(s.bill_requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS bill_requested_at
+              AND s.first_sent_at > now() - make_interval(mins => $2)) AS can_check_nobody
        FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
       WHERE s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)
       ORDER BY t.table_number`,
@@ -982,21 +974,6 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
     }
     return { unblocked };
   });
-}
-
-// The tables that asked for their bill and are still waiting, by table id with the time they asked, for the card
-// colour on the owner's Tables screen (plan 9.1: "Blue: bill asked for"). A table whose session ran out of time
-// is not waiting for anyone, like the board above.
-export async function readBillRequests(businessId: string): Promise<Record<string, string>> {
-  const { rows } = await pool.query<{ table_id: string; asked_at: string }>(
-    `SELECT s.table_id,
-            to_char(s.bill_requested_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS asked_at
-       FROM public.table_sessions s
-      WHERE s.business_id = $1 AND s.status = 'open' AND s.bill_requested_at IS NOT NULL
-        AND NOT public.table_session_expired(s)`,
-    [businessId],
-  );
-  return Object.fromEntries(rows.map((r) => [r.table_id, r.asked_at]));
 }
 
 // ---------------------------------------------------------------------------

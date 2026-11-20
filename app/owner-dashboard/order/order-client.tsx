@@ -11,10 +11,8 @@ import TableGridView from "@/components/order/TableGridView";
 import { OrderError } from "@/components/ui/dashboard-error";
 import { OrderLoading } from "@/components/ui/dashboard-loading";
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
-import { getBillRequests } from "@/lib/actions/session/actions";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
-import { sameBills } from "@/components/order/billCard";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -557,30 +555,10 @@ export default function OrderClient({
     [role, pushNotification],
   );
 
-  // Which tables asked for their bill (plan 9.1: their card turns blue). Only the owner takes payment, so only the
-  // owner asks. The stream says "something changed at a table" and this asks again; a slow poll covers a missed one.
-  const [billAsked, setBillAsked] = useState<Record<string, string>>({});
-  const loadBills = useCallback(async () => {
-    if (role !== "restaurant-owner") return;
-    const result = await getBillRequests();
-    if (result.success) setBillAsked((before) => (sameBills(before, result.data) ? before : result.data));
-  }, [role]);
-  useEffect(() => {
-    const first = setTimeout(loadBills, 0);
-    const poll = setInterval(() => {
-      if (document.visibilityState === "visible") loadBills();
-    }, 20_000);
-    return () => {
-      clearTimeout(first);
-      clearInterval(poll);
-    };
-  }, [loadBills]);
-
   useOrderRealtime({
     businessId,
     onInsert: handleOrderInsert,
     onUpdate: handleOrderUpdate,
-    onSessions: loadBills,
   });
 
   const handleTableOpen = useCallback((tableId: string) => {
@@ -780,7 +758,6 @@ export default function OrderClient({
                 }
                 onTablePaid={handleTablePaid}
                 onTableSwitched={handleTableSwitched}
-                billAsked={billAsked}
               />
             </div>
 
@@ -807,7 +784,6 @@ export default function OrderClient({
                 }
                 onTablePaid={handleTablePaid}
                 onTableSwitched={handleTableSwitched}
-                billAsked={billAsked}
               />
             </div>
           </>
