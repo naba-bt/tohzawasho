@@ -60,7 +60,7 @@ const BUSINESS_A = "biz-a";
 const BUSINESS_B = "biz-b";
 const PAYMENT_ID = "11111111-1111-1111-1111-111111111111";
 
-function seed(overrides: { orderSubtotal?: number; paidTotal?: number } = {}) {
+function seed(overrides: { orderSubtotal?: number; paidTotal?: number; items?: object[] } = {}) {
   state.tables = {
     user_profiles: [
       { id: "owner-1", role: "restaurant-owner", business_name: "The Mellow Mug", phone_number: "17858503" },
@@ -92,7 +92,7 @@ function seed(overrides: { orderSubtotal?: number; paidTotal?: number } = {}) {
         id: "order-a",
         business_id: BUSINESS_A,
         table_id: "table-a",
-        items: [{ line_id: "l1", item_name: "Black Tea", size_name: "Regular", quantity: 1, unit_price: 50, subtotal: 50 }],
+        items: overrides.items ?? [{ line_id: "l1", item_name: "Black Tea", size_name: "Regular", quantity: 1, unit_price: 50, subtotal: 50 }],
         subtotal: overrides.orderSubtotal ?? 50,
         gst_rate: 5,
         service_charge_rate: 10,
@@ -231,6 +231,16 @@ describe("getReceiptData: what is on the bill", () => {
     await getReceiptData(PAYMENT_ID);
     const header = state.queries.find((q) => q.table === "business_information");
     expect(header?.filters).toEqual({ id: BUSINESS_A });
+  });
+
+  it("prints the same dish once with its count and leaves every total as it was", async () => {
+    const tea = (line_id: string) => ({ line_id, item_name: "Black Tea", size_name: "Regular", quantity: 1, unit_price: 50, subtotal: 50 });
+    seed({ items: [tea("l1"), tea("l2")], orderSubtotal: 100, paidTotal: 115 });
+    const { receipt } = await getReceiptData(PAYMENT_ID);
+    expect(receipt?.items).toEqual([{ line_id: "l1", item_name: "Black Tea", size_name: "Regular", quantity: 2, unit_price: 50, subtotal: 100 }]);
+    expect(receipt?.subtotal).toBe(100);
+    expect(receipt?.total).toBe(115);
+    expect(receipt?.adjustment).toBe(0);
   });
 
   it("uses the amount that was paid and shows an adjustment if the order changed", async () => {

@@ -7,6 +7,7 @@ import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
 import { cn } from "@/lib/utils";
+import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 
@@ -69,6 +70,9 @@ export default function OrderSummary({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.items, role]);
 
+  // The same dish in the same state is one row with a count (the lines behind it are unchanged).
+  const rows = useMemo(() => groupLines(sortedItems, orderLineKey), [sortedItems]);
+
   return (
     <div className="pt-4">
       <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
@@ -77,7 +81,7 @@ export default function OrderSummary({
 
       {/* Items */}
       <div className="space-y-3 mb-4">
-        {sortedItems.map((item, idx) => (
+        {rows.map(({ line: item, quantity, members }, idx) => (
           <div
             key={item.line_id ?? `${item.menu_item_id}-${item.size_id}-${idx}`}
             className={cn(
@@ -91,7 +95,7 @@ export default function OrderSummary({
             {/* Row 1: name + (status dropdown for owner/kitchen) */}
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground min-w-0">
-                {item.quantity}
+                {quantity}
                 {" \u00d7 "}
                 <span className="font-medium text-foreground">
                   {item.item_name}
@@ -107,6 +111,7 @@ export default function OrderSummary({
               <ItemStatusDropdown
                 orderId={order.id}
                 lineId={item.line_id}
+                lineIds={members.length > 1 ? members.flatMap((m) => (m.line_id ? [m.line_id] : [])) : undefined}
                 menuItemId={item.menu_item_id}
                 sizeId={item.size_id}
                 initialStatus={item.status}
@@ -117,7 +122,7 @@ export default function OrderSummary({
             {/* Row 2: price below item name — owner only */}
             {isOwner && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
-                = Nu. {(item.unit_price * item.quantity).toFixed(2)}
+                = Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
             )}
           </div>

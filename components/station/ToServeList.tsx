@@ -10,6 +10,7 @@ import { getToServe, serveTable, undoServe } from "@/lib/actions/station/actions
 import type { ReadyTable } from "@/lib/orders/service";
 import { playItemReadySound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { readyText } from "@/lib/utils/ticket-age";
+import { groupLines, readyLineKey } from "@/lib/utils/group-lines";
 
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
@@ -100,10 +101,10 @@ export default function ToServeList({ businessId }: { businessId: string | null 
               <span className="text-sm font-medium text-green-700">{readyText(table.ready_at, now)}</span>
             </header>
             <ul className="mb-2 divide-y">
-              {table.lines.map((line) => (
+              {groupLines(table.lines, readyLineKey).map(({ line, quantity }) => (
                 <li key={line.id} className="py-1.5">
                   <p className="font-medium">
-                    {line.quantity} × {line.item_name}
+                    {quantity} × {line.item_name}
                     {line.size_name !== "Regular" && (
                       <span className="text-gray-500"> ({line.size_name})</span>
                     )}

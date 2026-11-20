@@ -25,6 +25,7 @@ import {
 import { setCustomerOrdering } from "@/lib/actions/settings/actions";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AlarmItem } from "@/lib/utils/alarm";
+import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
@@ -545,16 +546,17 @@ function Card({
   );
 }
 
+// The same dish at the same price is one row with a count, however many guests added it (like the receipt).
 function Lines({ lines }: { lines: Line[] }) {
   return (
     <ul className="mb-2 divide-y">
-      {lines.map((l, i) => (
+      {groupLines(lines, receiptLineKey).map(({ line: l, quantity }, i) => (
         <li key={i} className="flex justify-between gap-2 py-1.5 text-sm">
           <span>
-            {l.quantity} × {l.item_name}
+            {quantity} × {l.item_name}
             {l.size_name !== "Regular" && <span className="text-gray-500"> ({l.size_name})</span>}
           </span>
-          <span className="tabular-nums text-gray-600">{money(l.unit_price * l.quantity)}</span>
+          <span className="tabular-nums text-gray-600">{money(l.unit_price * quantity)}</span>
         </li>
       ))}
     </ul>
