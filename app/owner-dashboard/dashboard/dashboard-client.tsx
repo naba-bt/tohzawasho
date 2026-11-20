@@ -557,7 +557,7 @@ export default function DashboardClient({
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                   <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5" />
-                  Top 5 Best Sellers
+                  Top 10 Best Sellers
                 </CardTitle>
               </CardHeader>
               <CardContent>
@@ -648,7 +648,7 @@ export default function DashboardClient({
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                   <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-destructive" />
-                  Top 5 Low Performers
+                  Top 10 Low Performers
                 </CardTitle>
               </CardHeader>
               <CardContent>

@@ -15,6 +15,14 @@ vi.mock("next/cache", () => ({
   // Run the function directly: the caching itself is not under test here.
   unstable_cache: (fn: () => Promise<unknown>) => fn,
 }));
+// The dishes on the menu come from the database; here they are a fixed list (the real query has its own test).
+vi.mock("@/lib/analytics/dish-catalog", () => ({
+  readMenuDishes: async () => [
+    { menu_item_id: "tea", item_name: "Tea" },
+    { menu_item_id: "momo", item_name: "Momo" },
+    { menu_item_id: "soup", item_name: "Soup" },
+  ],
+}));
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
@@ -106,6 +114,15 @@ describe("analytics order reads", () => {
     expect(revenue.analytics?.total_revenue).toBe(300);
     expect(menu.best_sellers?.[0]).toMatchObject({ menu_item_id: "tea", total_quantity_sold: 3 });
     expect(combos.combinations).toHaveLength(1);
+  });
+
+  it("lists a dish that sold nothing as a low performer, and not as a best seller", async () => {
+    const menu = await getMenuItemAnalytics(range);
+
+    expect(menu.best_sellers?.map((d) => d.menu_item_id)).toEqual(["tea", "momo"]);
+    expect(menu.worst_sellers).toEqual([
+      { menu_item_id: "soup", item_name: "Soup", total_quantity_sold: 0, total_revenue: 0, order_count: 0, average_price: 0 },
+    ]);
   });
 
   it("selects only the columns the analytics use", async () => {
