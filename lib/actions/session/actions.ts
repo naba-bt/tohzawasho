@@ -96,6 +96,8 @@ export type SessionBoard = {
   // customer ordering is switched on for this restaurant; the screen shows the Requests tab only then
   // (or while something is still live after it was switched off)
   orderingEnabled: boolean;
+  // the owner paused it: guests can look at the menu, nothing new is sent
+  orderingPaused: boolean;
   firstOrders: FirstOrderCard[];
   largeOrders: LargeOrderCard[];
   resumes: ResumeCard[];
@@ -110,8 +112,9 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     const [enabled, firstOrders, largeOrders, resumes, joins, sessions] = await Promise.all([
-      pool.query<{ on: boolean }>(
-        `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on`,
+      pool.query<{ on: boolean; paused: boolean }>(
+        `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on,
+                coalesce((SELECT ordering_paused FROM public.business_settings WHERE business_id = $1), false) AS paused`,
         [who.businessId],
       ),
       listFirstOrderCards(who.businessId),
@@ -120,7 +123,7 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
       listOwnerRequests(who.businessId),
       readStaffSessions(who.businessId),
     ]);
-    return { success: true, data: { orderingEnabled: enabled.rows[0].on, firstOrders, largeOrders, resumes, joins, sessions } };
+    return { success: true, data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions } };
   } catch (error) {
     return unexpected("reading the session board", error);
   }

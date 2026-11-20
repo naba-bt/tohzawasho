@@ -9,6 +9,7 @@ import {
   getOwnedBusinessId,
 } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 
 export interface TaxSettings {
@@ -316,5 +317,73 @@ export async function updateBatchWindow(minutes: number): Promise<{ success: boo
   } catch (error) {
     console.error("Error updating the batch window:", error);
     return { success: false, error: "Failed to save the prep list setting" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Customer ordering (plan 7.11): the owner's two switches
+// ---------------------------------------------------------------------------
+
+export type CustomerOrdering = { enabled: boolean; paused: boolean };
+
+/** Whether guests can order from their phones, and whether it is paused. Owner only. */
+export async function getCustomerOrdering(): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
+      `SELECT customer_ordering_enabled AS enabled, ordering_paused AS paused
+         FROM public.business_settings WHERE business_id = $1`,
+      [access.businessId],
+    );
+    // No settings row means every default: off.
+    return { success: true, data: { enabled: rows[0]?.enabled === true, paused: rows[0]?.paused === true } };
+  } catch (error) {
+    console.error("Error reading customer ordering:", error);
+    return { success: false, error: "Failed to load the customer ordering setting" };
+  }
+}
+
+/**
+ * Turns customer ordering on or off for the restaurant, or pauses and resumes it (plan 7.11). Off: the whole
+ * feature is invisible to guests. Paused: guests can look at the menu, nothing new reaches the kitchen, and the
+ * owner can still answer, order and take payment. Open tables keep their lists and can still pay and take back
+ * what they sent. Turning it on also clears an old pause, so "On" means on. Owner only.
+ */
+export async function setCustomerOrdering(change: {
+  enabled?: boolean;
+  paused?: boolean;
+}): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    if (
+      (change.enabled !== undefined && typeof change.enabled !== "boolean") ||
+      (change.paused !== undefined && typeof change.paused !== "boolean") ||
+      (change.enabled === undefined && change.paused === undefined)
+    ) {
+      return { success: false, error: "Choose on, off, pause or resume" };
+    }
+    const paused = change.paused ?? (change.enabled === true ? false : undefined);
+    const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
+      `INSERT INTO public.business_settings (business_id, customer_ordering_enabled, ordering_paused)
+       VALUES ($1, coalesce($2::boolean, false), coalesce($3::boolean, false))
+       ON CONFLICT (business_id) DO UPDATE
+         SET customer_ordering_enabled = coalesce($2::boolean, public.business_settings.customer_ordering_enabled),
+             ordering_paused = coalesce($3::boolean, public.business_settings.ordering_paused),
+             updated_at = now()
+       RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
+      [access.businessId, change.enabled ?? null, paused ?? null],
+    );
+    // The cached customer menu carries the setting it was built with, and open menus read it through the
+    // availability cache: both are dropped so guests see the change within seconds, not 15 minutes.
+    revalidateTag(`menu-${access.businessId}`, { expire: 0 });
+    invalidateAvailability(access.businessId);
+    revalidatePath("/owner-dashboard/settings");
+    revalidatePath("/owner-dashboard/order");
+    return { success: true, data: { enabled: rows[0].enabled, paused: rows[0].paused } };
+  } catch (error) {
+    console.error("Error updating customer ordering:", error);
+    return { success: false, error: "Failed to save the customer ordering setting" };
   }
 }

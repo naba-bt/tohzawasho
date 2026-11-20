@@ -42,7 +42,7 @@ const WORDS: Record<string, string> = {
   list_full: "The list is full. Please remove a dish first.",
   not_allowed: "Only the person who added a dish can change it.",
   not_found: "That is already gone from the list.",
-  not_available: "Ordering from the phone is turned off right now. Please ask your server.",
+  not_available: "Ordering from the phone is not available right now. Please ask your server.",
   already_answered: "That was already answered.",
   busy: "The table is busy. Please try again.",
   unavailable: "We could not reach the server. Please try again.",

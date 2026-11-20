@@ -25,7 +25,7 @@ import { useOrderList } from "@/components/customer-menu/useOrderList";
 import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
 import { lineToStep } from "@/components/customer-menu/tableSessionApi";
 import {
-  useSoldOutIds,
+  useLiveMenu,
   withLiveAvailability,
 } from "@/components/customer-menu/useSoldOut";
 import { MenuItem } from "@/lib/types/menu";
@@ -74,8 +74,9 @@ export default function CustomerMenuClient({
   );
   const { restaurant } = transformed;
 
-  // The live sold-out answer wins over the cached page; sold-out dishes sort last.
-  const soldOutIds = useSoldOutIds(token);
+  // The live answer wins over the cached page: the dishes that are sold out (listed last), and whether ordering
+  // from the phone is on and paused.
+  const { soldOutIds, ordering: liveOrdering } = useLiveMenu(token);
   const menuItems = useMemo(
     () => withLiveAvailability(transformed.menuItems, soldOutIds),
     [transformed.menuItems, soldOutIds],
@@ -91,7 +92,8 @@ export default function CustomerMenuClient({
 
   // Where guests can send orders from their phones the list is the table's shared one (the server
   // keeps it); otherwise it is a list kept on this phone to show the server.
-  const orderingEnabled = menuData.restaurant.ordering_enabled === true;
+  const orderingEnabled = liveOrdering ? liveOrdering.enabled : menuData.restaurant.ordering_enabled === true;
+  const orderingPaused = orderingEnabled && liveOrdering?.paused === true;
   const ownList = useOrderList(token, menuItems);
   const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
   const order = orderingEnabled ? tableList : ownList;
@@ -732,6 +734,14 @@ export default function CustomerMenuClient({
           )}
         </div>
 
+        {orderingPaused && (
+          <p
+            role="status"
+            className="font-menu mx-4 mt-3 rounded-2xl bg-copper-50 px-4 py-3 text-sm font-semibold text-copper-900"
+          >
+            Ordering is paused, please ask the owner. You can still look at the menu.
+          </p>
+        )}
         <main className={cn("px-4", hasList(order) ? "pb-24" : "pb-6")}>
           {isSearching ? (
             <section aria-live="polite" className="pt-4">
@@ -841,7 +851,7 @@ export default function CustomerMenuClient({
       )}
       <OrderBar
         order={order}
-        orderingEnabled={menuData.restaurant.ordering_enabled}
+        orderingEnabled={orderingEnabled}
         gstRate={menuData.restaurant.gst_rate}
         serviceChargeRate={menuData.restaurant.service_charge_rate}
         onOpen={() => setOrderOpen(true)}
@@ -850,7 +860,7 @@ export default function CustomerMenuClient({
         order={order}
         tableNumber={tableNumber}
         restaurantName={menuData.restaurant.business_name}
-        orderingEnabled={menuData.restaurant.ordering_enabled}
+        orderingEnabled={orderingEnabled}
         gstRate={menuData.restaurant.gst_rate}
         serviceChargeRate={menuData.restaurant.service_charge_rate}
         open={orderOpen}
