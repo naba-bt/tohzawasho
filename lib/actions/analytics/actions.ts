@@ -20,6 +20,8 @@ import {
   revenueBucketKey,
 } from "@/lib/utils/analytics-dates";
 import { APP_TIME_ZONE } from "@/lib/utils/timezone";
+import { readMenuDishes } from "@/lib/analytics/dish-catalog";
+import { DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -338,7 +340,10 @@ export async function getMenuItemAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-    const ordersList = await fetchCompletedOrders(businessId, timeRange);
+    const [ordersList, menuDishes] = await Promise.all([
+      fetchCompletedOrders(businessId, timeRange),
+      readMenuDishes(businessId),
+    ]);
 
     // Aggregate item data
     const itemMap = new Map<
@@ -385,22 +390,15 @@ export async function getMenuItemAnalytics(
       }),
     );
 
-    // Sort by quantity sold
-    const sortedByQuantity = [...analytics].sort(
-      (a, b) => b.total_quantity_sold - a.total_quantity_sold,
-    );
-
-    const limitValue = limit || 10;
-    const bestSellers = sortedByQuantity.slice(0, limitValue);
-    const worstSellers = sortedByQuantity.slice(-limitValue).reverse();
+    const { best, low } = rankDishes(analytics, menuDishes, limit || DISH_RANKING_SIZE);
 
             return {
           success: true,
-          best_sellers: bestSellers,
-          worst_sellers: worstSellers,
+          best_sellers: best,
+          worst_sellers: low,
         };
       },
-      [`menu-item-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || 10}`],
+      [`menu-item-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || DISH_RANKING_SIZE}`],
       { revalidate: 300, tags: [`menu-item-analytics-${businessId}`] }
     );
 
