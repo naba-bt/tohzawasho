@@ -201,7 +201,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.closeTable({ tableId: T1, reset: true })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
-        .toEqual({ success: true, data: { orderingEnabled: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
+        .toEqual({ success: true, data: { orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
       expect(await requestStatus(requestId)).toBe("pending");
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
     });

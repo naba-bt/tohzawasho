@@ -10,6 +10,18 @@ const state = vi.hoisted(() => ({
   revalidatedTags: [] as string[],
   tokenLookups: 0,
   failQuery: false,
+  // business_id -> the two switches in business_settings (no row = every default: off)
+  ordering: {} as Record<string, { enabled: boolean; paused: boolean }>,
+}));
+
+vi.mock("@/lib/db", () => ({
+  pool: {
+    query: vi.fn(async (_sql: string, params: string[]) => {
+      if (state.failQuery) throw new Error("db down");
+      const row = state.ordering[params[0]];
+      return { rows: row ? [row] : [] };
+    }),
+  },
 }));
 
 vi.mock("next/cache", () => ({
@@ -55,6 +67,7 @@ vi.mock("@/lib/supabase/server", () => ({
 import { GET } from "@/app/api/t/[token]/availability/route";
 import {
   availabilityTag,
+  getOrderingState,
   getSoldOutItemIds,
   invalidateAvailability,
 } from "@/lib/menu/availability";
@@ -74,6 +87,7 @@ beforeEach(() => {
   state.revalidatedTags = [];
   state.tokenLookups = 0;
   state.failQuery = false;
+  state.ordering = { "biz-1": { enabled: true, paused: false } };
 });
 
 describe("GET /api/t/[token]/availability", () => {
@@ -82,13 +96,27 @@ describe("GET /api/t/[token]/availability", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ soldOut: ["thukpa"] });
+    expect(await response.json()).toEqual({ soldOut: ["thukpa"], ordering: { enabled: true, paused: false } });
   });
 
   it("answers an empty list when nothing is sold out", async () => {
     state.menuItems.forEach((row) => (row.is_available = true));
 
-    expect(await (await call("tok123456789")).json()).toEqual({ soldOut: [] });
+    expect(await (await call("tok123456789")).json()).toMatchObject({ soldOut: [] });
+  });
+
+  it("says whether ordering from the phone is on and whether the owner paused it", async () => {
+    state.ordering["biz-1"] = { enabled: true, paused: true };
+    expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { enabled: true, paused: true } });
+    state.ordering["biz-1"] = { enabled: false, paused: false };
+    expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { enabled: false, paused: false } });
+  });
+
+  it("says off when the restaurant has no settings row, and carries nothing else about the restaurant", async () => {
+    state.ordering = {};
+    const body = await (await call("tok123456789")).json();
+    expect(body.ordering).toEqual({ enabled: false, paused: false });
+    expect(Object.keys(body).sort()).toEqual(["ordering", "soldOut"]);
   });
 
   it("returns 404 for a well-formed token that does not exist", async () => {
@@ -127,6 +155,14 @@ describe("GET /api/t/[token]/availability", () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: "Unavailable" });
+  });
+});
+
+describe("ordering state", () => {
+  it("is per restaurant", async () => {
+    state.ordering["biz-2"] = { enabled: false, paused: true };
+    expect(await getOrderingState("biz-1")).toEqual({ enabled: true, paused: false });
+    expect(await getOrderingState("biz-2")).toEqual({ enabled: false, paused: true });
   });
 });
 

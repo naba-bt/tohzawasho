@@ -21,6 +21,7 @@ import {
   type SessionActionResult,
   type SessionBoard,
 } from "@/lib/actions/session/actions";
+import { setCustomerOrdering } from "@/lib/actions/settings/actions";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
@@ -189,6 +190,40 @@ export default function TableRequests({
         <p role="alert" className="rounded bg-orange-100 px-3 py-1 text-sm text-orange-800">
           {error}
         </p>
+      )}
+
+      {board?.orderingEnabled && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
+            board.orderingPaused ? "border-orange-300 bg-orange-50" : "bg-white"
+          }`}
+        >
+          <span className="font-medium">
+            {board.orderingPaused
+              ? "Ordering from phones is paused. Guests can only look at the menu."
+              : "Ordering from phones is on."}
+          </span>
+          <button
+            disabled={busy === "pause"}
+            onClick={() =>
+              void answer(
+                "pause",
+                async () => {
+                  const result = await setCustomerOrdering({ paused: !board.orderingPaused });
+                  return result.success
+                    ? { success: true as const, data: {} }
+                    : { success: false as const, error: result.error ?? "Failed to save" };
+                },
+                board.orderingPaused ? "Ordering from phones is back on" : "Ordering from phones is paused",
+              )
+            }
+            className={`h-12 shrink-0 rounded-lg px-4 text-sm font-semibold disabled:opacity-40 ${
+              board.orderingPaused ? "bg-orange-500 text-white active:bg-orange-600" : "border text-gray-700"
+            }`}
+          >
+            {board.orderingPaused ? "Resume ordering" : "Pause ordering"}
+          </button>
+        </div>
       )}
 
       <section aria-label="Needs your answer">
