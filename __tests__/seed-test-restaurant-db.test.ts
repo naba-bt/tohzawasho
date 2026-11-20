@@ -180,6 +180,6 @@ suite("seeding the test restaurant (real database)", () => {
 
   it("is not a migration: deploy.sh applies every file in db/local to every database, and this must never be one of them", () => {
     expect(readdirSync(path.join(process.cwd(), "db", "local"))).not.toContain("seed-test-restaurant.sql");
-    expect(script.replace(/\n-- /g, " ")).toContain("NOT a migration");
+    expect(script.replace(/\r?\n-- /g, " ")).toContain("NOT a migration");
   });
 });
