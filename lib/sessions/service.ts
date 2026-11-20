@@ -945,6 +945,45 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
   return rows;
 }
 
+export type BlockedTable = {
+  table_id: string;
+  table_number: string;
+  // when the last block on this table ends, as an ISO time in UTC
+  blocked_until: string;
+};
+
+// Tables with a phone blocked for the day (a declined first order, "Nobody at this table?"). Those closed
+// their table, so no live-session card is left to Reset from: the owner's screen lists them to lift the block.
+export async function readBlockedTables(businessId: string): Promise<BlockedTable[]> {
+  const { rows } = await pool.query<BlockedTable>(
+    `SELECT d.table_id, coalesce(t.table_number, '?') AS table_number,
+            to_char(max(d.blocked_until) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS blocked_until
+       FROM public.table_session_devices d LEFT JOIN public.restaurant_tables t ON t.id = d.table_id
+      WHERE d.business_id = $1 AND d.blocked_until > now()
+      GROUP BY d.table_id, t.table_number
+      ORDER BY t.table_number`,
+    [businessId],
+  );
+  return rows;
+}
+
+// Lifts the day-long block on every phone at a table, and nothing else: unlike Reset it leaves a live session
+// and anyone's right to continue an old tab alone, so it is safe while other guests are ordering.
+export async function unblockTablePhones(input: { businessId: string; tableId: string; userId: string }): Promise<{ unblocked: number }> {
+  return withTransaction(async (db) => {
+    const { rowCount } = await db.query(
+      `UPDATE public.table_session_devices SET blocked_until = NULL
+        WHERE table_id = $1 AND business_id = $2 AND blocked_until IS NOT NULL`,
+      [input.tableId, input.businessId],
+    );
+    const unblocked = rowCount ?? 0;
+    if (unblocked > 0) {
+      await audit(db, { businessId: input.businessId, sessionId: null, userId: input.userId, kind: "phone_unblocked", detail: { tableId: input.tableId, phones: unblocked } });
+    }
+    return { unblocked };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Owner actions and the follow-up sweep
 // ---------------------------------------------------------------------------

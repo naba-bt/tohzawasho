@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { billAskedText, billKey, endsIn, pendingCount } from "@/components/requests/helpers";
+import { billAskedText, billKey, blockedLeftText, endsIn, pendingCount } from "@/components/requests/helpers";
 import type { SessionBoard } from "@/lib/actions/session/actions";
 
 const board = (counts: Partial<Record<"firstOrders" | "largeOrders" | "resumes" | "joins" | "sessions", number>>): SessionBoard =>
@@ -43,6 +43,21 @@ describe("how the owner reads when a bill was asked for", () => {
   it("says just now under a minute, and minutes after", () => {
     expect(billAskedText("2026-11-20T10:09:40.000Z", now)).toBe("Bill asked for just now");
     expect(billAskedText("2026-11-20T10:06:00.000Z", now)).toBe("Bill asked for 4 min ago");
+  });
+});
+
+describe("how long a phone stays blocked", () => {
+  const now = Date.parse("2026-11-20T10:00:00.000Z");
+  it("reads the time left in minutes, then whole hours, and never says zero", () => {
+    expect(blockedLeftText("2026-11-20T10:00:10.000Z", now)).toBe("1 min");
+    expect(blockedLeftText("2026-11-20T10:40:00.000Z", now)).toBe("40 min");
+    expect(blockedLeftText("2026-11-20T11:00:00.000Z", now)).toBe("1 hour");
+    expect(blockedLeftText("2026-11-21T09:50:00.000Z", now)).toBe("24 hours");
+    expect(blockedLeftText("2026-11-20T09:00:00.000Z", now)).toBe("1 min");
+  });
+
+  it("is not a request: blocked phones do not add to the badge", () => {
+    expect(pendingCount({ ...board({}), blockedTables: [{}, {}] } as unknown as SessionBoard)).toBe(0);
   });
 });
 
