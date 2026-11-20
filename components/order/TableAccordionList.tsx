@@ -21,6 +21,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { billCard } from "./billCard";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
@@ -34,6 +35,8 @@ interface TableAccordionListProps {
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
+  /** Tables that asked for their bill: table id to the time they asked (the owner's screen only). */
+  billAsked?: Record<string, string>;
 }
 
 export default function TableAccordionList({
@@ -48,6 +51,7 @@ export default function TableAccordionList({
   onEditOrder,
   onTablePaid,
   onTableSwitched,
+  billAsked = {},
 }: TableAccordionListProps) {
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
   const [switchDialog, setSwitchDialog] = useState<{
@@ -55,6 +59,14 @@ export default function TableAccordionList({
     currentTableNumber: string;
     availableTables: Array<{ id: string; table_number: string }>;
   } | null>(null);
+
+  // "Bill asked for, 3 min ago" moves on by itself.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (Object.keys(billAsked).length === 0) return;
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(clock);
+  }, [billAsked]);
 
   // Auto-collapse a table that just had its order cleared (e.g. after payment)
   useEffect(() => {
@@ -88,6 +100,7 @@ export default function TableAccordionList({
         {tables.map((table) => {
         const hasOrder = !!table.active_order;
         const unread = unreadCounts[table.id] ?? 0;
+        const bill = billCard(hasOrder, billAsked[table.id], now);
         const availableTargetTables = tables
           .filter((t) => !t.active_order && t.id !== table.id)
           .map((t) => ({ id: t.id, table_number: t.table_number }));
@@ -99,6 +112,7 @@ export default function TableAccordionList({
             className={cn(
               "border rounded-xl overflow-hidden transition-shadow",
               hasOrder && "border-primary/40 shadow-sm",
+              bill.asked && "border-blue-400 ring-2 ring-blue-300",
             )}
           >
             <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/30">
@@ -107,9 +121,11 @@ export default function TableAccordionList({
                 <Circle
                   className={cn(
                     "h-2.5 w-2.5 shrink-0",
-                    hasOrder
-                      ? "fill-green-500 text-green-500"
-                      : "fill-muted text-muted-foreground",
+                    bill.asked
+                      ? "fill-blue-500 text-blue-500"
+                      : hasOrder
+                        ? "fill-green-500 text-green-500"
+                        : "fill-muted text-muted-foreground",
                   )}
                 />
                 <span className="font-semibold text-sm">
@@ -171,7 +187,11 @@ export default function TableAccordionList({
                       {unread > 9 ? "9+" : unread}
                     </span>
                   )}
-                  {hasOrder ? (
+                  {bill.asked ? (
+                    <Badge variant="secondary" className="bg-blue-100 text-blue-800 text-xs h-5">
+                      Bill asked for
+                    </Badge>
+                  ) : hasOrder ? (
                     <Badge
                       variant="secondary"
                       className="bg-green-100 text-green-700 text-xs h-5"
@@ -186,6 +206,11 @@ export default function TableAccordionList({
             </AccordionTrigger>
 
             <AccordionContent>
+              {bill.asked && (
+                <p role="status" className="mb-3 rounded-md bg-blue-50 px-3 py-2 text-xs font-medium text-blue-900">
+                  {bill.label}. {bill.hint}
+                </p>
+              )}
               {/* Missed notification history — visible until manually dismissed */}
               {(tableNotifications[table.id] ?? []).length > 0 && (
                 <div className="space-y-1.5 mb-3">

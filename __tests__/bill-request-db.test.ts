@@ -271,6 +271,37 @@ suite("asking for the bill (real database)", () => {
     });
   });
 
+  describe("the owner's Tables screen", () => {
+    it("lists the tables that asked, by table, with the time they asked, and drops one that took it back", async () => {
+      const { captain } = await openTable();
+      expect(await sessions.readBillRequests(BIZ_A)).toEqual({});
+      await bill(captain.token);
+      const asked = await sessions.readBillRequests(BIZ_A);
+      expect(Object.keys(asked)).toEqual([T1]);
+      expect(asked[T1]).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      await bill(captain.token, true);
+      expect(await sessions.readBillRequests(BIZ_A)).toEqual({});
+    });
+
+    it("drops a table when it orders more, and when its session has run out of time", async () => {
+      const { captain } = await openTable();
+      await bill(captain.token);
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '10 hours' WHERE status = 'open'`);
+      expect(await sessions.readBillRequests(BIZ_A)).toEqual({});
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE status = 'open'`);
+      expect(Object.keys(await sessions.readBillRequests(BIZ_A))).toEqual([T1]);
+      await add(captain.token, TEA, TEA_R, 1);
+      await sendAll(captain.token);
+      expect(await sessions.readBillRequests(BIZ_A)).toEqual({});
+    });
+
+    it("never shows another restaurant's tables", async () => {
+      const { captain } = await openTable();
+      await bill(captain.token);
+      expect(await sessions.readBillRequests(BIZ_B)).toEqual({});
+    });
+  });
+
   describe("how it ships", () => {
     it("can be applied again without harm", async () => {
       const { captain } = await openTable();
