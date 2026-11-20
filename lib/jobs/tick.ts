@@ -11,6 +11,7 @@
 // deliveries never take the same row.
 
 import { withTransaction } from "@/lib/db";
+import { runDailyHousekeeping, type Housekeeping } from "@/lib/jobs/housekeeping";
 import { deliverOutbox, type OutboxResult } from "@/lib/jobs/outbox";
 import { sweepExpiredSessions } from "@/lib/sessions/service";
 
@@ -26,6 +27,8 @@ export type TickResult =
       closedBatches: number;
       finishedBatches: number;
       pruned: { outbox: number; batches: number; practice: number };
+      // the jobs that run once a day, and what they did when they were due (null otherwise)
+      housekeeping: Housekeeping;
       outbox: OutboxResult;
     };
 
@@ -51,6 +54,8 @@ export async function runTick(): Promise<TickResult> {
     };
   });
   if (!swept) return { ran: false };
+  // Once a day, decided in SQL (031): clearing expired sign-in data. After the lock, like the sends below.
+  const housekeeping = await runDailyHousekeeping();
   // After the lock: the sends wait on the network and must not hold a transaction or the tick lock.
   const outbox = await deliverOutbox();
   return {
@@ -60,6 +65,7 @@ export async function runTick(): Promise<TickResult> {
     closedBatches: swept.closedBatches,
     finishedBatches: swept.finishedBatches,
     pruned: swept.pruned,
+    housekeeping,
     outbox,
   };
 }
