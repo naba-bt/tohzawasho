@@ -529,7 +529,6 @@ export default function MenuSetupClient({
     setSelectedCategories([]);
   };
 
-  // Loading state
   // A card that is still being filled in (no name yet) stays visible whatever is typed in the search box.
   const searchText = categorySearch.trim().toLowerCase();
   const visibleCategories = searchText
@@ -539,6 +538,7 @@ export default function MenuSetupClient({
       )
     : manualCategories;
 
+  // Loading state
   if (isLoading) {
     return <MenuSetupLoading />;
   }
