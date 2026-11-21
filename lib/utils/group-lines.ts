@@ -38,10 +38,6 @@ const key = (...parts: Array<string | number | null | undefined>) => parts.map((
 export const stationLineKey = (l: { menu_item_id: string; size_id: string; note: string | null; status: string }) =>
   key(l.menu_item_id, l.size_id, l.note, l.status);
 
-/** The "To serve" list, which has no ids for the dish: name, size, note and the station that made it. */
-export const readyLineKey = (l: { item_name: string; size_name: string; note: string | null; station: string }) =>
-  key(l.item_name, l.size_name, l.note, l.station);
-
 /** The owner's order summary: same dish, size, price, note and state. A line without an id (an old order) is never merged. */
 export const orderLineKey = (l: {
   line_id?: string;

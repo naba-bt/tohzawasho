@@ -520,6 +520,21 @@ suite("stations (real database)", () => {
       ).rows;
       expect(servedAt.every((r) => r.served_at === null)).toBe(true);
     });
+
+    it("serves only the lines it names, so one station's Serve leaves the other station's ready dishes alone", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);
+      await toReady(order.id, "kitchen");
+      await toReady(order.id, "bar");
+      const kitchenLine = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND station = 'kitchen'`, [order.id])).rows[0].id as string;
+      const served = await service.serveReadyLines({ businessId: BIZ_A, orderId: order.id, role: "restaurant-owner", lineIds: [kitchenLine] });
+      if (!served.ok) throw new Error(served.error);
+      expect(served.movedLineIds).toEqual([kitchenLine]);
+      const states = (await db.query(`SELECT station, status FROM public.order_items WHERE order_id = $1 ORDER BY station`, [order.id])).rows;
+      expect(states).toEqual([{ station: "bar", status: "ready" }, { station: "kitchen", status: "served" }]);
+      // a line id that is not ready, or not this order's, moves nothing
+      expect(await service.serveReadyLines({ businessId: BIZ_A, orderId: order.id, role: "restaurant-owner", lineIds: [kitchenLine] })).toMatchObject({ ok: false, error: "Already done" });
+    });
   });
 
   describe("what the owner's views read first", () => {

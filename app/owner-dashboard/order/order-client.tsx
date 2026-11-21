@@ -3,7 +3,6 @@
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import OwnerStations from "@/components/station/OwnerStations";
-import ToServeList from "@/components/station/ToServeList";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -79,7 +78,7 @@ export default function OrderClient({
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
-  const [view, setView] = useState<"tables" | "stations" | "serve" | "requests">("tables");
+  const [view, setView] = useState<"tables" | "stations" | "requests">("tables");
   useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
@@ -674,7 +673,6 @@ export default function OrderClient({
               [
                 ["tables", "Tables"],
                 ["stations", "Stations"],
-                ["serve", "To serve"],
                 ...(requests.visible ? ([["requests", "Requests"]] as const) : []),
               ] as const
             ).map(([key, label]) => (
@@ -702,9 +700,6 @@ export default function OrderClient({
 
       {role === "restaurant-owner" && !activePanel && view === "stations" && (
         <OwnerStations businessId={businessId} />
-      )}
-      {role === "restaurant-owner" && !activePanel && view === "serve" && (
-        <ToServeList businessId={businessId} />
       )}
 
       {role === "restaurant-owner" && (

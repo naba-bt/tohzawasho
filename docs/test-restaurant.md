@@ -46,7 +46,7 @@ note what you saw and the time, and do not switch a feature on for real restaura
 
 **Always**
 - [ ] The site loads, `/api/health` says ok, and the owner signs in and lands on the dashboard.
-- [ ] Orders screen: the owner sees Tables, Stations, To serve, and Requests.
+- [ ] Orders screen: the owner sees Tables, Stations and Requests.
 - [ ] Kitchen phone: signs in, shows the *kitchen orders* screen; the bar phone shows the bar's.
 
 **Staff screens (alarm, install, push)**
@@ -62,7 +62,7 @@ note what you saw and the time, and do not switch a feature on for real restaura
 - [ ] Customer phone: open table T1's QR link. Add a dish (the name is asked once). The list is "Our order".
 - [ ] Send. It says staff will confirm the table. The owner's *Requests* tab gets a card and rings; **Accept** it. The
       kitchen gets the ticket (and the bar its drink, if you ordered one).
-- [ ] Start and Ready on the kitchen phone, dish by dish (each dish has its own Start and Ready); the customer sees Sent, Preparing, Ready. Serve it from *To serve*. The kitchen's
+- [ ] Start and Ready on the kitchen phone, dish by dish (each dish has its own Start and Ready); the customer sees Sent, Preparing, Ready. Press **Serve** on the table's card in the *Ready* column (the owner's Stations view). The kitchen's
       tickets have no Cancel or Sold out, and the owner's Tables screen shows each dish's status as a label you cannot change.
 - [ ] Send a second round from the customer phone (no question this time) and take it back with **Undo**.
 - [ ] **Pause ordering** on the owner's Requests tab: within about 20 seconds the customer's menu shows "Ordering is

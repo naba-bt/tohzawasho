@@ -76,7 +76,7 @@ export default function PracticeCard() {
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
             Press <strong>Try it</strong>. A pretend order for table TEST appears on the kitchen
-            {" "}and bar screens. Start it, make it ready, then serve it from To serve.
+            {" "}and bar screens. Start it, make it ready, then press Serve in the Ready column.
           </p>
           <Button onClick={start} disabled={isPending} className="w-full">
             {isPending ? "Starting..." : "Try it"}
@@ -102,7 +102,7 @@ export default function PracticeCard() {
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Open the kitchen or bar screen, press Start, then Ready. Then serve it from To serve.
+              Open the kitchen or bar screen, press Start, then Ready. Then press Serve in the Ready column.
             </p>
           )}
           <Button onClick={end} disabled={isPending} variant="outline" className="w-full">

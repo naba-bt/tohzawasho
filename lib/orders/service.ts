@@ -1372,12 +1372,14 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
   return tables;
 }
 
-// "Served" on a table's card: every ready line of the order, both stations, becomes served at once.
-// Pressed twice (two staff carrying plates), the second press finds nothing and is told so.
+// "Serve" on a table's Ready card: the ready lines it shows become served at once (since 2026-11-21 the owner
+// serves from the station screen, so the press names its lines; omitted, every ready line of the order, both
+// stations). Pressed twice (two staff carrying plates), the second press finds nothing and is told so.
 export async function serveReadyLines(input: {
   businessId: string;
   orderId: string;
   role: "restaurant-owner" | "waiter";
+  lineIds?: string[];
 }): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
   try {
     return await withTransaction(async (client) => {
@@ -1397,8 +1399,9 @@ export async function serveReadyLines(input: {
         `UPDATE public.order_items
             SET status = 'served', served_at = now()
           WHERE business_id = $1 AND order_id = $2 AND status = 'ready'
+            AND ($3::uuid[] IS NULL OR id = ANY($3::uuid[]))
           RETURNING id`,
-        [input.businessId, input.orderId],
+        [input.businessId, input.orderId, input.lineIds ?? null],
       );
       if (rows.length === 0) {
         return { ok: false as const, code: "conflict" as const, error: "Already done" };

@@ -4,7 +4,8 @@
 // columns — New, Preparing, Ready — first come first served. A cook starts DISHES, not tables, so New is a row per
 // dish, oldest first, and the same dish waiting from 2 or more tables inside one collection window is one BULK
 // group with one Start. Preparing shows bulk groups (one Ready for the whole group) and a card per table whose
-// dishes each have their own Ready. Ready is a card per table, waiting to be served. The layout lives in
+// dishes each have their own Ready. Ready is a card per table with the owner's Serve button (the kitchen and bar
+// only see "Waiting to be served"). The layout lives in
 // lib/utils/station-queue.ts. A 10-second Undo instead of "Are you sure". Live updates come from the existing
 // per-business stream; a 10-second refresh runs regardless, so a dropped connection degrades to polling instead
 // of an error (rule 8).
@@ -15,7 +16,7 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
-import { advanceLines, getStationQueue, undoLines } from "@/lib/actions/station/actions";
+import { advanceLines, getStationQueue, serveTable, undoLines, undoServe } from "@/lib/actions/station/actions";
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { Station } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
@@ -37,7 +38,8 @@ import {
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
 
-type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: string };
+// "served" is the owner's Serve on a Ready card; the others are the station's Start and Ready.
+type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready" | "served"; label: string };
 
 // The alarm follows the waiting LINES, not the card: tapping a card acknowledges the lines it has now, so a
 // second round of the same dish is new to tap.
@@ -56,8 +58,10 @@ export default function StationScreen({
   businessId: string | null;
   // A kitchen or bar login sees this screen on its own and gets the connection banner and the notification
   // switch here. The owner's page already shows both above the stations, so inside it they are not repeated.
+  // The owner (not standalone) also serves from the Ready column; the kitchen and bar only make the food.
   standalone?: boolean;
 }) {
+  const canServe = !standalone;
   const [lines, setLines] = useState<QueueLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -168,12 +172,38 @@ export default function StationScreen({
     refresh();
   };
 
+  // Serve for exactly the ready dishes a table's card shows: they leave the screen as served.
+  const serve = async (card: TableCard) => {
+    primeAudioContext();
+    setBusy(true);
+    const lineIds = card.rows.flatMap((row) => row.lines.map((l) => l.id));
+    const result = await serveTable({ order_id: card.order_id, line_ids: lineIds });
+    setBusy(false);
+    if (!result.success) {
+      setError(result.error);
+      refresh();
+      return;
+    }
+    setError(null);
+    showUndo({ moves: [{ orderId: card.order_id, lineIds: result.movedLineIds }], undoOf: "served", label: `Table ${card.table_number} served` });
+    refresh();
+  };
+
   const onUndo = async () => {
     if (!undo) return;
     const current = undo;
     setUndo(null);
-    const result = await undoLines({ moves: current.moves, undo_of: current.undoOf, station });
-    if (!result.success) setError(result.error);
+    let failed: string | null = null;
+    if (current.undoOf === "served") {
+      for (const move of current.moves) {
+        const result = await undoServe({ order_id: move.orderId, line_ids: move.lineIds });
+        if (!result.success) failed = result.error;
+      }
+    } else {
+      const result = await undoLines({ moves: current.moves, undo_of: current.undoOf, station });
+      if (!result.success) failed = result.error;
+    }
+    if (failed) setError(failed);
     refresh();
   };
 
@@ -247,8 +277,8 @@ export default function StationScreen({
     </article>
   );
 
-  // A table's card in Preparing (each dish has its own Ready) and in Ready (nothing to press: serving is
-  // done from the To serve list).
+  // A table's card in Preparing (each dish has its own Ready) and in Ready (the owner's Serve for the whole
+  // card; a kitchen or bar login only sees that it is waiting to be served).
   const tableCard = (card: TableCard, status: "preparing" | "ready") => (
     <article key={card.order_id} className="rounded-lg border bg-white p-3 shadow-sm">
       <header className="mb-1 flex items-baseline justify-between">
@@ -277,7 +307,18 @@ export default function StationScreen({
           </li>
         ))}
       </ul>
-      {status === "ready" && <p className="pt-2 text-center text-sm font-medium text-green-700">Waiting to be served</p>}
+      {status === "ready" &&
+        (canServe ? (
+          <button
+            disabled={busy}
+            onClick={() => serve(card)}
+            className="mt-2 h-14 w-full rounded-lg bg-green-600 text-lg font-semibold text-white active:bg-green-700 disabled:opacity-40"
+          >
+            Serve
+          </button>
+        ) : (
+          <p className="pt-2 text-center text-sm font-medium text-green-700">Waiting to be served</p>
+        ))}
     </article>
   );
 

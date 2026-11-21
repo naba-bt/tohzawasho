@@ -23,7 +23,7 @@ const COLOURS = [
 const BUTTONS = [
   { name: "Start", colour: "bg-orange-500", where: "Kitchen and bar", meaning: "You are starting to make this dish." },
   { name: "Ready", colour: "bg-green-600", where: "Kitchen and bar", meaning: "It is ready to go to the table." },
-  { name: "Served", colour: "bg-gray-700", where: "To serve list", meaning: "It has reached the table." },
+  { name: "Serve", colour: "bg-gray-700", where: "Ready column (owner)", meaning: "It has reached the table." },
 ];
 
 export default function GuidePage() {

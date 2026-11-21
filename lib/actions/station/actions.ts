@@ -13,12 +13,10 @@ import { OWNER_ONLY, OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import {
-  readReadyLines,
   readStationCounts,
   readStationQueue,
   serveReadyLines,
   unserveLines,
-  type ReadyTable,
   type Station,
   type StationCounts,
   type StationTicket,
@@ -157,32 +155,23 @@ export async function undoLines(data: {
 }
 
 // ---------------------------------------------------------------------------
-// The "To serve" list (owner and waiter): ready lines across all tables and both stations
+// Serve (owner and waiter): the ready dishes a table's card on the station screen shows
 // ---------------------------------------------------------------------------
-
-export async function getToServe(): Promise<
-  { success: true; tables: ReadyTable[] } | { success: false; error: string }
-> {
-  try {
-    const check = await requireRole(OWNER_OR_WAITER);
-    if (!check.ok) return { success: false, error: check.error };
-    return { success: true, tables: await readReadyLines(check.businessId) };
-  } catch (error) {
-    console.error("Error reading the to-serve list:", error);
-    return { success: false, error: "Failed to load the list" };
-  }
-}
 
 export async function serveTable(data: {
   order_id: string;
+  line_ids: string[];
 }): Promise<{ success: true; movedLineIds: string[] } | { success: false; error: string }> {
   try {
     const check = await requireRole(OWNER_OR_WAITER);
     if (!check.ok) return { success: false, error: check.error };
+    const moves = cleanMoves([{ orderId: data?.order_id, lineIds: data?.line_ids }]);
+    if (!moves) return { success: false, error: "That is not a valid request" };
     const served = await serveReadyLines({
       businessId: check.businessId,
-      orderId: data.order_id,
+      orderId: moves[0].orderId,
       role: check.role as "restaurant-owner" | "waiter",
+      lineIds: moves[0].lineIds,
     });
     if (!served.ok) return { success: false, error: served.error };
     invalidate(check.businessId);
@@ -200,11 +189,13 @@ export async function undoServe(data: {
   try {
     const check = await requireRole(OWNER_OR_WAITER);
     if (!check.ok) return { success: false, error: check.error };
+    const moves = cleanMoves([{ orderId: data?.order_id, lineIds: data?.line_ids }]);
+    if (!moves) return { success: false, error: "That is not a valid request" };
     const undone = await unserveLines({
       businessId: check.businessId,
-      orderId: data.order_id,
+      orderId: moves[0].orderId,
       role: check.role as "restaurant-owner" | "waiter",
-      lineIds: data.line_ids,
+      lineIds: moves[0].lineIds,
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(check.businessId);
