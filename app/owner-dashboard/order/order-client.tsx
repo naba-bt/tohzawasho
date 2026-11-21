@@ -2,8 +2,6 @@
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
-import OwnerStations from "@/components/station/OwnerStations";
-import ToServeList from "@/components/station/ToServeList";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -24,6 +22,7 @@ import {
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
+import { tableRank } from "@/lib/utils/table-status";
 
 // Mirrors the sort applied by getTablesWithOrderStatus on the server so that
 // realtime updates keep the list in the correct order without a full refetch.
@@ -33,6 +32,9 @@ function sortTables(tables: TableWithOrder[]): TableWithOrder[] {
     const aOrder = a.active_order;
     const bOrder = b.active_order;
     if (aOrder && bOrder) {
+      // ready to serve first, then not started, preparing, all served; the oldest order first within each
+      const byNeed = tableRank(aOrder.items) - tableRank(bOrder.items);
+      if (byNeed !== 0) return byNeed;
       return (
         new Date(aOrder.created_at).getTime() -
         new Date(bOrder.created_at).getTime()
@@ -79,11 +81,15 @@ export default function OrderClient({
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
-  const [view, setView] = useState<"tables" | "stations" | "serve" | "requests">("tables");
+  const [view, setView] = useState<"tables" | "requests">("tables");
   useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
   const [requests, setRequests] = useState<RequestsState>({ count: 0, visible: false });
+  // Customer ordering switched off while the Requests tab is open: there is no tab left, so go back to the tables.
+  useEffect(() => {
+    if (!requests.visible && view === "requests") setView("tables");
+  }, [requests.visible, view]);
   // Per-table unread count — incremented on new events, cleared when the user opens the table
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   // Per-table notification history — populated alongside the top banner so
@@ -668,13 +674,11 @@ export default function OrderClient({
                 } table${tables.length !== 1 ? "s" : ""} occupied`}
           </p>
         </div>
-        {role === "restaurant-owner" && !activePanel && (
+        {role === "restaurant-owner" && !activePanel && requests.visible && (
           <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
             {(
               [
                 ["tables", "Tables"],
-                ["stations", "Stations"],
-                ["serve", "To serve"],
                 ...(requests.visible ? ([["requests", "Requests"]] as const) : []),
               ] as const
             ).map(([key, label]) => (
@@ -699,13 +703,6 @@ export default function OrderClient({
           </div>
         )}
       </div>
-
-      {role === "restaurant-owner" && !activePanel && view === "stations" && (
-        <OwnerStations businessId={businessId} />
-      )}
-      {role === "restaurant-owner" && !activePanel && view === "serve" && (
-        <ToServeList businessId={businessId} />
-      )}
 
       {role === "restaurant-owner" && (
         <TableRequests

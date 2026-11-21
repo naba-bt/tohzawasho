@@ -9,8 +9,8 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/shadcn-button";
-import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
+import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -21,6 +21,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { statusCounts } from "@/lib/utils/table-status";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
@@ -87,6 +88,8 @@ export default function TableAccordionList({
     >
         {tables.map((table) => {
         const hasOrder = !!table.active_order;
+        // something ready to serve: the card is outlined in green so it is seen at a glance
+        const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
         const unread = unreadCounts[table.id] ?? 0;
         const availableTargetTables = tables
           .filter((t) => !t.active_order && t.id !== table.id)
@@ -99,10 +102,11 @@ export default function TableAccordionList({
             className={cn(
               "border rounded-xl overflow-hidden transition-shadow",
               hasOrder && "border-primary/40 shadow-sm",
+              hasReady && "border-green-500 ring-1 ring-green-500",
             )}
           >
             <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/30">
-              <div className="flex w-full items-center gap-3">
+              <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
                 {/* Occupancy indicator */}
                 <Circle
                   className={cn(
@@ -172,16 +176,19 @@ export default function TableAccordionList({
                     </span>
                   )}
                   {hasOrder ? (
-                    <Badge
-                      variant="secondary"
-                      className="bg-green-100 text-green-700 text-xs h-5"
-                    >
-                      Occupied
-                    </Badge>
+                    !isStationRole(role) && (
+                      <span className="text-sm font-semibold tabular-nums">
+                        Nu. {table.active_order!.total.toFixed(2)}
+                      </span>
+                    )
                   ) : (
                     <span className="text-xs text-muted-foreground">Empty</span>
                   )}
                 </div>
+                {/* What needs doing at this table */}
+                {hasOrder && (
+                  <TableStatusPills items={table.active_order!.items} className="basis-full pl-[22px]" />
+                )}
               </div>
             </AccordionTrigger>
 

@@ -47,16 +47,14 @@ const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
 
 const tablesText = (group: BulkGroup) => group.tables.map((t) => `${tableLabel(t.table_number)} ×${t.quantity}`).join(", ");
 
+// The kitchen's or the bar's own login shows this screen on its own, with the connection banner and the
+// notification switch (the owner works from the table cards on the Orders page instead).
 export default function StationScreen({
   station,
   businessId,
-  standalone = false,
 }: {
   station: Station;
   businessId: string | null;
-  // A kitchen or bar login sees this screen on its own and gets the connection banner and the notification
-  // switch here. The owner's page already shows both above the stations, so inside it they are not repeated.
-  standalone?: boolean;
 }) {
   const [lines, setLines] = useState<QueueLine[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -247,8 +245,8 @@ export default function StationScreen({
     </article>
   );
 
-  // A table's card in Preparing (each dish has its own Ready) and in Ready (nothing to press: serving is
-  // done from the To serve list).
+  // A table's card in Preparing (each dish has its own Ready) and in Ready (nothing to press: the owner or the
+  // waiter serves it from the table's card on the Orders page).
   const tableCard = (card: TableCard, status: "preparing" | "ready") => (
     <article key={card.order_id} className="rounded-lg border bg-white p-3 shadow-sm">
       <header className="mb-1 flex items-baseline justify-between">
@@ -292,8 +290,8 @@ export default function StationScreen({
         )}
       </div>
 
-      {standalone && <ConnectionBanner />}
-      {standalone && <PushToggle />}
+      <ConnectionBanner />
+      <PushToggle />
 
       {unheardTables > 0 && (
         <div

@@ -3,8 +3,8 @@
 import { useState, useEffect } from "react";
 import { ArrowLeftRight, ChevronDown, Circle, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
-import { Badge } from "@/components/ui/badge";
 import OrderSummary from "./OrderSummary";
+import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -15,6 +15,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { statusCounts } from "@/lib/utils/table-status";
 
 interface TableGridViewProps {
   tables: TableWithOrder[];
@@ -78,7 +79,8 @@ export default function TableGridView({
       {tables.map((table) => {
         const hasOrder = !!table.active_order;
         const isOpen = openTable === table.id;
-        const itemCount = table.active_order?.items.length ?? 0;
+        // something ready to serve: the card is outlined in green so it is seen at a glance
+        const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
         const unread = unreadCounts[table.id] ?? 0;
         const availableTargetTables = tables
           .filter((t) => !t.active_order && t.id !== table.id)
@@ -90,6 +92,7 @@ export default function TableGridView({
             className={cn(
               "border rounded-xl overflow-hidden transition-all duration-200 bg-background",
               hasOrder ? "border-primary/40 shadow-sm" : "border-border/60",
+              hasReady && "border-green-500 ring-1 ring-green-500",
               isOpen && "shadow-lg",
             )}
           >
@@ -175,14 +178,13 @@ export default function TableGridView({
                   </span>
                 )}
 
-                {/* Status badge */}
+                {/* The bill, or Empty */}
                 {hasOrder ? (
-                  <Badge
-                    variant="secondary"
-                    className="bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 text-xs px-2 py-0.5 shrink-0"
-                  >
-                    Occupied
-                  </Badge>
+                  !isStationRole(role) && (
+                    <span className="text-sm font-semibold tabular-nums shrink-0">
+                      Nu. {table.active_order!.total.toFixed(2)}
+                    </span>
+                  )
                 ) : (
                   <span className="text-xs text-muted-foreground shrink-0">
                     Empty
@@ -199,17 +201,10 @@ export default function TableGridView({
               </div>
             </button>
 
-            {/* Collapsed summary for occupied tables */}
-            {!isOpen && hasOrder && (
-              <div className="px-4 pb-4 flex items-center justify-between">
-                <span className="text-xs text-muted-foreground">
-                  {itemCount} item{itemCount !== 1 ? "s" : ""}
-                </span>
-                {!isStationRole(role) && (
-                  <span className="text-sm font-semibold tabular-nums">
-                    Nu. {table.active_order!.total.toFixed(2)}
-                  </span>
-                )}
+            {/* What needs doing at this table */}
+            {hasOrder && (
+              <div className="px-4 pb-4 -mt-1">
+                <TableStatusPills items={table.active_order!.items} />
               </div>
             )}
 

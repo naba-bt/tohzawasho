@@ -10,12 +10,13 @@ describe("the practice card's words", () => {
     expect(practiceStatusWords("something-new")).toBe("something-new");
   });
 
-  it("says done only when every line has been served", () => {
+  it("says done once every line is ready, since the practice table cannot be served from the Tables list", () => {
     expect(practiceProgress({ active: false, lines: [] })).toBe("none");
-    expect(practiceProgress({ active: true, lines: [{ status: "served" }, { status: "ready" }] })).toBe("running");
-    expect(practiceProgress({ active: true, lines: [{ status: "served" }, { status: "served" }] })).toBe("done");
+    expect(practiceProgress({ active: true, lines: [{ status: "ready" }, { status: "preparing" }] })).toBe("running");
+    expect(practiceProgress({ active: true, lines: [{ status: "ready" }, { status: "ready" }] })).toBe("done");
+    expect(practiceProgress({ active: true, lines: [{ status: "served" }, { status: "ready" }] })).toBe("done");
     // a cancelled line is not something left to do
-    expect(practiceProgress({ active: true, lines: [{ status: "served" }, { status: "cancelled" }] })).toBe("done");
+    expect(practiceProgress({ active: true, lines: [{ status: "ready" }, { status: "cancelled" }] })).toBe("done");
     expect(practiceProgress({ active: true, lines: [{ status: "cancelled" }] })).toBe("running");
   });
 });

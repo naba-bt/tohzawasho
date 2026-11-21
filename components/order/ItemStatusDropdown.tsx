@@ -1,6 +1,13 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { updateItemStatus } from "@/lib/actions/order/actions";
 import { ItemStatus, OrderRole } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
@@ -25,8 +32,17 @@ const STATUS_LABELS: Record<ItemStatus, string> = {
 const DOT_STYLES: Record<ItemStatus, string> = {
   pending: "bg-gray-400",
   preparing: "bg-amber-500",
-  ready: "bg-blue-500",
-  served: "bg-green-500",
+  ready: "bg-green-600",
+  served: "bg-gray-400",
+};
+
+// ─── Owner dropdown styles ────────────────────────────────────────────────────
+
+const TRIGGER_STYLES: Record<ItemStatus, string> = {
+  pending: "border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100",
+  preparing: "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100",
+  ready: "border-green-400 bg-green-50 text-green-800 hover:bg-green-100",
+  served: "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100",
 };
 
 // ─── Kitchen / waiter action button styles ────────────────────────────────────
@@ -42,6 +58,11 @@ const NEXT_BTN_LABELS: Partial<Record<ItemStatus, string>> = {
   ready: "Mark Ready",
   served: "Mark Served",
 };
+
+const ALL_STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
+
+// How long the Undo stays on the screen after the owner changes a status.
+const UNDO_MS = 10_000;
 
 // ─── Role-to-next-status logic ────────────────────────────────────────────────
 
@@ -62,7 +83,7 @@ function getNextStatus(
     if (current === "ready") return "served";
     return null; // only ready → served for waiters
   }
-  return null; // the owner only looks: statuses are changed on the stations (decision of 2026-11-21)
+  return null; // the owner picks any status from the dropdown below
 }
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -76,6 +97,8 @@ interface ItemStatusDropdownProps {
   sizeId: string;
   initialStatus: ItemStatus;
   role: OrderRole;
+  // "2 × Pork Momo": names the dish in the owner's Undo message
+  label?: string;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -88,6 +111,7 @@ export default function ItemStatusDropdown({
   sizeId,
   initialStatus,
   role,
+  label,
 }: ItemStatusDropdownProps) {
   const [status, setStatus] = useState<ItemStatus>(initialStatus);
   const [isPending, startTransition] = useTransition();
@@ -98,31 +122,100 @@ export default function ItemStatusDropdown({
     setStatus(initialStatus);
   }, [initialStatus]);
 
+  // One line at a time, so each is checked against the role rules on its own; the first refusal stops the rest.
+  const apply = async (target: ItemStatus): Promise<boolean> => {
+    for (const id of lineIds && lineIds.length > 0 ? lineIds : [lineId]) {
+      const result = await updateItemStatus({
+        order_id: orderId,
+        line_id: id,
+        menu_item_id: menuItemId,
+        size_id: sizeId,
+        status: target,
+      });
+      if (!result.success) {
+        toast.error(result.error ?? "Failed to update status");
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // The owner's Undo: put the dish back where it was, for 10 seconds after a change.
+  const offerUndo = (changedTo: ItemStatus, previous: ItemStatus) => {
+    toast.custom(
+      (t) => (
+        <div
+          className={cn(
+            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
+            t.visible ? "animate-in fade-in" : "opacity-0",
+          )}
+        >
+          <span>{label ? `${label}: ${STATUS_LABELS[changedTo]}` : STATUS_LABELS[changedTo]}</span>
+          <button
+            onClick={() => {
+              toast.dismiss(t.id);
+              setStatus(previous);
+              startTransition(async () => {
+                if (!(await apply(previous))) setStatus(changedTo);
+              });
+            }}
+            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
+          >
+            Undo
+          </button>
+        </div>
+      ),
+      { duration: UNDO_MS },
+    );
+  };
+
   const callUpdate = (newStatus: ItemStatus) => {
     if (newStatus === status) return;
     const prev = status;
     setStatus(newStatus); // optimistic
 
     startTransition(async () => {
-      // One line at a time, so each is checked against the role rules on its own; the first refusal stops the rest.
-      for (const id of lineIds && lineIds.length > 0 ? lineIds : [lineId]) {
-        const result = await updateItemStatus({
-          order_id: orderId,
-          line_id: id,
-          menu_item_id: menuItemId,
-          size_id: sizeId,
-          status: newStatus,
-        });
-        if (!result.success) {
-          setStatus(prev); // revert; the next refresh shows which lines did move
-          toast.error(result.error ?? "Failed to update status");
-          return;
-        }
+      if (!(await apply(newStatus))) {
+        setStatus(prev); // revert; the next refresh shows which lines did move
+        return;
       }
+      if (role === "restaurant-owner") offerUndo(newStatus, prev);
     });
   };
 
-  // ── Kitchen / Waiter: action button; the owner (and anyone with no action left) gets a read-only badge ──
+  // ── Owner: pick any of the four statuses ───────────────────────────────────
+  if (role === "restaurant-owner") {
+    return (
+      <Select
+        value={status}
+        onValueChange={(v) => callUpdate(v as ItemStatus)}
+        disabled={isPending}
+      >
+        <SelectTrigger
+          aria-label="Status"
+          className={cn(
+            "h-10 w-[148px] shrink-0 gap-2 rounded-full border px-3.5 text-sm font-semibold",
+            TRIGGER_STYLES[status],
+            isPending && "opacity-50 pointer-events-none",
+          )}
+        >
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent className="bg-white dark:bg-gray-950">
+          {ALL_STATUSES.map((s) => (
+            <SelectItem key={s} value={s} className="min-h-11 text-sm">
+              <span className="flex items-center gap-2.5">
+                <span className={cn("h-2.5 w-2.5 rounded-full", DOT_STYLES[s])} />
+                {STATUS_LABELS[s]}
+              </span>
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    );
+  }
+
+  // ── Kitchen / Waiter: action button or read-only badge ────────────────────
   const nextStatus = getNextStatus(role, status);
 
   if (nextStatus) {

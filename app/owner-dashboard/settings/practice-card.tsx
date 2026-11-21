@@ -76,7 +76,7 @@ export default function PracticeCard() {
         <div className="space-y-3">
           <p className="text-sm text-muted-foreground">
             Press <strong>Try it</strong>. A pretend order for table TEST appears on the kitchen
-            {" "}and bar screens. Start it, make it ready, then serve it from To serve.
+            {" "}and bar screens. Start it and make it ready there.
           </p>
           <Button onClick={start} disabled={isPending} className="w-full">
             {isPending ? "Starting..." : "Try it"}
@@ -98,11 +98,11 @@ export default function PracticeCard() {
           </ul>
           {progress === "done" ? (
             <p className="rounded bg-green-50 px-3 py-2 text-sm text-green-800">
-              Well done. The pretend order went all the way through. End the practice when you are ready.
+              Well done. The pretend order is ready. End the practice when you are ready.
             </p>
           ) : (
             <p className="text-sm text-muted-foreground">
-              Open the kitchen or bar screen, press Start, then Ready. Then serve it from To serve.
+              Open the kitchen or bar screen, press Start, then Ready.
             </p>
           )}
           <Button onClick={end} disabled={isPending} variant="outline" className="w-full">

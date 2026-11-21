@@ -9,18 +9,14 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
-import { OWNER_ONLY, OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
+import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import {
-  readReadyLines,
-  readStationCounts,
   readStationQueue,
   serveReadyLines,
   unserveLines,
-  type ReadyTable,
   type Station,
-  type StationCounts,
   type StationTicket,
 } from "@/lib/orders/service";
 
@@ -157,21 +153,8 @@ export async function undoLines(data: {
 }
 
 // ---------------------------------------------------------------------------
-// The "To serve" list (owner and waiter): ready lines across all tables and both stations
+// Serve (owner and waiter): every ready dish of a table in one tap, with an Undo
 // ---------------------------------------------------------------------------
-
-export async function getToServe(): Promise<
-  { success: true; tables: ReadyTable[] } | { success: false; error: string }
-> {
-  try {
-    const check = await requireRole(OWNER_OR_WAITER);
-    if (!check.ok) return { success: false, error: check.error };
-    return { success: true, tables: await readReadyLines(check.businessId) };
-  } catch (error) {
-    console.error("Error reading the to-serve list:", error);
-    return { success: false, error: "Failed to load the list" };
-  }
-}
 
 export async function serveTable(data: {
   order_id: string;
@@ -212,19 +195,5 @@ export async function undoServe(data: {
   } catch (error) {
     console.error("Error undoing serve:", error);
     return { success: false, error: "Failed to undo" };
-  }
-}
-
-// What each station has waiting, for the owner's Kitchen | Bar tabs.
-export async function getStationCounts(): Promise<
-  { success: true; counts: StationCounts } | { success: false; error: string }
-> {
-  try {
-    const check = await requireRole(OWNER_ONLY);
-    if (!check.ok) return { success: false, error: check.error };
-    return { success: true, counts: await readStationCounts(check.businessId) };
-  } catch (error) {
-    console.error("Error reading station counts:", error);
-    return { success: false, error: "Failed to load the counts" };
   }
 }
