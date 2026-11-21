@@ -250,8 +250,9 @@ export function useSharedOrder(
         }
         pending.current = p;
         setGateError(null);
-        // Someone who asked to join is waiting; anyone else is asked for a name.
-        setGate(now?.view.state === "visitor" && now.view.waiting ? "waiting" : "name");
+        // Someone who asked to join is waiting, or was told no (or got no answer) and may ask again; anyone
+        // else is asked for a name.
+        setGate(now?.view.state === "visitor" ? (now.view.waiting ? "waiting" : "declined") : "name");
       };
       if (snapshotRef.current) go(snapshotRef.current);
       else void refresh().then(go); // the first answer has not arrived yet
@@ -354,11 +355,14 @@ export function useSharedOrder(
     setBusy(true);
     setGateError(null);
     const canResume = resumeHere(snapshotRef.current?.resume, tableId)?.state === "can_resume";
-    const result = canResume
+    const start = () => callApi(`/api/t/${encodeURIComponent(token)}/draft`, "POST", { nickname });
+    let result = canResume
       ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
       : gate === "join" || access === "declined"
         ? await callApi(`/api/t/${encodeURIComponent(token)}/join`, "POST", { nickname })
-        : await callApi(`/api/t/${encodeURIComponent(token)}/draft`, "POST", { nickname });
+        : await start();
+    // Told no at another table, and this one has no order yet (or it just ended): start it instead of asking.
+    if (!result.ok && result.reason === "no_session") result = await start();
     if (!result.ok && result.reason === "session_exists") {
       // Someone is already ordering here: the same name is used to ask to join.
       setBusy(false);

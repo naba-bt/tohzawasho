@@ -68,6 +68,8 @@ note what you saw and the time, and do not switch a feature on for real restaura
       paused, please ask the owner". **Resume ordering** clears it.
 - [ ] Second customer phone (or a private tab): open the same table, **Ask to join**; the first phone gets "wants to join";
       **Allow**; both see the same list.
+- [ ] Second customer phone: **Ask to join**, and on the first phone tap **No**. The second phone says "You were not let in"
+      (the person who started the order said no) with the name filled in. **Ask to join again** puts a new card on the first phone.
 - [ ] Take payment on the Tables screen and close the table. The customer's phone goes back to the menu.
 
 **When a change touches something specific, also**

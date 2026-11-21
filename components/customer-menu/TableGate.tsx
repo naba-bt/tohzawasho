@@ -18,14 +18,15 @@ const quietButtonClass =
 
 export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNumber: string }) {
   const { gate } = order;
-  // One name for the whole walk from "your name" to "ask to join": it is typed once.
-  const [name, setName] = useState("");
+  const visitor = order.snapshot?.view.state === "visitor" ? order.snapshot.view : null;
+  // One name for the whole walk from "your name" to "ask to join": it is typed once. Someone who was told no
+  // finds the name they gave already in the box, so asking again takes one tap.
+  const [typed, setName] = useState<string | null>(null);
+  const name = typed ?? visitor?.nickname ?? "";
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void order.submitName(name);
   };
-
-  const visitor = order.snapshot?.view.state === "visitor" ? order.snapshot.view : null;
   const resumeWaiting = order.resumeWaiting;
 
   let title = "";
@@ -88,12 +89,25 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
       </>
     );
   } else if (gate === "declined") {
-    title = "We could not confirm your table";
+    // The phone asked to join and no one let it in: the captain said no (maybe by mistake), the owner did, or
+    // nobody answered in time. Either way the friend can ask again from here.
+    const answer = visitor?.answer;
+    title = answer === "expired" ? "Nobody answered in time" : "You were not let in";
     body = (
       <>
-        <p className="mt-1 text-sm text-stone-600">Please ask the owner.</p>
-        <button type="button" onClick={order.closeGate} className={`${buttonClass} mt-4`}>
-          OK
+        <p className="mt-1 text-sm text-stone-600">
+          {answer === "captain_declined"
+            ? "The person who started this order said no. If that was a mistake, ask to join again."
+            : answer === "owner_declined"
+              ? "The restaurant said no. If that was a mistake, ask to join again or ask at the counter."
+              : "Ask to join again. If it keeps failing, please ask at the counter."}
+        </p>
+        <NameField name={name} setName={setName} error={order.gateError} />
+        <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
+          Ask to join again
+        </button>
+        <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-1`}>
+          Not now
         </button>
       </>
     );
