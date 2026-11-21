@@ -395,6 +395,21 @@ async function deviceInLiveSession(db: Db, device: DeviceRow | null): Promise<De
   return s && s.status !== "closed" && !s.expired && device.role !== "removed" ? device : null;
 }
 
+// A phone whose ask to join was answered No (or ran out) is still a visitor with nothing waiting. It may ask
+// again, or start a table of its own; the old ask is retired when it does (retireVisitor).
+async function endedVisitor(db: Db, device: DeviceRow): Promise<DeviceRow | null> {
+  if (device.role !== "visitor") return null;
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM public.table_access_requests WHERE device_id = $1 AND status = 'pending' AND expires_at > now()`,
+    [device.id],
+  );
+  return rowCount ? null : device;
+}
+
+async function retireVisitor(db: Db, device: DeviceRow | null): Promise<void> {
+  if (device) await db.query(`UPDATE public.table_session_devices SET role = 'removed', nickname = NULL WHERE id = $1`, [device.id]);
+}
+
 export type Member = {
   device: { id: string; role: "captain" | "member"; guestNumber: number };
   session: { id: string; businessId: string; tableId: string; status: "draft" | "awaiting_staff" | "open" };
@@ -473,7 +488,9 @@ export async function startDraft(input: {
 
     const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (live) return { ok: false, reason: "session_exists" } as const;
-    if (await deviceInLiveSession(db, known)) return { ok: false, reason: "already_here" } as const;
+    const inLive = await deviceInLiveSession(db, known);
+    const ended = inLive ? await endedVisitor(db, inLive) : null;
+    if (inLive && !ended) return { ok: false, reason: "already_here" } as const;
 
     const recent = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM public.table_sessions
@@ -481,6 +498,7 @@ export async function startDraft(input: {
       [input.tableId, TABLE_WINDOW_MINUTES],
     );
     if (recent.rows[0].n >= MAX_DRAFTS_PER_TABLE) return { ok: false, reason: "too_many_drafts" } as const;
+    await retireVisitor(db, ended);
 
     const session = await db.query<{ id: string }>(
       `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode)
@@ -549,7 +567,11 @@ export async function requestJoin(input: {
 
     const known = await deviceByToken(db, input.cookieToken);
     if (known?.blocked) return { ok: false, reason: "blocked" } as const;
-    if (await deviceInLiveSession(db, known)) return { ok: false, reason: "already_here" } as const;
+    // Someone whose request was answered No, or ran out, may ask again, as a new request. Anyone else already
+    // at a table is told so.
+    const inLive = await deviceInLiveSession(db, known);
+    const ended = inLive ? await endedVisitor(db, inLive) : null;
+    if (inLive && !ended) return { ok: false, reason: "already_here" } as const;
 
     const session = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (!session) return { ok: false, reason: "no_session" } as const;
@@ -564,6 +586,9 @@ export async function requestJoin(input: {
     if (counts.rows[0].recent >= MAX_REQUESTS_PER_TABLE || counts.rows[0].pending >= MAX_OPEN_REQUESTS_PER_TABLE) {
       return { ok: false, reason: "too_many_requests" } as const;
     }
+
+    // The earlier ask is over: the new one takes its place under a new guest number.
+    await retireVisitor(db, ended);
 
     const number = await db.query<{ n: number }>(
       `SELECT coalesce(max(guest_number), 0) + 1 AS n FROM public.table_session_devices WHERE session_id = $1`,
@@ -676,21 +701,16 @@ export async function decideJoinRequest(input: {
       return { ok: false, reason: request.expired ? "expired" : "already_answered" } as const;
     }
 
-    if (input.decision === "decline") {
-      await db.query(
-        `UPDATE public.table_session_devices
-            SET role = 'removed', nickname = NULL
-          WHERE id = $1`,
-        [request.device_id],
-      );
-    } else if (input.decision === "allow") {
+    // A No changes nothing on the phone: it may be a mistake, so it stays a visitor (its name stays, only its
+    // own phone reads it back), is told, and may ask again. Only removing someone who was let in keeps them out.
+    if (input.decision === "allow") {
       await db.query(
         `UPDATE public.table_session_devices
             SET role = 'member', verified_by = $2, admitted_by_device = $3
           WHERE id = $1`,
         [request.device_id, input.by.kind === "owner" ? "owner" : "captain", answeringDevice?.id ?? null],
       );
-    } else {
+    } else if (input.decision === "give_table") {
       // The owner gives the table to this phone: it becomes the captain, the old captain is removed
       // and blocked (it is the squatter in the case this answer exists for).
       if (live.captain_device_id) {
@@ -796,7 +816,14 @@ export async function removeMember(input: {
 
 export type MemberView =
   | { state: "none" }
-  | { state: "visitor"; guestNumber: number; waiting: boolean }
+  | {
+      state: "visitor";
+      guestNumber: number;
+      waiting: boolean;
+      // How the last ask ended, so the phone can say so and offer to ask again (its own name, to fill the box).
+      answer: "pending" | "captain_declined" | "owner_declined" | "expired";
+      nickname: string | null;
+    }
   | {
       state: "member";
       status: "draft" | "awaiting_staff" | "open";
@@ -834,11 +861,27 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   if (!session || session.status === "closed" || session.expired) return { state: "none" };
 
   if (device.role === "visitor") {
-    const pending = await pool.query(
-      `SELECT 1 FROM public.table_access_requests WHERE device_id = $1 AND status = 'pending' AND expires_at > now()`,
+    const last = await pool.query<{ status: string; decided_by_device: string | null; open: boolean }>(
+      `SELECT status, decided_by_device, (status = 'pending' AND expires_at > now()) AS open
+         FROM public.table_access_requests
+        WHERE device_id = $1 AND kind = 'join' ORDER BY created_at DESC LIMIT 1`,
       [device.id],
     );
-    return { state: "visitor", guestNumber: device.guest_number ?? 0, waiting: (pending.rowCount ?? 0) > 0 };
+    const ask = last.rows[0];
+    const answer = ask?.open
+      ? "pending"
+      : ask?.status === "declined"
+        ? ask.decided_by_device
+          ? "captain_declined"
+          : "owner_declined"
+        : "expired";
+    return {
+      state: "visitor",
+      guestNumber: device.guest_number ?? 0,
+      waiting: answer === "pending",
+      answer,
+      nickname: device.nickname,
+    };
   }
 
   const members = await pool.query<{ guest_number: number; nickname: string | null; role: string }>(

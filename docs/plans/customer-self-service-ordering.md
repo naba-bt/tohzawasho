@@ -5,6 +5,8 @@ Base: `development` at `ded9a62` (line references are to that commit, except whe
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday. Decisions are in section 17, the owner's answers are in Appendix C, and Appendix D shows how every review point was handled.
 
 > **Decision of 2026-11-20 (owner):** the customer's "Ask for the bill" feature (8.1, 9.1 blue card, the bill alarm and push) was removed. Guests walk to the counter and pay. `table_sessions.bill_requested_at` and the 030 triggers stay in the database (expand-only); nothing sets them.
+>
+> **Decision of 2026-11-21 (owner):** a **No on a join request no longer locks that phone out** of the session (7.3). A captain can say No by mistake, so the friend's phone is told ("You were not let in": the person who started the order said no, or the restaurant did, or nobody answered in time) and can **Ask to join again** at once; each ask is a new request, still limited to 1 open per phone, 3 open per table and 5 per table per 10 minutes. **Removing someone who was let in** (the Guests tab) still keeps them out of that session. After a No a phone may also start a table of its own elsewhere.
 
 ### What changed in revision 10
 

@@ -96,7 +96,9 @@ export function useTableSession(
   }, [enabled, refresh]);
 
   const state = snapshot?.view.state;
-  const waiting = state === "visitor" || snapshot?.resume?.state === "waiting";
+  // Polls only while an answer is awaited: once a No (or a timeout) is in, nothing changes until the guest asks again.
+  const waiting =
+    (snapshot?.view.state === "visitor" && snapshot.view.waiting) || snapshot?.resume?.state === "waiting";
   useEffect(() => {
     if (!enabled || !state) return;
     const every = (ms: number) => {

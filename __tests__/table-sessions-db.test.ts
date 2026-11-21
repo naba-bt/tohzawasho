@@ -180,7 +180,7 @@ suite("table sessions (real database)", () => {
       expect([dorji.guestNumber, karma.guestNumber]).toEqual([2, 3]);
 
       // a phone that is not admitted learns nothing about the people
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true, answer: "pending", nickname: "Dorji" });
 
       const view = await svc.readMemberView(captain.token);
       if (view.state !== "member") throw new Error("captain should be a member");
@@ -257,10 +257,68 @@ suite("table sessions (real database)", () => {
       expect((await svc.readMemberView(dorji.token)).state).toBe("visitor");
     });
 
-    it("a No removes the name and keeps that browser out of this session only", async () => {
-      const captain = await draft();
+    it("a No tells that phone who said it, and the phone may ask again", async () => {
+      const captain = await draft("Pema");
       const dorji = await joiner("Dorji");
       await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: false, answer: "captain_declined", nickname: "Dorji" });
+
+      // nothing waits for the captain any more, and the friend's second ask is a new one (new guest number, new cookie)
+      const again = await join("Dorji", T1, dorji.token);
+      if (!again.ok) throw new Error(`asking again failed: ${again.reason}`);
+      expect(again.requestId).not.toBe(dorji.requestId);
+      expect(again.guestNumber).toBe(3);
+      expect(await svc.readMemberView(again.token)).toMatchObject({ state: "visitor", waiting: true, answer: "pending" });
+      // the old cookie is retired: it is no longer anyone at the table
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
+
+      const seen = await svc.readMemberView(captain.token);
+      if (seen.state !== "member") throw new Error("captain should be a member");
+      expect(seen.joinRequests.map((r) => [r.guestNumber, r.nickname])).toEqual([[3, "Dorji"]]);
+
+      await svc.decideJoinRequest({ requestId: again.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const admitted = await svc.readMemberView(again.token);
+      if (admitted.state !== "member") throw new Error("admitted");
+      expect(admitted.members.map((m) => m.nickname)).toEqual(["Pema", "Dorji"]);
+    });
+
+    it("tells the phone when the owner said no, or when nobody answered in time, and either may ask again", async () => {
+      await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: owner });
+      expect(await svc.readMemberView(dorji.token)).toMatchObject({ state: "visitor", waiting: false, answer: "owner_declined" });
+
+      const karma = await joiner("Karma");
+      await backdate(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [karma.requestId]);
+      expect(await svc.readMemberView(karma.token)).toMatchObject({ state: "visitor", waiting: false, answer: "expired" });
+      expect((await join("Karma", T1, karma.token)).ok).toBe(true);
+    });
+
+    it("a phone that still waits for an answer cannot pile up asks, and asking again stays under the table's limits", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "already_here" });
+
+      // declined again and again: the 5 asks in 10 minutes stop it
+      let token = dorji.token;
+      let requestId = dorji.requestId;
+      let last: Awaited<ReturnType<typeof join>> | null = null;
+      for (let i = 0; i < 6; i++) {
+        await svc.decideJoinRequest({ requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+        last = await join("Dorji", T1, token);
+        if (!last.ok) break;
+        token = last.token;
+        requestId = last.requestId;
+      }
+      expect(last).toEqual({ ok: false, reason: "too_many_requests" });
+    });
+
+    it("someone the captain removed after letting them in stays out of this session only", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status <> 'closed'`)).rows[0].id;
+      expect(await svc.removeMember({ sessionId, guestNumber: dorji.guestNumber, by: { kind: "captain", cookieToken: captain.token } })).toEqual({ ok: true });
       expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
       expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "blocked" });
       expect((await db.query(`SELECT nickname FROM public.table_session_devices WHERE id = $1`, [dorji.deviceId])).rows[0].nickname).toBeNull();
@@ -274,6 +332,14 @@ suite("table sessions (real database)", () => {
       // once the session is closed, a new party may include this browser again
       await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
       expect((await start("Dorji", T1, dorji.token)).ok).toBe(true);
+    });
+
+    it("a phone told no at one table may start its own at another", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      const own = await start("Dorji", T2, dorji.token);
+      expect(own.ok).toBe(true);
     });
 
     it("a browser blocked for the day (the first-order Decline, part 2) is refused everywhere until the owner's Reset", async () => {
