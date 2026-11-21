@@ -750,7 +750,7 @@ export type RemoveResult =
 
 // The captain removes a member they admitted themselves; a member admitted by the owner or by an
 // earlier captain can be removed only by the owner, so a newcomer cannot push out the people who
-// were there first. The removed browser cannot ask to join this session again, and its name is gone.
+// were there first. The removed phone is told, and may ask to join this session again like anyone else.
 export async function removeMember(input: {
   sessionId: string;
   guestNumber: number;
@@ -772,7 +772,11 @@ export async function removeMember(input: {
       `SELECT d.id, d.business_id, d.role, d.verified_by, d.admitted_by_device
          FROM public.table_session_devices d
          JOIN public.table_sessions s ON s.id = d.session_id AND s.status <> 'closed'
-        WHERE d.session_id = $1 AND d.guest_number = $2 AND d.role IN ('member','visitor') FOR UPDATE OF d`,
+        WHERE d.session_id = $1 AND d.guest_number = $2
+          AND (d.role = 'member'
+               OR (d.role = 'visitor' AND EXISTS (SELECT 1 FROM public.table_access_requests r
+                                                   WHERE r.device_id = d.id AND r.status = 'pending' AND r.expires_at > now())))
+        FOR UPDATE OF d`,
       [input.sessionId, input.guestNumber],
     );
     const member = target.rows[0];
@@ -793,12 +797,9 @@ export async function removeMember(input: {
       if (!allowed) return { ok: false, reason: "not_allowed" } as const;
     }
 
-    await db.query(
-      `UPDATE public.table_session_devices
-          SET role = 'removed', nickname = NULL
-        WHERE id = $1`,
-      [member.id],
-    );
+    // Out of the table, but not shut out of the session: a removal can be a mistake too, so the phone becomes a
+    // visitor again, is told it was removed, and may ask to join again (the captain or owner answers as for anyone).
+    await db.query(`UPDATE public.table_session_devices SET role = 'visitor' WHERE id = $1`, [member.id]);
     await db.query(
       `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
         WHERE device_id = $1 AND status = 'pending'`,
@@ -821,7 +822,7 @@ export type MemberView =
       guestNumber: number;
       waiting: boolean;
       // How the last ask ended, so the phone can say so and offer to ask again (its own name, to fill the box).
-      answer: "pending" | "captain_declined" | "owner_declined" | "expired";
+      answer: "pending" | "captain_declined" | "owner_declined" | "removed" | "expired";
       nickname: string | null;
     }
   | {
@@ -868,13 +869,16 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
       [device.id],
     );
     const ask = last.rows[0];
+    // A visitor whose last ask was approved (or cancelled, for one waiting when it was removed) was taken out of the table.
     const answer = ask?.open
       ? "pending"
       : ask?.status === "declined"
         ? ask.decided_by_device
           ? "captain_declined"
           : "owner_declined"
-        : "expired";
+        : ask?.status === "approved" || ask?.status === "cancelled"
+          ? "removed"
+          : "expired";
     return {
       state: "visitor",
       guestNumber: device.guest_number ?? 0,

@@ -372,7 +372,7 @@ suite("customer endpoints (real database)", () => {
       expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "x" } })).status).toBe(404);
       expect((await call("remove", "POST", { params: { guestNumber: "2" } })).status).toBe(401);
       expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "2" } })).status).toBe(200);
-      expect((await call("state", "GET", { cookie: guest })).json.view).toEqual({ state: "none" });
+      expect((await call("state", "GET", { cookie: guest })).json.view).toMatchObject({ state: "visitor", waiting: false, answer: "removed" });
     });
   });
 

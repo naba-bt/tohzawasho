@@ -89,10 +89,10 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
       </>
     );
   } else if (gate === "declined") {
-    // The phone asked to join and no one let it in: the captain said no (maybe by mistake), the owner did, or
-    // nobody answered in time. Either way the friend can ask again from here.
+    // The phone asked to join and no one let it in (the captain said no, maybe by mistake, or the owner did, or
+    // nobody answered in time), or it was taken off the table. Either way the friend can ask again from here.
     const answer = visitor?.answer;
-    title = answer === "expired" ? "Nobody answered in time" : "You were not let in";
+    title = answer === "expired" ? "Nobody answered in time" : answer === "removed" ? "You were taken off this table" : "You were not let in";
     body = (
       <>
         <p className="mt-1 text-sm text-stone-600">
@@ -100,7 +100,9 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
             ? "The person who started this order said no. If that was a mistake, ask to join again."
             : answer === "owner_declined"
               ? "The restaurant said no. If that was a mistake, ask to join again or ask at the counter."
-              : "Ask to join again. If it keeps failing, please ask at the counter."}
+              : answer === "removed"
+                ? "You were removed from this order. If that was a mistake, ask to join again."
+                : "Ask to join again. If it keeps failing, please ask at the counter."}
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
