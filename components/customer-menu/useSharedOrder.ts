@@ -405,6 +405,8 @@ export function useSharedOrder(
 
   // What the server says wins over the step the guest was on: once they are at the table no question is
   // left, and a wait that ended in a no is shown as the no.
+  // Being let in (or waiting again) ends an earlier "not now", so a later no or removal is shown again.
+  if (ackDeclined && (access === "member" || access === "waiting")) setAckDeclined(false);
   const declinedNow = access === "declined" && !ackDeclined;
   const shownGate: Gate =
     access === "member" || (gate === "elsewhere" && access !== "elsewhere")
