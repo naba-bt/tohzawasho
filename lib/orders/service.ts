@@ -543,6 +543,34 @@ export async function placeAcceptedCustomerLines(
   return { ok: true, order, appended };
 }
 
+// The owner's Reset wipes the table (plan 7.4): every line on the table's open order is cancelled in
+// whatever state it is, a served one too, because the owner is starting over and nothing on it is charged.
+// Runs inside the caller's transaction. Returns the number of lines cancelled.
+export async function cancelTableLines(
+  client: PoolClient,
+  input: { businessId: string; tableId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const orders = await client.query<{ id: string }>(
+    `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
+    [input.businessId, input.tableId],
+  );
+  let cancelled = 0;
+  for (const { id } of orders.rows) {
+    if (!(await lockOrder(client, input.businessId, id))) continue;
+    const conflict = await syncFromLegacyWriter(client, id);
+    if (conflict) return conflict;
+    const result = await client.query(
+      `UPDATE public.order_items
+          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+        WHERE business_id = $1 AND order_id = $2 AND status <> 'cancelled'`,
+      [input.businessId, id, input.reason],
+    );
+    cancelled += result.rowCount ?? 0;
+    await refreshOrder(client, input.businessId, id);
+  }
+  return { ok: true, cancelled };
+}
+
 // "Nobody at this table?" (plan 7.5): every line that the session's submissions put on the order(s) is
 // cancelled while it is still in play (pending, preparing or ready; a served line stays, the food is
 // gone). Runs inside the caller's transaction. Returns the number of lines cancelled.

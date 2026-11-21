@@ -14,7 +14,7 @@
 
 import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
-import { reconcileOrderForChange } from "@/lib/orders/service";
+import { cancelTableLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
 
 export type CloseReason =
@@ -1028,22 +1028,33 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
 // ---------------------------------------------------------------------------
 
 // Owner reset or close of a table's live session. A reset also clears the table's blocked browsers
-// ("the owner can undo this with Reset", plan 7.5); a plain close leaves them blocked.
+// ("the owner can undo this with Reset", plan 7.5) and wipes the table's orders: every line is cancelled, so
+// the kitchen's and bar's queues and the Tables tab empty at once, and the tab is written off at Nu. 0.
+// A plain close leaves the blocked browsers and the bill as they are. `busy` is a reset that changed
+// nothing because the tab could not be brought up to date just now.
 export async function closeTableSession(input: {
   businessId: string;
   tableId: string;
   userId: string;
   reason: "owner_closed" | "owner_reset";
-}): Promise<{ closed: boolean }> {
+}): Promise<{ closed: boolean; busy?: boolean }> {
   return withTransaction(async (db) => {
     const session = await liveSession(db, input.tableId, true);
+    const reset = input.reason === "owner_reset";
+    if (reset) {
+      // the table's orders are already locked by liveSession (order before session)
+      const wiped = await cancelTableLines(db, { businessId: input.businessId, tableId: input.tableId, reason: "table_reset" });
+      if (!wiped.ok) return { closed: false, busy: true };
+    }
     let closed = false;
     if (session && session.business_id === input.businessId) {
       closed = await closeSession(db, session.id, input.reason, { userId: input.userId });
       // a table that was ordering and has nothing live on its tab does not keep the table blocked
-      if (closed && session.status === "open") await writeOffEmptyTab(db, input.businessId, input.tableId);
+      if (closed && session.status === "open" && !reset) await writeOffEmptyTab(db, input.businessId, input.tableId);
     }
-    if (input.reason === "owner_reset") {
+    if (reset) {
+      // the wipe left the tab empty, so it is written off whether or not a session was live to close
+      await writeOffEmptyTab(db, input.businessId, input.tableId);
       // "Intended to revoke access: no recovery" (7.4): also for the idle-closed sessions that came before
       // this one, and for any request to resume them, whether or not there was a live session just now
       await db.query(

@@ -73,6 +73,9 @@ note what you saw and the time, and do not switch a feature on for real restaura
       Then admit the second phone, and on the first phone's *Guests* tab tap **Remove** and confirm: the second phone says
       "You were taken off this table" and can ask to join again the same way.
 - [ ] Take payment on the Tables screen and close the table. The customer's phone goes back to the menu.
+- [ ] Send an order from a second table, start one dish on the kitchen phone, then on the owner's Requests tab tap **Reset** on that
+      table and confirm. Within a couple of seconds the Tables screen shows the table as Empty and the kitchen and bar phones no
+      longer show its dishes. It is not in Transactions.
 
 **When a change touches something specific, also**
 - *Prep list / batching:* set the window to 5 minutes, order from two tables, open the kitchen's *Prep list* tab, **Send now**,

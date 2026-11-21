@@ -681,7 +681,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
         expect(await resume.readResumeOffer(t.captain.token)).toEqual({ state: "none" });
       });
 
-      it("a reset or a QR change with NO live session (everyone idle-closed) takes resume back from all of them and cancels pending requests", async () => {
+      it("a reset with NO live session (everyone idle-closed) takes resume back from all of them, cancels pending requests and wipes the tab", async () => {
         const t = await openTable();
         const guestJoin = await guest(t.captain.token, "Dorji");
         await idleLock();
@@ -694,9 +694,13 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
           expect(await resume.requestResume({ cookieToken: token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_eligible" });
         }
         expect((await db.query(`SELECT count(*)::int AS n FROM public.table_sessions WHERE resume_revoked_at IS NOT NULL`)).rows[0].n).toBe(1);
+        // the reset also wiped the unpaid tab, so there is nothing left to continue
+        expect((await db.query(`SELECT payment_status FROM public.orders WHERE table_id = $1`, [T1])).rows).toEqual([{ payment_status: "written_off" }]);
+      });
 
-        // the same for a replaced QR, on a fresh table state
-        await db.query(`UPDATE public.table_sessions SET resume_revoked_at = NULL`);
+      it("a QR change with NO live session (everyone idle-closed) takes resume back from all of them and cancels pending requests", async () => {
+        const t = await openTable();
+        await idleLock();
         expect(await resume.readResumeOffer(t.captain.token)).toMatchObject({ state: "can_resume" });
         const again = await ask(t.captain.token);
         await db.query(`UPDATE public.restaurant_tables SET public_token = 'rotatedtok002' WHERE id = $1`, [T1]);
