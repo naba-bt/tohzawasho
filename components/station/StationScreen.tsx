@@ -12,14 +12,7 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
-import {
-  advanceTicket,
-  cancelLine,
-  getStationQueue,
-  markItemSoldOut,
-  undoItemSoldOut,
-  undoTicket,
-} from "@/lib/actions/station/actions";
+import { advanceTicket, getStationQueue, undoTicket } from "@/lib/actions/station/actions";
 import type { Station, StationTicket } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import PrepList from "./PrepList";
@@ -29,9 +22,7 @@ import { groupLines, stationLineKey } from "@/lib/utils/group-lines";
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
 
-type UndoState =
-  | { kind: "ticket"; orderId: string; lineIds: string[]; undoOf: "preparing" | "ready"; label: string }
-  | { kind: "soldout"; menuItemId: string; label: string };
+type UndoState = { orderId: string; lineIds: string[]; undoOf: "preparing" | "ready"; label: string };
 
 // A ticket belongs to the column of its least-done line: any pending line puts it in New (orange,
 // needs you), else any preparing line puts it in Preparing, else it is Ready (green, fine).
@@ -63,9 +54,6 @@ export default function StationScreen({
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [undo, setUndo] = useState<UndoState | null>(null);
-  // One or more lines: a row that shows the same dish several times cancels all of them with one reason.
-  const [cancelFor, setCancelFor] = useState<{ orderId: string; lineIds: string[] } | null>(null);
-  const [cancelReason, setCancelReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<"tickets" | "prep">("tickets");
   const [prepSignal, setPrepSignal] = useState(0);
@@ -149,7 +137,7 @@ export default function StationScreen({
   const showUndo = (state: UndoState) => {
     if (undoTimer.current) clearTimeout(undoTimer.current);
     setUndo(state);
-    undoTimer.current = setTimeout(() => setUndo(null), state.kind === "soldout" ? 15_000 : UNDO_MS);
+    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
   };
 
   const onAdvance = async (ticket: StationTicket, to: "preparing" | "ready") => {
@@ -163,7 +151,6 @@ export default function StationScreen({
       return;
     }
     showUndo({
-      kind: "ticket",
       orderId: ticket.order_id,
       lineIds: result.movedLineIds,
       undoOf: to,
@@ -175,44 +162,14 @@ export default function StationScreen({
   const onUndo = async () => {
     if (!undo) return;
     setUndo(null);
-    const result =
-      undo.kind === "ticket"
-        ? await undoTicket({
-            order_id: undo.orderId,
-            line_ids: undo.lineIds,
-            undo_of: undo.undoOf,
-            station,
-          })
-        : await undoItemSoldOut({ menu_item_id: undo.menuItemId });
+    const result = await undoTicket({
+      order_id: undo.orderId,
+      line_ids: undo.lineIds,
+      undo_of: undo.undoOf,
+      station,
+    });
     if (!result.success) setError(result.error);
     refresh();
-  };
-
-  const onCancelConfirm = async () => {
-    if (!cancelFor || !cancelReason.trim()) return;
-    setBusy(true);
-    let failed: string | null = null;
-    for (const lineId of cancelFor.lineIds) {
-      const result = await cancelLine({ order_id: cancelFor.orderId, line_id: lineId, reason: cancelReason.trim() });
-      if (!result.success) {
-        failed = result.error;
-        break;
-      }
-    }
-    setBusy(false);
-    setCancelFor(null);
-    setCancelReason("");
-    if (failed) setError(failed);
-    refresh();
-  };
-
-  const onSoldOut = async (menuItemId: string, name: string) => {
-    const result = await markItemSoldOut({ menu_item_id: menuItemId });
-    if (!result.success) {
-      setError(result.error);
-      return;
-    }
-    showUndo({ kind: "soldout", menuItemId, label: `${name} marked sold out` });
   };
 
   const columns: Array<{ key: "new" | "preparing" | "ready"; title: string; accent: string }> = [
@@ -309,35 +266,15 @@ export default function StationScreen({
                       </span>
                     </header>
                     <ul className="mb-2 divide-y">
-                      {groupLines(ticket.lines, stationLineKey).map(({ line, quantity, members }) => (
-                        <li key={line.id} className="flex items-start justify-between gap-2 py-1.5">
-                          <div className="min-w-0">
-                            <p className="font-medium">
-                              {quantity} × {line.item_name}
-                              {line.size_name !== "Regular" && (
-                                <span className="text-gray-500"> ({line.size_name})</span>
-                              )}
-                            </p>
-                            {line.note && <p className="text-sm text-orange-700">“{line.note}”</p>}
-                          </div>
-                          <div className="flex shrink-0 gap-1">
-                            {line.status === "pending" && (
-                              <button
-                                className="rounded px-2 py-1 text-xs text-gray-500 hover:bg-gray-100"
-                                onClick={() =>
-                                  setCancelFor({ orderId: ticket.order_id, lineIds: members.map((m) => m.id) })
-                                }
-                              >
-                                {members.length > 1 ? "Cancel all" : "Cancel"}
-                              </button>
+                      {groupLines(ticket.lines, stationLineKey).map(({ line, quantity }) => (
+                        <li key={line.id} className="py-1.5">
+                          <p className="font-medium">
+                            {quantity} × {line.item_name}
+                            {line.size_name !== "Regular" && (
+                              <span className="text-gray-500"> ({line.size_name})</span>
                             )}
-                            <button
-                              className="rounded px-2 py-1 text-xs text-gray-500 hover:bg-gray-100"
-                              onClick={() => onSoldOut(line.menu_item_id, line.item_name)}
-                            >
-                              Sold out
-                            </button>
-                          </div>
+                          </p>
+                          {line.note && <p className="text-sm text-orange-700">“{line.note}”</p>}
                         </li>
                       ))}
                     </ul>
@@ -345,33 +282,6 @@ export default function StationScreen({
                       <p className="mb-2 rounded bg-orange-50 px-2 py-1 text-sm text-orange-800">
                         {ticket.special_note}
                       </p>
-                    )}
-                    {cancelFor?.orderId === ticket.order_id && (
-                      <div className="mb-2 flex gap-2">
-                        <input
-                          autoFocus
-                          value={cancelReason}
-                          onChange={(e) => setCancelReason(e.target.value)}
-                          placeholder="Why is it cancelled?"
-                          className="min-w-0 flex-1 rounded border px-2 py-1 text-sm"
-                        />
-                        <button
-                          disabled={busy || !cancelReason.trim()}
-                          onClick={onCancelConfirm}
-                          className="rounded bg-gray-800 px-3 py-1 text-sm text-white disabled:opacity-40"
-                        >
-                          Cancel item
-                        </button>
-                        <button
-                          onClick={() => {
-                            setCancelFor(null);
-                            setCancelReason("");
-                          }}
-                          className="rounded px-2 py-1 text-sm text-gray-500"
-                        >
-                          Keep
-                        </button>
-                      </div>
                     )}
                     {col.key === "new" && (
                       <button

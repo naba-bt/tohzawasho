@@ -86,7 +86,7 @@ export default function GuidePage() {
           <div>
             <h2 className="mb-1 text-xl font-semibold">Out of a dish?</h2>
             <p>
-              Tap <strong>Sold out</strong> next to it. Guests see it straight away.
+              Tell the owner. They mark it <strong>Sold out</strong> in Menu Setup, and guests see it straight away.
             </p>
           </div>
           <div>
