@@ -225,6 +225,10 @@ export interface OrderList {
     rounds: RoundView[];
     /** What has been sent so far, taxes included, or null before the table has an order. */
     sentTotal: number | null;
+    /** The same before the rates are added (the bill's subtotal), or null before the table has an order. */
+    sentSubtotal: number | null;
+    /** A sent dish's picture and whether it has sizes to tell apart; null when the dish has left the menu. */
+    dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
     sending: boolean;
     sendError: string | null;
     send: () => void;
