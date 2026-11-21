@@ -1,0 +1,169 @@
+// How a station screen lays out its lines (decision of 2026-11-21): first come first served, by DISH, not a card
+// per table. Kept apart from the screen so it can be tested without a browser.
+//
+//   New        a row per dish (the same dish, size and note of one table is one row with a count), oldest first.
+//              The same dish, size and note waiting from 2 or more tables inside the same collection window
+//              (the batch the line was placed in) is one BULK group: "5 × Pork Momo, T1 ×2, T2 ×3", one Start.
+//   Preparing  bulk groups first (one Ready for the whole group), then a card per table whose dishes each
+//              have their own Ready.
+//   Ready      a card per table, waiting to be served.
+//
+// Grouping is only a view: every line is on the screen the moment it is placed, and starting or finishing a
+// group moves exactly the lines it shows. With the window off (no batch) nothing is bulk.
+
+import type { LineMove } from "@/lib/orders/line-moves";
+import type { StationTicket, StationTicketLine } from "@/lib/orders/service";
+import { groupLines, stationLineKey } from "@/lib/utils/group-lines";
+import { readyText, waitingText } from "@/lib/utils/ticket-age";
+
+export type QueueLine = StationTicketLine & { order_id: string; table_number: string; special_note: string | null };
+
+// One dish of one table: lines of the same dish, size, note and status merge into a row with a count.
+export type DishRow = {
+  key: string;
+  order_id: string;
+  table_number: string;
+  special_note: string | null;
+  first: QueueLine;
+  lines: QueueLine[];
+  quantity: number;
+  since: string;
+};
+
+// The same dish waiting (or being made) for 2 or more tables in one window.
+export type BulkGroup = {
+  key: string;
+  first: QueueLine;
+  lines: QueueLine[];
+  quantity: number;
+  tables: Array<{ table_number: string; quantity: number }>;
+  since: string;
+};
+
+export type TableCard = {
+  order_id: string;
+  table_number: string;
+  special_note: string | null;
+  rows: DishRow[];
+  since: string;
+};
+
+export type NewItem = { kind: "bulk"; group: BulkGroup } | { kind: "row"; row: DishRow };
+
+// "T4" for a table numbered 4 or T4; a name ("Garden 3") is shown as it is.
+export const tableLabel = (tableNumber: string) =>
+  /^t?\d+$/i.test(tableNumber) ? `T${tableNumber.replace(/^t/i, "")}` : tableNumber;
+
+export const dishName = (line: Pick<QueueLine, "item_name" | "size_name">) =>
+  line.size_name === "Regular" ? line.item_name : `${line.item_name} (${line.size_name})`;
+
+export function flattenTickets(tickets: StationTicket[]): QueueLine[] {
+  return tickets.flatMap((t) =>
+    t.lines.map((l) => ({ ...l, order_id: t.order_id, table_number: t.table_number, special_note: t.special_note })),
+  );
+}
+
+const oldest = (times: string[]) => times.reduce((a, b) => (a < b ? a : b));
+
+const byAge = <T extends { since: string; key: string }>(a: T, b: T) =>
+  a.since < b.since ? -1 : a.since > b.since ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+
+const sinceOf = (line: QueueLine) => (line.status === "ready" ? (line.ready_at ?? line.placed_at) : line.placed_at);
+
+function rowsOf(lines: QueueLine[]): DishRow[] {
+  const byOrder = new Map<string, QueueLine[]>();
+  for (const line of lines) byOrder.set(line.order_id, [...(byOrder.get(line.order_id) ?? []), line]);
+  const rows: DishRow[] = [];
+  for (const [orderId, orderLines] of byOrder) {
+    for (const g of groupLines(orderLines, stationLineKey)) {
+      rows.push({
+        key: `${orderId}|${g.line.id}`,
+        order_id: orderId,
+        table_number: g.line.table_number,
+        special_note: g.line.special_note,
+        first: g.line,
+        lines: g.members,
+        quantity: g.quantity,
+        since: oldest(g.members.map(sinceOf)),
+      });
+    }
+  }
+  return rows;
+}
+
+// Lines of the same status and the same window, dish, size and note that wait for 2 or more tables are bulk; the
+// rest are single. A line with no window (batching off) is always single.
+export function splitBulk(lines: QueueLine[]): { bulk: BulkGroup[]; single: QueueLine[] } {
+  const buckets = new Map<string, QueueLine[]>();
+  const single: QueueLine[] = [];
+  for (const line of lines) {
+    if (!line.batch_id) {
+      single.push(line);
+      continue;
+    }
+    const key = [line.batch_id, line.menu_item_id, line.size_id, line.note ?? ""].join("|");
+    buckets.set(key, [...(buckets.get(key) ?? []), line]);
+  }
+  const bulk: BulkGroup[] = [];
+  for (const [key, group] of buckets) {
+    if (new Set(group.map((l) => l.order_id)).size < 2) {
+      single.push(...group);
+      continue;
+    }
+    const tables = new Map<string, number>();
+    for (const l of group) tables.set(l.table_number, (tables.get(l.table_number) ?? 0) + l.quantity);
+    bulk.push({
+      key,
+      first: group[0],
+      lines: group,
+      quantity: group.reduce((n, l) => n + l.quantity, 0),
+      tables: [...tables].map(([table_number, quantity]) => ({ table_number, quantity })),
+      since: oldest(group.map(sinceOf)),
+    });
+  }
+  return { bulk, single };
+}
+
+function cardsOf(lines: QueueLine[]): TableCard[] {
+  const byOrder = new Map<string, DishRow[]>();
+  for (const row of rowsOf(lines)) byOrder.set(row.order_id, [...(byOrder.get(row.order_id) ?? []), row]);
+  return [...byOrder].map(([orderId, rows]) => {
+    const sorted = rows.sort(byAge);
+    return {
+      order_id: orderId,
+      table_number: sorted[0].table_number,
+      special_note: sorted[0].special_note,
+      rows: sorted,
+      since: sorted[0].since,
+    };
+  });
+}
+
+export function newQueue(lines: QueueLine[]): NewItem[] {
+  const { bulk, single } = splitBulk(lines.filter((l) => l.status === "pending"));
+  const items: Array<NewItem & { since: string; key: string }> = [
+    ...bulk.map((group) => ({ kind: "bulk" as const, group, since: group.since, key: group.key })),
+    ...rowsOf(single).map((row) => ({ kind: "row" as const, row, since: row.since, key: row.key })),
+  ];
+  return items.sort(byAge);
+}
+
+export function preparingQueue(lines: QueueLine[]): { bulk: BulkGroup[]; tables: TableCard[] } {
+  const { bulk, single } = splitBulk(lines.filter((l) => l.status === "preparing"));
+  return { bulk: bulk.sort(byAge), tables: cardsOf(single).sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)) };
+}
+
+export function readyQueue(lines: QueueLine[]): TableCard[] {
+  return cardsOf(lines.filter((l) => l.status === "ready")).sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0));
+}
+
+// "Waiting 4 min" for a dish that is not ready yet, "Ready 2 min ago" for one that is.
+export const ageText = (status: QueueLine["status"], since: string, now: number) =>
+  status === "ready" ? readyText(since, now) : waitingText(since, now);
+
+// The lines of a row or a bulk group, as the per-order moves a press sends.
+export function movesOf(lines: QueueLine[]): LineMove[] {
+  const byOrder = new Map<string, string[]>();
+  for (const l of lines) byOrder.set(l.order_id, [...(byOrder.get(l.order_id) ?? []), l.id]);
+  return [...byOrder].map(([orderId, lineIds]) => ({ orderId, lineIds }));
+}

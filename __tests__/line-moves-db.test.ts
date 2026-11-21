@@ -4,10 +4,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 
-// The prep list and the actions on a batch against a REAL Postgres (migration 026): what a station has to
-// make added up across tables, Start batch / Mark all ready / Send now, a batch becoming history and the
-// retention of old rows. The decisions live in SQL, so a fake would prove nothing. Same harness as
-// batches-db.test.ts. Runs only with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
+// What a station press moves, and the batch bookkeeping behind the bulk groups, against a REAL Postgres
+// (migration 026): Start and Ready for named lines (one dish of a table, or a bulk group across tables), a
+// batch closing early, becoming history, and the retention of old rows. The decisions live in SQL, so a fake
+// would prove nothing. Same harness as batches-db.test.ts. Runs only with TEST_DATABASE_ADMIN_URL
+// (`npm run test:db`).
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
 const suite = ADMIN_URL ? describe : describe.skip;
@@ -25,12 +26,12 @@ const MOMO_R = "55555555-1111-0000-0000-000000000001";
 const BEER = "44444444-1111-0000-0000-000000000002";
 const BEER_R = "55555555-1111-0000-0000-000000000002";
 
-suite("the prep list and batch actions (real database)", () => {
+suite("station line moves and batch bookkeeping (real database)", () => {
   let dbName = "";
   let admin: pg.Client;
   let db: pg.Client;
   let service: typeof import("@/lib/orders/service");
-  let batchesService: typeof import("@/lib/orders/batches");
+  let lineMoves: typeof import("@/lib/orders/line-moves");
   let outbox: typeof import("@/lib/jobs/outbox");
   let events: typeof import("@/lib/realtime/stationEvents");
   let tick: typeof import("@/lib/jobs/tick");
@@ -52,7 +53,7 @@ suite("the prep list and batch actions (real database)", () => {
     // of migration 029 (tested in push-db.test.ts). Those are switched off here so the counts below stay about batches.
     await db.query(`ALTER TABLE public.order_items DISABLE TRIGGER order_items_announce_new_lines_insert, DISABLE TRIGGER order_items_announce_new_lines_update`);
     service = await import("@/lib/orders/service");
-    batchesService = await import("@/lib/orders/batches");
+    lineMoves = await import("@/lib/orders/line-moves");
     outbox = await import("@/lib/jobs/outbox");
     events = await import("@/lib/realtime/stationEvents");
     tick = await import("@/lib/jobs/tick");
@@ -97,7 +98,7 @@ suite("the prep list and batch actions (real database)", () => {
       `INSERT INTO public.menu_items (id, category_id, name, station) VALUES ($1, $3, 'Pork Momo', NULL), ($2, $4, 'Red Panda', NULL)`,
       [MOMO, BEER, CAT_FOOD, CAT_DRINKS],
     );
-    // Batching ships switched off (the column default is 0) until the prep list exists; these tests need it on.
+    // Batching ships switched off (the column default is 0); these tests need a window on.
     await db.query(`UPDATE public.business_settings SET batch_window_minutes = 5 WHERE business_id = $1`, [BIZ_A]);
   });
 
@@ -116,223 +117,151 @@ suite("the prep list and batch actions (real database)", () => {
   const beer = (q = 1) => line(BEER, BEER_R, "Red Panda", q);
   const separateBar = () => db.query(`UPDATE public.business_settings SET separate_bar = true WHERE business_id = $1`, [BIZ_A]);
   const owner = { businessId: BIZ_A, role: "restaurant-owner" as const };
-  const prep = (station: "kitchen" | "bar" = "kitchen") => batchesService.readPrepList(BIZ_A, station);
+  // Closes the station's open batch early (the announcement and the next batch are the database's).
+  const sendNow = async (input: { station: "kitchen" | "bar" }) => {
+    const { rows } = await db.query<{ id: string | null }>(`SELECT public.close_batch_now($1, $2) AS id`, [BIZ_A, input.station]);
+    return { ok: true as const, batchId: rows[0].id };
+  };
+  const lineIdsOf = async (orderId: string, itemName?: string) =>
+    (await db.query<{ id: string }>(
+      `SELECT id FROM public.order_items WHERE order_id = $1 AND ($2::text IS NULL OR item_name = $2) ORDER BY seq`,
+      [orderId, itemName ?? null],
+    )).rows.map((r) => r.id);
   const statuses = async () => (await db.query(`SELECT status FROM public.order_items ORDER BY seq`)).rows.map((r) => r.status as string);
   const batchStatus = async () => (await db.query(`SELECT status FROM public.batches ORDER BY opened_at, id`)).rows.map((r) => r.status as string);
 
-  describe("the prep list", () => {
-    it("adds a dish up across tables, with the tables behind the number", async () => {
-      await place([momo(2)], T1);
-      await place([momo(3)], T2);
-      const [batch] = await prep();
-      expect(batch).toMatchObject({ status: "open", portions: 5, dishes: 1, tables: 2, just_sent: 0, removed: [] });
-      expect(batch.groups).toHaveLength(1);
-      expect(batch.groups[0]).toMatchObject({ item_name: "Pork Momo", size_name: "Regular", quantity: 5, started: 0, note: null });
-      expect(batch.groups[0].tables).toEqual([{ table_number: "T1", quantity: 2 }, { table_number: "T2", quantity: 3 }]);
-    });
-
-    it("keeps a different note as its own row (E43)", async () => {
-      await place([momo(2), momo(1, "no onions")], T1);
-      await place([momo(3)], T2);
-      const [batch] = await prep();
-      expect(batch.groups.map((g) => [g.note, g.quantity])).toEqual([[null, 5], ["no onions", 1]]);
-      expect(batch).toMatchObject({ portions: 6, dishes: 1, tables: 2 });
-    });
-
-    it("shows a station only its own lines and its own batch", async () => {
-      await separateBar();
-      await place([momo(1), beer(2)], T1);
-      const kitchen = await prep("kitchen");
-      const bar = await prep("bar");
-      expect(kitchen).toHaveLength(1);
-      expect(kitchen[0].groups.map((g) => g.item_name)).toEqual(["Pork Momo"]);
-      expect(bar).toHaveLength(1);
-      expect(bar[0].groups.map((g) => g.item_name)).toEqual(["Red Panda"]);
-      expect(bar[0].id).not.toBe(kitchen[0].id);
-    });
-
-    it("is empty when nothing is waiting, and never shows another restaurant's lines", async () => {
-      expect(await prep()).toEqual([]);
-      await place([momo(1)]);
-      expect(await batchesService.readPrepList(BIZ_B, "kitchen")).toEqual([]);
-    });
-
-    it("counts a started portion in the total and in 'started'", async () => {
-      const order = await place([momo(2)]);
-      const [batch] = await prep();
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      await service.advanceStationTicket({ ...owner, orderId: order.id, station: "kitchen", to: "preparing" });
-      const [after] = await prep();
-      expect(after.id).toBe(batch.id);
-      expect(after.groups[0]).toMatchObject({ quantity: 2, started: 2 });
-    });
-
-    it("drops a batch once every line is ready, and brings it back when a Ready is taken back", async () => {
-      const order = await place([momo(1)]);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      await service.advanceStationTicket({ ...owner, orderId: order.id, station: "kitchen", to: "preparing" });
-      const ready = await service.advanceStationTicket({ ...owner, orderId: order.id, station: "kitchen", to: "ready" });
-      expect(ready.ok).toBe(true);
-      expect(await prep()).toEqual([]);
-      if (!ready.ok) return;
-      await service.undoStationTicket({ ...owner, orderId: order.id, station: "kitchen", lineIds: ready.movedLineIds, undoOf: "ready" });
-      expect(await prep()).toHaveLength(1);
-    });
-
-    it("tells the kitchen about a line cancelled after its batch was sent, and not about one cancelled before", async () => {
-      const t1 = await place([momo(2)], T1);
-      const t2 = await place([momo(1)], T2);
-      const [lineT1] = (await service.readOrderLines(BIZ_A, t1.id)).filter((l) => l.menu_item_id === MOMO);
-      const [lineT2] = (await service.readOrderLines(BIZ_A, t2.id)).filter((l) => l.menu_item_id === MOMO);
-      const cancel = (orderId: string, lineId: string) =>
-        service.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId, reason: "customer changed their mind" });
-
-      expect((await cancel(t2.id, lineT2.id)).ok).toBe(true); // before the batch closes: the count just drops
-      expect((await prep())[0]).toMatchObject({ portions: 2, removed: [] });
-
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      expect((await cancel(t1.id, lineT1.id)).ok).toBe(true); // after: a notice
-      const rows = await prep();
-      expect(rows).toEqual([]); // nothing left to make in it, so the batch is off the list
-      // (the notice shows while the batch still has other lines: see the next test)
-    });
-
-    it("keeps the notice 'minus 2 Pork Momo, T1' beside the lines still to make", async () => {
-      const t1 = await place([momo(2)], T1);
-      await place([momo(1)], T2);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      const [lineT1] = (await service.readOrderLines(BIZ_A, t1.id)).filter((l) => l.menu_item_id === MOMO);
-      const cancelled = await service.cancelPendingLine({ businessId: BIZ_A, orderId: t1.id, userId: USER_A, role: "restaurant-owner", lineId: lineT1.id, reason: "sold out" });
-      expect(cancelled.ok).toBe(true);
-      const [batch] = await prep();
-      expect(batch).toMatchObject({ portions: 1, tables: 1 });
-      expect(batch.removed).toEqual([{ item_name: "Pork Momo", size_name: "Regular", quantity: 2, table_number: "T1" }]);
-    });
-  });
-
-  describe("Send now", () => {
+  describe("closing a batch early", () => {
     it("closes the open batch and queues one announcement, and a second press is harmless", async () => {
       await place([momo(1)]);
-      const first = await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      expect(first.ok && first.batchId).toBeTruthy();
+      const first = await sendNow({ station: "kitchen" });
+      expect(first.batchId).toBeTruthy();
       expect(await batchStatus()).toEqual(["sent"]);
       const queued = (await db.query(`SELECT kind, station, status, dedupe_key FROM public.notification_outbox`)).rows;
-      expect(queued).toEqual([{ kind: "batch_ready", station: "kitchen", status: "pending", dedupe_key: `batch_ready:${first.ok && first.batchId}` }]);
+      expect(queued).toEqual([{ kind: "batch_ready", station: "kitchen", status: "pending", dedupe_key: `batch_ready:${first.batchId}` }]);
 
-      const second = await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      expect(second).toEqual({ ok: true, batchId: null });
+      expect(await sendNow({ station: "kitchen" })).toEqual({ ok: true, batchId: null });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.notification_outbox`)).rows[0].n).toBe(1);
     });
 
     it("lets the next line open the next batch", async () => {
       await place([momo(1)], T1);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
+      await sendNow({ station: "kitchen" });
       await place([momo(1)], T2);
       expect(await batchStatus()).toEqual(["sent", "open"]);
     });
 
-    it("closes only the station asked for, and only for the right role", async () => {
+    it("closes only the station asked for", async () => {
       await separateBar();
       await place([momo(1), beer(1)]);
-      expect((await batchesService.sendBatchNow({ businessId: BIZ_A, role: "bar", station: "kitchen" })).ok).toBe(false);
-      expect((await batchesService.sendBatchNow({ businessId: BIZ_A, role: "bar", station: "bar" })).ok).toBe(true);
+      await sendNow({ station: "bar" });
       const rows = (await db.query(`SELECT station, status FROM public.batches ORDER BY station`)).rows;
       expect(rows).toEqual([{ station: "bar", status: "sent" }, { station: "kitchen", status: "open" }]);
     });
   });
 
-  describe("Start batch and Mark all ready", () => {
-    it("moves every table of the batch, and only that batch", async () => {
+  describe("the batch each line carries (what the bulk groups are made of)", () => {
+    it("puts orders placed in the same window in one batch, and a later window in the next", async () => {
+      await place([momo(2)], T1);
+      await place([momo(3)], T2);
+      const [first] = await service.readStationQueue(BIZ_A, "kitchen").then((t) => t.map((x) => x.lines[0].batch_id));
+      const same = (await service.readStationQueue(BIZ_A, "kitchen")).map((t) => t.lines[0].batch_id);
+      expect(first).toBeTruthy();
+      expect(new Set(same).size).toBe(1);
+      await sendNow({ station: "kitchen" });
+      await db.query(`UPDATE public.orders SET payment_status = 'completed'`);
       await place([momo(1)], T1);
-      const [first] = await prep();
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      await place([momo(1)], T2); // the next batch
-      const started = await batchesService.advanceBatch({ ...owner, batchId: first.id, station: "kitchen", to: "preparing" });
+      const [later] = (await service.readStationQueue(BIZ_A, "kitchen")).map((t) => t.lines[0].batch_id);
+      expect(later).toBeTruthy();
+      expect(later).not.toBe(first);
+    });
+
+    it("has no batch with the window off, so nothing is bulk", async () => {
+      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 0 WHERE business_id = $1`, [BIZ_A]);
+      await place([momo(2)], T1);
+      await place([momo(3)], T2);
+      expect((await service.readStationQueue(BIZ_A, "kitchen")).flatMap((t) => t.lines).map((l) => l.batch_id)).toEqual([null, null]);
+    });
+  });
+
+  describe("Start and Ready for named lines", () => {
+    it("moves only the lines it names, and the table's other dishes stay where they are", async () => {
+      const order = await place([momo(1), beer(1)], T1);
+      const started = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves: [{ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") }] });
       expect(started.ok && started.moves).toHaveLength(1);
       expect(await statuses()).toEqual(["preparing", "pending"]);
     });
 
-    it("moves only the lines of the batch when one table has lines in two batches", async () => {
-      const order = await place([momo(1)], T1); // batch 1
-      const [first] = await prep();
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      // the table orders a drink later: the same order, a line in the next batch
-      const edited = await service.editStaffOrder({
-        businessId: BIZ_A,
-        userId: USER_A,
-        orderId: order.id,
-        requested: [
-          { menu_item_id: MOMO, size_id: MOMO_R, quantity: 1 },
-          { menu_item_id: BEER, size_id: BEER_R, quantity: 1 },
-        ],
-        snapshots: new Map([
-          [service.lineKey(MOMO, MOMO_R), { menu_item_id: MOMO, size_id: MOMO_R, item_name: "Pork Momo", size_name: "Regular", unit_price: 100 }],
-          [service.lineKey(BEER, BEER_R), { menu_item_id: BEER, size_id: BEER_R, item_name: "Red Panda", size_name: "Regular", unit_price: 100 }],
-        ]),
-        verifiedDemandKeys: new Set([service.lineKey(MOMO, MOMO_R), service.lineKey(BEER, BEER_R)]),
-        rates: { gstRate: 5, serviceChargeRate: 10 },
-      });
-      expect(edited.ok).toBe(true);
-      expect((await batchStatus()).sort()).toEqual(["open", "sent"]);
-
-      const started = await batchesService.advanceBatch({ ...owner, batchId: first.id, station: "kitchen", to: "preparing" });
-      expect(started.ok).toBe(true);
-      const lines = (await db.query(`SELECT item_name, status FROM public.order_items ORDER BY seq`)).rows;
-      expect(lines).toEqual([
-        { item_name: "Pork Momo", status: "preparing" },
-        { item_name: "Red Panda", status: "pending" }, // the later batch's line is not started by the earlier batch's button
-      ]);
-    });
-
-    it("starts the tables together, then marks them ready, and each table's status is its own", async () => {
-      await place([momo(2)], T1);
-      await place([momo(3)], T2);
-      const [batch] = await prep();
-      const started = await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
+    it("starts one dish across tables together, and then marks it ready together", async () => {
+      const t1 = await place([momo(2), beer(1)], T1);
+      const t2 = await place([momo(3)], T2);
+      const moves = [
+        { orderId: t1.id, lineIds: await lineIdsOf(t1.id, "Pork Momo") },
+        { orderId: t2.id, lineIds: await lineIdsOf(t2.id, "Pork Momo") },
+      ];
+      const started = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves });
       expect(started.ok && started.moves).toHaveLength(2);
-      expect(await statuses()).toEqual(["preparing", "preparing"]);
-      const ready = await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "ready" });
+      expect(await statuses()).toEqual(["preparing", "pending", "preparing"]); // T1's Red Panda is not part of it
+      const ready = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "ready", moves });
       expect(ready.ok && ready.moves).toHaveLength(2);
-      expect(await statuses()).toEqual(["ready", "ready"]);
+      expect(await statuses()).toEqual(["ready", "pending", "ready"]);
     });
 
-    it("leaves a table that moved on meanwhile alone and still moves the rest", async () => {
+    it("leaves a table that moved on meanwhile alone, says how many it skipped, and still moves the rest", async () => {
       const t1 = await place([momo(1)], T1);
-      await place([momo(1)], T2);
-      const [batch] = await prep();
+      const t2 = await place([momo(1)], T2);
+      const moves = [
+        { orderId: t1.id, lineIds: await lineIdsOf(t1.id) },
+        { orderId: t2.id, lineIds: await lineIdsOf(t2.id) },
+      ];
       await service.advanceStationTicket({ ...owner, orderId: t1.id, station: "kitchen", to: "preparing" });
-      const started = await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
+      const started = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves });
       expect(started.ok && started.moves).toHaveLength(1); // only T2 was still waiting
+      expect(started.ok && started.skipped).toBe(1);
       expect(await statuses()).toEqual(["preparing", "preparing"]);
     });
 
     it("says 'Already done' when there is nothing left to move, instead of pretending", async () => {
-      await place([momo(1)]);
-      const [batch] = await prep();
-      await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
-      const again = await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
-      expect(again).toMatchObject({ ok: false, error: "Already done" });
+      const order = await place([momo(1)]);
+      const moves = [{ orderId: order.id, lineIds: await lineIdsOf(order.id) }];
+      await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves });
+      expect(await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves })).toMatchObject({ ok: false, error: "Already done" });
+      expect(await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves: [] })).toMatchObject({ ok: false });
     });
 
-    it("refuses another station's batch, another restaurant's batch and an unknown one", async () => {
+    it("ignores a line id that belongs to another order, so a press can only move what it names for that order", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      const result = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves: [{ orderId: t1.id, lineIds: await lineIdsOf(t2.id) }] });
+      expect(result).toMatchObject({ ok: false });
+      expect(await statuses()).toEqual(["pending", "pending"]);
+    });
+
+    it("refuses another station's lines and another restaurant's lines", async () => {
       await separateBar();
-      await place([momo(1), beer(1)]);
-      const [kitchen] = await prep("kitchen");
-      expect(await batchesService.advanceBatch({ businessId: BIZ_A, role: "bar", batchId: kitchen.id, station: "kitchen", to: "preparing" })).toMatchObject({ ok: false });
-      expect(await batchesService.advanceBatch({ businessId: BIZ_B, role: "restaurant-owner", batchId: kitchen.id, station: "kitchen", to: "preparing" })).toMatchObject({ ok: false, code: "not_found" });
-      expect(await batchesService.advanceBatch({ ...owner, batchId: randomUUID(), station: "kitchen", to: "preparing" })).toMatchObject({ ok: false, code: "not_found" });
+      const order = await place([momo(1), beer(1)]);
+      const kitchenLines = [{ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") }];
+      expect(await lineMoves.advanceLines({ businessId: BIZ_A, role: "bar", station: "kitchen", to: "preparing", moves: kitchenLines })).toMatchObject({ ok: false });
+      expect(await lineMoves.advanceLines({ businessId: BIZ_A, role: "bar", station: "bar", to: "preparing", moves: kitchenLines })).toMatchObject({ ok: false }); // not a bar line
+      expect(await lineMoves.advanceLines({ businessId: BIZ_B, role: "restaurant-owner", station: "kitchen", to: "preparing", moves: kitchenLines })).toMatchObject({ ok: false, code: "not_found" });
       expect(await statuses()).toEqual(["pending", "pending"]);
     });
 
     it("undoes exactly what the press moved, and leaves newer work alone", async () => {
       const t1 = await place([momo(1)], T1);
       const t2 = await place([momo(1)], T2);
-      const [batch] = await prep();
-      const started = await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
+      const started = await lineMoves.advanceLines({
+        ...owner,
+        station: "kitchen",
+        to: "preparing",
+        moves: [
+          { orderId: t1.id, lineIds: await lineIdsOf(t1.id) },
+          { orderId: t2.id, lineIds: await lineIdsOf(t2.id) },
+        ],
+      });
       if (!started.ok) throw new Error("start failed");
-      // T2 is then marked ready on its ticket before the undo is pressed
+      // T2 is then marked ready before the undo is pressed
       await service.advanceStationTicket({ ...owner, orderId: t2.id, station: "kitchen", to: "ready" });
-      const undone = await batchesService.undoBatchMoves({ ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves });
+      const undone = await lineMoves.undoLineMoves({ ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves });
       expect(undone.ok).toBe(true);
       const byOrder = (await db.query(`SELECT order_id, status FROM public.order_items`)).rows as { order_id: string; status: string }[];
       expect(byOrder.find((r) => r.order_id === t1.id)?.status).toBe("pending");
@@ -341,9 +270,8 @@ suite("the prep list and batch actions (real database)", () => {
 
     it("does not start a line a paid order still has (the order is no longer pending)", async () => {
       const order = await place([momo(1)]);
-      const [batch] = await prep();
       await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [order.id]);
-      const started = await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
+      const started = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves: [{ orderId: order.id, lineIds: await lineIdsOf(order.id) }] });
       expect(started.ok).toBe(false);
       expect(await statuses()).toEqual(["pending"]);
     });
@@ -352,15 +280,14 @@ suite("the prep list and batch actions (real database)", () => {
   describe("a batch becomes history", () => {
     it("is done when no line is left to make, and not before", async () => {
       const t1 = await place([momo(1)], T1);
-      await place([momo(1)], T2);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
+      const t2 = await place([momo(1)], T2);
+      await sendNow({ station: "kitchen" });
       expect((await db.query(`SELECT public.finish_done_batches() AS n`)).rows[0].n).toBe(0);
       await service.advanceStationTicket({ ...owner, orderId: t1.id, station: "kitchen", to: "preparing" });
       await service.advanceStationTicket({ ...owner, orderId: t1.id, station: "kitchen", to: "ready" });
       expect((await db.query(`SELECT public.finish_done_batches() AS n`)).rows[0].n).toBe(0); // T2 still waits
-      const [batch] = await prep();
-      await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
-      await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "ready" });
+      await service.advanceStationTicket({ ...owner, orderId: t2.id, station: "kitchen", to: "preparing" });
+      await service.advanceStationTicket({ ...owner, orderId: t2.id, station: "kitchen", to: "ready" });
       expect((await db.query(`SELECT public.finish_done_batches() AS n`)).rows[0].n).toBe(1);
       expect(await batchStatus()).toEqual(["done"]);
     });
@@ -373,7 +300,7 @@ suite("the prep list and batch actions (real database)", () => {
 
     it("finishes a closed batch whose lines were all cancelled", async () => {
       const order = await place([momo(1)]);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
+      await sendNow({ ...owner, station: "kitchen" });
       const [l] = await service.readOrderLines(BIZ_A, order.id);
       await service.cancelPendingLine({ businessId: BIZ_A, orderId: order.id, userId: USER_A, role: "restaurant-owner", lineId: l.id, reason: "x" });
       expect((await db.query(`SELECT public.finish_done_batches() AS n`)).rows[0].n).toBe(1);
@@ -402,10 +329,9 @@ suite("the prep list and batch actions (real database)", () => {
 
     it("deletes done batches after 7 days and leaves their lines, which just forget the batch", async () => {
       const order = await place([momo(1)]);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
-      const [batch] = await prep();
-      await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "preparing" });
-      await batchesService.advanceBatch({ ...owner, batchId: batch.id, station: "kitchen", to: "ready" });
+      await sendNow({ station: "kitchen" });
+      await service.advanceStationTicket({ ...owner, orderId: order.id, station: "kitchen", to: "preparing" });
+      await service.advanceStationTicket({ ...owner, orderId: order.id, station: "kitchen", to: "ready" });
       await db.query(`SELECT public.finish_done_batches()`);
 
       expect((await db.query(`SELECT * FROM public.prune_batch_history()`)).rows[0].batches).toBe(0); // closed just now
@@ -418,7 +344,7 @@ suite("the prep list and batch actions (real database)", () => {
 
     it("never deletes an open or a sent batch, however old", async () => {
       await place([momo(1)], T1);
-      await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
+      await sendNow({ ...owner, station: "kitchen" });
       await place([momo(1)], T2);
       await db.query(`UPDATE public.batches SET opened_at = now() - interval '40 days', closed_at = CASE WHEN status = 'sent' THEN now() - interval '40 days' END`);
       expect((await db.query(`SELECT * FROM public.prune_batch_history()`)).rows[0].batches).toBe(0);
@@ -453,12 +379,12 @@ suite("the prep list and batch actions (real database)", () => {
       try {
         await settle(); // the listener connection is made on the first subscription
         await place([momo(1)]);
-        const sent = await batchesService.sendBatchNow({ ...owner, station: "kitchen" });
+        const sent = await sendNow({ ...owner, station: "kitchen" });
         const delivered = await outbox.deliverOutbox();
         expect(delivered).toMatchObject({ claimed: 1, sent: 1 });
         await settle();
         expect(heard.kitchen).toHaveLength(1);
-        expect(heard.kitchen[0]).toMatchObject({ kind: "batch_ready", batchId: sent.ok ? sent.batchId : null });
+        expect(heard.kitchen[0]).toMatchObject({ kind: "batch_ready", batchId: sent.batchId });
         expect(heard.owner).toHaveLength(1);
         expect(heard.bar).toEqual([]);
         expect(heard.other).toEqual([]);
@@ -480,9 +406,9 @@ suite("the prep list and batch actions (real database)", () => {
             if (/already has an active order/.test(String(e))) return null;
             throw e;
           }),
-          batchesService.sendBatchNow({ ...owner, station: "kitchen" }),
-          batchesService.sendBatchNow({ ...owner, station: "bar" }),
-          batchesService.sendBatchNow({ ...owner, station: "kitchen" }),
+          sendNow({ ...owner, station: "kitchen" }),
+          sendNow({ ...owner, station: "bar" }),
+          sendNow({ ...owner, station: "kitchen" }),
         ]);
         for (const o of outcomes) expect(o.status).toBe("fulfilled");
         await db.query(`UPDATE public.orders SET payment_status = 'completed'`);
@@ -494,7 +420,7 @@ suite("the prep list and batch actions (real database)", () => {
     it("can be applied again without harm", async () => {
       await db.query(readFileSync(path.join(process.cwd(), "db", "local", "026_batch_actions.sql"), "utf8"));
       await place([momo(1)]);
-      expect((await batchesService.sendBatchNow({ ...owner, station: "kitchen" })).ok).toBe(true);
+      expect((await sendNow({ ...owner, station: "kitchen" })).ok).toBe(true);
     });
 
     it("a restaurant that never chose a window has batching off, and placing an order opens no batch", async () => {

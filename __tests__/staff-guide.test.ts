@@ -26,6 +26,11 @@ describe("the printed guide", () => {
     }
   });
 
+  it("teaches the Bulk card the stations show", () => {
+    expect(read("components/station/StationScreen.tsx")).toMatch(/>\s*Bulk\s*</);
+    expect(text).toContain("Bulk");
+  });
+
   it("does not teach a button the stations no longer have (Sold out is the owner's, in Menu Setup)", () => {
     expect(read("components/station/StationScreen.tsx")).not.toMatch(/>\s*(Sold out|Cancel)\s*</);
     expect(text).not.toMatch(/Tap\s+Sold out/);

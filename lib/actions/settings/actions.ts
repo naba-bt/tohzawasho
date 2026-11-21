@@ -275,13 +275,13 @@ export async function updateStationSettings(settings: {
 }
 
 // ---------------------------------------------------------------------------
-// Batch window (plan 13.2): how long the kitchen's prep list collects orders before it announces a batch
+// Batch window (plan 13.2): how long the stations collect orders into bulk groups before they announce a batch
 // ---------------------------------------------------------------------------
 
 const BATCH_WINDOWS = [0, 5, 10, 15] as const;
 export type BatchWindow = (typeof BATCH_WINDOWS)[number];
 
-/** Minutes the prep list collects orders into one batch; 0 is off. Owner only: it is a settings screen. */
+/** Minutes the stations collect orders into one batch (bulk groups form inside it); 0 is off. Owner only: it is a settings screen. */
 export async function getBatchWindow(): Promise<{ success: boolean; minutes?: number; error?: string }> {
   try {
     const access = await requireRole(OWNER_ONLY);
@@ -290,11 +290,11 @@ export async function getBatchWindow(): Promise<{ success: boolean; minutes?: nu
       `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
       [access.businessId],
     );
-    // A missing row means "all defaults": the prep list is off until an owner chooses a window (migration 024).
+    // A missing row means "all defaults": bulk grouping is off until an owner chooses a window (migration 024).
     return { success: true, minutes: rows[0]?.batch_window_minutes ?? 0 };
   } catch (error) {
     console.error("Error fetching the batch window:", error);
-    return { success: false, error: "Failed to fetch the prep list setting" };
+    return { success: false, error: "Failed to fetch the bulk orders setting" };
   }
 }
 
@@ -316,7 +316,7 @@ export async function updateBatchWindow(minutes: number): Promise<{ success: boo
     return { success: true };
   } catch (error) {
     console.error("Error updating the batch window:", error);
-    return { success: false, error: "Failed to save the prep list setting" };
+    return { success: false, error: "Failed to save the bulk orders setting" };
   }
 }
 

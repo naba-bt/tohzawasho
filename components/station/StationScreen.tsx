@@ -1,10 +1,13 @@
 "use client";
 
-// The kitchen's and the bar's queue (plan 9.2, with the rules of 9.5): three columns — New,
-// Preparing, Ready — a ticket per table showing only this station's lines, oldest first, one big
-// button per ticket (Start, then Ready) and a 10-second Undo instead of "Are you sure". Live
-// updates come from the existing per-business stream; a 10-second refresh runs regardless, so a
-// dropped connection degrades to polling instead of an error (rule 8).
+// The kitchen's and the bar's queue (plan 9.2, with the rules of 9.5; laid out by dish since 2026-11-21): three
+// columns — New, Preparing, Ready — first come first served. A cook starts DISHES, not tables, so New is a row per
+// dish, oldest first, and the same dish waiting from 2 or more tables inside one collection window is one BULK
+// group with one Start. Preparing shows bulk groups (one Ready for the whole group) and a card per table whose
+// dishes each have their own Ready. Ready is a card per table, waiting to be served. The layout lives in
+// lib/utils/station-queue.ts. A 10-second Undo instead of "Are you sure". Live updates come from the existing
+// per-business stream; a 10-second refresh runs regardless, so a dropped connection degrades to polling instead
+// of an error (rule 8).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAlarm } from "@/lib/hooks/useAlarm";
@@ -12,31 +15,37 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
-import { advanceTicket, getStationQueue, undoTicket } from "@/lib/actions/station/actions";
-import type { Station, StationTicket } from "@/lib/orders/service";
+import { advanceLines, getStationQueue, undoLines } from "@/lib/actions/station/actions";
+import type { LineMove } from "@/lib/orders/line-moves";
+import type { Station } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
-import PrepList from "./PrepList";
-import { ticketAgeText } from "@/lib/utils/ticket-age";
-import { groupLines, stationLineKey } from "@/lib/utils/group-lines";
+import {
+  ageText,
+  dishName,
+  flattenTickets,
+  movesOf,
+  newQueue,
+  preparingQueue,
+  readyQueue,
+  tableLabel,
+  type BulkGroup,
+  type DishRow,
+  type QueueLine,
+  type TableCard,
+} from "@/lib/utils/station-queue";
 
 const REFRESH_MS = 10_000;
 const UNDO_MS = 10_000;
 
-type UndoState = { orderId: string; lineIds: string[]; undoOf: "preparing" | "ready"; label: string };
+type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: string };
 
-// A ticket belongs to the column of its least-done line: any pending line puts it in New (orange,
-// needs you), else any preparing line puts it in Preparing, else it is Ready (green, fine).
-function columnOf(ticket: StationTicket): "new" | "preparing" | "ready" {
-  if (ticket.lines.some((l) => l.status === "pending")) return "new";
-  if (ticket.lines.some((l) => l.status === "preparing")) return "preparing";
-  return "ready";
-}
-
-// The alarm follows the waiting LINES, not the ticket: tapping a ticket acknowledges the lines it has now, so
-// a second round on the same table is new to tap, while cancelling one of two waiting lines raises nothing.
-const waitingLineIds = (ticket: StationTicket) => ticket.lines.filter((l) => l.status === "pending").map((l) => l.id);
+// The alarm follows the waiting LINES, not the card: tapping a card acknowledges the lines it has now, so a
+// second round of the same dish is new to tap.
+const waitingIds = (lines: QueueLine[]) => lines.filter((l) => l.status === "pending").map((l) => l.id);
 // A station has only orders; the other kinds are the owner's (the alarm needs a sound for each).
 const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+
+const tablesText = (group: BulkGroup) => group.tables.map((t) => `${tableLabel(t.table_number)} ×${t.quantity}`).join(", ");
 
 export default function StationScreen({
   station,
@@ -49,19 +58,17 @@ export default function StationScreen({
   // switch here. The owner's page already shows both above the stations, so inside it they are not repeated.
   standalone?: boolean;
 }) {
-  const [tickets, setTickets] = useState<StationTicket[]>([]);
+  const [lines, setLines] = useState<QueueLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [busy, setBusy] = useState(false);
-  const [view, setView] = useState<"tickets" | "prep">("tickets");
-  const [prepSignal, setPrepSignal] = useState(0);
-  // 0 = the owner has not turned the prep list on: no tab, no second bell, the screen is as it was.
+  // 0 = the owner has not turned the grouping window on: no groups, no second bell.
   const [windowMinutes, setWindowMinutes] = useState(0);
 
   // An announcement can reach this screen more than once (delivery is at least once): the event id says
-  // whether it was already heard, so a batch rings once however many times it is delivered.
+  // whether it was already heard, so a closed window rings once however many times it is delivered.
   const heardEvents = useRef<Set<string>>(new Set());
 
   // New pending lines ring once: remember which line ids this screen has already seen.
@@ -76,35 +83,30 @@ export default function StationScreen({
     }
     setError(null);
     setLoaded(true);
-    setTickets(result.tickets);
+    const next = flattenTickets(result.tickets);
+    setLines(next);
     setWindowMinutes(result.windowMinutes);
-    const ids = new Set(result.tickets.flatMap((t) => t.lines.map((l) => l.id)));
     if (seenLineIds.current !== null) {
-      const fresh = result.tickets.some((t) =>
-        t.lines.some((l) => l.status === "pending" && !seenLineIds.current!.has(l.id)),
-      );
+      const fresh = next.some((l) => l.status === "pending" && !seenLineIds.current!.has(l.id));
       if (fresh) playNewOrderSound();
     }
-    seenLineIds.current = ids;
+    seenLineIds.current = new Set(next.map((l) => l.id));
   }, [station]);
 
-  // New tickets ring again every 60 seconds until someone taps them (plan 9.5 rule 5). The screen stays awake
+  // New dishes ring again every 60 seconds until someone taps them (plan 9.5 rule 5). The screen stays awake
   // while it is open (rule 6), and catches up the moment the connection returns.
-  const waiting = useMemo(
-    () => tickets.flatMap(waitingLineIds).map((id) => ({ id, kind: "order" as const })),
-    [tickets],
-  );
+  const waiting = useMemo(() => waitingIds(lines).map((id) => ({ id, kind: "order" as const })), [lines]);
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
   const unheard = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
-  const isUnheard = (ticket: StationTicket) => waitingLineIds(ticket).some((id) => unheard.has(id));
-  const unheardTickets = tickets.filter(isUnheard).length;
+  const isUnheard = (ofLines: QueueLine[]) => waitingIds(ofLines).some((id) => unheard.has(id));
+  const unheardTables = new Set(lines.filter((l) => l.status === "pending" && unheard.has(l.id)).map((l) => l.order_id)).size;
   useWakeLock();
   useEffect(() => {
     window.addEventListener("online", refresh);
     return () => window.removeEventListener("online", refresh);
   }, [refresh]);
 
-  // First load, the 10-second fallback refresh, and the minute counter on every ticket.
+  // First load, the 10-second fallback refresh, and the minute counter on every card.
   useEffect(() => {
     refresh();
     const poll = setInterval(refresh, REFRESH_MS);
@@ -114,6 +116,13 @@ export default function StationScreen({
       clearInterval(clock);
     };
   }, [refresh]);
+
+  useEffect(
+    () => () => {
+      if (undoTimer.current) clearTimeout(undoTimer.current);
+    },
+    [],
+  );
 
   // The stream tells us an order changed; the queue is re-read rather than patched, so this screen
   // can never drift from the server.
@@ -128,7 +137,6 @@ export default function StationScreen({
       if (heardEvents.current.size > 500) heardEvents.current.delete(heardEvents.current.values().next().value as string);
       if (event.kind === "batch_ready" && windowMinutes > 0) {
         playNewOrderSound();
-        setPrepSignal((n) => n + 1);
         refresh();
       }
     },
@@ -140,47 +148,138 @@ export default function StationScreen({
     undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
   };
 
-  const onAdvance = async (ticket: StationTicket, to: "preparing" | "ready") => {
+  // Start or Ready for exactly the lines a card shows (one dish of a table, or a bulk group across tables).
+  const press = async (ofLines: QueueLine[], to: "preparing" | "ready", label: string) => {
     primeAudioContext();
     setBusy(true);
-    const result = await advanceTicket({ order_id: ticket.order_id, to, station });
+    const result = await advanceLines({ moves: movesOf(ofLines), to, station });
     setBusy(false);
     if (!result.success) {
       setError(result.error);
       refresh();
       return;
     }
-    showUndo({
-      orderId: ticket.order_id,
-      lineIds: result.movedLineIds,
-      undoOf: to,
-      label: `Table ${ticket.table_number} ${to === "preparing" ? "started" : "ready"}`,
-    });
+    setError(
+      result.skipped > 0
+        ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved just now (already moved, or just sent). Tap again for them.`
+        : null,
+    );
+    showUndo({ moves: result.moves, undoOf: to, label: `${label} ${to === "preparing" ? "started" : "ready"}` });
     refresh();
   };
 
   const onUndo = async () => {
     if (!undo) return;
+    const current = undo;
     setUndo(null);
-    const result = await undoTicket({
-      order_id: undo.orderId,
-      line_ids: undo.lineIds,
-      undo_of: undo.undoOf,
-      station,
-    });
+    const result = await undoLines({ moves: current.moves, undo_of: current.undoOf, station });
     if (!result.success) setError(result.error);
     refresh();
   };
 
-  const columns: Array<{ key: "new" | "preparing" | "ready"; title: string; accent: string }> = [
-    { key: "new", title: "New", accent: "border-t-orange-500" },
-    { key: "preparing", title: "Preparing", accent: "border-t-gray-400" },
-    { key: "ready", title: "Ready", accent: "border-t-green-600" },
-  ];
+  const newItems = useMemo(() => newQueue(lines), [lines]);
+  const preparing = useMemo(() => preparingQueue(lines), [lines]);
+  const ready = useMemo(() => readyQueue(lines), [lines]);
 
-  // An owner who turns the prep list off while a screen shows it sends that screen back to the tickets.
-  const prepOn = windowMinutes > 0;
-  const shown = prepOn ? view : "tickets";
+  const columns = [
+    { key: "new", title: "New", accent: "border-t-orange-500", count: newItems.length },
+    { key: "preparing", title: "Preparing", accent: "border-t-gray-400", count: preparing.bulk.length + preparing.tables.length },
+    { key: "ready", title: "Ready", accent: "border-t-green-600", count: ready.length },
+  ] as const;
+
+  const note = (text: string | null, className: string) => (text ? <p className={className}>“{text}”</p> : null);
+
+  const dishCard = (row: DishRow) => (
+    <article
+      key={row.key}
+      onClick={() => alarm.acknowledge(...waitingIds(row.lines))}
+      className={`rounded-lg border bg-white p-3 shadow-sm ${isUnheard(row.lines) ? "ring-2 ring-orange-400" : ""}`}
+    >
+      <header className="mb-1 flex items-baseline justify-between">
+        <span className="text-lg font-bold">Table {row.table_number}</span>
+        <span className="text-sm text-gray-500">{ageText("pending", row.since, now)}</span>
+      </header>
+      <p className="text-lg font-semibold">
+        {row.quantity} × {dishName(row.first)}
+      </p>
+      {note(row.first.note, "text-sm text-orange-700")}
+      {note(row.special_note, "mt-1 rounded bg-orange-50 px-2 py-1 text-sm text-orange-800")}
+      <button
+        disabled={busy}
+        onClick={() => press(row.lines, "preparing", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
+        className="mt-2 h-14 w-full rounded-lg bg-orange-500 text-lg font-semibold text-white active:bg-orange-600 disabled:opacity-40"
+      >
+        Start
+      </button>
+    </article>
+  );
+
+  const bulkCard = (group: BulkGroup, to: "preparing" | "ready") => (
+    <article
+      key={group.key}
+      onClick={() => alarm.acknowledge(...waitingIds(group.lines))}
+      className={`rounded-lg border-2 bg-white p-3 shadow-sm ${
+        isUnheard(group.lines) ? "ring-2 ring-orange-400 " : ""
+      }${to === "preparing" ? "border-orange-300" : "border-green-300"}`}
+    >
+      <header className="mb-1 flex items-center justify-between">
+        <span className="rounded bg-orange-100 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-orange-700">
+          Bulk
+        </span>
+        <span className="text-sm text-gray-500">{ageText(to === "preparing" ? "pending" : "preparing", group.since, now)}</span>
+      </header>
+      <p className="text-xl font-bold">
+        {group.quantity} × {dishName(group.first)}
+      </p>
+      {note(group.first.note, "text-sm text-orange-700")}
+      <p className="mt-1 text-sm text-gray-600">{tablesText(group)}</p>
+      <button
+        disabled={busy}
+        onClick={() =>
+          press(group.lines, to, `${group.quantity} × ${dishName(group.first)}`)
+        }
+        className={`mt-2 h-14 w-full rounded-lg text-lg font-semibold text-white disabled:opacity-40 ${
+          to === "preparing" ? "bg-orange-500 active:bg-orange-600" : "bg-green-600 active:bg-green-700"
+        }`}
+      >
+        {to === "preparing" ? `Start all ${group.quantity}` : `Ready, all ${group.quantity}`}
+      </button>
+    </article>
+  );
+
+  // A table's card in Preparing (each dish has its own Ready) and in Ready (nothing to press: serving is
+  // done from the To serve list).
+  const tableCard = (card: TableCard, status: "preparing" | "ready") => (
+    <article key={card.order_id} className="rounded-lg border bg-white p-3 shadow-sm">
+      <header className="mb-1 flex items-baseline justify-between">
+        <span className="text-lg font-bold">Table {card.table_number}</span>
+        <span className="text-sm text-gray-500">{ageText(status, card.since, now)}</span>
+      </header>
+      {note(card.special_note, "mb-1 rounded bg-orange-50 px-2 py-1 text-sm text-orange-800")}
+      <ul className="divide-y">
+        {card.rows.map((row) => (
+          <li key={row.key} className="flex items-center justify-between gap-2 py-1.5">
+            <div className="min-w-0">
+              <p className="font-medium">
+                {row.quantity} × {dishName(row.first)}
+              </p>
+              {note(row.first.note, "text-sm text-orange-700")}
+            </div>
+            {status === "preparing" && (
+              <button
+                disabled={busy}
+                onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
+                className="h-10 shrink-0 rounded-lg bg-green-600 px-4 font-semibold text-white active:bg-green-700 disabled:opacity-40"
+              >
+                Ready
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {status === "ready" && <p className="pt-2 text-center text-sm font-medium text-green-700">Waiting to be served</p>}
+    </article>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col p-3 sm:p-4" onClick={primeAudioContext}>
@@ -196,13 +295,13 @@ export default function StationScreen({
       {standalone && <ConnectionBanner />}
       {standalone && <PushToggle />}
 
-      {unheardTickets > 0 && (
+      {unheardTables > 0 && (
         <div
           role="status"
           className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-orange-100 px-3 py-2 text-orange-900"
         >
           <span className="font-semibold">
-            {unheardTickets} new {unheardTickets === 1 ? "order" : "orders"}. The bell rings again until you tap.
+            {unheardTables} new {unheardTables === 1 ? "order" : "orders"}. The bell rings again until you tap.
           </span>
           <button
             onClick={alarm.acknowledgeAll}
@@ -213,105 +312,26 @@ export default function StationScreen({
         </div>
       )}
 
-      {prepOn && (
-        <div role="group" aria-label="View" className="mb-3 flex gap-2">
-          {(
-            [
-              ["tickets", "Tickets"],
-              ["prep", "Prep list"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              aria-pressed={shown === key}
-              onClick={() => setView(key)}
-              className={`rounded-lg border px-4 py-2 text-sm font-medium ${
-                shown === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {shown === "prep" && <PrepList station={station} refreshSignal={prepSignal} onChanged={refresh} />}
-
-      <div className={shown === "prep" ? "hidden" : "grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible"}>
-        {columns.map((col) => {
-          const colTickets = tickets.filter((t) => columnOf(t) === col.key);
-          return (
-            <section
-              key={col.key}
-              className={`flex min-h-0 flex-col rounded-lg border border-t-4 bg-gray-50 ${col.accent}`}
-            >
-              <h2 className="flex items-baseline justify-between px-3 py-2 text-sm font-semibold uppercase tracking-wide text-gray-600">
-                {col.title}
-                <span className="text-base text-gray-800">{colTickets.length}</span>
-              </h2>
-              <div className="flex flex-col gap-2 overflow-y-auto px-2 pb-2">
-                {loaded && colTickets.length === 0 && (
-                  <p className="px-2 py-6 text-center text-sm text-gray-400">Nothing here</p>
-                )}
-                {colTickets.map((ticket) => (
-                  <article
-                    key={ticket.order_id}
-                    onClick={() => alarm.acknowledge(...waitingLineIds(ticket))}
-                    className={`rounded-lg border bg-white p-3 shadow-sm ${isUnheard(ticket) ? "ring-2 ring-orange-400" : ""}`}
-                  >
-                    <header className="mb-2 flex items-baseline justify-between">
-                      <span className="text-lg font-bold">Table {ticket.table_number}</span>
-                      <span className="text-sm text-gray-500">
-                        {ticketAgeText(ticket, now)}
-                      </span>
-                    </header>
-                    <ul className="mb-2 divide-y">
-                      {groupLines(ticket.lines, stationLineKey).map(({ line, quantity }) => (
-                        <li key={line.id} className="py-1.5">
-                          <p className="font-medium">
-                            {quantity} × {line.item_name}
-                            {line.size_name !== "Regular" && (
-                              <span className="text-gray-500"> ({line.size_name})</span>
-                            )}
-                          </p>
-                          {line.note && <p className="text-sm text-orange-700">“{line.note}”</p>}
-                        </li>
-                      ))}
-                    </ul>
-                    {ticket.special_note && (
-                      <p className="mb-2 rounded bg-orange-50 px-2 py-1 text-sm text-orange-800">
-                        {ticket.special_note}
-                      </p>
-                    )}
-                    {col.key === "new" && (
-                      <button
-                        disabled={busy}
-                        onClick={() => onAdvance(ticket, "preparing")}
-                        className="h-14 w-full rounded-lg bg-orange-500 text-lg font-semibold text-white active:bg-orange-600 disabled:opacity-40"
-                      >
-                        Start
-                      </button>
-                    )}
-                    {col.key === "preparing" && (
-                      <button
-                        disabled={busy}
-                        onClick={() => onAdvance(ticket, "ready")}
-                        className="h-14 w-full rounded-lg bg-green-600 text-lg font-semibold text-white active:bg-green-700 disabled:opacity-40"
-                      >
-                        Ready
-                      </button>
-                    )}
-                    {col.key === "ready" && (
-                      <p className="py-2 text-center text-sm font-medium text-green-700">
-                        Waiting to be served
-                      </p>
-                    )}
-                  </article>
-                ))}
-              </div>
-            </section>
-          );
-        })}
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible">
+        {columns.map((col) => (
+          <section key={col.key} className={`flex min-h-0 flex-col rounded-lg border border-t-4 bg-gray-50 ${col.accent}`}>
+            <h2 className="flex items-baseline justify-between px-3 py-2 text-sm font-semibold uppercase tracking-wide text-gray-600">
+              {col.title}
+              <span className="text-base text-gray-800">{col.count}</span>
+            </h2>
+            <div className="flex flex-col gap-2 overflow-y-auto px-2 pb-2">
+              {loaded && col.count === 0 && <p className="px-2 py-6 text-center text-sm text-gray-400">Nothing here</p>}
+              {col.key === "new" && newItems.map((item) => (item.kind === "bulk" ? bulkCard(item.group, "preparing") : dishCard(item.row)))}
+              {col.key === "preparing" && (
+                <>
+                  {preparing.bulk.map((group) => bulkCard(group, "ready"))}
+                  {preparing.tables.map((card) => tableCard(card, "preparing"))}
+                </>
+              )}
+              {col.key === "ready" && ready.map((card) => tableCard(card, "ready"))}
+            </div>
+          </section>
+        ))}
       </div>
 
       {undo && (
