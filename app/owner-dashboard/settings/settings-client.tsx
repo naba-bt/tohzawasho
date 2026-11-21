@@ -16,7 +16,6 @@ import {
 } from "@/lib/actions/settings/actions";
 import PaymentQrCard from "./payment-qr-card";
 import SeparateBarCard from "./separate-bar-card";
-import BatchWindowCard from "./batch-window-card";
 import PracticeCard from "./practice-card";
 import CustomerOrderingCard from "./customer-ordering-card";
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
@@ -208,7 +207,6 @@ export default function SettingsClient({
       </Card>
 
       <SeparateBarCard />
-      <BatchWindowCard />
       <PracticeCard />
       <CustomerOrderingCard />
 

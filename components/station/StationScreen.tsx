@@ -2,7 +2,7 @@
 
 // The kitchen's and the bar's queue (plan 9.2, with the rules of 9.5; laid out by dish since 2026-11-21): three
 // columns — New, Preparing, Ready — first come first served. A cook starts DISHES, not tables, so New is a row per
-// dish, oldest first, and the same dish waiting from 2 or more tables inside one collection window is one BULK
+// dish, oldest first, and the same dish still waiting from 2 or more tables, whenever it was ordered, is one BULK
 // group with one Start. Preparing shows bulk groups (one Ready for the whole group) and a card per table whose
 // dishes each have their own Ready. Ready is a card per table, waiting to be served. The layout lives in
 // lib/utils/station-queue.ts. A 10-second Undo instead of "Are you sure". Live updates come from the existing
@@ -62,13 +62,6 @@ export default function StationScreen({
   const [now, setNow] = useState(() => Date.now());
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [busy, setBusy] = useState(false);
-  // 0 = the owner has not turned the grouping window on: no groups, no second bell.
-  const [windowMinutes, setWindowMinutes] = useState(0);
-
-  // An announcement can reach this screen more than once (delivery is at least once): the event id says
-  // whether it was already heard, so a closed window rings once however many times it is delivered.
-  const heardEvents = useRef<Set<string>>(new Set());
-
   // New pending lines ring once: remember which line ids this screen has already seen.
   const seenLineIds = useRef<Set<string> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -83,7 +76,6 @@ export default function StationScreen({
     setLoaded(true);
     const next = flattenTickets(result.tickets);
     setLines(next);
-    setWindowMinutes(result.windowMinutes);
     if (seenLineIds.current !== null) {
       const fresh = next.some((l) => l.status === "pending" && !seenLineIds.current!.has(l.id));
       if (fresh) playNewOrderSound();
@@ -128,16 +120,6 @@ export default function StationScreen({
     businessId,
     onInsert: refresh,
     onUpdate: refresh,
-    onStation: (event) => {
-      if (event.station && event.station !== station) return;
-      if (heardEvents.current.has(event.id)) return;
-      heardEvents.current.add(event.id);
-      if (heardEvents.current.size > 500) heardEvents.current.delete(heardEvents.current.values().next().value as string);
-      if (event.kind === "batch_ready" && windowMinutes > 0) {
-        playNewOrderSound();
-        refresh();
-      }
-    },
   });
 
   const showUndo = (state: UndoState) => {

@@ -33,8 +33,8 @@ in your password manager. **Never put the login in the repository, in a chat or 
 5. **Make the staff logins.** As the owner, open *Staff* and create a **kitchen** and a **bar** login. Use these on two
    other phones. (The bar login is offered only when the server's `app/.env` has `BAR_ROLE_ENABLED=true`. If it is not
    there, create the kitchen login and ask before switching the bar role on for everyone.)
-6. **Turn the features on.** In *Settings*: **Ordering from guests' phones: On**; keep *Bulk orders* on 5 minutes if you
-   want to test bulk groups. Leave them on: only you hold this restaurant's QR links.
+6. **Turn the features on.** In *Settings*: **Ordering from guests' phones: On**. Leave it on: only you hold this
+   restaurant's QR links.
 
 Keep four things written down in your password manager: the owner login, the kitchen login, the bar login, and the
 four QR links.
@@ -78,10 +78,11 @@ note what you saw and the time, and do not switch a feature on for real restaura
       longer show its dishes. It is not in Transactions.
 
 **When a change touches something specific, also**
-- *Bulk groups:* set *Bulk orders* to 5 minutes and order the same dish from two tables (and one other dish from one of
-  them). On the kitchen phone *New* shows the shared dish as one **Bulk** card ("5 × Pork Momo, T1 ×2, T2 ×3") with **Start all 5**, and
-  the other dish as its own row, oldest first. **Start all** moves the group to *Preparing* with one **Ready, all 5**; the other
-  dish has its own **Start** and, in *Preparing*, its own **Ready** under its table. A single order of one dish is never a group.
+- *Bulk groups:* order the same dish from two tables, a few minutes apart, and leave both unstarted (and one other dish from
+  one of them). On the kitchen phone *New* shows the shared dish as one **Bulk** card ("5 × Pork Momo, T1 ×2, T2 ×3") with
+  **Start all 5**, however far apart the orders came, and the other dish as its own row, oldest first. **Start all** moves the
+  group to *Preparing* with one **Ready, all 5**; the other dish has its own **Start** and, in *Preparing*, its own **Ready**
+  under its table. Order the same dish again after Start: it is a new group. A single order of one dish is never a group.
 - *Staff or roles:* sign in as each of owner, kitchen, bar and waiter and check each sees only its own screens.
 - *Money, bills, receipts, analytics:* take a payment, open Transactions and the receipt, and check the analytics
   dashboard counts only the real payment (the practice order never appears).

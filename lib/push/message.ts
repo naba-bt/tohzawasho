@@ -20,8 +20,6 @@ export function messageFor(row: Pick<OutboxRow, "kind" | "station" | "dedupe_key
   switch (row.kind) {
     case "new_lines":
       return { title: "New order", body: `A new order for ${stationWord(row.station)}.`, tag: row.dedupe_key, url: SCREEN };
-    case "batch_ready":
-      return { title: "A batch is ready", body: `A batch is ready to start for ${stationWord(row.station)}.`, tag: row.dedupe_key, url: SCREEN };
     default:
       return null;
   }

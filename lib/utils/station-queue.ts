@@ -2,14 +2,15 @@
 // per table. Kept apart from the screen so it can be tested without a browser.
 //
 //   New        a row per dish (the same dish, size and note of one table is one row with a count), oldest first.
-//              The same dish, size and note waiting from 2 or more tables inside the same collection window
-//              (the batch the line was placed in) is one BULK group: "5 × Pork Momo, T1 ×2, T2 ×3", one Start.
-//   Preparing  bulk groups first (one Ready for the whole group), then a card per table whose dishes each
-//              have their own Ready.
+//              The same dish, size and note still waiting from 2 or more tables, whenever they were ordered, is one
+//              BULK group: "5 × Pork Momo, T1 ×2, T2 ×3", one Start. Time only orders the cards (a group sits where
+//              its oldest order would); it does not decide what is grouped. Once Start is pressed the dishes leave.
+//   Preparing  bulk groups first (one Ready for the whole group: dishes of the same kind started in the same press),
+//              then a card per table whose dishes each have their own Ready.
 //   Ready      a card per table, waiting to be served.
 //
 // Grouping is only a view: every line is on the screen the moment it is placed, and starting or finishing a
-// group moves exactly the lines it shows. With the window off (no batch) nothing is bulk.
+// group moves exactly the lines it shows.
 
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { StationTicket, StationTicketLine } from "@/lib/orders/service";
@@ -30,7 +31,7 @@ export type DishRow = {
   since: string;
 };
 
-// The same dish waiting (or being made) for 2 or more tables in one window.
+// The same dish waiting (or started in the same press) for 2 or more tables.
 export type BulkGroup = {
   key: string;
   first: QueueLine;
@@ -91,20 +92,16 @@ function rowsOf(lines: QueueLine[]): DishRow[] {
   return rows;
 }
 
-// Lines of the same status and the same window, dish, size and note that wait for 2 or more tables are bulk; the
-// rest are single. A line with no window (batching off) is always single.
-export function splitBulk(lines: QueueLine[]): { bulk: BulkGroup[]; single: QueueLine[] } {
-  const buckets = new Map<string, QueueLine[]>();
-  const single: QueueLine[] = [];
-  for (const line of lines) {
-    if (!line.batch_id) {
-      single.push(line);
-      continue;
-    }
-    const key = [line.batch_id, line.menu_item_id, line.size_id, line.note ?? ""].join("|");
-    buckets.set(key, [...(buckets.get(key) ?? []), line]);
-  }
+const dishKey = (l: QueueLine) => [l.menu_item_id, l.size_id, l.note ?? ""].join("|");
+
+// Dishes started within this long of each other were started in the same press (each table moves in its own
+// transaction, a few milliseconds apart).
+const STARTED_TOGETHER_MS = 5_000;
+
+// Buckets of lines that could be one group: 2 or more tables make a bulk group, anything less stays single.
+function toGroups(buckets: Array<[string, QueueLine[]]>): { bulk: BulkGroup[]; single: QueueLine[] } {
   const bulk: BulkGroup[] = [];
+  const single: QueueLine[] = [];
   for (const [key, group] of buckets) {
     if (new Set(group.map((l) => l.order_id)).size < 2) {
       single.push(...group);
@@ -122,6 +119,40 @@ export function splitBulk(lines: QueueLine[]): { bulk: BulkGroup[]; single: Queu
     });
   }
   return { bulk, single };
+}
+
+function byDish(lines: QueueLine[]): Map<string, QueueLine[]> {
+  const buckets = new Map<string, QueueLine[]>();
+  for (const line of lines) buckets.set(dishKey(line), [...(buckets.get(dishKey(line)) ?? []), line]);
+  return buckets;
+}
+
+// Waiting lines (New): the same dish, size and note from 2 or more tables is bulk, whenever it was ordered.
+export function splitBulk(lines: QueueLine[]): { bulk: BulkGroup[]; single: QueueLine[] } {
+  return toGroups([...byDish(lines)]);
+}
+
+// Lines being made (Preparing): the same dish, size and note from 2 or more tables that were started in the same
+// press is one group, so one Ready covers exactly what was started together. A press a while later is its own group.
+export function splitBulkStarted(lines: QueueLine[]): { bulk: BulkGroup[]; single: QueueLine[] } {
+  const startedAt = (l: QueueLine) => Date.parse(l.preparing_started_at ?? l.placed_at);
+  const buckets: Array<[string, QueueLine[]]> = [];
+  for (const [key, group] of byDish(lines)) {
+    const ordered = [...group].sort((a, b) => startedAt(a) - startedAt(b) || (a.id < b.id ? -1 : 1));
+    let current: QueueLine[] = [];
+    const flush = () => {
+      if (current.length > 0) buckets.push([`${key}|${current[0].preparing_started_at ?? current[0].placed_at}`, current]);
+    };
+    for (const line of ordered) {
+      if (current.length > 0 && startedAt(line) - startedAt(current[current.length - 1]) > STARTED_TOGETHER_MS) {
+        flush();
+        current = [];
+      }
+      current.push(line);
+    }
+    flush();
+  }
+  return toGroups(buckets);
 }
 
 function cardsOf(lines: QueueLine[]): TableCard[] {
@@ -149,7 +180,7 @@ export function newQueue(lines: QueueLine[]): NewItem[] {
 }
 
 export function preparingQueue(lines: QueueLine[]): { bulk: BulkGroup[]; tables: TableCard[] } {
-  const { bulk, single } = splitBulk(lines.filter((l) => l.status === "preparing"));
+  const { bulk, single } = splitBulkStarted(lines.filter((l) => l.status === "preparing"));
   return { bulk: bulk.sort(byAge), tables: cardsOf(single).sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)) };
 }
 

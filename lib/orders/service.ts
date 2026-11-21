@@ -1018,9 +1018,9 @@ export type StationTicketLine = {
   quantity: number;
   note: string | null;
   status: "pending" | "preparing" | "ready";
-  // The collection window the line was placed in (null with the window off): bulk groups form inside one.
-  batch_id: string | null;
   placed_at: string;
+  // When Start was pressed for the line: dishes started in the same press are made, and finished, together.
+  preparing_started_at: string | null;
   ready_at: string | null;
 };
 
@@ -1064,17 +1064,18 @@ export async function readStationQueue(
   await resyncStaleOrders(businessId);
 
   const { rows } = await pool.query<
-    Omit<StationTicketLine, "placed_at" | "ready_at"> & {
+    Omit<StationTicketLine, "placed_at" | "preparing_started_at" | "ready_at"> & {
       order_id: string;
       table_id: string;
       table_number: string;
       special_note: string | null;
       placed_at: string | Date;
+      preparing_started_at: string | Date | null;
       ready_at: string | Date | null;
     }
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status, i.batch_id, i.placed_at, i.ready_at,
+            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.ready_at,
             o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
@@ -1110,8 +1111,8 @@ export async function readStationQueue(
       quantity: row.quantity,
       note: row.note,
       status: row.status,
-      batch_id: row.batch_id,
       placed_at: isoOf(row.placed_at),
+      preparing_started_at: row.preparing_started_at ? isoOf(row.preparing_started_at) : null,
       ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
   }

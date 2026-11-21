@@ -159,30 +159,6 @@ suite("station line moves and batch bookkeeping (real database)", () => {
     });
   });
 
-  describe("the batch each line carries (what the bulk groups are made of)", () => {
-    it("puts orders placed in the same window in one batch, and a later window in the next", async () => {
-      await place([momo(2)], T1);
-      await place([momo(3)], T2);
-      const [first] = await service.readStationQueue(BIZ_A, "kitchen").then((t) => t.map((x) => x.lines[0].batch_id));
-      const same = (await service.readStationQueue(BIZ_A, "kitchen")).map((t) => t.lines[0].batch_id);
-      expect(first).toBeTruthy();
-      expect(new Set(same).size).toBe(1);
-      await sendNow({ station: "kitchen" });
-      await db.query(`UPDATE public.orders SET payment_status = 'completed'`);
-      await place([momo(1)], T1);
-      const [later] = (await service.readStationQueue(BIZ_A, "kitchen")).map((t) => t.lines[0].batch_id);
-      expect(later).toBeTruthy();
-      expect(later).not.toBe(first);
-    });
-
-    it("has no batch with the window off, so nothing is bulk", async () => {
-      await db.query(`UPDATE public.business_settings SET batch_window_minutes = 0 WHERE business_id = $1`, [BIZ_A]);
-      await place([momo(2)], T1);
-      await place([momo(3)], T2);
-      expect((await service.readStationQueue(BIZ_A, "kitchen")).flatMap((t) => t.lines).map((l) => l.batch_id)).toEqual([null, null]);
-    });
-  });
-
   describe("Start and Ready for named lines", () => {
     it("moves only the lines it names, and the table's other dishes stay where they are", async () => {
       const order = await place([momo(1), beer(1)], T1);
