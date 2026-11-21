@@ -305,7 +305,7 @@ export default function OrderClient({
         !isSuppressed &&
         !isTableSwitch &&
         existingOrder &&
-        updatedOrder.payment_status !== "completed"
+        updatedOrder.payment_status === "pending"
       ) {
         const bumpUnread = () =>
           setUnreadCounts((prev) => ({
@@ -543,8 +543,9 @@ export default function OrderClient({
             if (t.id !== updatedOrder.table_id) return t;
             return {
               ...t,
+              // paid or written off (a reset, a walkout, an empty tab): the table is free again
               active_order:
-                updatedOrder.payment_status === "completed"
+                updatedOrder.payment_status !== "pending"
                   ? null
                   : updatedOrder,
             };

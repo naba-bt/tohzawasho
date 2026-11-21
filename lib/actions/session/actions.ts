@@ -256,8 +256,9 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
   }
 }
 
-// Close the table's session, or reset it. A reset also lets blocked phones back and takes away every
-// earlier party's right to continue the old tab (plan 7.4); a close leaves both as they are.
+// Close the table's session, or reset it. A reset also lets blocked phones back, takes away every
+// earlier party's right to continue the old tab (plan 7.4) and wipes the table's orders; a close leaves
+// all of that as it is.
 export async function closeTable(data: { tableId: string; reset?: boolean }): Promise<SessionActionResult<{ closed: boolean }>> {
   try {
     const who = await owner();
@@ -267,8 +268,9 @@ export async function closeTable(data: { tableId: string; reset?: boolean }): Pr
     const mine = await pool.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`, [data.tableId, who.businessId]);
     if (!mine.rowCount) return refused({ ok: false, reason: "not_found" });
     const result = await closeTableSession({ ...who, tableId: data.tableId, reason: data.reset ? "owner_reset" : "owner_closed" });
+    if (result.busy) return { success: false, error: "This table's order is being changed just now. Try again in a moment." };
     invalidate(who.businessId);
-    return { success: true, data: result };
+    return { success: true, data: { closed: result.closed } };
   } catch (error) {
     return unexpected("closing a table", error);
   }

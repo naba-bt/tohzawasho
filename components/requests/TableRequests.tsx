@@ -444,7 +444,7 @@ export default function TableRequests({
                   onClick={() =>
                     setConfirm({
                       title: `Reset Table ${s.table_number}?`,
-                      description: "Closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
+                      description: "Removes every order on this table (the kitchen, the bar and the Tables screen clear at once, and nothing is charged), closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
                       label: "Reset the table",
                       run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true }), `Table ${s.table_number} reset`),
                     })

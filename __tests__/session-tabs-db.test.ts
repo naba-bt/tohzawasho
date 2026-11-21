@@ -413,6 +413,52 @@ suite("tabs, write-off and session cleanup (real database)", () => {
       expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
     });
 
+    describe("an owner's reset wipes the table's orders", () => {
+      const lineStates = async (orderId: string) =>
+        (await db.query(`SELECT status, cancel_reason FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [orderId])).rows;
+
+      it("cancels every line (started and served too), writes the tab off at Nu. 0 and empties the queues", async () => {
+        const { orderId } = await openTable();
+        await db.query(`UPDATE public.order_items SET status = 'preparing' WHERE order_id = $1`, [orderId]);
+        expect((await orders.readStationQueue(BIZ_A, "kitchen")).length).toBe(1);
+        const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
+        expect(result).toEqual({ closed: true });
+        expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset" }]);
+        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
+        expect(Number((await order(orderId)).total)).toBe(0);
+        expect(await orders.readStationQueue(BIZ_A, "kitchen")).toEqual([]);
+        expect(await orders.readReadyLines(BIZ_A)).toEqual([]);
+        expect((await db.query(`SELECT 1 FROM public.orders WHERE payment_status = 'completed'`)).rowCount).toBe(0); // never revenue
+        expect(await sessionRow()).toEqual({ status: "closed", close_reason: "owner_reset" });
+        // the table is free: the next party starts a fresh tab
+        expect((await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Next" })).ok).toBe(true);
+      });
+
+      it("also wipes a tab with no live session over it, a served line included", async () => {
+        const { orderId } = await openTable();
+        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+        await db.query(`UPDATE public.order_items SET status = 'served' WHERE order_id = $1`, [orderId]);
+        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
+        expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset" }]);
+        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
+      });
+
+      it("a plain close leaves the bill and the lines alone", async () => {
+        const { orderId } = await openTable();
+        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+        expect((await lineStates(orderId))[0].status).toBe("pending");
+        expect((await order(orderId)).payment_status).toBe("pending");
+      });
+
+      it("another restaurant's reset changes nothing", async () => {
+        const { orderId } = await openTable();
+        await sessions.closeTableSession({ businessId: BIZ_B, userId: USER_B, tableId: T1, reason: "owner_reset" });
+        expect((await lineStates(orderId))[0].status).toBe("pending");
+        expect((await order(orderId)).payment_status).toBe("pending");
+        expect(await sessionRow()).toMatchObject({ status: "open" });
+      });
+    });
+
     describe("moving a tab to another table (the existing switch-table update)", () => {
       const move = (orderId: string, to: string) =>
         db.query(`UPDATE public.orders SET table_id = $2, updated_at = now() WHERE id = $1 AND payment_status = 'pending'`, [orderId, to]);
