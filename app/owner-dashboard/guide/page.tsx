@@ -21,7 +21,7 @@ const COLOURS = [
 ];
 
 const BUTTONS = [
-  { name: "Start", colour: "bg-orange-500", where: "Kitchen and bar", meaning: "You are starting to make it." },
+  { name: "Start", colour: "bg-orange-500", where: "Kitchen and bar", meaning: "You are starting to make this dish." },
   { name: "Ready", colour: "bg-green-600", where: "Kitchen and bar", meaning: "It is ready to go to the table." },
   { name: "Served", colour: "bg-gray-700", where: "To serve list", meaning: "It has reached the table." },
 ];
@@ -72,6 +72,10 @@ export default function GuidePage() {
           </ol>
           <p className="mt-2">
             Pressed the wrong one? Tap <strong>Undo</strong>. It stays on the screen for 10 seconds.
+          </p>
+          <p className="mt-1">
+            The same dish from two tables shows as one <strong>Bulk</strong> card: one Start and one Ready for all of
+            them.
           </p>
         </section>
 

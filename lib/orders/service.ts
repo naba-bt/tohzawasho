@@ -1018,6 +1018,8 @@ export type StationTicketLine = {
   quantity: number;
   note: string | null;
   status: "pending" | "preparing" | "ready";
+  // The collection window the line was placed in (null with the window off): bulk groups form inside one.
+  batch_id: string | null;
   placed_at: string;
   ready_at: string | null;
 };
@@ -1072,7 +1074,7 @@ export async function readStationQueue(
     }
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status, i.placed_at, i.ready_at,
+            i.quantity, i.note, i.status, i.batch_id, i.placed_at, i.ready_at,
             o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
@@ -1108,6 +1110,7 @@ export async function readStationQueue(
       quantity: row.quantity,
       note: row.note,
       status: row.status,
+      batch_id: row.batch_id,
       placed_at: isoOf(row.placed_at),
       ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
@@ -1129,9 +1132,9 @@ export const inUndoWindow = (line: string) => `EXISTS (
 
 const JUST_SENT = "Just sent. Start is available in a few seconds, while the customer can still take it back.";
 
-// The ticket's one big button (plan 9.2): Start moves every pending line of this station forward to
-// preparing, Ready every preparing line to ready. The whole ticket moves at once; single lines are
-// not moved from the station screen (the owner's per-line dropdown stays for corrections).
+// A station's button (plan 9.2): Start moves pending lines of this station forward to preparing, Ready
+// preparing lines to ready. Since 2026-11-21 a press names the lines it moves (one dish of a table, or a bulk
+// group's lines of this order); omitted, every line of the order at this station in the right state moves.
 // When two devices press the same button, the second finds nothing to move and is told so (rule 9).
 // Returns the moved line ids so the caller can offer Undo for exactly these lines.
 export async function advanceStationTicket(input: {
@@ -1140,8 +1143,7 @@ export async function advanceStationTicket(input: {
   role: "restaurant-owner" | StationRole;
   station: Station;
   to: "preparing" | "ready";
-  // Only the lines of this batch (the prep list's Start batch and Mark all ready); omitted: the whole ticket.
-  batchId?: string;
+  lineIds?: string[];
 }): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1169,18 +1171,18 @@ export async function advanceStationTicket(input: {
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
-            AND ($6::uuid IS NULL OR i.batch_id = $6)
+            AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
             AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
           RETURNING i.id`,
-        [input.businessId, input.orderId, input.station, input.to, from, input.batchId ?? null],
+        [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null],
       );
       if (rows.length === 0) {
         if (input.to === "preparing") {
           const fresh = await client.query(
             `SELECT 1 FROM public.order_items i
               WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending'
-                AND ($4::uuid IS NULL OR i.batch_id = $4) AND ${inUndoWindow("i")} LIMIT 1`,
-            [input.businessId, input.orderId, input.station, input.batchId ?? null],
+                AND ($4::uuid[] IS NULL OR i.id = ANY($4::uuid[])) AND ${inUndoWindow("i")} LIMIT 1`,
+            [input.businessId, input.orderId, input.station, input.lineIds ?? null],
           );
           if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
         }

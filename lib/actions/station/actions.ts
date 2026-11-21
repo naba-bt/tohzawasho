@@ -1,8 +1,8 @@
 // lib/actions/station/actions.ts
 "use server";
 
-// The station screens (plan 9.2): the kitchen's and the bar's queue, the one big button per ticket,
-// and its 10-second undo. Every action resolves the caller's role itself and fails closed; kitchen and bar
+// The station screens (plan 9.2): the kitchen's and the bar's queue, a Start or Ready button per dish (or per
+// bulk group), and its 10-second undo. Every action resolves the caller's role itself and fails closed; kitchen and bar
 // only ever reach their own station (the service checks it again per line). The owner may call everything
 // for either station: part 3's "All" view uses that. A station neither cancels a dish nor marks one sold
 // out (decision of 2026-11-21): the owner does both from the Tables screen and Menu Setup.
@@ -11,22 +11,12 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
 import { OWNER_ONLY, OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import type { Order } from "@/lib/types/order";
+import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import {
-  advanceBatch,
-  readPrepList,
-  sendBatchNow as sendBatchNowService,
-  undoBatchMoves,
-  type BatchMove,
-  type PrepBatch,
-} from "@/lib/orders/batches";
-import {
-  advanceStationTicket,
   readReadyLines,
   readStationCounts,
   readStationQueue,
   serveReadyLines,
-  undoStationTicket,
   unserveLines,
   type ReadyTable,
   type Station,
@@ -65,8 +55,8 @@ function invalidate(businessId: string) {
   notifyAnalyticsUpdate(businessId);
 }
 
-// The restaurant's prep list window, 0 = off. A missing row means the defaults, which is off (migration 024):
-// a restaurant batches only after its owner chose a window in Settings.
+// The restaurant's bulk-grouping window, 0 = off. A missing row means the defaults, which is off (migration 024):
+// a restaurant groups orders only after its owner chose a window in Settings.
 async function readWindowMinutes(businessId: string): Promise<number> {
   const { rows } = await pool.query<{ batch_window_minutes: number }>(
     `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
@@ -75,7 +65,7 @@ async function readWindowMinutes(businessId: string): Promise<number> {
   return rows[0]?.batch_window_minutes ?? 0;
 }
 
-// windowMinutes tells the screen whether to show the Prep list tab at all.
+// windowMinutes tells the screen whether a window is on (the extra bell when one closes).
 export async function getStationQueue(
   station?: Station,
 ): Promise<
@@ -95,137 +85,73 @@ export async function getStationQueue(
   }
 }
 
-// The prep list (plan 13): what the station has to make, added up across tables, batch by batch.
-export async function getPrepList(
-  station?: Station,
-): Promise<
-  { success: true; station: Station; batches: PrepBatch[]; windowMinutes: number } | { success: false; error: string }
-> {
-  try {
-    const caller = await stationCaller(station);
-    if ("error" in caller) return { success: false, error: caller.error };
-    const [batches, windowMinutes] = await Promise.all([
-      readPrepList(caller.businessId, caller.station),
-      readWindowMinutes(caller.businessId),
-    ]);
-    return { success: true, station: caller.station, batches, windowMinutes };
-  } catch (error) {
-    console.error("Error reading the prep list:", error);
-    return { success: false, error: "Failed to load the prep list" };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_MOVES = 100;
+const MAX_LINES_PER_MOVE = 200;
+
+// What the screen sent, checked before it reaches SQL: a list of orders, each with the lines to move.
+function cleanMoves(moves: unknown): LineMove[] | null {
+  if (!Array.isArray(moves) || moves.length === 0 || moves.length > MAX_MOVES) return null;
+  const clean: LineMove[] = [];
+  for (const m of moves as Array<Partial<LineMove>>) {
+    if (typeof m?.orderId !== "string" || !UUID.test(m.orderId)) return null;
+    if (!Array.isArray(m.lineIds) || m.lineIds.length === 0 || m.lineIds.length > MAX_LINES_PER_MOVE) return null;
+    if (!m.lineIds.every((id) => typeof id === "string" && UUID.test(id))) return null;
+    clean.push({ orderId: m.orderId, lineIds: [...new Set(m.lineIds)] });
   }
+  return clean;
 }
 
-// Start batch and Mark all ready: the ticket's one big button, for every table of the batch at once.
-export async function advanceBatchLines(data: {
-  batch_id: string;
+// Start or Ready for the lines a press names: one dish of a table, or a bulk group's lines across tables.
+export async function advanceLines(data: {
+  moves: LineMove[];
   to: "preparing" | "ready";
   station?: Station;
-}): Promise<{ success: true; moves: BatchMove[]; skipped: number } | { success: false; error: string }> {
+}): Promise<{ success: true; moves: LineMove[]; skipped: number } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(data.station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const moved = await advanceBatch({
+    const moves = cleanMoves(data.moves);
+    if (!moves || (data.to !== "preparing" && data.to !== "ready")) return { success: false, error: "That is not a valid request" };
+    const moved = await advanceLinesService({
       businessId: caller.businessId,
-      batchId: data.batch_id,
       role: caller.role,
       station: caller.station,
       to: data.to,
+      moves,
     });
     if (!moved.ok) return { success: false, error: moved.error };
     invalidate(caller.businessId);
     return { success: true, moves: moved.moves, skipped: moved.skipped };
   } catch (error) {
-    console.error("Error advancing batch:", error);
-    return { success: false, error: "Failed to update the batch" };
+    console.error("Error moving lines:", error);
+    return { success: false, error: "Failed to update the order" };
   }
 }
 
-export async function undoBatchLines(data: {
-  moves: BatchMove[];
+// The 10-second Undo of a press: exactly the lines it moved go back one step.
+export async function undoLines(data: {
+  moves: LineMove[];
   undo_of: "preparing" | "ready";
   station?: Station;
 }): Promise<{ success: true } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(data.station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const undone = await undoBatchMoves({
+    const moves = cleanMoves(data.moves);
+    if (!moves || (data.undo_of !== "preparing" && data.undo_of !== "ready")) return { success: false, error: "That is not a valid request" };
+    const undone = await undoLineMoves({
       businessId: caller.businessId,
       role: caller.role,
       station: caller.station,
       undoOf: data.undo_of,
-      moves: data.moves,
+      moves,
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(caller.businessId);
     return { success: true };
   } catch (error) {
-    console.error("Error undoing batch:", error);
-    return { success: false, error: "Failed to undo" };
-  }
-}
-
-// "Send now": close the open batch before its time runs out.
-export async function sendBatchNow(data: {
-  station?: Station;
-}): Promise<{ success: true; closed: boolean } | { success: false; error: string }> {
-  try {
-    const caller = await stationCaller(data.station);
-    if ("error" in caller) return { success: false, error: caller.error };
-    const sent = await sendBatchNowService({ businessId: caller.businessId, role: caller.role, station: caller.station });
-    if (!sent.ok) return { success: false, error: sent.error };
-    return { success: true, closed: sent.batchId !== null };
-  } catch (error) {
-    console.error("Error sending the batch:", error);
-    return { success: false, error: "Failed to send the batch" };
-  }
-}
-
-export async function advanceTicket(data: {
-  order_id: string;
-  to: "preparing" | "ready";
-  station?: Station;
-}): Promise<{ success: true; order: Order; movedLineIds: string[] } | { success: false; error: string }> {
-  try {
-    const caller = await stationCaller(data.station);
-    if ("error" in caller) return { success: false, error: caller.error };
-    const moved = await advanceStationTicket({
-      businessId: caller.businessId,
-      orderId: data.order_id,
-      role: caller.role,
-      station: caller.station,
-      to: data.to,
-    });
-    if (!moved.ok) return { success: false, error: moved.error };
-    invalidate(caller.businessId);
-    return { success: true, order: moved.order, movedLineIds: moved.movedLineIds };
-  } catch (error) {
-    console.error("Error advancing ticket:", error);
-    return { success: false, error: "Failed to update the ticket" };
-  }
-}
-
-export async function undoTicket(data: {
-  order_id: string;
-  line_ids: string[];
-  undo_of: "preparing" | "ready";
-  station?: Station;
-}): Promise<{ success: true; order: Order } | { success: false; error: string }> {
-  try {
-    const caller = await stationCaller(data.station);
-    if ("error" in caller) return { success: false, error: caller.error };
-    const undone = await undoStationTicket({
-      businessId: caller.businessId,
-      orderId: data.order_id,
-      role: caller.role,
-      station: caller.station,
-      lineIds: data.line_ids,
-      undoOf: data.undo_of,
-    });
-    if (!undone.ok) return { success: false, error: undone.error };
-    invalidate(caller.businessId);
-    return { success: true, order: undone.order };
-  } catch (error) {
-    console.error("Error undoing ticket:", error);
+    console.error("Error undoing:", error);
     return { success: false, error: "Failed to undo" };
   }
 }
