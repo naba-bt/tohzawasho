@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { computeReceiptTotals, normalizeReceiptItems } from "@/lib/utils/receipt";
-import { groupLines, mergeReceiptLines, orderLineKey, readyLineKey, receiptLineKey, stationLineKey } from "@/lib/utils/group-lines";
+import { groupLines, mergeReceiptLines, orderLineKey, receiptLineKey, stationLineKey } from "@/lib/utils/group-lines";
 import { round2 } from "@/lib/utils/split-bill";
 
 const station = (id: string, over: Partial<Parameters<typeof stationLineKey>[0]> & { quantity?: number } = {}) => ({
@@ -66,14 +66,6 @@ describe("one row per dish in the owner's order summary", () => {
 
   it("never merges a line without an id (an old order)", () => {
     expect(groupLines([item(undefined), item(undefined)], orderLineKey)).toHaveLength(2);
-  });
-});
-
-describe("one row per dish on the To serve list", () => {
-  it("merges by name, size, note and station", () => {
-    const ready = (id: string, over: Record<string, unknown> = {}) => ({ id, item_name: "Suja", size_name: "Regular", note: null, station: "bar", quantity: 1, ...over });
-    const groups = groupLines([ready("a"), ready("b"), ready("c", { station: "kitchen" })], readyLineKey);
-    expect(groups.map((g) => g.quantity)).toEqual([2, 1]);
   });
 });
 

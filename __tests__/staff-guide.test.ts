@@ -37,8 +37,9 @@ describe("the printed guide", () => {
     expect(text).toContain("Menu Setup");
   });
 
-  it("uses the words on the To serve list and the practice card", () => {
-    expect(read("components/station/ToServeList.tsx")).toContain("Served");
+  it("uses the words on the table card's status menu and the practice card", () => {
+    expect(read("components/order/ItemStatusDropdown.tsx")).toContain('served: "Served"');
+    expect(text).toContain("Served");
     const card = read("app/owner-dashboard/settings/practice-card.tsx");
     expect(card).toContain("Try it");
     expect(card).toContain("Practice table");
