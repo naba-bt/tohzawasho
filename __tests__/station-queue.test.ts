@@ -28,7 +28,7 @@ const line = (over: Partial<QueueLine>): QueueLine => ({
   quantity: 1,
   note: null,
   status: "pending",
-  batch_id: "b1",
+  preparing_started_at: null,
   placed_at: ago(0),
   ready_at: null,
   ...over,
@@ -37,9 +37,9 @@ const line = (over: Partial<QueueLine>): QueueLine => ({
 describe("the New column (first come first served, by dish)", () => {
   it("is a row per dish, oldest first, not a card per table", () => {
     const items = newQueue([
-      line({ order_id: "o2", table_number: "T2", menu_item_id: "ema", item_name: "Ema Datshi", placed_at: ago(1 * MIN), batch_id: null }),
-      line({ order_id: "o1", table_number: "T1", placed_at: ago(5 * MIN), batch_id: null }),
-      line({ order_id: "o1", table_number: "T1", menu_item_id: "suja", item_name: "Suja", placed_at: ago(3 * MIN), batch_id: null }),
+      line({ order_id: "o2", table_number: "T2", menu_item_id: "ema", item_name: "Ema Datshi", placed_at: ago(1 * MIN) }),
+      line({ order_id: "o1", table_number: "T1", placed_at: ago(5 * MIN) }),
+      line({ order_id: "o1", table_number: "T1", menu_item_id: "suja", item_name: "Suja", placed_at: ago(3 * MIN) }),
     ]);
     expect(items.map((i) => (i.kind === "row" ? [i.row.table_number, i.row.first.item_name] : ["bulk"]))).toEqual([
       ["T1", "Pork Momo"],
@@ -50,9 +50,9 @@ describe("the New column (first come first served, by dish)", () => {
 
   it("puts a table's later round behind tables that ordered before it", () => {
     const items = newQueue([
-      line({ order_id: "o1", table_number: "T1", placed_at: ago(10 * MIN), batch_id: null }),
-      line({ order_id: "o2", table_number: "T2", menu_item_id: "ema", item_name: "Ema Datshi", placed_at: ago(6 * MIN), batch_id: null }),
-      line({ order_id: "o1", table_number: "T1", menu_item_id: "suja", item_name: "Suja", placed_at: ago(2 * MIN), batch_id: null }),
+      line({ order_id: "o1", table_number: "T1", placed_at: ago(10 * MIN) }),
+      line({ order_id: "o2", table_number: "T2", menu_item_id: "ema", item_name: "Ema Datshi", placed_at: ago(6 * MIN) }),
+      line({ order_id: "o1", table_number: "T1", menu_item_id: "suja", item_name: "Suja", placed_at: ago(2 * MIN) }),
     ]);
     expect(items.map((i) => (i.kind === "row" ? i.row.first.item_name : "bulk"))).toEqual(["Pork Momo", "Ema Datshi", "Suja"]);
   });
@@ -91,9 +91,19 @@ describe("bulk groups", () => {
     expect(newQueue([line({ quantity: 9 })])[0].kind).toBe("row");
   });
 
-  it("is not bulk across windows, or with the window off", () => {
-    expect(newQueue([two[0], { ...two[1], batch_id: "b2" }]).map((i) => i.kind)).toEqual(["row", "row"]);
-    expect(newQueue(two.map((l) => ({ ...l, batch_id: null }))).map((i) => i.kind)).toEqual(["row", "row"]);
+  it("is bulk however far apart the orders came, as long as the dish is still waiting", () => {
+    const early = line({ order_id: "o1", table_number: "T1", quantity: 2, placed_at: ago(90 * MIN) });
+    const late = line({ order_id: "o2", table_number: "T2", quantity: 3, placed_at: ago(1 * MIN) });
+    const items = newQueue([early, late]);
+    expect(items).toHaveLength(1);
+    const item = items[0];
+    expect(item.kind === "bulk" && item.group.quantity).toBe(5);
+    expect(item.kind === "bulk" && item.group.since).toBe(ago(90 * MIN)); // waits as long as its oldest order
+  });
+
+  it("takes a dish that was started out of the group, since it is no longer waiting", () => {
+    const items = newQueue([...two, line({ order_id: "o3", table_number: "T3", status: "preparing", placed_at: ago(30 * MIN) })]);
+    expect(items.map((i) => i.kind === "bulk" && i.group.quantity)).toEqual([5]);
   });
 
   it("keeps a different size or note as its own dish", () => {
@@ -123,19 +133,32 @@ describe("bulk groups", () => {
 });
 
 describe("the Preparing column", () => {
-  it("shows a bulk group once, for one Ready, and the rest by table with a Ready per dish", () => {
+  const started = (over: Partial<QueueLine>, at: number) => line({ status: "preparing", preparing_started_at: ago(at), ...over });
+
+  it("shows dishes started in the same press as one group, for one Ready, and the rest by table with a Ready per dish", () => {
     const { bulk, tables } = preparingQueue([
-      line({ status: "preparing", order_id: "o1", table_number: "T1", quantity: 2 }),
-      line({ status: "preparing", order_id: "o2", table_number: "T2", quantity: 3 }),
-      line({ status: "preparing", order_id: "o1", table_number: "T1", menu_item_id: "ema", item_name: "Ema Datshi" }),
-      line({ status: "preparing", order_id: "o3", table_number: "T3", menu_item_id: "ema", item_name: "Ema Datshi", batch_id: "b2" }),
+      started({ order_id: "o1", table_number: "T1", quantity: 2 }, 3 * MIN),
+      started({ order_id: "o2", table_number: "T2", quantity: 3 }, 3 * MIN - 40),
+      started({ order_id: "o1", table_number: "T1", menu_item_id: "ema", item_name: "Ema Datshi" }, 3 * MIN),
+      started({ order_id: "o3", table_number: "T3", menu_item_id: "ema", item_name: "Ema Datshi" }, 10 * MIN),
     ]);
     expect(bulk).toHaveLength(1);
     expect(bulk[0].quantity).toBe(5);
+    // the two Ema Datshi were started in different presses, so each stays on its own table's card
     expect(tables.map((t) => [t.table_number, t.rows.map((r) => r.first.item_name)])).toEqual([
-      ["T1", ["Ema Datshi"]],
       ["T3", ["Ema Datshi"]],
+      ["T1", ["Ema Datshi"]],
     ]);
+  });
+
+  it("keeps two presses of the same dish apart, so one Ready never covers what was started later", () => {
+    const { bulk } = preparingQueue([
+      started({ order_id: "o1", table_number: "T1", quantity: 2 }, 15 * MIN),
+      started({ order_id: "o2", table_number: "T2", quantity: 3 }, 15 * MIN - 50),
+      started({ order_id: "o3", table_number: "T3", quantity: 1 }, 2 * MIN),
+      started({ order_id: "o4", table_number: "T4", quantity: 1 }, 2 * MIN - 30),
+    ]);
+    expect(bulk.map((g) => g.quantity).sort()).toEqual([2, 5]);
   });
 
   it("holds only started lines", () => {

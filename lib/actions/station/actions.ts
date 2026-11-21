@@ -8,7 +8,6 @@
 // out (decision of 2026-11-21): the owner does both from the Tables screen and Menu Setup.
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { pool } from "@/lib/db";
 import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
@@ -51,30 +50,13 @@ function invalidate(businessId: string) {
   notifyAnalyticsUpdate(businessId);
 }
 
-// The restaurant's bulk-grouping window, 0 = off. A missing row means the defaults, which is off (migration 024):
-// a restaurant groups orders only after its owner chose a window in Settings.
-async function readWindowMinutes(businessId: string): Promise<number> {
-  const { rows } = await pool.query<{ batch_window_minutes: number }>(
-    `SELECT batch_window_minutes FROM public.business_settings WHERE business_id = $1`,
-    [businessId],
-  );
-  return rows[0]?.batch_window_minutes ?? 0;
-}
-
-// windowMinutes tells the screen whether a window is on (the extra bell when one closes).
 export async function getStationQueue(
   station?: Station,
-): Promise<
-  { success: true; station: Station; tickets: StationTicket[]; windowMinutes: number } | { success: false; error: string }
-> {
+): Promise<{ success: true; station: Station; tickets: StationTicket[] } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const [tickets, windowMinutes] = await Promise.all([
-      readStationQueue(caller.businessId, caller.station),
-      readWindowMinutes(caller.businessId),
-    ]);
-    return { success: true, station: caller.station, tickets, windowMinutes };
+    return { success: true, station: caller.station, tickets: await readStationQueue(caller.businessId, caller.station) };
   } catch (error) {
     console.error("Error reading station queue:", error);
     return { success: false, error: "Failed to load the queue" };

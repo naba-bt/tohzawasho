@@ -57,8 +57,8 @@ describe("what a notification says", () => {
     expect(messageFor(row("new_lines", "bar"))?.body).toBe("A new order for the bar.");
   });
 
-  it("announces a batch that is ready to start", () => {
-    expect(messageFor(row("batch_ready", "kitchen"))?.title).toBe("A batch is ready");
+  it("no longer announces a closed batch: bulk groups do not wait for a window (decision of 2026-11-21)", () => {
+    expect(messageFor(row("batch_ready", "kitchen"))).toBeNull();
   });
 
   it("is silent for a kind that is not pushed", () => {

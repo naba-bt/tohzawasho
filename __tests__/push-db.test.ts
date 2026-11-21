@@ -266,7 +266,7 @@ suite("push notifications (real database)", () => {
       await subscribe(USER_A, BIZ_A, null, "owner");
       await subscribe(USER_A, BIZ_A, "kitchen", "kitchen");
       const fake = fakeClient();
-      await push.pushOutboxRow(await row("batch_ready", null), { client: fake.client, config: CONFIG });
+      await push.pushOutboxRow(await row("new_lines", null), { client: fake.client, config: CONFIG });
       expect(fake.calls.map((c) => c.endpoint)).toEqual([FCM("owner")]);
     });
 
