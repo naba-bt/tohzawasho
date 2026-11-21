@@ -92,7 +92,7 @@ export default function OrderSummary({
                 : "",
             )}
           >
-            {/* Row 1: name + (status dropdown for owner/kitchen) */}
+            {/* Row 1: name + status (a read-only badge for the owner; kitchen and waiter get their one action button) */}
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground min-w-0">
                 {quantity}
@@ -107,7 +107,7 @@ export default function OrderSummary({
                 )}
               </span>
 
-              {/* Status dropdown — all roles see it, but options are gated by role */}
+              {/* Status — the owner only looks; statuses are changed on the stations */}
               <ItemStatusDropdown
                 orderId={order.id}
                 lineId={item.line_id}

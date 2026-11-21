@@ -62,7 +62,8 @@ note what you saw and the time, and do not switch a feature on for real restaura
 - [ ] Customer phone: open table T1's QR link. Add a dish (the name is asked once). The list is "Our order".
 - [ ] Send. It says staff will confirm the table. The owner's *Requests* tab gets a card and rings; **Accept** it. The
       kitchen gets the ticket (and the bar its drink, if you ordered one).
-- [ ] Start and Ready on the kitchen phone; the customer sees Sent, Preparing, Ready. Serve it from *To serve*.
+- [ ] Start and Ready on the kitchen phone; the customer sees Sent, Preparing, Ready. Serve it from *To serve*. The kitchen's
+      tickets have no Cancel or Sold out, and the owner's Tables screen shows each dish's status as a label you cannot change.
 - [ ] Send a second round from the customer phone (no question this time) and take it back with **Undo**.
 - [ ] **Pause ordering** on the owner's Requests tab: within about 20 seconds the customer's menu shows "Ordering is
       paused, please ask the owner". **Resume ordering** clears it.

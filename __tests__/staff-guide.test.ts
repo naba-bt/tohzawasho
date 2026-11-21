@@ -19,11 +19,17 @@ describe("the printed guide", () => {
 
   it("uses the words on the kitchen and bar screen", () => {
     const station = read("components/station/StationScreen.tsx");
-    for (const word of ["Start", "Ready", "Got it", "Undo", "Sold out"]) {
+    for (const word of ["Start", "Ready", "Got it", "Undo"]) {
       // a button whose whole label is this word
       expect(station, word).toMatch(new RegExp(`>\\s*${word}\\s*</button>`));
       expect(text).toContain(word);
     }
+  });
+
+  it("does not teach a button the stations no longer have (Sold out is the owner's, in Menu Setup)", () => {
+    expect(read("components/station/StationScreen.tsx")).not.toMatch(/>\s*(Sold out|Cancel)\s*</);
+    expect(text).not.toMatch(/Tap\s+Sold out/);
+    expect(text).toContain("Menu Setup");
   });
 
   it("uses the words on the To serve list and the practice card", () => {
