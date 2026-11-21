@@ -136,6 +136,8 @@ export function OrderSheet({
   // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
   const bill = computeReceiptTotals(order.total, gstRate, serviceChargeRate);
   const hasCharges = bill.service_charge_rate > 0 || bill.gst_rate > 0;
+  // The same sums for what has been sent.
+  const sentBill = computeReceiptTotals(shared?.sentSubtotal ?? 0, gstRate, serviceChargeRate);
   // The one line whose note is being written here, and what's typed so far.
   const [editing, setEditing] = useState<string | null>(null);
   // Clearing the list asks first: one stray tap on a phone shouldn't lose every dish.
@@ -492,9 +494,31 @@ export function OrderSheet({
               <SentRounds
                 rounds={shared.rounds}
                 youGuestNumber={shared.youGuestNumber}
+                dishFor={shared.dishFor}
+                titled={showList}
                 onUndo={shared.undoRound}
                 onCancelLine={shared.cancelLine}
               />
+            )}
+            {onOrders && shared && !showList && !awaiting && (
+              <div className="flex items-center border-t border-stone-100 py-1">
+                <Dialog.Close className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700">
+                  <Plus className="size-4" strokeWidth={2.5} aria-hidden />
+                  Add more dishes
+                </Dialog.Close>
+              </div>
+            )}
+            {/* Once everything is sent this page is the same clean list as before sending, with the same bill details. */}
+            {onOrders && shared && !showList && !awaiting && shared.sentSubtotal !== null && hasCharges && (
+              <section aria-label="Bill details" className="mb-4 rounded-2xl bg-stone-50 px-4 py-3.5">
+                <dl className="space-y-2 text-[0.9375rem]">
+                  <BillRow label="Subtotal" amount={sentBill.subtotal} />
+                  {sentBill.service_charge_rate > 0 && (
+                    <BillRow label={`Service charge (${formatRate(sentBill.service_charge_rate)})`} amount={sentBill.service_charge_amount} />
+                  )}
+                  {sentBill.gst_rate > 0 && <BillRow label={`GST (${formatRate(sentBill.gst_rate)})`} amount={sentBill.gst_amount} />}
+                </dl>
+              </section>
             )}
           </div>
 

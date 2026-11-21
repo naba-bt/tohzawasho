@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import type { RoundView } from "@/lib/sessions/table-order";
+import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
 import { STATUS_WORDS, groupByPerson, personName, shortName } from "./tableSessionApi";
 
@@ -15,7 +16,7 @@ const statusClass: Record<keyof typeof STATUS_WORDS, string> = {
   sent: "bg-copper-50 text-copper-900",
   preparing: "bg-amber-100 text-amber-900",
   ready: "bg-emerald-100 text-emerald-900",
-  served: "bg-stone-100 text-stone-500",
+  served: "bg-stone-100 text-stone-600",
 };
 
 /** Shown in place of the list while the owner confirms the table: the table number in large type. */
@@ -33,11 +34,16 @@ export function AwaitingStaff({ tableNumber }: { tableNumber: string }) {
 export function SentRounds({
   rounds,
   youGuestNumber,
+  dishFor,
+  titled,
   onUndo,
   onCancelLine,
 }: {
   rounds: RoundView[];
   youGuestNumber: number;
+  dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
+  /** Under a list that is still being written the sent dishes get a title; on their own they are the page. */
+  titled: boolean;
   onUndo: (roundId: string) => Promise<void>;
   onCancelLine: (lineId: string) => Promise<void>;
 }) {
@@ -55,8 +61,8 @@ export function SentRounds({
   const sender = (round: RoundView) =>
     round.sentBy ? ` by ${round.sentBy.guestNumber === youGuestNumber ? "you" : shortName(round.sentBy)}` : "";
   return (
-    <section aria-label="Sent" className="border-t border-stone-100 pb-2 pt-3">
-      <h3 className="text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">Sent</h3>
+    <section aria-label="Sent" className={titled ? "border-t border-stone-100 pb-2 pt-3" : "pb-2"}>
+      {titled && <h3 className="text-base font-bold text-text">Already sent</h3>}
       {takeBack.map((round) => (
         <TakeBackRow
           key={round.id}
@@ -65,58 +71,70 @@ export function SentRounds({
           onTakeBack={() => onUndo(round.id)}
         />
       ))}
+      {/* The same rows as the list before sending: the picture, the dish and its price, then what is new here. */}
       {people.map((group) => (
-        <div key={group.person?.guestNumber ?? "earlier"} className="mt-3">
-          <h4 className="text-[0.8125rem] font-semibold text-stone-600">
+        <div key={group.person?.guestNumber ?? "earlier"}>
+          <h4 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
             {group.person ? personName(group.person, youGuestNumber) : "Earlier at this table"}
           </h4>
           <ul className="divide-y divide-stone-100">
-            {group.lines.map((line) => (
-              <li key={line.id} className="py-2.5">
-                <div className="flex items-start justify-between gap-3">
-                  <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">
-                    {line.itemName}
-                    {line.sizeName && <span className="font-normal text-stone-500"> · {line.sizeName}</span>}
-                    <span className="font-normal text-stone-500"> × {line.quantity}</span>
-                  </p>
-                  <span className="shrink-0 text-[0.9375rem] font-bold tabular-nums text-text">{formatPrice(line.subtotal)}</span>
-                </div>
-                {line.note && <p className="mt-0.5 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>}
-                <div className="mt-1.5 flex items-center justify-between gap-3">
-                  <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${statusClass[line.status]}`}>{STATUS_WORDS[line.status]}</span>
-                  {line.canCancel &&
-                    (cancelling === line.id ? (
-                      <span role="group" aria-label={`Cancel ${line.itemName}?`} className="flex items-center gap-1 text-sm">
-                        <button
-                          type="button"
-                          onClick={() => setCancelling(null)}
-                          className="h-9 rounded-full px-3 font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
-                        >
-                          Keep
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCancelling(null);
-                            void onCancelLine(line.id);
-                          }}
-                          className="h-9 rounded-full bg-red-700 px-3.5 font-semibold text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2"
-                        >
-                          Cancel it
-                        </button>
+            {group.lines.map((line) => {
+              const dish = dishFor(line.menuItemId);
+              return (
+                <li key={line.id} className="flex gap-3.5 py-4">
+                  <span className="relative size-16 shrink-0 overflow-hidden rounded-xl bg-stone-100">
+                    <DishImage src={dish?.image ?? ""} kind={dish?.kind} sizes="64px" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">{line.itemName}</p>
+                      <span className="shrink-0 text-[0.9375rem] font-bold tabular-nums text-text">{formatPrice(line.subtotal)}</span>
+                    </div>
+                    <p className="mt-0.5 text-[0.8125rem] text-stone-500">
+                      {(dish?.sized ?? true) && line.sizeName && <span>{line.sizeName} · </span>}
+                      <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
+                    </p>
+                    {line.note && <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>}
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <span className="flex items-center gap-2.5">
+                        <span className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${statusClass[line.status]}`}>{STATUS_WORDS[line.status]}</span>
+                        <span className="whitespace-nowrap text-[0.8125rem] font-semibold tabular-nums text-stone-600">× {line.quantity}</span>
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setCancelling(line.id)}
-                        className="h-9 rounded-full px-2.5 text-sm font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
-                      >
-                        Cancel
-                      </button>
-                    ))}
-                </div>
-              </li>
-            ))}
+                      {line.canCancel &&
+                        (cancelling === line.id ? (
+                          <span role="group" aria-label={`Cancel ${line.itemName}?`} className="flex items-center gap-1 text-sm">
+                            <button
+                              type="button"
+                              onClick={() => setCancelling(null)}
+                              className="h-9 rounded-full px-3 font-medium text-stone-600 hover:text-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                            >
+                              Keep
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelling(null);
+                                void onCancelLine(line.id);
+                              }}
+                              className="h-9 rounded-full bg-red-700 px-3.5 font-semibold text-white hover:bg-red-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2"
+                            >
+                              Cancel it
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setCancelling(line.id)}
+                            className="h-9 rounded-full px-2.5 text-[0.8125rem] font-semibold text-red-700 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700"
+                          >
+                            Cancel
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       ))}

@@ -426,6 +426,11 @@ export function useSharedOrder(
           status: member.status,
           rounds: snapshot?.order?.rounds ?? [],
           sentTotal: snapshot?.order?.total ?? null,
+          sentSubtotal: snapshot?.order?.subtotal ?? null,
+          dishFor: (id: string) => {
+            const dish = itemsById.get(id);
+            return dish ? { image: dish.image, kind: dish.kind === "drink" ? "drink" : "food", sized: dish.sizes.length > 1 } : null;
+          },
           sending,
           sendError,
           send,
