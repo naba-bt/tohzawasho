@@ -29,6 +29,7 @@ const WORDS: Record<string, string> = {
   too_many_drafts: "That was a little fast. Please wait a moment and try again.",
   too_many_requests: "That was a little fast. Please wait a moment and try again.",
   table_busy: "That was a little fast. Please wait a moment and try again.",
+  already_member: "You are already at this table.",
   already_waiting: "You already asked to join. Please wait for an answer.",
   wrong_table: "That is a different table from the one you had. Tap Add again to start here.",
   not_a_member: "This order was closed. Tap Add to start again.",

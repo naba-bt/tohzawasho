@@ -185,6 +185,37 @@ suite("customer endpoints (real database)", () => {
     expect((await call("state", "GET", { cookies, tableId: t2 })).json.basket.rows[0].menuItemId).toBe(TEA);
   });
 
+  it.each(["captain", "member"])("a stale tab cannot replace its %s identity by joining the same table", async (role) => {
+    const captain = await call("draft", "POST", { tableId: T1, params: { token: tableToken }, body: { nickname: "Pema" } });
+    expect(captain.status).toBe(200);
+    const captainCookie = captain.setCookie!.split(";")[0];
+    let cookies = captainCookie;
+    if (role === "member") {
+      const joined = await call("join", "POST", { tableId: T1, params: { token: tableToken }, body: { nickname: "Dorji" } });
+      expect(joined.status).toBe(200);
+      cookies = joined.setCookie!.split(";")[0];
+      const allowed = await call("respond", "POST", { cookies: captainCookie, tableId: T1, params: { id: joined.json.requestId }, body: { decision: "allow" } });
+      expect(allowed.status).toBe(200);
+    }
+    const before = await call("state", "GET", { cookies, tableId: T1 });
+    expect(before.json.view).toMatchObject({ state: "member", you: { isCaptain: role === "captain" } });
+    const devices = (await db.query(`SELECT * FROM public.table_session_devices ORDER BY id`)).rows;
+    const requests = (await db.query(`SELECT * FROM public.table_access_requests ORDER BY id`)).rows;
+    // The stale tab first tries to start, then displays the join question.
+    const start = await call("draft", "POST", { cookies, tableId: T1, params: { token: tableToken }, body: { nickname: "Stale tab" } });
+    expect(start.json.reason).toBe("session_exists");
+    expect(start.setCookie).toBeNull();
+    const join = await call("join", "POST", { cookies, tableId: T1, params: { token: tableToken }, body: { nickname: "Stale tab" } });
+    expect(join.status).toBe(409);
+    expect(join.json).toEqual({ ok: false, reason: "already_member" });
+    expect(join.setCookie).toBeNull();
+    expect((await db.query(`SELECT * FROM public.table_session_devices ORDER BY id`)).rows).toEqual(devices);
+    expect((await db.query(`SELECT * FROM public.table_access_requests ORDER BY id`)).rows).toEqual(requests);
+    const after = await call("state", "GET", { cookies, tableId: T1 });
+    expect(after.json.view).toEqual(before.json.view);
+    expect((await call("basket", "POST", { cookies, tableId: T1, body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 } })).status).toBe(200);
+  });
+
   describe("the cookie and the answers", () => {
     it("starting a draft sets an httpOnly cookie and never puts the token in the body", async () => {
       const res = await startAt();

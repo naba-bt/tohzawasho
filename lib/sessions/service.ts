@@ -543,6 +543,7 @@ export type RequestJoinResult =
         | "blocked"
         | "no_session"
         | "already_waiting"
+        | "already_member"
         | "too_many_requests";
     };
 
@@ -565,6 +566,12 @@ export async function requestJoin(input: {
     const session = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (!session) return { ok: false, reason: "no_session" } as const;
     if (await removedFromSession(db, known, session.id)) return { ok: false, reason: "blocked" } as const;
+
+    // A stale tab may ask to join after another tab has already started or joined this session.
+    // Never replace an admitted device's cookie with a visitor token for the same session.
+    if (known?.session_id === session.id && (known.role === "captain" || known.role === "member")) {
+      return { ok: false, reason: "already_member" } as const;
+    }
 
     // Keep the one-pending-ask limit within this table; membership at other tables is independent.
     const visitor = known?.session_id === session.id && known.role === "visitor" ? known : null;

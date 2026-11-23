@@ -366,6 +366,19 @@ export function useSharedOrder(
       setGate("join");
       return;
     }
+    if (!result.ok && result.reason === "already_member") {
+      // Another tab admitted this browser while this tab still showed the join question.
+      // Refresh with the unchanged cookie; the normal apply step adds any pending dish once.
+      const next = await refresh();
+      setBusy(false);
+      if (isAtTable(next?.view, tableId)) {
+        setAckDeclined(false);
+        setGate(null);
+      } else {
+        setGateError(explain(result.reason));
+      }
+      return;
+    }
     if (!result.ok) {
       setBusy(false);
       setGateError(explain(result.reason));
