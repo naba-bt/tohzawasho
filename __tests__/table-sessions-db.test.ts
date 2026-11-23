@@ -161,12 +161,6 @@ suite("table sessions (real database)", () => {
       expect(await svc.tableHasLiveSession(T2)).toBe(false);
     });
 
-    it("keeps a browser at one table at a time", async () => {
-      const first = await draft();
-      expect(await start("Pema", T2, first.token)).toEqual({ ok: false, reason: "already_here" });
-      expect(await join("Pema", T1, first.token)).toEqual({ ok: false, reason: "already_here" });
-    });
-
     it("allows at most 5 new drafts per table in 10 minutes", async () => {
       for (let i = 0; i < 5; i++) {
         const r = await draft(`P${i}`);
@@ -305,7 +299,7 @@ suite("table sessions (real database)", () => {
     it("a phone that still waits for an answer cannot pile up asks, and asking again stays under the table's limits", async () => {
       const captain = await draft("Pema");
       const dorji = await joiner("Dorji");
-      expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "already_here" });
+      expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "already_waiting" });
 
       // declined again and again: the 5 asks in 10 minutes stop it
       let token = dorji.token;

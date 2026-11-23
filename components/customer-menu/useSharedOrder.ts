@@ -31,13 +31,11 @@ import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderL
 type Pending = { itemId: string; size: string | null; qty: number; note: string | null };
 
 /** The question the screen is asking this guest, or null. */
-export type Gate = "name" | "join" | "waiting" | "declined" | "elsewhere" | null;
+export type Gate = "name" | "join" | "waiting" | "declined" | null;
 
 export type SharedOrder = OrderList & {
   /** The guest's place at the table: none yet, waiting to be let in, or at the table. */
-  access: "unknown" | "none" | "waiting" | "declined" | "member" | "elsewhere";
-  /** The number of the table this browser is at, when it is not the one on screen (else null). */
-  elsewhere: string | null;
+  access: "unknown" | "none" | "waiting" | "declined" | "member";
   gate: Gate;
   gateError: string | null;
   /** The name of the person who started the order at this table, for the join screens (null when not known). */
@@ -129,7 +127,6 @@ export function useSharedOrder(
   // Admitted at the table on screen. A member of another table sees none of its list here, and none of
   // the changes below reach it: its cookie would otherwise write to that table from this menu.
   const member = view?.state === "member" && isAtTable(view, tableId) ? view : null;
-  const elsewhere = view?.state === "member" && !member ? view.tableNumber : null;
   const serverRows = member ? snapshot?.basket?.rows : undefined;
   const rows = overlay && overlay.base === snapshot ? overlay.rows : (serverRows ?? []);
   const locked = member ? (snapshot?.basket?.locked ?? false) : false;
@@ -247,12 +244,6 @@ export function useSharedOrder(
       const p = { itemId, size, qty, note };
       const go = (now: SessionSnapshot | null) => {
         if (isAtTable(now?.view, tableId)) return addNowRef.current(p);
-        if (now?.view.state === "member") {
-          // Admitted at another table: the dish is not added here, and the guest is told why.
-          pending.current = null;
-          setGateError(null);
-          return setGate("elsewhere");
-        }
         pending.current = p;
         setGateError(null);
         // Someone who asked to join is waiting, or was told no (or got no answer) and may ask again; anyone
@@ -345,7 +336,7 @@ export function useSharedOrder(
     : snapshot.view.state === "member"
       ? member
         ? "member"
-        : "elsewhere"
+        : "none"
       : snapshot.view.state === "visitor"
         ? snapshot.view.waiting
           ? "waiting"
@@ -366,7 +357,7 @@ export function useSharedOrder(
       : gate === "join" || access === "declined"
         ? await callApi(`/api/t/${encodeURIComponent(token)}/join`, "POST", { nickname })
         : await start();
-    // Told no at another table, and this one has no order yet (or it just ended): start it instead of asking.
+    // If the session ended since the guest was told no, start a new draft instead of asking to join.
     if (!result.ok && result.reason === "no_session") result = await start();
     if (!result.ok && result.reason === "session_exists") {
       // Someone is already ordering here: the same name is used to ask to join.
@@ -378,7 +369,6 @@ export function useSharedOrder(
     if (!result.ok) {
       setBusy(false);
       setGateError(explain(result.reason));
-      if (result.reason === "already_here") void refresh();
       return;
     }
     setAckDeclined(false);
@@ -415,7 +405,7 @@ export function useSharedOrder(
   if (ackDeclined && (access === "member" || access === "waiting")) setAckDeclined(false);
   const declinedNow = access === "declined" && !ackDeclined;
   const shownGate: Gate =
-    access === "member" || (gate === "elsewhere" && access !== "elsewhere")
+    access === "member"
       ? null
       : gate === "waiting" && access !== "waiting" ? (declinedNow ? "declined" : null) : (gate ?? (declinedNow ? "declined" : null));
 
@@ -451,7 +441,6 @@ export function useSharedOrder(
         }
       : undefined,
     access,
-    elsewhere,
     gate: shownGate,
     gateError,
     captainName: (snapshot?.view.state === "visitor" ? snapshot.view.captainName : null) ?? joinCaptain,
