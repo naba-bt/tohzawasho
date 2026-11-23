@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 const TICK_MS = 15_000;
 
 export async function GET(request: NextRequest) {
-  const cookieToken = tableCookie(request);
+  const cookieToken = await tableCookie(request);
   const target = await streamTarget(cookieToken);
   if (!target) return new Response("Unauthorized", { status: 401, headers: { "Cache-Control": "no-store" } });
 

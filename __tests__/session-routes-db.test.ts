@@ -110,10 +110,12 @@ suite("customer endpoints (real database)", () => {
   async function call(
     route: string,
     method: string,
-    opts: { cookie?: string; body?: unknown; raw?: string; contentType?: string | null; params?: Record<string, string> } = {},
+    opts: { cookie?: string; cookies?: string; tableId?: string; body?: unknown; raw?: string; contentType?: string | null; params?: Record<string, string> } = {},
   ) {
     const headers: Record<string, string> = {};
     if (opts.cookie) headers.cookie = `tzs_table=${opts.cookie}`;
+    if (opts.cookies) headers.cookie = opts.cookies;
+    if (opts.tableId) headers["X-Table-Id"] = opts.tableId;
     const body = opts.raw ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body));
     if (body !== undefined && opts.contentType !== null) headers["content-type"] = opts.contentType ?? "application/json";
     const request = new NextRequest("http://localhost/api/x", { method, headers, body });
@@ -155,6 +157,33 @@ suite("customer endpoints (real database)", () => {
     await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
     return { cookie };
   }
+
+  it("a new QR isolates identity and basket while an older tab keeps its own table", async () => {
+    const t2 = "33333333-1111-0000-0000-000000000002";
+    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T2')`, [t2, BIZ_A]);
+    const token2 = (await db.query(`SELECT public_token FROM public.restaurant_tables WHERE id = $1`, [t2])).rows[0].public_token;
+    // An existing browser from before this change still resumes on its original table.
+    const old = await startAt();
+    const legacy = `tzs_table=${old.cookie}`;
+    await call("basket", "POST", { cookie: old.cookie, body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 2 } });
+    expect((await call("state", "GET", { cookies: legacy, tableId: T1 })).json.view.state).toBe("member");
+    const fresh = await call("state", "GET", { cookies: legacy, tableId: t2 });
+    expect(fresh.json.view.state).toBe("none");
+    expect(fresh.json.basket).toBeUndefined();
+    const started = await call("draft", "POST", { cookies: legacy, tableId: t2, params: { token: token2 }, body: { nickname: "New visit" } });
+    expect(started.status).toBe(200);
+    expect(started.setCookie).toContain(`tzs_table_${t2}=`);
+    const cookies = `${legacy}; ${started.setCookie!.split(";")[0]}`;
+    const second = await call("state", "GET", { cookies, tableId: t2 });
+    expect(second.json.view.tableId).toBe(t2);
+    expect(second.json.basket.rows).toHaveLength(0);
+    await call("basket", "POST", { cookies, tableId: t2, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+    const first = await call("state", "GET", { cookies, tableId: T1 });
+    expect(first.json.view.tableId).toBe(T1);
+    expect(first.json.basket.rows).toHaveLength(1);
+    expect(first.json.basket.rows[0].menuItemId).toBe(MOMO);
+    expect((await call("state", "GET", { cookies, tableId: t2 })).json.basket.rows[0].menuItemId).toBe(TEA);
+  });
 
   describe("the cookie and the answers", () => {
     it("starting a draft sets an httpOnly cookie and never puts the token in the body", async () => {

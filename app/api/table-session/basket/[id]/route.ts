@@ -20,7 +20,7 @@ export async function PATCH(request: NextRequest, { params }: Ctx) {
   const body = await readJson(request, updateSchema);
   if (!body.ok) return body.response;
   try {
-    return fromResult(await updateBasketRow({ cookieToken: tableCookie(request), rowId: rowId.data, ...body.data }));
+    return fromResult(await updateBasketRow({ cookieToken: await tableCookie(request), rowId: rowId.data, ...body.data }));
   } catch (error) {
     return failed(error);
   }
@@ -30,7 +30,7 @@ export async function DELETE(request: NextRequest, { params }: Ctx) {
   const rowId = uuid.safeParse((await params).id);
   if (!rowId.success) return notFound();
   try {
-    return fromResult(await removeBasketRow({ cookieToken: tableCookie(request), rowId: rowId.data }));
+    return fromResult(await removeBasketRow({ cookieToken: await tableCookie(request), rowId: rowId.data }));
   } catch (error) {
     return failed(error);
   }

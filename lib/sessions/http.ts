@@ -5,9 +5,9 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { withTransaction } from "@/lib/db";
+import { pool, withTransaction } from "@/lib/db";
 import { resolveTableToken } from "@/lib/actions/table/actions";
-import { resolveMember } from "@/lib/sessions/service";
+import { deviceByToken, resolveMember } from "@/lib/sessions/service";
 import { TABLE_COOKIE } from "@/lib/sessions/token";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -46,12 +46,22 @@ export const statusFor = (reason: string): number => {
   return 409;
 };
 
-export const tableCookie = (request: NextRequest): string | undefined => request.cookies.get(TABLE_COOKIE)?.value;
+// New clients select a table explicitly; older open pages retain the legacy cookie.
+// A legacy identity is reused only at its own table, never on a different QR.
+export async function tableCookie(request: NextRequest, expectedTableId?: string): Promise<string | undefined> {
+  const scope = expectedTableId ?? request.headers.get("X-Table-Id") ?? request.nextUrl.searchParams.get("tableId");
+  if (scope == null) return request.cookies.get(TABLE_COOKIE)?.value;
+  if (!uuid.safeParse(scope).success) return undefined;
+  const token = request.cookies.get(`${TABLE_COOKIE}_${scope}`)?.value ?? request.cookies.get(TABLE_COOKIE)?.value;
+  if (!token) return undefined;
+  const device = await deviceByToken(pool, token);
+  return device?.table_id === scope ? token : undefined;
+}
 
-export function reply(body: unknown, status = 200, setCookie?: string): NextResponse {
+export function reply(body: unknown, status = 200, setCookie?: string, tableId?: string): NextResponse {
   const response = NextResponse.json(body, { status, headers: NO_STORE });
   if (setCookie) {
-    response.cookies.set(TABLE_COOKIE, setCookie, {
+    response.cookies.set(tableId ? `${TABLE_COOKIE}_${tableId}` : TABLE_COOKIE, setCookie, {
       httpOnly: true,
       sameSite: "lax",
       // COOKIE_SECURE=false lets a test server without HTTPS work; leave it unset in production.
@@ -65,10 +75,10 @@ export function reply(body: unknown, status = 200, setCookie?: string): NextResp
 
 // A service answer as an HTTP answer: `{ ok: true, ... }` is 200, `{ ok: false, reason }` gets the
 // status of its reason. A table cookie token in the answer moves to the cookie and leaves the body.
-export function fromResult(result: { ok: boolean; reason?: string } & Record<string, unknown>): NextResponse {
+export function fromResult(result: { ok: boolean; reason?: string } & Record<string, unknown>, tableId?: string): NextResponse {
   if (!result.ok) return reply(result, statusFor(result.reason ?? ""));
   const { token, ...rest } = result as typeof result & { token?: string };
-  return reply(rest, 200, token);
+  return reply(rest, 200, token, tableId);
 }
 
 export const notFound = () => reply({ ok: false, reason: "not_found" }, 404);

@@ -15,7 +15,7 @@ import type { BasketRow, BasketView } from "@/lib/sessions/basket";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
 import {
-  callApi,
+  callApi as requestApi,
   explain,
   isAtTable,
   nextRequestKey,
@@ -74,6 +74,7 @@ export function useSharedOrder(
   /** The table whose menu is on screen: the shared list is only this table's list. */
   tableId: string,
 ): SharedOrder {
+  const callApi = (...args: Parameters<typeof requestApi>) => requestApi(args[0], args[1], args[2], tableId);
   const [gate, setGate] = useState<Gate>(null);
   const [gateError, setGateError] = useState<string | null>(null);
   // Who started the order this phone is about to ask to join: told with "already has an order", then by the visitor view.
@@ -96,7 +97,7 @@ export function useSharedOrder(
   // The same rows as `overlay`, readable straight away by a second tap that comes before the next render.
   const overlayRef = useRef<{ base: SessionSnapshot | null; rows: BasketRow[] } | null>(null);
 
-  const { snapshot, snapshotRef, refresh, run } = useTableSession(enabled, (before, after) => {
+  const { snapshot, snapshotRef, refresh, run } = useTableSession(enabled, tableId, (before, after) => {
     const was = before?.view.state;
     const is = after.view.state;
     if (after.view.state === "member" && was !== "member" && was !== undefined) {

@@ -10,8 +10,8 @@ import { failed, reply, tableCookie } from "@/lib/sessions/http";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: NextRequest) {
-  const cookie = tableCookie(request);
   try {
+    const cookie = await tableCookie(request);
     const view = await readMemberView(cookie);
     if (view.state === "member") {
       const [basket, order] = await Promise.all([readBasket(cookie), readTableOrder(cookie)]);
