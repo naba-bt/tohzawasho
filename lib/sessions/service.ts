@@ -384,19 +384,8 @@ async function removedFromSession(db: Db, device: DeviceRow | null, sessionId: s
   return device?.role === "removed" && device.session_id === sessionId;
 }
 
-// Is this browser (by cookie) already in a live session? Returns that device when it is.
-async function deviceInLiveSession(db: Db, device: DeviceRow | null): Promise<DeviceRow | null> {
-  if (!device || !device.session_id) return null;
-  const { rows } = await db.query<{ status: string; expired: boolean }>(
-    `SELECT s.status, public.table_session_expired(s) AS expired FROM public.table_sessions s WHERE s.id = $1`,
-    [device.session_id],
-  );
-  const s = rows[0];
-  return s && s.status !== "closed" && !s.expired && device.role !== "removed" ? device : null;
-}
-
-// A phone whose ask to join was answered No (or ran out) is still a visitor with nothing waiting. It may ask
-// again, or start a table of its own; the old ask is retired when it does (retireVisitor).
+// A phone whose ask to join was answered No (or ran out) may ask again at this table.
+// Retire the old visitor when the replacement request is created.
 async function endedVisitor(db: Db, device: DeviceRow): Promise<DeviceRow | null> {
   if (device.role !== "visitor") return null;
   const { rowCount } = await db.query(
@@ -464,7 +453,6 @@ export type StartDraftResult =
         | "table_unknown"
         | "bad_name"
         | "blocked"
-        | "already_here"
         | "session_exists"
         | "too_many_drafts";
       // with "session_exists": the name the person who started that order gave, so the phone can say
@@ -498,9 +486,6 @@ export async function startDraft(input: {
 
     const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (live) return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, live.captain_device_id) } as const;
-    const inLive = await deviceInLiveSession(db, known);
-    const ended = inLive ? await endedVisitor(db, inLive) : null;
-    if (inLive && !ended) return { ok: false, reason: "already_here" } as const;
 
     const recent = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM public.table_sessions
@@ -508,7 +493,6 @@ export async function startDraft(input: {
       [input.tableId, TABLE_WINDOW_MINUTES],
     );
     if (recent.rows[0].n >= MAX_DRAFTS_PER_TABLE) return { ok: false, reason: "too_many_drafts" } as const;
-    await retireVisitor(db, ended);
 
     const session = await db.query<{ id: string }>(
       `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode)
@@ -557,8 +541,9 @@ export type RequestJoinResult =
         | "table_unknown"
         | "bad_name"
         | "blocked"
-        | "already_here"
         | "no_session"
+        | "already_waiting"
+        | "already_member"
         | "too_many_requests";
     };
 
@@ -577,15 +562,21 @@ export async function requestJoin(input: {
 
     const known = await deviceByToken(db, input.cookieToken);
     if (known?.blocked) return { ok: false, reason: "blocked" } as const;
-    // Someone whose request was answered No, or ran out, may ask again, as a new request. Anyone else already
-    // at a table is told so.
-    const inLive = await deviceInLiveSession(db, known);
-    const ended = inLive ? await endedVisitor(db, inLive) : null;
-    if (inLive && !ended) return { ok: false, reason: "already_here" } as const;
 
     const session = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (!session) return { ok: false, reason: "no_session" } as const;
     if (await removedFromSession(db, known, session.id)) return { ok: false, reason: "blocked" } as const;
+
+    // A stale tab may ask to join after another tab has already started or joined this session.
+    // Never replace an admitted device's cookie with a visitor token for the same session.
+    if (known?.session_id === session.id && (known.role === "captain" || known.role === "member")) {
+      return { ok: false, reason: "already_member" } as const;
+    }
+
+    // Keep the one-pending-ask limit within this table; membership at other tables is independent.
+    const visitor = known?.session_id === session.id && known.role === "visitor" ? known : null;
+    const ended = visitor ? await endedVisitor(db, visitor) : null;
+    if (visitor && !ended) return { ok: false, reason: "already_waiting" } as const;
 
     const counts = await db.query<{ recent: number; pending: number }>(
       `SELECT count(*) FILTER (WHERE created_at > now() - make_interval(mins => $2))::int AS recent,

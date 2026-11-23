@@ -37,7 +37,7 @@ export default async function LegacyMenuPage({ params }: LegacyMenuPageProps) {
   if (!menu) notFound();
 
   // The token only lets the open menu ask which dishes are sold out; it grants nothing else.
-  return <CustomerMenuClient menuData={menu.menuData} token={menu.token} />;
+  return <CustomerMenuClient key={menu.token} menuData={menu.menuData} token={menu.token} />;
 }
 
 export async function generateMetadata({ params }: LegacyMenuPageProps) {

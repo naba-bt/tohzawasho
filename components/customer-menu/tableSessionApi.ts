@@ -4,12 +4,12 @@
 
 export type ApiResult = { ok: boolean; status: number; reason?: string } & Record<string, unknown>;
 
-export async function callApi(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown): Promise<ApiResult> {
+export async function callApi(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown, tableId?: string): Promise<ApiResult> {
   try {
     const response = await fetch(path, {
       method,
       cache: "no-store",
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -29,7 +29,7 @@ const WORDS: Record<string, string> = {
   too_many_drafts: "That was a little fast. Please wait a moment and try again.",
   too_many_requests: "That was a little fast. Please wait a moment and try again.",
   table_busy: "That was a little fast. Please wait a moment and try again.",
-  already_here: "You are already at a table. Please close the other table first.",
+  already_member: "You are already at this table.",
   already_waiting: "You already asked to join. Please wait for an answer.",
   wrong_table: "That is a different table from the one you had. Tap Add again to start here.",
   not_a_member: "This order was closed. Tap Add to start again.",
@@ -122,15 +122,13 @@ export function nextRequestKey(
   return previous && previous.signature === signature ? previous : { signature, id: makeId() };
 }
 
-/** The browser's table cookie covers the whole restaurant, not one QR code: a guest admitted at T1 who
- *  scans T2 still has a T1 session. The shared list is only used on the menu of its own table. */
+/** Defense in depth: only display membership for the table whose menu is on screen. */
 export function isAtTable<V extends { state: string }>(view: V | null | undefined, tableId: string): boolean {
   const member = view as { state: string; tableId?: string } | null | undefined;
   return member?.state === "member" && member.tableId === tableId;
 }
 
-/** The resume offer of the cookie's old table, only on that table's own menu (the cookie covers the whole
- *  restaurant). On any other table the offer is ignored and the guest goes through the normal start. */
+/** A resume offer belongs only on its own table's menu. */
 export function resumeHere<R extends { state: string; tableId?: string }>(
   resume: R | null | undefined,
   tableId: string,

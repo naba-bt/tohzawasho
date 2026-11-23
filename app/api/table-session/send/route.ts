@@ -21,8 +21,8 @@ const sendSchema = z
 export async function POST(request: NextRequest) {
   const body = await readJson(request, sendSchema);
   if (!body.ok) return body.response;
-  const cookieToken = tableCookie(request);
   try {
+    const cookieToken = await tableCookie(request);
     const view = await readMemberView(cookieToken);
     const send = view.state === "member" && view.status === "open" ? sendRound : sendFirstOrder;
     return fromResult(await send({ cookieToken, ...body.data }));

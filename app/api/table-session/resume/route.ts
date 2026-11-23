@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
   const body = await readJson(request, z.object({ nickname, tableId: z.string().uuid() }).strict());
   if (!body.ok) return body.response;
   try {
-    return fromResult(await requestResume({ cookieToken: tableCookie(request), nickname: body.data.nickname, tableId: body.data.tableId }));
+    return fromResult(await requestResume({ cookieToken: await tableCookie(request), nickname: body.data.nickname, tableId: body.data.tableId }));
   } catch (error) {
     return failed(error);
   }

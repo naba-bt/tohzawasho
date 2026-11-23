@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
   const body = await readJson(request, addSchema);
   if (!body.ok) return body.response;
   try {
-    return fromResult(await addToBasket({ cookieToken: tableCookie(request), ...body.data }));
+    return fromResult(await addToBasket({ cookieToken: await tableCookie(request), ...body.data }));
   } catch (error) {
     return failed(error);
   }

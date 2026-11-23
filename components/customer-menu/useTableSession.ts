@@ -31,6 +31,7 @@ const WAITING_MS = 3_000;
 
 export function useTableSession(
   enabled: boolean,
+  tableId: string,
   onApplied?: (before: SessionSnapshot | null, after: SessionSnapshot) => void,
 ) {
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
@@ -50,7 +51,7 @@ export function useTableSession(
     if (inflight.current > 0) return snapshotRef.current; // the last change asks again when it is done
     const ticket = ++asked.current;
     const mark = epoch.current;
-    const result = await callApi("/api/table-session", "GET");
+    const result = await callApi("/api/table-session", "GET", undefined, tableId);
     if (!result.ok || !result.view) return snapshotRef.current;
     if (ticket !== asked.current || inflight.current > 0 || epoch.current !== mark) return snapshotRef.current;
     const next: SessionSnapshot = {
@@ -64,7 +65,7 @@ export function useTableSession(
     setSnapshot(next);
     appliedRef.current?.(before, next);
     return next;
-  }, []);
+  }, [tableId]);
 
   // One change at a time, in the order the guest made them.
   const run = useCallback(
@@ -109,7 +110,7 @@ export function useTableSession(
     };
     if (waiting) return every(WAITING_MS);
     if (state !== "member") return;
-    const source = new EventSource("/api/table-session/stream");
+    const source = new EventSource(`/api/table-session/stream?tableId=${encodeURIComponent(tableId)}`);
     const ask = () => void refresh();
     source.addEventListener("connected", ask);
     source.addEventListener("changed", ask);
@@ -119,7 +120,7 @@ export function useTableSession(
       source.close();
       stop();
     };
-  }, [enabled, state, waiting, refresh]);
+  }, [enabled, state, waiting, refresh, tableId]);
 
   return { snapshot, snapshotRef, refresh, run };
 }
