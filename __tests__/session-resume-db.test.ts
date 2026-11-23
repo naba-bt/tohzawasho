@@ -890,7 +890,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
       parkedAccept.resume();
       const [accepted, added] = await Promise.all([accepting, adding]);
       expect(accepted).toMatchObject({ ok: true });
-      expect(added).toEqual({ ok: false, reason: "session_exists" }); // the table is open now: it asks to join instead
+      expect(added).toMatchObject({ ok: false, reason: "session_exists" }); // the table is open now: it asks to join instead
       void t;
     });
   });

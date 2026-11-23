@@ -448,6 +448,13 @@ export async function resolveMember(db: Db, cookieToken: string | undefined): Pr
 // Starting a draft (the first Add at a table with no live session)
 // ---------------------------------------------------------------------------
 
+// The name the captain gave, or null (no captain yet, or a name that was cleared when the session closed).
+async function captainNameOf(db: Db, captainDeviceId: string | null): Promise<string | null> {
+  if (!captainDeviceId) return null;
+  const { rows } = await db.query<{ nickname: string | null }>(`SELECT nickname FROM public.table_session_devices WHERE id = $1`, [captainDeviceId]);
+  return rows[0]?.nickname ?? null;
+}
+
 export type StartDraftResult =
   | { ok: true; token: string; sessionId: string; deviceId: string; guestNumber: 1 }
   | {
@@ -460,6 +467,9 @@ export type StartDraftResult =
         | "already_here"
         | "session_exists"
         | "too_many_drafts";
+      // with "session_exists": the name the person who started that order gave, so the phone can say
+      // "ask to join Pema" (a name is for the people at the table, and a phone that wants to join is about to be one)
+      captainName?: string | null;
     };
 
 export async function startDraft(input: {
@@ -487,7 +497,7 @@ export async function startDraft(input: {
     await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [input.tableId]);
 
     const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
-    if (live) return { ok: false, reason: "session_exists" } as const;
+    if (live) return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, live.captain_device_id) } as const;
     const inLive = await deviceInLiveSession(db, known);
     const ended = inLive ? await endedVisitor(db, inLive) : null;
     if (inLive && !ended) return { ok: false, reason: "already_here" } as const;
@@ -824,6 +834,8 @@ export type MemberView =
       // How the last ask ended, so the phone can say so and offer to ask again (its own name, to fill the box).
       answer: "pending" | "captain_declined" | "owner_declined" | "removed" | "expired";
       nickname: string | null;
+      // the person who started the order this phone asked to join, so the screens can name them
+      captainName: string | null;
     }
   | {
       state: "member";
@@ -851,9 +863,10 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     status: SessionRow["status"];
     table_id: string;
     table_number: string;
+    captain_device_id: string | null;
     expired: boolean;
   }>(
-    `SELECT s.status, s.table_id, coalesce(t.table_number, '?') AS table_number, public.table_session_expired(s) AS expired
+    `SELECT s.status, s.table_id, s.captain_device_id, coalesce(t.table_number, '?') AS table_number, public.table_session_expired(s) AS expired
        FROM public.table_sessions s LEFT JOIN public.restaurant_tables t ON t.id = s.table_id
       WHERE s.id = $1`,
     [device.session_id],
@@ -885,6 +898,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
       waiting: answer === "pending",
       answer,
       nickname: device.nickname,
+      captainName: await captainNameOf(pool, session.captain_device_id),
     };
   }
 

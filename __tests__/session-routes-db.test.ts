@@ -347,10 +347,10 @@ suite("customer endpoints (real database)", () => {
       expect(asked.json).not.toHaveProperty("token");
       const guest = asked.cookie!;
 
-      // still waiting: no names, no list
+      // still waiting: no list and no other guests, only the name of the person whose order it asked to join
       const waiting = await call("state", "GET", { cookie: guest });
-      expect(waiting.json.view).toMatchObject({ state: "visitor", waiting: true });
-      expect(waiting.text).not.toContain("Pema");
+      expect(waiting.json.view).toMatchObject({ state: "visitor", waiting: true, captainName: "Pema" });
+      expect(waiting.text).not.toContain("Pork Momo");
       expect((await call("basket", "POST", { cookie: guest, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } })).status).toBe(401);
 
       // the captain's own state lists the request; only the captain may answer it
