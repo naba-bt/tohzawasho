@@ -834,8 +834,12 @@ export type MemberView =
       // How the last ask ended, so the phone can say so and offer to ask again (its own name, to fill the box).
       answer: "pending" | "captain_declined" | "owner_declined" | "removed" | "expired";
       nickname: string | null;
-      // the person who started the order this phone asked to join, so the screens can name them
+      // the person who started the order this phone asked to join, so the screens can name them (the person it
+      // would ask next: after the owner gives the table to someone else this is the new captain)
       captainName: string | null;
+      // who actually said No to the last ask, by the name they gave (null when it was not a captain's No, or the
+      // name is gone): the old No is never put on whoever is captain now
+      declinedBy: string | null;
     }
   | {
       state: "member";
@@ -875,10 +879,11 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   if (!session || session.status === "closed" || session.expired) return { state: "none" };
 
   if (device.role === "visitor") {
-    const last = await pool.query<{ status: string; decided_by_device: string | null; open: boolean }>(
-      `SELECT status, decided_by_device, (status = 'pending' AND expires_at > now()) AS open
-         FROM public.table_access_requests
-        WHERE device_id = $1 AND kind = 'join' ORDER BY created_at DESC LIMIT 1`,
+    const last = await pool.query<{ status: string; decided_by_device: string | null; open: boolean; decider_name: string | null }>(
+      `SELECT r.status, r.decided_by_device, (r.status = 'pending' AND r.expires_at > now()) AS open,
+              (SELECT d.nickname FROM public.table_session_devices d WHERE d.id = r.decided_by_device) AS decider_name
+         FROM public.table_access_requests r
+        WHERE r.device_id = $1 AND r.kind = 'join' ORDER BY r.created_at DESC LIMIT 1`,
       [device.id],
     );
     const ask = last.rows[0];
@@ -899,6 +904,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
       answer,
       nickname: device.nickname,
       captainName: await captainNameOf(pool, session.captain_device_id),
+      declinedBy: answer === "captain_declined" ? (ask?.decider_name ?? null) : null,
     };
   }
 

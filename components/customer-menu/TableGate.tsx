@@ -30,7 +30,8 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
   const resumeWaiting = order.resumeWaiting;
   // Who started the order, in the words of each screen: by name when it is known, else as "the person who started it".
   const captain = order.captainName;
-  const starter = captain ?? "The person who started this order";
+  // The No is put on the person who said it, by the name they gave, never on whoever is captain now.
+  const decider = visitor?.declinedBy ?? "The person who started this order";
 
   let title = "";
   let body: React.ReactNode = null;
@@ -102,7 +103,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
       <>
         <p className="mt-1 text-sm text-stone-600">
           {answer === "captain_declined"
-            ? `${starter} said no. If that was a mistake, ask to join again.`
+            ? `${decider} said no. If that was a mistake, ask to join again.`
             : answer === "owner_declined"
               ? "The restaurant said no. If that was a mistake, ask to join again or ask at the counter."
               : answer === "removed"
