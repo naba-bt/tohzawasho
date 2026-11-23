@@ -40,6 +40,8 @@ export type SharedOrder = OrderList & {
   elsewhere: string | null;
   gate: Gate;
   gateError: string | null;
+  /** The name of the person who started the order at this table, for the join screens (null when not known). */
+  captainName: string | null;
   busy: boolean;
   /** The closed table this browser could continue, when the owner may be asked. */
   canResume: boolean;
@@ -74,6 +76,8 @@ export function useSharedOrder(
 ): SharedOrder {
   const [gate, setGate] = useState<Gate>(null);
   const [gateError, setGateError] = useState<string | null>(null);
+  // Who started the order this phone is about to ask to join: told with "already has an order", then by the visitor view.
+  const [joinCaptain, setJoinCaptain] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [ackDeclined, setAckDeclined] = useState(false);
   // The rows as this phone shows them, until the server's answer replaces them.
@@ -366,6 +370,7 @@ export function useSharedOrder(
     if (!result.ok && result.reason === "session_exists") {
       // Someone is already ordering here: the same name is used to ask to join.
       setBusy(false);
+      setJoinCaptain(typeof result.captainName === "string" ? result.captainName : null);
       setGate("join");
       return;
     }
@@ -448,6 +453,7 @@ export function useSharedOrder(
     elsewhere,
     gate: shownGate,
     gateError,
+    captainName: (snapshot?.view.state === "visitor" ? snapshot.view.captainName : null) ?? joinCaptain,
     busy,
     canResume: resumeHere(snapshot?.resume, tableId)?.state === "can_resume",
     resumeWaiting: resumeHere(snapshot?.resume, tableId)?.state === "waiting",

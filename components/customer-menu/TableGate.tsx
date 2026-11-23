@@ -28,6 +28,10 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
     void order.submitName(name);
   };
   const resumeWaiting = order.resumeWaiting;
+  // Who started the order, in the words of each screen: by name when it is known, else as "the person who started it".
+  const captain = order.captainName;
+  // The No is put on the person who said it, by the name they gave, never on whoever is captain now.
+  const decider = visitor?.declinedBy ?? "The person who started this order";
 
   let title = "";
   let body: React.ReactNode = null;
@@ -52,11 +56,13 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
     body = (
       <>
         <p className="mt-1 text-sm text-stone-600">
-          Ask to join. The person who started it will let you in, and your dishes go on the same list.
+          {captain
+            ? `${captain} started this order. Ask to join and ${captain} will let you in; your dishes go on the same list.`
+            : "Ask to join. The person who started it will let you in, and your dishes go on the same list."}
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
-          Ask to join
+          {captain ? `Ask to join ${captain}` : "Ask to join"}
         </button>
       </>
     );
@@ -67,7 +73,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         <p className="mt-1 text-sm text-stone-600">
           {resumeWaiting
             ? "Your table opens as soon as they answer. If it takes long, please ask at the counter."
-            : "Waiting for the person who started this order to let you in. Your dish will be added once you are in."}
+            : `Waiting for ${captain ?? "the person who started this order"} to let you in. Your dish will be added once you are in.`}
         </p>
         {visitor && <p className="mt-3 text-sm font-semibold text-text">You are Guest {visitor.guestNumber}</p>}
         <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-3`}>
@@ -97,7 +103,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
       <>
         <p className="mt-1 text-sm text-stone-600">
           {answer === "captain_declined"
-            ? "The person who started this order said no. If that was a mistake, ask to join again."
+            ? `${decider} said no. If that was a mistake, ask to join again.`
             : answer === "owner_declined"
               ? "The restaurant said no. If that was a mistake, ask to join again or ask at the counter."
               : answer === "removed"
@@ -106,7 +112,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
-          Ask to join again
+          {captain ? `Ask to join ${captain} again` : "Ask to join again"}
         </button>
         <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-1`}>
           Not now

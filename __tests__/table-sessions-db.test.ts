@@ -146,6 +146,14 @@ suite("table sessions (real database)", () => {
       expect((await db.query(`SELECT 1 FROM public.table_sessions WHERE status <> 'closed'`)).rowCount).toBe(1);
     });
 
+    it("tells a phone that finds the table taken who started the order, so it can say whose order it asks to join", async () => {
+      await start("Pema");
+      expect(await start("Dorji")).toEqual({ ok: false, reason: "session_exists", captainName: "Pema" });
+      // once the session closes the names are gone, and so is the answer
+      await db.query(`UPDATE public.table_sessions SET status = 'closed', closed_at = now(), close_reason = 'owner_closed'`);
+      expect((await start("Dorji")).ok).toBe(true);
+    });
+
     it("tells the pre-join screen only whether the table has an order", async () => {
       expect(await svc.tableHasLiveSession(T1)).toBe(false);
       await draft();
@@ -179,8 +187,8 @@ suite("table sessions (real database)", () => {
       const karma = await joiner("Karma");
       expect([dorji.guestNumber, karma.guestNumber]).toEqual([2, 3]);
 
-      // a phone that is not admitted learns nothing about the people
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true, answer: "pending", nickname: "Dorji" });
+      // a phone that is not admitted learns nothing about the other guests, only the name of the person whose order it asked to join
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true, answer: "pending", nickname: "Dorji", captainName: "Pema", declinedBy: null });
 
       const view = await svc.readMemberView(captain.token);
       if (view.state !== "member") throw new Error("captain should be a member");
@@ -261,7 +269,7 @@ suite("table sessions (real database)", () => {
       const captain = await draft("Pema");
       const dorji = await joiner("Dorji");
       await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: false, answer: "captain_declined", nickname: "Dorji" });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: false, answer: "captain_declined", nickname: "Dorji", captainName: "Pema", declinedBy: "Pema" });
 
       // nothing waits for the captain any more, and the friend's second ask is a new one (new guest number, new cookie)
       const again = await join("Dorji", T1, dorji.token);
@@ -359,6 +367,19 @@ suite("table sessions (real database)", () => {
       expect(await start("Pema", T2, captain.token)).toEqual({ ok: false, reason: "blocked" });
       await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_reset" });
       expect((await start("Pema", T2, captain.token)).ok).toBe(true);
+    });
+
+    it("a No stays with the person who said it when the owner then gives the table to someone else", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      const karma = await joiner("Karma");
+      await svc.decideJoinRequest({ requestId: karma.requestId, decision: "give_table", by: owner });
+      const view = await svc.readMemberView(dorji.token);
+      if (view.state !== "visitor") throw new Error("visitor");
+      // the retry goes to the new captain, but Karma never said no: the old captain's name went with the handoff, so
+      // the screen says "the person who started this order said no" and never "Karma said no"
+      expect(view).toMatchObject({ answer: "captain_declined", captainName: "Karma", declinedBy: null });
     });
 
     it("the owner can give the table to a phone: it becomes captain and the old captain is removed and blocked", async () => {

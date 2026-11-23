@@ -72,6 +72,8 @@ note what you saw and the time, and do not switch a feature on for real restaura
       (the person who started the order said no) with the name filled in. **Ask to join again** puts a new card on the first phone.
       Then admit the second phone, and on the first phone's *Guests* tab tap **Remove** and confirm: the second phone says
       "You were taken off this table" and can ask to join again the same way.
+      On the second phone the question says who started the order ("Pema started this order") and the button says **Ask to join Pema**;
+      waiting says "Waiting for Pema to let you in", and a No says "Pema said no".
 - [ ] Take payment on the Tables screen and close the table. The customer's phone goes back to the menu.
 - [ ] Send an order from a second table, start one dish on the kitchen phone, then on the owner's Requests tab tap **Reset** on that
       table and confirm. Within a couple of seconds the Tables screen shows the table as Empty and the kitchen and bar phones no
