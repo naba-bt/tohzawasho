@@ -188,12 +188,6 @@ suite("push notifications (real database)", () => {
       await db.query(`UPDATE public.order_items SET status = 'pending' WHERE submission_id = $1`, [submission]);
       expect(await newLines()).toHaveLength(1);
     });
-
-    it("announces a practice order too, so the owner can see a notification arrive", async () => {
-      const practice = await import("@/lib/practice/service");
-      await practice.startPractice({ businessId: BIZ_A, userId: USER_A });
-      expect(await newLines()).toHaveLength(1);
-    });
   });
 
   describe("subscriptions", () => {

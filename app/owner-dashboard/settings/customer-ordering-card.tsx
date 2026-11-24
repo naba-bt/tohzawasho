@@ -1,63 +1,84 @@
 "use client";
 
-// "Ordering from guests' phones" (plan 7.11). Whether a restaurant has this feature is decided by the Toh Zawa Sho
-// team (super admin), not by the owner: it is a plan feature. So this card only SHOWS which it is, and has no
+// "Ordering from guests' phones" (plan 7.11). Whether a restaurant has this feature is decided by the Toh Zawa
+// Sho team (super admin), not by the owner: it is a plan feature. So this card only SHOWS which it is, and has no
 // controls. Where it is switched on, a guest scans the QR on the table and sends orders from the phone; the owner
 // answers each table's first order on the Requests tab, and nothing reaches the kitchen or the bar until the owner
 // accepts it. Where it is not, guests only see the menu.
 
-import { useEffect, useState } from "react";
-import { Smartphone } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, Check, Lock, Smartphone } from "lucide-react";
 import { getCustomerOrdering } from "@/lib/actions/settings/actions";
+import { EmptyNote, SectionError, SectionSkeleton, SettingsSection, StatusPill, StepNumber } from "./settings-ui";
 
 export default function CustomerOrderingCard() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    const first = setTimeout(async () => {
-      const result = await getCustomerOrdering();
-      if (cancelled) return;
-      if (result.success && result.data) setEnabled(result.data.enabled);
-      else setError(result.error ?? "Failed to load");
-    }, 0);
-    return () => {
-      cancelled = true;
-      clearTimeout(first);
-    };
+  const load = useCallback(async () => {
+    setError(null);
+    const result = await getCustomerOrdering();
+    if (result.success && result.data) setEnabled(result.data.enabled);
+    else setError(result.error ?? "Failed to load");
   }, []);
 
+  useEffect(() => {
+    const first = setTimeout(load, 0);
+    return () => clearTimeout(first);
+  }, [load]);
+
   return (
-    <Card className="p-6">
-      <div className="mb-4 flex items-center gap-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-          <Smartphone className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h2 className="text-base font-semibold">Ordering from guests&apos; phones</h2>
-          <p className="text-xs text-muted-foreground">Guests scan the QR on their table and send their order from the phone</p>
-        </div>
-      </div>
-
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {enabled === null && !error && <div className="h-16 animate-pulse rounded bg-muted" />}
-
-      {enabled === false && (
-        <p className="text-sm text-muted-foreground">
-          Not included in your plan. Guests can look at the menu but cannot order from their phones. To have this
-          feature switched on, please contact the Toh Zawa Sho team.
-        </p>
-      )}
+    <SettingsSection
+      icon={Smartphone}
+      title="Ordering from phones"
+      description="Guests scan the QR on their table and send their order from the phone."
+      aside={
+        enabled === true ? (
+          <StatusPill tone="good">
+            <Check className="size-3" strokeWidth={2.5} aria-hidden />
+            Included in your plan
+          </StatusPill>
+        ) : enabled === false ? (
+          <StatusPill>
+            <Lock className="size-3" aria-hidden />
+            Not in your plan
+          </StatusPill>
+        ) : undefined
+      }
+    >
+      {error && <SectionError message={error} onRetry={load} />}
+      {enabled === null && !error && <SectionSkeleton rows={1} />}
 
       {enabled === true && (
-        <p className="text-sm text-muted-foreground">
-          Included in your plan. You answer each table&apos;s first order on the Requests tab of the Orders screen.
-          Nothing reaches the kitchen or the bar until you accept it. You can still take orders yourself, and guests
-          can still pay.
-        </p>
+        <div className="space-y-4">
+          <ol className="space-y-3 text-sm">
+            {[
+              "A guest scans the QR on the table and builds a list.",
+              "You accept the table's first order on the Requests tab.",
+              "From then on their orders go straight to the kitchen and bar.",
+            ].map((step, i) => (
+              <li key={step} className="flex items-start gap-3">
+                <StepNumber n={i + 1} />
+                <span className="text-muted-foreground">{step}</span>
+              </li>
+            ))}
+          </ol>
+          <Link
+            href="/owner-dashboard/order"
+            className="group inline-flex items-center gap-1.5 rounded-sm text-sm font-semibold text-copper-800 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          >
+            Go to Orders
+            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </Link>
+        </div>
       )}
-    </Card>
+
+      {enabled === false && (
+        <EmptyNote icon={Lock} title="Guests can look at your menu, but not order from it">
+          Ordering from phones isn&apos;t part of your current plan. Contact the Toh Zawa Sho team to have it switched on.
+        </EmptyNote>
+      )}
+    </SettingsSection>
   );
 }
