@@ -52,16 +52,19 @@ export default function DishLine(props: DishProps) {
           </span>
         )}
       </button>
-      <div className="flex min-w-9 shrink-0 justify-end">
-        {available ? (
-          dishControl(props)
-        ) : (
-          // No picture in this view, so the label stands where the + would be.
-          <span className="rounded-md bg-copper-700 px-2 py-1 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-white">
-            Sold out
-          </span>
-        )}
-      </div>
+      {/* View-only menu: no + column, so the names and prices use the full width. */}
+      {(props.canOrder || !available) && (
+        <div className="flex min-w-9 shrink-0 justify-end">
+          {available ? (
+            dishControl(props)
+          ) : (
+            // No picture in this view, so the label stands where the + would be.
+            <span className="rounded-md bg-copper-700 px-2 py-1 text-[0.625rem] font-bold uppercase tracking-[0.1em] text-white">
+              Sold out
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

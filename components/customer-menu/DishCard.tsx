@@ -16,6 +16,8 @@ import { formatPrice, priceSummary } from "./price";
 export interface DishProps {
   item: MenuItem;
   qty: number;
+  /** False where the restaurant has no ordering from phones: the menu is only to look at, so no + or counter. */
+  canOrder: boolean;
   onSelect: (item: MenuItem) => void;
   onAdd: (item: MenuItem) => void;
   onChange: (item: MenuItem, qty: number) => void;
@@ -126,10 +128,10 @@ export function PriceText({ item, available }: { item: MenuItem; available: bool
 }
 
 export function dishControl(
-  { item, qty, onSelect, onAdd, onChange }: DishProps,
+  { item, qty, canOrder, onSelect, onAdd, onChange }: DishProps,
   className?: string,
 ) {
-  if (item.isAvailable === false) return null;
+  if (!canOrder || item.isAvailable === false) return null;
   return (
     <AddControl
       name={item.name}

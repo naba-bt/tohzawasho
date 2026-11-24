@@ -51,12 +51,26 @@ export async function GET() {
 
     const { data: businessRows, error: businessError } = await supabaseAdmin
       .from("business_information")
-      .select("user_id, business_type, location, logo_url, cover_photo_url, description")
+      .select("id, user_id, business_type, location, logo_url, cover_photo_url, description")
       .in("user_id", (profiles ?? []).map((p) => p.id));
 
     if (businessError) {
       throw new Error("Failed to fetch restaurants data");
     }
+
+    // Which restaurants have customer ordering switched on (no settings row means off).
+    const { data: settingsRows, error: settingsError } = await supabaseAdmin
+      .from("business_settings")
+      .select("business_id, customer_ordering_enabled")
+      .in("business_id", (businessRows ?? []).map((b) => b.id));
+
+    if (settingsError) {
+      throw new Error("Failed to fetch restaurants data");
+    }
+
+    const orderingByBusiness = new Map(
+      (settingsRows ?? []).map((s) => [s.business_id, s.customer_ordering_enabled === true]),
+    );
 
     const businessByUser = new Map((businessRows ?? []).map((b) => [b.user_id, b]));
     const restaurants = (profiles ?? [])
@@ -84,6 +98,11 @@ export async function GET() {
 
         return {
           id: restaurant.id,
+          // The business, which is what the platform's per-restaurant features are keyed by.
+          businessId: businessInfo?.id ?? null,
+          customerOrdering: businessInfo?.id
+            ? orderingByBusiness.get(businessInfo.id) === true
+            : false,
           businessName: restaurant.business_name,
           ownerName: restaurant.business_name, // Using business name as owner name for now
           email: emailMap.get(restaurant.id) || "",
