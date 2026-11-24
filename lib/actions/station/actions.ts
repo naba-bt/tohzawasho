@@ -12,10 +12,12 @@ import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import {
+  readStationCancellations,
   readStationQueue,
   serveReadyLines,
   unserveLines,
   type Station,
+  type StationCancellation,
   type StationTicket,
 } from "@/lib/orders/service";
 
@@ -52,11 +54,18 @@ function invalidate(businessId: string) {
 
 export async function getStationQueue(
   station?: Station,
-): Promise<{ success: true; station: Station; tickets: StationTicket[] } | { success: false; error: string }> {
+): Promise<
+  | { success: true; station: Station; tickets: StationTicket[]; cancelled: StationCancellation[] }
+  | { success: false; error: string }
+> {
   try {
     const caller = await stationCaller(station);
     if ("error" in caller) return { success: false, error: caller.error };
-    return { success: true, station: caller.station, tickets: await readStationQueue(caller.businessId, caller.station) };
+    const [tickets, cancelled] = await Promise.all([
+      readStationQueue(caller.businessId, caller.station),
+      readStationCancellations(caller.businessId, caller.station),
+    ]);
+    return { success: true, station: caller.station, tickets, cancelled };
   } catch (error) {
     console.error("Error reading station queue:", error);
     return { success: false, error: "Failed to load the queue" };

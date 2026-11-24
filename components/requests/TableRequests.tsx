@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import WriteOffDialog from "./WriteOffDialog";
 import {
   answerFirstOrder,
   answerJoin,
@@ -29,6 +30,8 @@ import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
+import { money } from "@/lib/utils/write-off";
+import type { StaffSession } from "@/lib/sessions/service";
 import { blockedLeftText, endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
@@ -37,9 +40,6 @@ const REFRESH_MS = 15_000;
 const UNDO_TOAST_MS = 8_000;
 
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
-
-const money = (n: number) => `Nu. ${n.toFixed(2)}`;
-
 
 export type RequestsState = { count: number; visible: boolean };
 
@@ -61,6 +61,8 @@ export default function TableRequests({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  // The table whose bill the owner is about to cancel and write off (the dialog shows the amount and asks why)
+  const [writeOff, setWriteOff] = useState<StaffSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const seen = useRef<Set<string> | null>(null);
   // Only the newest refresh may change the screen: an answer's reload and a stream's reload can overlap, and
@@ -439,18 +441,8 @@ export default function TableRequests({
                 >
                   Close
                 </Secondary>
-                <Secondary
-                  disabled={busy === s.session_id}
-                  onClick={() =>
-                    setConfirm({
-                      title: `Reset Table ${s.table_number}?`,
-                      description: "Removes every order on this table (the kitchen, the bar and the Tables screen clear at once, and nothing is charged), closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
-                      label: "Reset the table",
-                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true }), `Table ${s.table_number} reset`),
-                    })
-                  }
-                >
-                  Reset
+                <Secondary disabled={busy === s.session_id} onClick={() => setWriteOff(s)}>
+                  Cancel and write off unpaid bill
                 </Secondary>
               </div>
             </article>
@@ -488,6 +480,20 @@ export default function TableRequests({
             ))}
           </div>
         </section>
+      )}
+
+      {writeOff && (
+        <WriteOffDialog
+          tableNumber={writeOff.table_number}
+          tab={writeOff.tab}
+          onCancel={() => setWriteOff(null)}
+          onConfirm={(note) => {
+            const s = writeOff;
+            setWriteOff(null);
+            // the amount sent is the one the dialog showed: the server refuses if the bill is different by now
+            void answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true, note, expectedTotal: s.tab.total }), `Table ${s.table_number}: bill written off`);
+          }}
+        />
       )}
 
       <ConfirmDialog

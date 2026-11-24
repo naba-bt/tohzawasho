@@ -199,7 +199,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.removeGuest({ sessionId, guestNumber: 1 })).toMatchObject({ success: false });
       cache.tags.length = 0;
       expect(await actions.closeTable({ tableId: T1 })).toMatchObject({ success: false, reason: "not_found" });
-      expect(await actions.closeTable({ tableId: T1, reset: true })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0 })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
         .toEqual({ success: true, data: { orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [] } });
@@ -354,9 +354,44 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.nobodyAtThisTable({ tableId: T1 })).toMatchObject({ success: false, reason: "no_session" });
 
       expect(await actions.closeTable({ tableId: "nope" })).toMatchObject({ success: false });
-      const reset = await actions.closeTable({ tableId: T1, reset: true });
+      const reset = await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0 });
       expect(reset).toMatchObject({ success: true });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rows[0].n).toBe(0);
+    });
+
+    // #100 (F15): a reset writes the unpaid bill off, so it needs a reason and the amount the owner was shown.
+    it("writes a bill off only with a reason and the amount that was shown, and refuses (changing nothing) otherwise", async () => {
+      await openTable();
+      const shown = await actions.getSessionBoard();
+      if (!shown.success) throw new Error(shown.error);
+      const { total } = shown.data.sessions[0].tab;
+      expect(total).toBeGreaterThan(0);
+      const untouched = async () => {
+        expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "open" }]);
+        expect((await db.query(`SELECT payment_status FROM public.orders`)).rows).toEqual([{ payment_status: "pending" }]);
+        expect((await db.query(`SELECT 1 FROM public.table_session_events WHERE kind = 'table_reset'`)).rowCount).toBe(0);
+      };
+
+      for (const bad of [{}, { note: "" }, { note: "  " }, { note: "ab" }, { note: "x".repeat(201) }]) {
+        expect(await actions.closeTable({ tableId: T1, reset: true, expectedTotal: total, ...bad })).toMatchObject({ success: false, error: expect.stringMatching(/why/i) });
+      }
+      for (const bad of [{}, { expectedTotal: -1 }, { expectedTotal: Number.NaN }, { expectedTotal: "230" as unknown as number }]) {
+        expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left", ...bad })).toMatchObject({ success: false, error: expect.stringMatching(/reload/i) });
+      }
+      // the bill is not the one the owner saw: told in plain words, nothing changed
+      expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left", expectedTotal: total - 50 })).toMatchObject({
+        success: false,
+        error: expect.stringContaining(`it is now Nu. ${total.toFixed(2)}`),
+      });
+      await untouched();
+
+      // with both, the write-off goes through and is recorded under the owner's name (the reason tidied)
+      cache.tags.length = 0;
+      expect(await actions.closeTable({ tableId: T1, reset: true, note: "  Guests left   without paying ", expectedTotal: total })).toMatchObject({ success: true });
+      expect(cache.tags.length).toBeGreaterThan(0);
+      const [event] = (await db.query(`SELECT actor_user_id, detail FROM public.table_session_events WHERE kind = 'table_reset'`)).rows;
+      expect(event.actor_user_id).toBe(USER_A);
+      expect(event.detail).toMatchObject({ note: "Guests left without paying", amount: total });
     });
 
     it("lists a phone blocked by 'Nobody here', lets it back in without touching anything else, and only for the owner's own table", async () => {

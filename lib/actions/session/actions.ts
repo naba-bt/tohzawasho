@@ -28,6 +28,7 @@ import {
   type StaffSession,
 } from "@/lib/sessions/service";
 import { nobodyAtTable, writeOffTab } from "@/lib/sessions/tab";
+import { cleanWriteOffNote, money, WRITE_OFF_NOTE_MAX, WRITE_OFF_NOTE_MIN } from "@/lib/utils/write-off";
 
 export type SessionActionResult<T = object> =
   | { success: true; data: T }
@@ -258,17 +259,39 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
 
 // Close the table's session, or reset it. A reset also lets blocked phones back, takes away every
 // earlier party's right to continue the old tab (plan 7.4) and wipes the table's orders; a close leaves
-// all of that as it is.
-export async function closeTable(data: { tableId: string; reset?: boolean }): Promise<SessionActionResult<{ closed: boolean }>> {
+// all of that as it is. A reset is "cancel and write off the unpaid bill", so it needs the owner's reason and
+// the amount they saw when they confirmed (the bill may have grown since; the service then changes nothing).
+export async function closeTable(data: {
+  tableId: string;
+  reset?: boolean;
+  note?: string;
+  expectedTotal?: number;
+}): Promise<SessionActionResult<{ closed: boolean }>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
+    let note: string | undefined;
+    let expectedTotal: number | undefined;
+    if (data.reset) {
+      const clean = cleanWriteOffNote(data.note);
+      if (!clean) {
+        return { success: false, error: `Write why the bill is being written off (${WRITE_OFF_NOTE_MIN} to ${WRITE_OFF_NOTE_MAX} characters).` };
+      }
+      if (typeof data.expectedTotal !== "number" || !Number.isFinite(data.expectedTotal) || data.expectedTotal < 0) {
+        return { success: false, error: "Reload the screen and try again: it did not say which bill was being written off." };
+      }
+      note = clean;
+      expectedTotal = data.expectedTotal;
+    }
     // Another restaurant's table is "not found" here like everywhere else, and changes nothing.
     const mine = await pool.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`, [data.tableId, who.businessId]);
     if (!mine.rowCount) return refused({ ok: false, reason: "not_found" });
-    const result = await closeTableSession({ ...who, tableId: data.tableId, reason: data.reset ? "owner_reset" : "owner_closed" });
+    const result = await closeTableSession({ ...who, tableId: data.tableId, reason: data.reset ? "owner_reset" : "owner_closed", note, expectedTotal });
     if (result.busy) return { success: false, error: "This table's order is being changed just now. Try again in a moment." };
+    if (result.changed) {
+      return { success: false, error: `The bill changed while you were looking: it is now ${money(result.changed.total)}. Nothing was written off. Check it and try again.` };
+    }
     invalidate(who.businessId);
     return { success: true, data: { closed: result.closed } };
   } catch (error) {

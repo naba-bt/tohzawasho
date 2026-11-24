@@ -548,7 +548,7 @@ export async function placeAcceptedCustomerLines(
 // Runs inside the caller's transaction. Returns the number of lines cancelled.
 export async function cancelTableLines(
   client: PoolClient,
-  input: { businessId: string; tableId: string; reason: string },
+  input: { businessId: string; tableId: string; reason: string; cancelledBy?: string },
 ): Promise<{ ok: true; cancelled: number } | ServiceError> {
   const orders = await client.query<{ id: string }>(
     `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
@@ -561,9 +561,9 @@ export async function cancelTableLines(
     if (conflict) return conflict;
     const result = await client.query(
       `UPDATE public.order_items
-          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3, cancelled_by = $4
         WHERE business_id = $1 AND order_id = $2 AND status <> 'cancelled'`,
-      [input.businessId, id, input.reason],
+      [input.businessId, id, input.reason, input.cancelledBy ?? null],
     );
     cancelled += result.rowCount ?? 0;
     await refreshOrder(client, input.businessId, id);
@@ -1117,6 +1117,54 @@ export async function readStationQueue(
     });
   }
   return tickets;
+}
+
+// How long a station screen keeps telling the cooks that a table's dishes were cancelled by the owner.
+export const CANCELLATION_NOTICE_MINUTES = 15;
+
+// One table whose dishes the owner cancelled (a write-off), as the station that was making them sees it:
+// the dishes it had not finished, so a cook stops making them instead of finding them gone.
+export type StationCancellation = {
+  order_id: string;
+  table_number: string;
+  cancelled_at: string;
+  lines: Array<{ id: string; item_name: string; size_name: string; quantity: number; started: boolean }>;
+};
+
+// The dishes of this station cancelled by a write-off in the last CANCELLATION_NOTICE_MINUTES, newest table
+// first. A dish already served is left out: nobody is cooking it. `started` is a dish that was already being made.
+export async function readStationCancellations(businessId: string, station: Station): Promise<StationCancellation[]> {
+  const { rows } = await pool.query<{
+    id: string;
+    order_id: string;
+    item_name: string;
+    size_name: string;
+    quantity: number;
+    started: boolean;
+    cancelled_at: string | Date;
+    table_number: string;
+  }>(
+    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.cancelled_at,
+            (i.preparing_started_at IS NOT NULL) AS started,
+            coalesce(t.table_number, '?') AS table_number
+       FROM public.order_items i
+       JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+      WHERE i.business_id = $1 AND i.station = $2
+        AND i.status = 'cancelled' AND i.cancel_reason = 'table_reset' AND i.served_at IS NULL
+        AND i.cancelled_at > now() - make_interval(mins => $3)
+      ORDER BY i.cancelled_at DESC, i.seq`,
+    [businessId, station, CANCELLATION_NOTICE_MINUTES],
+  );
+  const byOrder = new Map<string, StationCancellation>();
+  for (const row of rows) {
+    const entry =
+      byOrder.get(row.order_id) ??
+      { order_id: row.order_id, table_number: row.table_number, cancelled_at: isoOf(row.cancelled_at), lines: [] };
+    entry.lines.push({ id: row.id, item_name: row.item_name, size_name: row.size_name, quantity: row.quantity, started: row.started });
+    byOrder.set(row.order_id, entry);
+  }
+  return [...byOrder.values()];
 }
 
 // A customer's send has an undo time after it was sent (plan 9.2, S48): its lines are "just sent" and

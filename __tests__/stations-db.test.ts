@@ -596,4 +596,48 @@ suite("stations (real database)", () => {
       expect(rows[0].n).toBe(2);
     });
   });
+
+  // #100 (F15): an owner's write-off cancels the table's dishes; the station that was making them is told, instead of
+  // finding them gone. Only that station's dishes, only a write-off (cancel_reason 'table_reset'), only for a while.
+  describe("dishes cancelled by a write-off, as the station sees them", () => {
+    const wipe = (orderId: string, extra = "") =>
+      db.query(
+        `UPDATE public.order_items SET status = 'cancelled', cancelled_at = now(), cancel_reason = 'table_reset' WHERE order_id = $1 ${extra}`,
+        [orderId],
+      );
+
+    it("lists the table's dishes for the station that makes them, and says which were already being made", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 2), line(BEER, BEER_R, "Red Panda", 1)], TABLES[0]);
+      await db.query(`UPDATE public.order_items SET status = 'preparing', preparing_started_at = now() WHERE order_id = $1 AND station = 'kitchen'`, [order.id]);
+      await wipe(order.id);
+      const kitchen = await service.readStationCancellations(BIZ_A, "kitchen");
+      expect(kitchen).toHaveLength(1);
+      expect(kitchen[0]).toMatchObject({ order_id: order.id, table_number: "T1" });
+      expect(kitchen[0].lines).toEqual([expect.objectContaining({ item_name: "Pork Momo", quantity: 2, started: true })]);
+      const bar = await service.readStationCancellations(BIZ_A, "bar");
+      expect(bar[0].lines).toEqual([expect.objectContaining({ item_name: "Red Panda", quantity: 1, started: false })]);
+    });
+
+    it("leaves out a served dish, a dish cancelled for another reason, an old write-off and another restaurant", async () => {
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 1), line(MOMO, MOMO_R, "Pork Momo", 3)], TABLES[0]);
+      await db.query(`UPDATE public.order_items SET status = 'served', served_at = now() WHERE order_id = $1 AND quantity = 1`, [order.id]);
+      await wipe(order.id);
+      // the served one is not listed; the 3 portions that were still in play are
+      expect((await service.readStationCancellations(BIZ_A, "kitchen"))[0].lines.map((l) => l.quantity)).toEqual([3]);
+      // not for another restaurant
+      expect(await service.readStationCancellations(BIZ_B, "kitchen")).toEqual([]);
+      // not once the notice window has passed
+      await db.query(`UPDATE public.order_items SET cancelled_at = now() - make_interval(mins => $1)`, [service.CANCELLATION_NOTICE_MINUTES + 1]);
+      expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+      // not a dish the owner cancelled one by one
+      await db.query(`UPDATE public.order_items SET cancelled_at = now(), cancel_reason = 'owner'`);
+      expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+    });
+
+    it("is empty when nothing was written off", async () => {
+      await placed([line(MOMO, MOMO_R, "Pork Momo", 1)], TABLES[0]);
+      expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+    });
+  });
 });

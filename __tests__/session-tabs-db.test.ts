@@ -443,6 +443,69 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
       });
 
+      // #100 (F15): the wipe leaves the order at Nu. 0, so what was thrown away is recorded with who and why.
+      describe("records what it throws away", () => {
+        const events = async () =>
+          (await db.query(`SELECT actor_user_id, session_id, detail FROM public.table_session_events WHERE kind = 'table_reset'`)).rows;
+
+        it("keeps the owner's reason, the amount and the dishes in the audit trail, with who did it", async () => {
+          const { orderId } = await openTable();
+          await db.query(`UPDATE public.order_items SET status = 'preparing', preparing_started_at = now() WHERE order_id = $1`, [orderId]);
+          const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left without paying", expectedTotal: 230 });
+          expect(result).toEqual({ closed: true });
+          const rows = await events();
+          expect(rows).toHaveLength(1);
+          expect(rows[0].actor_user_id).toBe(USER_A);
+          expect(rows[0].session_id).not.toBeNull();
+          expect(rows[0].detail).toEqual({
+            tableId: T1,
+            note: "Guests left without paying",
+            amount: 230,
+            dishes: { waiting: 0, preparing: 2, ready: 0, served: 0 },
+          });
+          // the order itself still ends at Nu. 0, written off by this owner; every line says who cancelled it
+          expect(Number((await order(orderId)).total)).toBe(0);
+          expect((await db.query(`SELECT written_off_by FROM public.orders WHERE id = $1`, [orderId])).rows[0].written_off_by).toBe(USER_A);
+          expect((await db.query(`SELECT cancelled_by FROM public.order_items WHERE order_id = $1`, [orderId])).rows.map((r) => r.cancelled_by)).toEqual([USER_A]);
+        });
+
+        it("counts served and waiting dishes apart, in portions", async () => {
+          const { orderId } = await openTable();
+          await db.query(`UPDATE public.order_items SET status = 'served', served_at = now() WHERE order_id = $1`, [orderId]);
+          await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Owner's own meal" });
+          expect((await events())[0].detail).toMatchObject({ amount: 230, dishes: { waiting: 0, preparing: 0, ready: 0, served: 2 } });
+        });
+
+        it("changes nothing when the bill is not the amount the owner saw", async () => {
+          const { orderId } = await openTable();
+          const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 100 });
+          expect(result).toEqual({ closed: false, changed: { total: 230 } });
+          expect((await db.query(`SELECT status FROM public.order_items WHERE order_id = $1`, [orderId])).rows).toEqual([{ status: "pending" }]);
+          expect((await order(orderId)).payment_status).toBe("pending");
+          expect((await sessionRow()).status).toBe("open");
+          expect(await events()).toEqual([]);
+        });
+
+        it("goes ahead when the bill is the amount the owner saw", async () => {
+          const { orderId } = await openTable();
+          expect(await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230 })).toEqual({ closed: true });
+          expect((await order(orderId)).payment_status).toBe("written_off");
+        });
+
+        it("a plain close records no write-off", async () => {
+          await openTable();
+          await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+          expect(await events()).toEqual([]);
+        });
+
+        it("shows the owner's board the bill and the dishes before anything is thrown away", async () => {
+          const { orderId } = await openTable();
+          await db.query(`UPDATE public.order_items SET status = 'ready', ready_at = now() WHERE order_id = $1`, [orderId]);
+          const [live] = await sessions.readStaffSessions(BIZ_A);
+          expect(live.tab).toEqual({ total: 230, waiting: 0, preparing: 0, ready: 2, served: 0 });
+        });
+      });
+
       it("a plain close leaves the bill and the lines alone", async () => {
         const { orderId } = await openTable();
         await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });

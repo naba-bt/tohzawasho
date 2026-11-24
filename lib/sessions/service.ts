@@ -16,6 +16,7 @@ import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
 import { cancelTableLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
+import type { TabLines } from "@/lib/utils/write-off";
 
 export type CloseReason =
   | "paid"
@@ -291,18 +292,40 @@ export async function lockSessionOrderFirst(
 // called an empty tab after the order has been locked and reconciled: an order the previous app
 // version created, or changed after its rows were made, still has dishes in its JSON that no line row
 // shows yet, and clearing it would lose the bill.
-export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string): Promise<void> {
+export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string, userId?: string | null): Promise<void> {
   const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
   if (!reconciled) return;
   await db.query(
     `UPDATE public.orders o
         SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty',
+            written_off_by = coalesce($3::uuid, o.written_off_by),
             items = '[]'::jsonb, subtotal = 0, total = 0, updated_at = now()
       WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'
         AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id AND i.status <> 'cancelled')
         AND public.order_lines_fingerprint_json(o.items) = public.order_lines_fingerprint_rows(o.id)`,
-    [businessId, tableId],
+    [businessId, tableId, userId ?? null],
   );
+}
+
+// What an open tab at a table holds right now: its total, and its dishes by where they are (in portions). The
+// owner's write-off dialog shows it, and the write-off records it, because the wipe itself leaves the order at
+// Nu. 0 with nothing on it. Held lines (a large order still waiting for approval) are not charged and not counted.
+const TAB_AT_STAKE_SQL = `
+  SELECT coalesce(max(o.total), 0)::float8 AS total,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'pending'), 0)::int AS waiting,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'preparing'), 0)::int AS preparing,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'ready'), 0)::int AS ready,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'served'), 0)::int AS served
+    FROM public.orders o
+    LEFT JOIN public.order_items i ON i.order_id = o.id AND i.business_id = o.business_id
+   WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'`;
+
+export type TabAtStake = { total: number } & TabLines;
+
+export async function readTabAtStake(db: Db, businessId: string, tableId: string): Promise<TabAtStake> {
+  const { rows } = await db.query<TabAtStake>(TAB_AT_STAKE_SQL, [businessId, tableId]);
+  const r = rows[0];
+  return { total: Number(r?.total ?? 0), waiting: r?.waiting ?? 0, preparing: r?.preparing ?? 0, ready: r?.ready ?? 0, served: r?.served ?? 0 };
 }
 
 // Close a session whose time has run out, for the reason the database gives (draft_ended, idle or
@@ -974,12 +997,14 @@ export type StaffSession = {
   captain_guest_number: number | null;
   // "Nobody at this table?" is offered for two minutes after the first order was accepted
   can_check_nobody: boolean;
+  // What is on the table's open bill: the owner's write-off dialog shows it, so nothing is thrown away unseen
+  tab: TabAtStake;
 };
 
 // Live sessions for the owner's tables screen. A draft is not shown to staff (nothing in it is theirs
 // to see yet), so only awaiting and open sessions appear, and only as guest numbers.
 export async function readStaffSessions(businessId: string): Promise<StaffSession[]> {
-  const { rows } = await pool.query<StaffSession>(
+  const { rows } = await pool.query<Omit<StaffSession, "tab">>(
     `SELECT s.id AS session_id, s.table_id, coalesce(t.table_number, '?') AS table_number, s.status,
             coalesce((SELECT array_agg(d.guest_number ORDER BY d.guest_number)
                         FROM public.table_session_devices d
@@ -992,7 +1017,8 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
       ORDER BY t.table_number`,
     [businessId, NOBODY_THERE_MINUTES],
   );
-  return rows;
+  // a table has one open bill, so this is one small read per live table
+  return Promise.all(rows.map(async (row) => ({ ...row, tab: await readTabAtStake(pool, businessId, row.table_id) })));
 }
 
 export type BlockedTable = {
@@ -1043,19 +1069,42 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
 // the kitchen's and bar's queues and the Tables tab empty at once, and the tab is written off at Nu. 0.
 // A plain close leaves the blocked browsers and the bill as they are. `busy` is a reset that changed
 // nothing because the tab could not be brought up to date just now.
+//
+// A reset throws a bill away, so it records what was thrown away and why: `note` is the owner's reason, and the
+// audit row "table_reset" keeps it with the amount and the dishes on the bill (the order itself ends at Nu. 0).
+// When `expectedTotal` is given it is the amount the owner saw before confirming; if the bill is different by
+// now (a new round came in) nothing is changed and `changed` says what the bill is, so the owner looks again.
 export async function closeTableSession(input: {
   businessId: string;
   tableId: string;
   userId: string;
   reason: "owner_closed" | "owner_reset";
-}): Promise<{ closed: boolean; busy?: boolean }> {
+  note?: string;
+  expectedTotal?: number;
+}): Promise<{ closed: boolean; busy?: boolean; changed?: { total: number } }> {
   return withTransaction(async (db) => {
     const session = await liveSession(db, input.tableId, true);
     const reset = input.reason === "owner_reset";
     if (reset) {
       // the table's orders are already locked by liveSession (order before session)
-      const wiped = await cancelTableLines(db, { businessId: input.businessId, tableId: input.tableId, reason: "table_reset" });
+      const tab = await readTabAtStake(db, input.businessId, input.tableId);
+      if (input.expectedTotal !== undefined && Math.abs(tab.total - input.expectedTotal) > 0.005) {
+        return { closed: false, changed: { total: tab.total } };
+      }
+      const wiped = await cancelTableLines(db, {
+        businessId: input.businessId,
+        tableId: input.tableId,
+        reason: "table_reset",
+        cancelledBy: input.userId,
+      });
       if (!wiped.ok) return { closed: false, busy: true };
+      await audit(db, {
+        businessId: input.businessId,
+        sessionId: session && session.business_id === input.businessId ? session.id : null,
+        userId: input.userId,
+        kind: "table_reset",
+        detail: { tableId: input.tableId, note: input.note ?? null, amount: tab.total, dishes: { waiting: tab.waiting, preparing: tab.preparing, ready: tab.ready, served: tab.served } },
+      });
     }
     let closed = false;
     if (session && session.business_id === input.businessId) {
@@ -1065,7 +1114,7 @@ export async function closeTableSession(input: {
     }
     if (reset) {
       // the wipe left the tab empty, so it is written off whether or not a session was live to close
-      await writeOffEmptyTab(db, input.businessId, input.tableId);
+      await writeOffEmptyTab(db, input.businessId, input.tableId, input.userId);
       // "Intended to revoke access: no recovery" (7.4): also for the idle-closed sessions that came before
       // this one, and for any request to resume them, whether or not there was a live session just now
       await db.query(
