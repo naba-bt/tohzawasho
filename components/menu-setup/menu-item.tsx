@@ -245,7 +245,7 @@ export function MenuItemCard({
                               e.stopPropagation();
                               triggerImageUpload();
                             }}
-                            className="absolute -top-1 -right-1 w-6 h-6 bg-primary text-white rounded-full flex items-center justify-center text-xs hover:bg-primary/90"
+                            className="absolute -top-1 -right-1 w-6 h-6 bg-primary-strong text-white rounded-full flex items-center justify-center text-xs hover:bg-copper-800"
                           >
                             <Edit className="w-3 h-3" />
                           </button>

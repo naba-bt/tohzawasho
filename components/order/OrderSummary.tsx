@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Edit, CheckCircle, ChevronDown } from "lucide-react";
+import { AlertCircle, Edit, CheckCircle, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
@@ -115,7 +115,7 @@ export default function OrderSummary({
         <Button
           onClick={serveAllReady}
           disabled={serving}
-          className="mb-3 h-12 w-full rounded-xl bg-green-600 text-base font-semibold text-white hover:bg-green-700"
+          className="mb-3 h-12 w-full rounded-xl bg-copper-900 text-base font-semibold text-white hover:bg-[#46290f]"
         >
           Serve all ready ({readyCount})
         </Button>
@@ -162,6 +162,7 @@ export default function OrderSummary({
                 initialStatus={item.status}
                 role={role}
                 label={`${quantity} \u00d7 ${item.item_name}`}
+                itemName={item.item_name}
               />
             </div>
 
@@ -250,7 +251,7 @@ export default function OrderSummary({
           <div className="flex gap-2">
             <Button
               variant="outline"
-              className="flex-1 border-primary text-primary"
+              className="flex-1 border-primary text-primary-ink"
               onClick={onEdit}
             >
               <Edit className="h-4 w-4 mr-1.5" />
@@ -259,9 +260,10 @@ export default function OrderSummary({
 
             {isOwner && (
               <Button
-                className="flex-1 bg-primary hover:bg-primary/90 text-white disabled:opacity-50"
+                className="flex-1"
                 onClick={() => setShowPayConfirm(true)}
                 disabled={!allServed}
+                aria-describedby={!allServed ? `paid-reason-${order.id}` : undefined}
               >
                 <CheckCircle className="h-4 w-4 mr-1.5" />
                 {"Paid"}
@@ -269,9 +271,12 @@ export default function OrderSummary({
             )}
           </div>
           {isOwner && !allServed && (
-            <p className="text-xs text-muted-foreground mt-2 text-center">
-              {unservedCount} item{unservedCount !== 1 ? "s" : ""} not yet
-              served
+            <p
+              id={`paid-reason-${order.id}`}
+              className="mt-2 flex items-center justify-center gap-1.5 text-sm text-muted-foreground"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {unservedCount} item{unservedCount !== 1 ? "s" : ""} not served yet
             </p>
           )}
         </>

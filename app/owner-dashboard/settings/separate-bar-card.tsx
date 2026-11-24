@@ -4,22 +4,22 @@
 // goes to the kitchen and the choice of categories is hidden. Lines already in a queue keep the
 // station they were placed with; only new orders follow a change here.
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useId, useState, useTransition } from "react";
 import { Beer } from "lucide-react";
 import toast from "react-hot-toast";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/shadcn-button";
+import { SaveRow, SettingsSection, ToggleSwitch } from "./settings-section";
 import {
   getStationSettings,
   updateStationSettings,
   type StationSettings,
 } from "@/lib/actions/settings/actions";
 
-export default function SeparateBarCard() {
+export default function SeparateBarCard({ variant = "page" }: { variant?: "page" | "card" }) {
   const [settings, setSettings] = useState<StationSettings | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [isPending, startTransition] = useTransition();
+  const switchLabelId = useId();
 
   useEffect(() => {
     getStationSettings().then((result) => {
@@ -62,49 +62,42 @@ export default function SeparateBarCard() {
   };
 
   return (
-    <Card className="p-6">
-      <div className="flex items-center gap-2 mb-4">
-        <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-          <Beer className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h2 className="font-semibold text-base">Separate bar</h2>
-          <p className="text-xs text-muted-foreground">
-            Drinks go to their own bar screen instead of the kitchen
-          </p>
-        </div>
-      </div>
-
+    <SettingsSection
+      variant={variant}
+      icon={<Beer className="h-5 w-5" />}
+      title="Separate bar"
+      description="Drinks go to their own bar screen instead of the kitchen."
+    >
       {error && <p className="text-destructive text-sm">{error}</p>}
       {!settings && !error && <div className="h-16 bg-muted animate-pulse rounded" />}
 
       {settings && (
         <div className="space-y-4">
-          <label className="flex items-center justify-between gap-4">
-            <span className="text-sm">My restaurant has a separate bar</span>
-            <input
-              type="checkbox"
-              role="switch"
+          <div className="flex items-center justify-between gap-4">
+            <span id={switchLabelId} className="text-sm">
+              My restaurant has a separate bar
+            </span>
+            <ToggleSwitch
               checked={settings.separate_bar}
-              onChange={toggleBar}
-              className="h-5 w-9 accent-primary"
+              onCheckedChange={toggleBar}
+              aria-labelledby={switchLabelId}
             />
-          </label>
+          </div>
 
           {settings.separate_bar && (
-            <div>
-              <p className="text-sm font-medium mb-2">Which categories does the bar make?</p>
+            <fieldset>
+              <legend className="text-sm font-medium mb-1">Which categories does the bar make?</legend>
               {settings.categories.length === 0 && (
-                <p className="text-xs text-muted-foreground">No categories yet</p>
+                <p className="text-xs text-muted-foreground">No categories yet. Add some on the Menu page.</p>
               )}
-              <div className="space-y-1">
+              <div>
                 {settings.categories.map((c) => (
-                  <label key={c.id} className="flex items-center gap-2 text-sm">
+                  <label key={c.id} className="flex min-h-11 items-center gap-3 text-sm">
                     <input
                       type="checkbox"
                       checked={c.station === "bar"}
                       onChange={() => toggleCategory(c.id)}
-                      className="accent-primary"
+                      className="h-5 w-5 accent-primary"
                     />
                     {c.name}
                   </label>
@@ -113,14 +106,12 @@ export default function SeparateBarCard() {
               <p className="text-xs text-muted-foreground mt-2">
                 Dishes already in a queue stay where they are; new orders follow this.
               </p>
-            </div>
+            </fieldset>
           )}
 
-          <Button onClick={save} disabled={isPending || !dirty} className="w-full">
-            {isPending ? "Saving..." : "Save bar settings"}
-          </Button>
+          <SaveRow dirty={dirty} pending={isPending} label="Save bar settings" onClick={save} />
         </div>
       )}
-    </Card>
+    </SettingsSection>
   );
 }

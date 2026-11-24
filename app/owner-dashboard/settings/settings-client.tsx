@@ -5,9 +5,12 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { Save, Percent } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { Percent } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
+import { SaveRow, SettingsSection } from "./settings-section";
 import FloatingLabelInput from "@/components/floating-label-input";
 import {
   getTaxSettings,
@@ -37,6 +40,8 @@ const schema = z.object({
 });
 
 type FormData = z.infer<typeof schema>;
+
+const SUBTITLE = "Tax, bar, practice mode, guest ordering and payment QR";
 
 export default function SettingsClient({
   initialSettings,
@@ -114,103 +119,108 @@ export default function SettingsClient({
 
   if (isLoading) {
     return (
-      <div className="p-4 max-w-lg space-y-4">
-        <div className="h-8 w-40 bg-muted animate-pulse rounded" />
-        <div className="h-40 bg-muted animate-pulse rounded-xl" />
-      </div>
+      <PageShell>
+        <div aria-busy="true" className="space-y-6">
+          <PageHeader title="Settings" description={SUBTITLE} />
+          <span className="sr-only">Loading settings</span>
+          <div className="space-y-8">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="grid gap-5 lg:grid-cols-[minmax(0,17rem)_minmax(0,1fr)] lg:gap-12">
+                <div className="space-y-2">
+                  <Skeleton className="h-5 w-32" />
+                  <Skeleton className="h-4 w-56 max-w-full" />
+                </div>
+                <Skeleton className="h-28 max-w-xl rounded-xl" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </PageShell>
     );
   }
 
   if (error) {
     return (
-      <div className="p-4 max-w-lg">
-        <p className="text-destructive text-sm">{error}</p>
-        <Button variant="outline" onClick={loadSettings} className="mt-2">
-          Retry
-        </Button>
-      </div>
+      <PageShell>
+        <PageHeader title="Settings" description={SUBTITLE} />
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <p>{error}</p>
+          <Button variant="outline" onClick={loadSettings} className="mt-3">
+            Retry
+          </Button>
+        </div>
+      </PageShell>
     );
   }
 
   return (
-    <div className="p-4 max-w-lg space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-muted-foreground text-sm">
-          Configure tax rates applied to your restaurant orders
-        </p>
-        <Link href="/owner-dashboard/setup" className="mt-1 inline-block text-sm font-medium underline">
-          New here? Set up in 3 steps
-        </Link>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Settings"
+        description={SUBTITLE}
+        actions={
+          <Link
+            href="/owner-dashboard/setup"
+            className="inline-flex min-h-11 items-center text-sm font-medium text-primary-ink underline underline-offset-4"
+          >
+            New here? Set up in 3 steps
+          </Link>
+        }
+      />
 
-      {/* Tax Settings Card */}
-      <Card className="p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-            <Percent className="h-5 w-5 text-primary" />
-          </div>
-          <div>
-            <h2 className="font-semibold text-base">Tax & Charges</h2>
-            <p className="text-xs text-muted-foreground">
-              Rates are pre-filled when placing orders and can be adjusted per
-              order
-            </p>
-          </div>
-        </div>
+      <div className="divide-y">
+        <SettingsSection
+          icon={<Percent className="h-5 w-5" />}
+          title="Tax and charges"
+          description="Rates are pre-filled when placing orders and can be adjusted per order."
+        >
+          <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 pt-3">
+            <div className="space-y-1">
+              <FloatingLabelInput
+                label="GST rate (%)"
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={gstRateValue}
+                error={errors.gst_rate?.message}
+                {...register("gst_rate")}
+              />
+              <p className="px-1 text-xs text-muted-foreground">
+                Goods and Services Tax applied to the subtotal
+              </p>
+            </div>
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div className="space-y-1">
-            <FloatingLabelInput
-              label="GST Rate (%)"
-              type="number"
-              step="0.1"
-              min="0"
-              max="100"
-              value={gstRateValue}
-              error={errors.gst_rate?.message}
-              {...register("gst_rate")}
-            />
-            <p className="text-xs text-muted-foreground px-1">
-              Goods and Services Tax applied to the subtotal
-            </p>
-          </div>
+            <div className="space-y-1">
+              <FloatingLabelInput
+                label="Service charge rate (%)"
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                value={serviceChargeRateValue}
+                error={errors.service_charge_rate?.message}
+                {...register("service_charge_rate")}
+              />
+              <p className="px-1 text-xs text-muted-foreground">
+                Service charge applied to the subtotal
+              </p>
+            </div>
 
-          <div className="space-y-1">
-            <FloatingLabelInput
-              label="Service Charge Rate (%)"
-              type="number"
-              step="0.1"
-              min="0"
-              max="100"
-              value={serviceChargeRateValue}
-              error={errors.service_charge_rate?.message}
-              {...register("service_charge_rate")}
-            />
-            <p className="text-xs text-muted-foreground px-1">
-              Service charge applied to the subtotal
-            </p>
-          </div>
-
-          <div className="pt-2">
-            <Button
+            <SaveRow
               type="submit"
-              disabled={isPending || !isDirty}
-              className="w-full"
-            >
-              <Save className="h-4 w-4 mr-2" />
-              {isPending ? "Saving..." : "Save Settings"}
-            </Button>
-          </div>
-        </form>
-      </Card>
+              dirty={isDirty}
+              pending={isPending}
+              label="Save tax settings"
+            />
+          </form>
+        </SettingsSection>
 
-      <SeparateBarCard />
-      <PracticeCard />
-      <CustomerOrderingCard />
-
-      <PaymentQrCard initial={initialPaymentQr} />
-    </div>
+        <SeparateBarCard />
+        <PracticeCard />
+        <CustomerOrderingCard />
+        <PaymentQrCard initial={initialPaymentQr} />
+      </div>
+    </PageShell>
   );
 }

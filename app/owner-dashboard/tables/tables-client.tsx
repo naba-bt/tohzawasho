@@ -7,9 +7,12 @@ import TableCard from "@/components/table/tableCard";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
-import { Plus, Search, X } from "lucide-react";
-import { TablesLoading } from "@/components/ui/dashboard-loading";
+import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
+import { Plus, Search, X, QrCode } from "lucide-react";
 import { TablesError } from "@/components/ui/dashboard-error";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
+import { TablesSkeleton } from "@/components/table/tables-skeleton";
 
 // Search only helps once the list is long enough to need it.
 const SEARCH_FROM = 9;
@@ -33,6 +36,38 @@ export default function TablesClient({
   const [showNewTable, setShowNewTable] = useState(false);
   const [query, setQuery] = useState("");
   const newTableRef = useRef<HTMLDivElement>(null);
+  // table id -> the pending bill total (occupied) or null (free). Empty until it has loaded, and left
+  // empty if it cannot load: the cards then simply show no status.
+  const [occupancy, setOccupancy] = useState<Record<string, number | null>>({});
+
+  const fetchOccupancy = useCallback(async () => {
+    try {
+      const result = await getTablesWithOrderStatus();
+      if (result.success && result.tables) {
+        const next: Record<string, number | null> = {};
+        for (const t of result.tables) {
+          next[t.id] = t.active_order ? Number(t.active_order.total) : null;
+        }
+        setOccupancy(next);
+      }
+    } catch (error) {
+      console.error("Error fetching table status:", error);
+    }
+  }, []);
+
+  // Status is read-only and refreshed when the page is opened, when the tab is shown again, and after
+  // an edit; it is not live.
+  useEffect(() => {
+    const first = setTimeout(fetchOccupancy, 0);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchOccupancy();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearTimeout(first);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [fetchOccupancy]);
 
   const fetchTables = useCallback(async () => {
     try {
@@ -81,6 +116,7 @@ export default function TablesClient({
   const handleTableUpdate = () => {
     setShowNewTable(false);
     fetchTables();
+    fetchOccupancy();
   };
 
   const searchTerm = query.trim().toLowerCase();
@@ -105,7 +141,7 @@ export default function TablesClient({
   }, [visibleTables]);
 
   if (isLoading) {
-    return <TablesLoading />;
+    return <TablesSkeleton />;
   }
 
   if (error) {
@@ -117,31 +153,24 @@ export default function TablesClient({
   const showGroupHeadings = groups.length > 1;
 
   return (
-    <div className="space-y-5 p-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold">
-            Table Management
-            {tables.length > 0 && (
-              <span className="rounded-full bg-muted px-2.5 py-0.5 text-sm font-medium text-muted-foreground">
-                {tables.length}
-              </span>
-            )}
-          </h1>
-          <p className="text-muted-foreground">
-            Create tables and generate QR codes for your restaurant
-          </p>
-        </div>
-        <Button
-          variant="default"
-          onClick={handleAddTable}
-          disabled={showNewTable}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Add Table
-        </Button>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Tables"
+        description="Add tables, then print a QR card for each one so guests can order from their seat."
+        count={tables.length > 0 ? tables.length : undefined}
+        actions={
+          tables.length > 0 ? (
+            <Button
+              variant="default"
+              onClick={handleAddTable}
+              disabled={showNewTable}
+            >
+              <Plus className="h-4 w-4" />
+              Add table
+            </Button>
+          ) : undefined
+        }
+      />
 
       {/* Search, once there are enough tables to need it */}
       {showSearch && (
@@ -160,7 +189,7 @@ export default function TablesClient({
               type="button"
               onClick={() => setQuery("")}
               aria-label="Clear search"
-              className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -179,18 +208,19 @@ export default function TablesClient({
       {groups.map((group) => (
         <section key={group.name || "tables"} className="space-y-2.5">
           {showGroupHeadings && (
-            <h2 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
               {group.name || "Tables"}
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium normal-case tracking-normal">
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
                 {group.items.length}
               </span>
             </h2>
           )}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(9rem,1fr))]">
+          <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]">
             {group.items.map((table) => (
               <TableCard
                 key={table.id}
                 table={table}
+                occupiedTotal={occupancy[table.id]}
                 onDelete={handleDeleteTable}
                 onUpdate={handleTableUpdate}
               />
@@ -205,22 +235,20 @@ export default function TablesClient({
         </div>
       )}
 
-      {!isLoading && tables.length === 0 && !showNewTable && (
-        <div className="text-center py-12">
-          <div className="max-w-md mx-auto">
-            <div className="w-16 h-16 mx-auto mb-4 bg-muted rounded-full flex items-center justify-center">
-              <Plus className="h-8 w-8 text-muted-foreground" />
+      {tables.length === 0 && !showNewTable && (
+        <div className="rounded-xl border border-dashed px-4 py-12 text-center">
+          <div className="mx-auto max-w-md">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-muted">
+              <QrCode className="h-7 w-7 text-muted-foreground" />
             </div>
-            <h3 className="text-lg font-semibold mb-2">
-              No tables created yet
-            </h3>
-            <p className="text-muted-foreground mb-4">
-              Start by creating your first table to generate QR codes for your
-              restaurant.
+            <h2 className="mb-1 text-lg font-semibold">No tables yet</h2>
+            <p className="mb-5 text-sm text-muted-foreground">
+              Add your first table to print its QR card. Guests scan it to see
+              your menu and order.
             </p>
             <Button variant="default" onClick={handleAddTable}>
-              <Plus className="h-4 w-4 mr-2" />
-              Create First Table
+              <Plus className="h-4 w-4" />
+              Add table
             </Button>
           </div>
         </div>
@@ -229,27 +257,23 @@ export default function TablesClient({
       {/* Instructions: open for a new restaurant, tucked away once there are many tables */}
       {tables.length > 0 && (
         <details
-          className="group rounded-lg bg-muted/50 p-4"
+          className="group rounded-lg bg-muted/50 px-4 py-2"
           open={tables.length < SEARCH_FROM}
         >
-          <summary className="cursor-pointer list-none font-semibold">
-            How to use QR codes
+          <summary className="flex min-h-11 cursor-pointer list-none items-center font-semibold">
+            How QR cards work
             <span className="ml-2 text-xs font-normal text-muted-foreground group-open:hidden">
               (show)
             </span>
           </summary>
           <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-            <li>
-              1. Click the QR code icon on any table to generate its QR code
-            </li>
-            <li>2. Download the QR code image</li>
-            <li>
-              3. Print and place it on the physical table in your restaurant
-            </li>
-            <li>4. Customers can scan the QR code to view your menu</li>
+            <li>1. Choose QR card on a table to open its card</li>
+            <li>2. Download the card</li>
+            <li>3. Print it and place it on that table</li>
+            <li>4. Guests scan it to see your menu and order</li>
           </ul>
         </details>
       )}
-    </div>
+    </PageShell>
   );
 }

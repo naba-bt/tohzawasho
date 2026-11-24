@@ -3,6 +3,9 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import PracticeCard from "../settings/practice-card";
 import SeparateBarCard from "../settings/separate-bar-card";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
+import { Button } from "@/components/ui/shadcn-button";
 
 export const metadata: Metadata = { title: "Set up" };
 
@@ -15,7 +18,7 @@ function Step({ number, title, children }: { number: number; title: string; chil
       <div className="flex items-center gap-3">
         <span
           aria-hidden
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary-strong text-sm font-semibold text-primary-foreground"
         >
           {number}
         </span>
@@ -28,28 +31,26 @@ function Step({ number, title, children }: { number: number; title: string; chil
 
 export default function SetupPage() {
   return (
-    <div className="mx-auto max-w-2xl space-y-6 p-6">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Set up in 3 steps</h1>
-        <p className="text-muted-foreground">
-          Do them once, in this order. Everything else is already set to a sensible default.
-        </p>
-      </div>
+    <PageShell narrow>
+      <PageHeader
+        title="Setup"
+        description="Three steps, done once and in this order. Everything else is already set to a sensible default."
+      />
 
       <ol className="space-y-8">
-        <Step number={1} title="Does your restaurant have a separate bar?">
+        <Step number={1} title="Set up the bar">
           <p className="text-sm text-muted-foreground">
             If drinks are made at a bar, they go to the bar screen. If not, leave it off: everything goes to the
             kitchen screen.
           </p>
-          <SeparateBarCard />
+          <SeparateBarCard variant="card" />
         </Step>
 
         <Step number={2} title="Try it with a pretend order">
           <p className="text-sm text-muted-foreground">
             Press Try it, then use the kitchen (and bar) screen on a phone, the way your staff will. Nothing is charged.
           </p>
-          <PracticeCard />
+          <PracticeCard variant="card" />
         </Step>
 
         <Step number={3} title="Print the guide and put the app on your phones">
@@ -57,14 +58,11 @@ export default function SetupPage() {
             One page for the counter and the kitchen: the three colours, the three buttons, the bell, and how to add
             the app to a phone&apos;s Home Screen.
           </p>
-          <Link
-            href="/owner-dashboard/guide"
-            className="inline-flex h-12 items-center rounded-lg bg-primary px-6 text-sm font-semibold text-primary-foreground"
-          >
-            Open the guide
-          </Link>
+          <Button asChild>
+            <Link href="/owner-dashboard/guide">Open the guide</Link>
+          </Button>
         </Step>
       </ol>
-    </div>
+    </PageShell>
   );
 }

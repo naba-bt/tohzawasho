@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { Smartphone } from "lucide-react";
 import toast from "react-hot-toast";
-import { Card } from "@/components/ui/card";
+import { SettingsSection } from "./settings-section";
 import { Button } from "@/components/ui/shadcn-button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { getCustomerOrdering, setCustomerOrdering, type CustomerOrdering } from "@/lib/actions/settings/actions";
@@ -41,17 +41,11 @@ export default function CustomerOrderingCard() {
     });
 
   return (
-    <Card className="p-6">
-      <div className="mb-4 flex items-center gap-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-          <Smartphone className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h2 className="text-base font-semibold">Ordering from guests&apos; phones</h2>
-          <p className="text-xs text-muted-foreground">Guests scan the QR on their table and send their order from the phone</p>
-        </div>
-      </div>
-
+    <SettingsSection
+      icon={<Smartphone className="h-5 w-5" />}
+      title="Ordering from guests' phones"
+      description="Guests scan the QR on their table and send their order from the phone."
+    >
       {error && <p className="text-sm text-destructive">{error}</p>}
       {state === null && !error && <div className="h-16 animate-pulse rounded bg-muted" />}
 
@@ -75,8 +69,8 @@ export default function CustomerOrderingCard() {
                   if (value) setConfirmOn(true);
                   else change({ enabled: false }, "Ordering from phones is off");
                 }}
-                className={`rounded-lg border px-2 py-2 text-sm font-medium disabled:opacity-40 ${
-                  state.enabled === value ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                className={`min-h-11 rounded-lg border px-2 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40 ${
+                  state.enabled === value ? "bg-primary-strong text-primary-foreground" : "text-muted-foreground"
                 }`}
               >
                 {label}
@@ -99,7 +93,7 @@ export default function CustomerOrderingCard() {
                     state.paused ? "Ordering from phones is back on" : "Ordering from phones is paused",
                   )
                 }
-                className="w-full"
+                className="w-full sm:w-auto"
               >
                 {state.paused ? "Ordering is paused. Resume" : "Pause ordering for a while"}
               </Button>
@@ -124,6 +118,6 @@ export default function CustomerOrderingCard() {
           change({ enabled: true }, "Ordering from phones is on");
         }}
       />
-    </Card>
+    </SettingsSection>
   );
 }

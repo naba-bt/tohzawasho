@@ -11,12 +11,19 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  Edit,
+  Pencil,
   Trash2,
   QrCode as QrCodeIcon,
   Download,
   Loader2,
+  MoreVertical,
 } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { RestaurantTable } from "@/lib/types/table-management";
 import {
   createTable,
@@ -38,6 +45,15 @@ interface TableCardProps {
   isNew?: boolean;
   onDelete?: (id: string) => void;
   onUpdate?: () => void;
+  /**
+   * What is happening at the table right now: the pending bill total when it is occupied, null when it
+   * is free, undefined while that is not known (not loaded yet, or it could not be loaded).
+   */
+  occupiedTotal?: number | null;
+}
+
+function formatNu(amount: number): string {
+  return `Nu. ${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
 export default function TableCard({
@@ -45,6 +61,7 @@ export default function TableCard({
   isNew = false,
   onDelete,
   onUpdate,
+  occupiedTotal,
 }: TableCardProps) {
   const [isEditing, setIsEditing] = useState(isNew);
   const [tableNumber, setTableNumber] = useState(table?.table_number || "");
@@ -82,7 +99,7 @@ export default function TableCard({
 
         if (result?.success) {
           toast.success(
-            isNew ? "Table created successfully" : "Table updated successfully",
+            isNew ? "Table added" : "Table updated",
           );
           setIsEditing(false);
           onUpdate?.();
@@ -116,7 +133,7 @@ export default function TableCard({
       try {
         const result = await deleteTable(table.id);
         if (result.success) {
-          toast.success("Table deleted successfully");
+          toast.success("Table deleted");
           onDelete?.(table.id);
         } else {
           toast.error(result.error || "Failed to delete table");
@@ -228,7 +245,7 @@ export default function TableCard({
         <Card className="rounded-xl p-4 shadow-md w-full">
           <div className="flex flex-col gap-4">
             <FloatingLabelInput
-              label="Table Number"
+              label="Table number"
               autoFocus
               value={tableNumber}
               onChange={(e) => setTableNumber(e.target.value)}
@@ -236,7 +253,7 @@ export default function TableCard({
             <div className="flex justify-end items-center gap-2 w-full">
               <Button
                 variant="outline"
-                className="border-primary text-primary w-20"
+                className="border-primary text-primary-ink w-20"
                 onClick={handleCancel}
                 disabled={isPending}
               >
@@ -244,7 +261,7 @@ export default function TableCard({
               </Button>
               <Button
                 variant="default"
-                className="bg-primary text-white w-20"
+                className="bg-primary-strong text-white w-20"
                 onClick={handleSave}
                 disabled={isPending}
               >
@@ -261,63 +278,107 @@ export default function TableCard({
     );
   }
 
+  const occupied = typeof occupiedTotal === "number";
+  const statusKnown = occupiedTotal !== undefined;
+
   return (
     <>
-      <div className="overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
-        {/* Card body: the table number, kept to one line even for long names */}
-        <div className="px-3 py-3 text-center">
+      <div className="flex flex-col overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
+        {/* Card body: the table number (one line even for long names), and what is happening there */}
+        <div className="min-h-[4.25rem] px-3 pb-2 pt-3">
           <span
             className="block truncate text-base font-semibold leading-tight"
             title={`Table ${tableNumber}`}
           >
             Table {tableNumber}
           </span>
+          {statusKnown && (
+            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs">
+              <span
+                aria-hidden
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  occupied ? "bg-primary" : "bg-gray-300"
+                }`}
+              />
+              <span
+                className={
+                  occupied
+                    ? "font-medium text-primary-ink"
+                    : "text-muted-foreground"
+                }
+              >
+                {occupied ? "Occupied" : "Free"}
+              </span>
+              {occupied && (
+                <span className="text-muted-foreground">
+                  {formatNu(occupiedTotal)}
+                </span>
+              )}
+            </p>
+          )}
         </div>
-        {/* Action row */}
-        <div className="flex divide-x divide-border/60 border-t border-border/60">
-          <button
-            className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:bg-primary/10 focus-visible:text-primary focus-visible:outline-none disabled:opacity-50"
+        {/* Actions: QR card and Edit are labelled; Delete lives in the More menu */}
+        <div className="mt-auto flex items-center gap-1 border-t border-border/60 p-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-11 min-w-0 flex-1 gap-1.5 px-2 text-xs md:h-9"
             onClick={handleGenerateQR}
             disabled={isGeneratingQR}
-            aria-label={`QR code for table ${tableNumber}`}
-            title="QR code"
+            aria-label={`QR card for table ${tableNumber}`}
           >
             {isGeneratingQR ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
               <QrCodeIcon className="h-4 w-4" />
             )}
-          </button>
-          <button
-            className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground focus-visible:outline-none disabled:opacity-50"
+            QR card
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-11 min-w-0 flex-1 gap-1.5 px-2 text-xs md:h-9"
             onClick={() => setIsEditing(true)}
             disabled={isPending}
             aria-label={`Edit table ${tableNumber}`}
-            title="Edit"
           >
-            <Edit className="h-4 w-4" />
-          </button>
+            <Pencil className="h-4 w-4" />
+            Edit
+          </Button>
           {onDelete && (
-            <button
-              className="flex h-10 flex-1 items-center justify-center gap-1.5 text-xs text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-none disabled:opacity-50"
-              onClick={handleDelete}
-              disabled={isPending}
-              aria-label={`Delete table ${tableNumber}`}
-              title="Delete"
-            >
-              {isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Trash2 className="h-4 w-4" />
-              )}
-            </button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="shrink-0"
+                  disabled={isPending}
+                  aria-label={`More actions for table ${tableNumber}`}
+                >
+                  {isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <MoreVertical className="h-4 w-4" />
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  className="min-h-11 text-red-600 focus:bg-red-50 focus:text-red-700 md:min-h-0"
+                  onSelect={handleDelete}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete table
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </div>
       </div>
 
       <ConfirmDialog
         open={showDeleteConfirm}
-        title={`Delete Table ${table?.table_number}?`}
+        title={`Delete table ${table?.table_number}?`}
         description="The table is removed and its QR stops working. Past orders are kept."
         confirmLabel="Delete"
         destructive
@@ -329,7 +390,7 @@ export default function TableCard({
       <Dialog open={showQR} onOpenChange={setShowQR}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Table {table?.table_number} QR Code</DialogTitle>
+            <DialogTitle>Table {table?.table_number} QR card</DialogTitle>
           </DialogHeader>
           <div className="flex flex-col items-center space-y-4 py-4">
             {qrCodeData ? (
@@ -364,7 +425,7 @@ export default function TableCard({
                     onClick={handleDownloadQR}
                   >
                     <Download className="h-4 w-4 mr-2" />
-                    Download Card
+                    Download QR card
                   </Button>
                 </div>
                 {showReplaceConfirm ? (

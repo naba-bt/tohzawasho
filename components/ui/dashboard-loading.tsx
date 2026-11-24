@@ -42,7 +42,7 @@ export function DashboardLoading({
       <div className={`flex items-center justify-center ${containerPadding}`}>
         <div className="flex items-center text-center">
           <Loader2
-            className={`${sizeClasses[size]} animate-spin text-primary mr-3`}
+            className={`${sizeClasses[size]} animate-spin text-primary-ink mr-3`}
           />
           <span className="text-gray-600 font-medium">{message}</span>
         </div>
@@ -79,7 +79,7 @@ export function TablesLoading() {
   return (
     <DashboardLoading
       showHeader={true}
-      headerTitle="Table Management"
+      headerTitle="Tables"
       headerSubtitle="Create tables and generate QR codes for your restaurant"
       message="Loading tables..."
       size="md"
@@ -91,7 +91,7 @@ export function MenuSetupLoading() {
   return (
     <DashboardLoading
       showHeader={true}
-      headerTitle="Menu Setup"
+      headerTitle="Menu"
       headerSubtitle="Create and manage your restaurant menu"
       message="Loading menu..."
       size="md"
@@ -103,21 +103,9 @@ export function ProfileLoading() {
   return (
     <DashboardLoading
       showHeader={true}
-      headerTitle="Restaurant Profile"
+      headerTitle="Profile"
       headerSubtitle="Manage your restaurant information and settings"
       message="Loading profile..."
-      size="md"
-    />
-  );
-}
-
-export function OrderLoading() {
-  return (
-    <DashboardLoading
-      showHeader={true}
-      headerTitle="Order Management"
-      headerSubtitle="Select a table to place or manage an order"
-      message="Loading tables..."
       size="md"
     />
   );
@@ -127,7 +115,7 @@ export function EmployeeLoading() {
   return (
     <DashboardLoading
       showHeader={true}
-      headerTitle="Employee Management"
+      headerTitle="Staff"
       headerSubtitle="Manage your restaurant staff"
       message="Loading employees..."
       size="md"

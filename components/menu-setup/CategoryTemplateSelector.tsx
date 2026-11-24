@@ -169,7 +169,7 @@ export default function CategoryTemplateSelector({
                   <div className="flex items-start gap-3">
                     <div
                       className={`p-2 rounded-md ${
-                        isSelected ? "bg-primary text-white" : "bg-muted"
+                        isSelected ? "bg-primary-strong text-white" : "bg-muted"
                       }`}
                     >
                       <IconComponent className="h-5 w-5" />
@@ -196,7 +196,7 @@ export default function CategoryTemplateSelector({
                     {template.items.length} items
                   </Badge>
                   {isSelected && (
-                    <div className="flex items-center text-primary text-sm font-medium">
+                    <div className="flex items-center text-primary-ink text-sm font-medium">
                       <Check className="h-4 w-4 mr-1" />
                       Selected
                     </div>

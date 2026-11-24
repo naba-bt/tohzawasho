@@ -15,6 +15,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
+import UnreadBadge from "./UnreadBadge";
 import { statusCounts } from "@/lib/utils/table-status";
 
 interface TableGridViewProps {
@@ -67,8 +69,18 @@ export default function TableGridView({
   if (tables.length === 0) {
     return (
       <div className="text-center py-16 text-muted-foreground">
-        <p className="text-sm">No tables found.</p>
-        <p className="text-xs mt-1">Add tables in the Tables section first.</p>
+        <p className="text-sm font-medium text-foreground">No tables yet.</p>
+        <p className="mt-1 text-sm">
+          Orders appear here as tables order.{" "}
+          {role === "restaurant-owner" && (
+            <Link
+              href="/owner-dashboard/tables"
+              className="font-medium text-primary-ink underline underline-offset-2"
+            >
+              Add a table
+            </Link>
+          )}
+        </p>
       </div>
     );
   }
@@ -92,7 +104,7 @@ export default function TableGridView({
             className={cn(
               "border rounded-xl overflow-hidden transition-all duration-200 bg-background",
               hasOrder ? "border-primary/40 shadow-sm" : "border-border/60",
-              hasReady && "border-green-500 ring-1 ring-green-500",
+              hasReady && "border-copper-900 ring-1 ring-copper-900",
               isOpen && "shadow-lg",
             )}
           >
@@ -112,7 +124,7 @@ export default function TableGridView({
                   className={cn(
                     "h-3 w-3 shrink-0",
                     hasOrder
-                      ? "fill-green-500 text-green-500"
+                      ? "fill-copper-900 text-copper-900"
                       : "fill-muted-foreground/40 text-muted-foreground/40",
                   )}
                 />
@@ -130,7 +142,7 @@ export default function TableGridView({
                         role="button"
                         tabIndex={0}
                       className={cn(
-                        "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors",
+                        "inline-flex h-9 w-9 items-center justify-center rounded-md transition-colors",
                         availableTargetTables.length > 0
                           ? "text-muted-foreground hover:text-foreground hover:bg-muted/50"
                           : "text-muted-foreground/40 cursor-not-allowed",
@@ -161,7 +173,7 @@ export default function TableGridView({
                         <ArrowLeftRight className="h-4 w-4" />
                       </span>
                     </TooltipTrigger>
-                    <TooltipContent className="bg-primary text-white">
+                    <TooltipContent className="bg-primary-strong text-white">
                       {availableTargetTables.length > 0
                         ? "Switch table"
                         : "No empty table available"}
@@ -172,11 +184,7 @@ export default function TableGridView({
 
               <div className="ml-3 flex shrink-0 items-center gap-2">
                 {/* Unread badge */}
-                {unread > 0 && (
-                  <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
-                    {unread > 9 ? "9+" : unread}
-                  </span>
-                )}
+                <UnreadBadge count={unread} />
 
                 {/* The bill, or Empty */}
                 {hasOrder ? (
@@ -215,7 +223,7 @@ export default function TableGridView({
                   <Button
                     variant="outline"
                     size="sm"
-                    className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary"
+                    className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary-ink"
                     onClick={(e) => {
                       e.stopPropagation();
                       onAddOrder(table.id, table.table_number);
@@ -246,7 +254,7 @@ export default function TableGridView({
                           n.variant === "info"
                             ? "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-300"
                             : n.variant === "success"
-                              ? "bg-green-50 border-green-200 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300"
+                              ? "bg-copper-50 border-copper-200 text-copper-900 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300"
                               : "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300",
                         )}
                       >
@@ -290,7 +298,7 @@ export default function TableGridView({
                   <div className="flex gap-3 pt-4">
                     <Button
                       variant="outline"
-                      className="flex-1 border-primary text-primary hover:bg-primary/5"
+                      className="flex-1 border-primary text-primary-ink hover:bg-primary/5"
                       onClick={() => onAddOrder(table.id, table.table_number)}
                     >
                       <Plus className="h-4 w-4 mr-1.5" />

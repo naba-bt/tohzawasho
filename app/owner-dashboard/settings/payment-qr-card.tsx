@@ -3,8 +3,9 @@
 import { useRef, useState, useTransition } from "react";
 import { QrCode, Trash2, Upload } from "lucide-react";
 import jsQR from "jsqr";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/shadcn-button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { SettingsSection } from "./settings-section";
 import {
   updatePaymentQr,
   type PaymentQrSettings,
@@ -47,6 +48,7 @@ export default function PaymentQrCard({
     merchant: StaticNqrInfo;
   } | null>(null);
   const [isPending, startTransition] = useTransition();
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const onFile = async (file: File | undefined) => {
@@ -69,6 +71,7 @@ export default function PaymentQrCard({
   const save = (payload: string | null) => {
     startTransition(async () => {
       const result = await updatePaymentQr(payload);
+      setConfirmRemove(false);
       if (result.success) {
         setSaved(result.data ?? null);
         setPending(null);
@@ -82,22 +85,13 @@ export default function PaymentQrCard({
   const shown = pending ?? saved;
 
   return (
-    <Card className="p-6">
-      <div className="flex items-center gap-2 mb-4">
-        <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-          <QrCode className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h2 className="font-semibold text-base">Payment QR</h2>
-          <p className="text-xs text-muted-foreground">
-            Upload your bank QR (mBOB, DK, BNB, BDB…). Customers scan it with
-            the bill amount already filled in.
-          </p>
-        </div>
-      </div>
-
+    <SettingsSection
+      icon={<QrCode className="h-5 w-5" />}
+      title="Payment QR"
+      description="Upload your bank QR (mBOB, DK, BNB, BDB). Guests scan it with the bill amount already filled in."
+    >
       {shown ? (
-        <div className="rounded-md border p-3 text-sm mb-4">
+        <div className="rounded-md border p-3 text-sm">
           <p className="font-medium">{shown.merchant.merchantName || "Unnamed account"}</p>
           {shown.merchant.city && (
             <p className="text-xs text-muted-foreground">{shown.merchant.city}</p>
@@ -107,7 +101,7 @@ export default function PaymentQrCard({
           </p>
         </div>
       ) : (
-        <p className="text-sm text-muted-foreground mb-4">
+        <p className="text-sm text-muted-foreground">
           No payment QR yet. Payments are recorded with a journal number only.
         </p>
       )}
@@ -116,6 +110,8 @@ export default function PaymentQrCard({
         ref={fileRef}
         type="file"
         accept="image/*"
+        aria-label="Payment QR image"
+        tabIndex={-1}
         className="hidden"
         onChange={(e) => onFile(e.target.files?.[0])}
       />
@@ -127,12 +123,12 @@ export default function PaymentQrCard({
           disabled={isPending}
         >
           <Upload className="h-4 w-4 mr-2" />
-          {saved || pending ? "Replace QR" : "Upload QR"}
+          {saved || pending ? "Replace payment QR" : "Upload payment QR"}
         </Button>
         {pending && (
           <>
             <Button type="button" onClick={() => save(pending.payload)} disabled={isPending}>
-              {isPending ? "Saving..." : "Save QR"}
+              {isPending ? "Saving..." : "Save payment QR"}
             </Button>
             <Button type="button" variant="ghost" onClick={() => setPending(null)} disabled={isPending}>
               Cancel
@@ -140,12 +136,23 @@ export default function PaymentQrCard({
           </>
         )}
         {saved && !pending && (
-          <Button type="button" variant="ghost" onClick={() => save(null)} disabled={isPending}>
+          <Button type="button" variant="ghost" onClick={() => setConfirmRemove(true)} disabled={isPending}>
             <Trash2 className="h-4 w-4 mr-2" />
-            Remove
+            Remove payment QR
           </Button>
         )}
       </div>
-    </Card>
+
+      <ConfirmDialog
+        open={confirmRemove}
+        title="Remove the payment QR?"
+        description="Guests will no longer see a QR with the bill amount filled in. Payments will be recorded with a journal number only. You can upload it again at any time."
+        confirmLabel="Remove QR"
+        destructive
+        isPending={isPending}
+        onConfirm={() => save(null)}
+        onCancel={() => setConfirmRemove(false)}
+      />
+    </SettingsSection>
   );
 }

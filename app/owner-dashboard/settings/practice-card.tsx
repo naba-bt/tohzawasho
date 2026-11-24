@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { FlaskConical } from "lucide-react";
 import toast from "react-hot-toast";
-import { Card } from "@/components/ui/card";
+import { SettingsSection } from "./settings-section";
 import { Button } from "@/components/ui/shadcn-button";
 import { getPractice, stopPractice, tryPractice } from "@/lib/actions/practice/actions";
 import type { PracticeState } from "@/lib/practice/service";
@@ -15,7 +15,7 @@ import { practiceProgress, practiceStatusWords } from "@/lib/utils/practice";
 
 const REFRESH_MS = 5_000;
 
-export default function PracticeCard() {
+export default function PracticeCard({ variant = "page" }: { variant?: "page" | "card" }) {
   const [practice, setPractice] = useState<PracticeState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -56,19 +56,12 @@ export default function PracticeCard() {
   const progress = practice ? practiceProgress(practice) : null;
 
   return (
-    <Card className="p-6">
-      <div className="mb-4 flex items-center gap-2">
-        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-          <FlaskConical className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h2 className="text-base font-semibold">Practice table</h2>
-          <p className="text-xs text-muted-foreground">
-            Try the whole flow with a pretend order. Nothing is charged and nothing shows in your reports.
-          </p>
-        </div>
-      </div>
-
+    <SettingsSection
+      variant={variant}
+      icon={<FlaskConical className="h-5 w-5" />}
+      title="Practice table"
+      description="Try the whole flow with a pretend order. Nothing is charged and nothing shows in your reports."
+    >
       {error && <p className="text-sm text-destructive">{error}</p>}
       {practice === null && !error && <div className="h-16 animate-pulse rounded bg-muted" />}
 
@@ -78,7 +71,7 @@ export default function PracticeCard() {
             Press <strong>Try it</strong>. A pretend order for table TEST appears on the kitchen
             {" "}and bar screens. Start it and make it ready there.
           </p>
-          <Button onClick={start} disabled={isPending} className="w-full">
+          <Button onClick={start} disabled={isPending} className="w-full sm:w-auto">
             {isPending ? "Starting..." : "Try it"}
           </Button>
         </div>
@@ -105,11 +98,11 @@ export default function PracticeCard() {
               Open the kitchen or bar screen, press Start, then Ready.
             </p>
           )}
-          <Button onClick={end} disabled={isPending} variant="outline" className="w-full">
+          <Button onClick={end} disabled={isPending} variant="outline" className="w-full sm:w-auto">
             {isPending ? "Ending..." : "End practice"}
           </Button>
         </div>
       )}
-    </Card>
+    </SettingsSection>
   );
 }

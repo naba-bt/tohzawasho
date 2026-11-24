@@ -43,7 +43,7 @@ export default function MenuItemEditCard() {
         <div className="flex justify-end items-center gap-2 ">
           <Button
             variant="outline"
-            className="border-primary text-primary w-20"
+            className="border-primary text-primary-ink w-20"
           >
             Cancel
           </Button>

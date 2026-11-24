@@ -5,9 +5,11 @@ import { Users, Trash2, Pencil } from "lucide-react";
 import { StaffRole, Waiter } from "@/lib/types/employee";
 import { getWaiters, deleteWaiter } from "@/lib/actions/employee/actions";
 import EditEmployeeModal from "@/components/employee/EditEmployeeModal";
-import { EmployeeLoading } from "@/components/ui/dashboard-loading";
 import { EmployeeError } from "@/components/ui/dashboard-error";
 import { AddRoleButton } from "@/components/owner-nav/AddRoleButton";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
+import { EmployeeSkeleton } from "@/components/employee/employee-skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/shadcn-button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -28,13 +30,20 @@ const ROLE_BADGE_CLASS: Record<string, string> = {
     "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:border-violet-800",
 };
 
+// "24 Nov 2026"
 function formatDate(dateStr: string) {
-  return new Date(dateStr).toLocaleDateString("en-MY", {
-    day: "2-digit",
+  return new Date(dateStr).toLocaleDateString("en-GB", {
+    day: "numeric",
     month: "short",
     year: "numeric",
   });
 }
+
+const STATUS_LABELS: Record<Waiter["status"], string> = {
+  approved: "Active",
+  pending: "Pending approval",
+  rejected: "Rejected",
+};
 
 export default function EmployeeClient({
   initialWaiters,
@@ -92,113 +101,181 @@ export default function EmployeeClient({
     });
   };
 
-  if (isLoading) return <EmployeeLoading />;
+  if (isLoading) return <EmployeeSkeleton />;
   if (error) return <EmployeeError message={error} onRetry={fetchWaiters} />;
 
   const confirmingWaiter = waiters.find((w) => w.id === confirmId);
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Page header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-3xl font-bold tracking-tight">
-            Employee Management
-          </h1>
-          <p className="text-muted-foreground">Manage your business staff</p>
-        </div>
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="inline-flex items-center gap-1.5 h-9 rounded-md bg-green-50 border border-green-200 px-3 text-sm font-medium text-green-700 dark:bg-green-900/20 dark:border-green-800 dark:text-green-400">
-            <span className="h-2 w-2 rounded-full bg-green-500 shrink-0" />
-            <Users className="h-3.5 w-3.5" />
-            {waiters.length} {waiters.length !== 1 ? "accounts" : "account"}
-          </div>
-          <AddRoleButton onCreated={fetchWaiters} roles={creatableRoles} />
-        </div>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Staff"
+        description="Waiter, kitchen and bar accounts for your restaurant. Each person logs in with their own username."
+        actions={
+          <>
+            <span className="text-sm text-muted-foreground">
+              {waiters.length} {waiters.length !== 1 ? "accounts" : "account"}
+            </span>
+            {waiters.length > 0 && (
+              <AddRoleButton onCreated={fetchWaiters} roles={creatableRoles} />
+            )}
+          </>
+        }
+      />
 
-      {/* Table */}
       {waiters.length > 0 ? (
-        <div className="rounded-xl border shadow-sm w-full overflow-x-auto">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead>
-              <tr className="border-b bg-muted/50">
-                <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[45%]">
-                  Username
-                </th>
-                <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[25%]">
-                  Role
-                </th>
-                <th className="text-left font-semibold text-muted-foreground px-6 py-4 w-[20%]">
-                  Added
-                </th>
-                <th className="text-right font-semibold text-muted-foreground px-6 py-4 w-[15%]">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y">
-              {waiters.map((waiter) => (
-                <tr
-                  key={waiter.id}
-                  className="bg-background hover:bg-muted/20 transition-colors"
-                >
-                  <td className="px-6 py-4">
-                    <div className="flex items-center gap-3">
-                      <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                        <span className="text-xs font-bold text-primary uppercase">
-                          {waiter.username.slice(0, 2)}
-                        </span>
-                      </div>
-                      <span className="font-medium">{waiter.username}</span>
-                    </div>
-                  </td>
-                  <td className="px-6 py-4">
-                    <Badge
-                      variant="outline"
-                      className={`text-xs px-2.5 py-0.5 ${ROLE_BADGE_CLASS[waiter.role] ?? ""}`}
+        <>
+          {/* Phone: one card per person */}
+          <ul className="space-y-3 sm:hidden">
+            {waiters.map((waiter) => (
+              <li
+                key={waiter.id}
+                className="rounded-xl border bg-background p-4 shadow-sm"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10">
+                    <span
+                      aria-hidden
+                      className="text-xs font-bold uppercase text-primary-ink"
                     >
-                      {ROLE_LABELS[waiter.role] ?? waiter.role}
-                    </Badge>
-                  </td>
-                  <td className="px-6 py-4 text-muted-foreground">
-                    {formatDate(waiter.created_at)}
-                  </td>
-                  <td className="px-6 py-4 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-muted"
-                        onClick={() => setEditingWaiter(waiter)}
-                        disabled={isPending}
-                      >
-                        <Pencil className="h-4 w-4" />
-                        <span className="sr-only">Edit</span>
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="h-8 w-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-                        onClick={() => setConfirmId(waiter.id)}
-                        disabled={isPending}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                        <span className="sr-only">Remove</span>
-                      </Button>
-                    </div>
-                  </td>
+                      {waiter.username.slice(0, 2)}
+                    </span>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium">{waiter.username}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {STATUS_LABELS[waiter.status] ?? waiter.status} · Added{" "}
+                      {formatDate(waiter.created_at)}
+                    </p>
+                  </div>
+                  <Badge
+                    variant="outline"
+                    className={`shrink-0 px-2.5 py-0.5 text-xs ${ROLE_BADGE_CLASS[waiter.role] ?? ""}`}
+                  >
+                    {ROLE_LABELS[waiter.role] ?? waiter.role}
+                  </Badge>
+                </div>
+                <div className="mt-3 flex gap-2">
+                  <Button
+                    variant="outline"
+                    className="h-11 flex-1"
+                    onClick={() => setEditingWaiter(waiter)}
+                    disabled={isPending}
+                    aria-label={`Edit ${waiter.username}`}
+                  >
+                    <Pencil className="h-4 w-4" />
+                    Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="h-11 flex-1 text-red-700 hover:bg-red-50 hover:text-red-700"
+                    onClick={() => setConfirmId(waiter.id)}
+                    disabled={isPending}
+                    aria-label={`Remove ${waiter.username}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Remove
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          {/* sm and up: table. `relative` keeps the sr-only text clipped inside the scroll area. */}
+          <div className="relative hidden w-full overflow-x-auto rounded-xl border shadow-sm sm:block">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead>
+                <tr className="border-b bg-muted/50">
+                  <th className="w-[40%] px-6 py-4 text-left font-semibold text-muted-foreground">
+                    Username
+                  </th>
+                  <th className="w-[20%] px-6 py-4 text-left font-semibold text-muted-foreground">
+                    Role
+                  </th>
+                  <th className="w-[20%] px-6 py-4 text-left font-semibold text-muted-foreground">
+                    Added
+                  </th>
+                  <th className="w-[20%] px-6 py-4 text-right font-semibold text-muted-foreground">
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y">
+                {waiters.map((waiter) => (
+                  <tr
+                    key={waiter.id}
+                    className="bg-background transition-colors hover:bg-muted/20"
+                  >
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10">
+                          <span
+                            aria-hidden
+                            className="text-xs font-bold uppercase text-primary-ink"
+                          >
+                            {waiter.username.slice(0, 2)}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">
+                            {waiter.username}
+                          </p>
+                          {waiter.status !== "approved" && (
+                            <p className="text-xs text-muted-foreground">
+                              {STATUS_LABELS[waiter.status] ?? waiter.status}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4">
+                      <Badge
+                        variant="outline"
+                        className={`px-2.5 py-0.5 text-xs ${ROLE_BADGE_CLASS[waiter.role] ?? ""}`}
+                      >
+                        {ROLE_LABELS[waiter.role] ?? waiter.role}
+                      </Badge>
+                    </td>
+                    <td className="px-6 py-4 text-muted-foreground">
+                      {formatDate(waiter.created_at)}
+                    </td>
+                    <td className="px-6 py-4 text-right">
+                      <div className="flex items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-muted-foreground hover:bg-muted hover:text-foreground"
+                          onClick={() => setEditingWaiter(waiter)}
+                          disabled={isPending}
+                          aria-label={`Edit ${waiter.username}`}
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="text-muted-foreground hover:bg-red-50 hover:text-red-700"
+                          onClick={() => setConfirmId(waiter.id)}
+                          disabled={isPending}
+                          aria-label={`Remove ${waiter.username}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       ) : (
-        <div className="text-center py-20 rounded-xl border border-dashed w-full">
-          <Users className="h-10 w-10 mx-auto mb-3 text-muted-foreground/40" />
-          <h3 className="font-semibold mb-1">No staff accounts yet</h3>
-          <p className="text-sm text-muted-foreground mb-4">
-            Add a waiter or kitchen account to get started.
+        <div className="w-full rounded-xl border border-dashed px-4 py-16 text-center">
+          <Users className="mx-auto mb-3 h-10 w-10 text-muted-foreground" />
+          <h2 className="mb-1 font-semibold">No staff yet</h2>
+          <p className="mx-auto mb-5 max-w-sm text-sm text-muted-foreground">
+            Add a waiter, kitchen or bar account so your team can take and
+            prepare orders from their own phone.
           </p>
           <AddRoleButton onCreated={fetchWaiters} roles={creatableRoles} />
         </div>
@@ -221,18 +298,18 @@ export default function EmployeeClient({
       {/* Delete confirmation dialog */}
       <ConfirmDialog
         open={!!(confirmId && confirmingWaiter)}
-        title="Remove staff account?"
+        title="Remove this staff account?"
         description={
           confirmingWaiter
             ? `${confirmingWaiter.username} will immediately lose access to the app.`
             : undefined
         }
-        confirmLabel={isPending ? "Removing..." : "Remove"}
+        confirmLabel="Remove account"
         destructive
         isPending={isPending}
         onConfirm={() => confirmId && handleDelete(confirmId)}
         onCancel={() => setConfirmId(null)}
       />
-    </div>
+    </PageShell>
   );
 }

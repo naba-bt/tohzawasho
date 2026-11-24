@@ -17,9 +17,9 @@ import toast from "react-hot-toast";
 
 const STATUS_BADGE_STYLES: Record<ItemStatus, string> = {
   pending: "border-gray-300 bg-gray-50 text-gray-600",
-  preparing: "border-amber-300 bg-amber-50 text-amber-700",
-  ready: "border-blue-300 bg-blue-50 text-blue-700",
-  served: "border-green-300 bg-green-50 text-green-700",
+  preparing: "border-copper-200 bg-copper-50 text-primary-ink",
+  ready: "border-copper-900 bg-copper-900 text-white",
+  served: "border-copper-200 bg-copper-50 text-primary-ink",
 };
 
 const STATUS_LABELS: Record<ItemStatus, string> = {
@@ -31,8 +31,8 @@ const STATUS_LABELS: Record<ItemStatus, string> = {
 
 const DOT_STYLES: Record<ItemStatus, string> = {
   pending: "bg-gray-400",
-  preparing: "bg-amber-500",
-  ready: "bg-green-600",
+  preparing: "bg-primary",
+  ready: "bg-copper-900",
   served: "bg-gray-400",
 };
 
@@ -40,17 +40,17 @@ const DOT_STYLES: Record<ItemStatus, string> = {
 
 const TRIGGER_STYLES: Record<ItemStatus, string> = {
   pending: "border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100",
-  preparing: "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100",
-  ready: "border-green-400 bg-green-50 text-green-800 hover:bg-green-100",
+  preparing: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
+  ready: "border-copper-900 bg-copper-900 text-white hover:bg-[#46290f]",
   served: "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100",
 };
 
 // ─── Kitchen / waiter action button styles ────────────────────────────────────
 
 const NEXT_BTN_STYLES: Partial<Record<ItemStatus, string>> = {
-  preparing: "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100",
-  ready: "border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100",
-  served: "border-green-300 bg-green-50 text-green-700 hover:bg-green-100",
+  preparing: "border-primary bg-primary text-text hover:bg-copper-600",
+  ready: "border-copper-900 bg-copper-900 text-white hover:bg-[#46290f]",
+  served: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
 };
 
 const NEXT_BTN_LABELS: Partial<Record<ItemStatus, string>> = {
@@ -99,6 +99,8 @@ interface ItemStatusDropdownProps {
   role: OrderRole;
   // "2 × Pork Momo": names the dish in the owner's Undo message
   label?: string;
+  // The dish name, for the screen-reader name of the status control
+  itemName?: string;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -112,6 +114,7 @@ export default function ItemStatusDropdown({
   initialStatus,
   role,
   label,
+  itemName,
 }: ItemStatusDropdownProps) {
   const [status, setStatus] = useState<ItemStatus>(initialStatus);
   const [isPending, startTransition] = useTransition();
@@ -192,7 +195,7 @@ export default function ItemStatusDropdown({
         disabled={isPending}
       >
         <SelectTrigger
-          aria-label="Status"
+          aria-label={`Status for ${itemName ?? "item"}, currently ${STATUS_LABELS[status]}`}
           className={cn(
             "h-10 w-[148px] shrink-0 gap-2 rounded-full border px-3.5 text-sm font-semibold",
             TRIGGER_STYLES[status],
@@ -227,6 +230,7 @@ export default function ItemStatusDropdown({
       <button
         onClick={() => callUpdate(nextStatus)}
         disabled={isPending}
+        aria-label={itemName ? `${NEXT_BTN_LABELS[nextStatus]}: ${itemName}` : undefined}
         className={cn(
           "h-8 px-3 text-xs font-semibold rounded-full border transition-colors flex items-center gap-1.5",
           NEXT_BTN_STYLES[nextStatus],
@@ -234,7 +238,7 @@ export default function ItemStatusDropdown({
         )}
       >
         {isUrgent && (
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+          <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse shrink-0" />
         )}
         {isPending ? "…" : NEXT_BTN_LABELS[nextStatus]}
       </button>

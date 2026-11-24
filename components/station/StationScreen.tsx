@@ -162,9 +162,9 @@ export default function StationScreen({
   const ready = useMemo(() => readyQueue(lines), [lines]);
 
   const columns = [
-    { key: "new", title: "New", accent: "border-t-orange-500", count: newItems.length },
+    { key: "new", title: "New", accent: "border-t-primary", count: newItems.length },
     { key: "preparing", title: "Preparing", accent: "border-t-gray-400", count: preparing.bulk.length + preparing.tables.length },
-    { key: "ready", title: "Ready", accent: "border-t-green-600", count: ready.length },
+    { key: "ready", title: "Ready", accent: "border-t-copper-900", count: ready.length },
   ] as const;
 
   const note = (text: string | null, className: string) => (text ? <p className={className}>“{text}”</p> : null);
@@ -173,7 +173,7 @@ export default function StationScreen({
     <article
       key={row.key}
       onClick={() => alarm.acknowledge(...waitingIds(row.lines))}
-      className={`rounded-lg border bg-white p-3 shadow-sm ${isUnheard(row.lines) ? "ring-2 ring-orange-400" : ""}`}
+      className={`rounded-lg border bg-white p-3 shadow-sm ${isUnheard(row.lines) ? "ring-2 ring-primary" : ""}`}
     >
       <header className="mb-1 flex items-baseline justify-between">
         <span className="text-lg font-bold">Table {row.table_number}</span>
@@ -182,12 +182,12 @@ export default function StationScreen({
       <p className="text-lg font-semibold">
         {row.quantity} × {dishName(row.first)}
       </p>
-      {note(row.first.note, "text-sm text-orange-700")}
-      {note(row.special_note, "mt-1 rounded bg-orange-50 px-2 py-1 text-sm text-orange-800")}
+      {note(row.first.note, "text-sm text-primary-ink")}
+      {note(row.special_note, "mt-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <button
         disabled={busy}
         onClick={() => press(row.lines, "preparing", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
-        className="mt-2 h-14 w-full rounded-lg bg-orange-500 text-lg font-semibold text-white active:bg-orange-600 disabled:opacity-40"
+        className="mt-2 h-14 w-full rounded-lg bg-primary text-lg font-semibold text-text active:bg-copper-600 disabled:opacity-40"
       >
         Start
       </button>
@@ -199,11 +199,11 @@ export default function StationScreen({
       key={group.key}
       onClick={() => alarm.acknowledge(...waitingIds(group.lines))}
       className={`rounded-lg border-2 bg-white p-3 shadow-sm ${
-        isUnheard(group.lines) ? "ring-2 ring-orange-400 " : ""
-      }${to === "preparing" ? "border-orange-300" : "border-green-300"}`}
+        isUnheard(group.lines) ? "ring-2 ring-primary " : ""
+      }${to === "preparing" ? "border-copper-200" : "border-copper-900/40"}`}
     >
       <header className="mb-1 flex items-center justify-between">
-        <span className="rounded bg-orange-100 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-orange-700">
+        <span className="rounded bg-copper-100 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-primary-ink">
           Bulk
         </span>
         <span className="text-sm text-gray-500">{ageText(to === "preparing" ? "pending" : "preparing", group.since, now)}</span>
@@ -211,15 +211,15 @@ export default function StationScreen({
       <p className="text-xl font-bold">
         {group.quantity} × {dishName(group.first)}
       </p>
-      {note(group.first.note, "text-sm text-orange-700")}
+      {note(group.first.note, "text-sm text-primary-ink")}
       <p className="mt-1 text-sm text-gray-600">{tablesText(group)}</p>
       <button
         disabled={busy}
         onClick={() =>
           press(group.lines, to, `${group.quantity} × ${dishName(group.first)}`)
         }
-        className={`mt-2 h-14 w-full rounded-lg text-lg font-semibold text-white disabled:opacity-40 ${
-          to === "preparing" ? "bg-orange-500 active:bg-orange-600" : "bg-green-600 active:bg-green-700"
+        className={`mt-2 h-14 w-full rounded-lg text-lg font-semibold disabled:opacity-40 ${
+          to === "preparing" ? "bg-primary text-text active:bg-copper-600" : "bg-copper-900 text-white active:bg-[#46290f]"
         }`}
       >
         {to === "preparing" ? `Start all ${group.quantity}` : `Ready, all ${group.quantity}`}
@@ -235,7 +235,7 @@ export default function StationScreen({
         <span className="text-lg font-bold">Table {card.table_number}</span>
         <span className="text-sm text-gray-500">{ageText(status, card.since, now)}</span>
       </header>
-      {note(card.special_note, "mb-1 rounded bg-orange-50 px-2 py-1 text-sm text-orange-800")}
+      {note(card.special_note, "mb-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <ul className="divide-y">
         {card.rows.map((row) => (
           <li key={row.key} className="flex items-center justify-between gap-2 py-1.5">
@@ -243,13 +243,13 @@ export default function StationScreen({
               <p className="font-medium">
                 {row.quantity} × {dishName(row.first)}
               </p>
-              {note(row.first.note, "text-sm text-orange-700")}
+              {note(row.first.note, "text-sm text-primary-ink")}
             </div>
             {status === "preparing" && (
               <button
                 disabled={busy}
                 onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
-                className="h-10 shrink-0 rounded-lg bg-green-600 px-4 font-semibold text-white active:bg-green-700 disabled:opacity-40"
+                className="h-10 shrink-0 rounded-lg bg-copper-900 px-4 font-semibold text-white active:bg-[#46290f] disabled:opacity-40"
               >
                 Ready
               </button>
@@ -257,7 +257,7 @@ export default function StationScreen({
           </li>
         ))}
       </ul>
-      {status === "ready" && <p className="pt-2 text-center text-sm font-medium text-green-700">Waiting to be served</p>}
+      {status === "ready" && <p className="pt-2 text-center text-sm font-medium text-copper-900">Waiting to be served</p>}
     </article>
   );
 
@@ -266,7 +266,7 @@ export default function StationScreen({
       <div className="mb-3 flex items-center justify-between gap-3">
         <h1 className="text-xl font-semibold capitalize">{station} orders</h1>
         {error && (
-          <p role="alert" className="rounded bg-orange-100 px-3 py-1 text-sm text-orange-800">
+          <p role="alert" className="rounded bg-copper-100 px-3 py-1 text-sm text-primary-ink">
             {error}
           </p>
         )}
@@ -278,14 +278,14 @@ export default function StationScreen({
       {unheardTables > 0 && (
         <div
           role="status"
-          className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-orange-100 px-3 py-2 text-orange-900"
+          className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-copper-100 px-3 py-2 text-copper-900"
         >
           <span className="font-semibold">
             {unheardTables} new {unheardTables === 1 ? "order" : "orders"}. The bell rings again until you tap.
           </span>
           <button
             onClick={alarm.acknowledgeAll}
-            className="h-12 shrink-0 rounded-lg bg-orange-500 px-5 font-semibold text-white active:bg-orange-600"
+            className="h-12 shrink-0 rounded-lg bg-primary-strong px-5 font-semibold text-white active:bg-copper-800"
           >
             Got it
           </button>

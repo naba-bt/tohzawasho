@@ -41,9 +41,9 @@ function getStatusLabel(status: ItemStatus): string {
 function getStatusClasses(status: ItemStatus): string {
   if (status === "pending") return "bg-gray-100 text-gray-700 border-gray-200";
   if (status === "preparing")
-    return "bg-amber-100 text-amber-800 border-amber-200";
-  if (status === "ready") return "bg-blue-100 text-blue-800 border-blue-200";
-  return "bg-green-100 text-green-800 border-green-200";
+    return "bg-copper-100 text-copper-900 border-copper-200";
+  if (status === "ready") return "bg-copper-900 text-white border-copper-900";
+  return "bg-copper-50 text-primary-ink border-copper-200";
 }
 
 export default function OrderItemRow({
@@ -111,7 +111,7 @@ export default function OrderItemRow({
           </p>
           <span
             className={cn(
-              "shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full border",
+              "shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full border",
               getStatusClasses(item.status),
             )}
           >
@@ -120,7 +120,7 @@ export default function OrderItemRow({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold tabular-nums text-primary">
+          <span className="text-sm font-semibold tabular-nums text-primary-ink">
             Nu. {(item.unit_price * item.quantity).toFixed(2)}
           </span>
 
@@ -130,37 +130,37 @@ export default function OrderItemRow({
                 <Button
                   variant="outline"
                   size="icon"
-                  className={cn("h-7 w-7 shrink-0", item.quantity <= 1 && "opacity-50")}
+                  className="shrink-0"
                   onClick={() => onQuantityChange(item.line_id, -1)}
                   disabled={item.quantity <= 1}
-                  aria-label="Decrease quantity"
+                  aria-label={`Decrease quantity of ${item.item_name}`}
                 >
-                  <Minus className="h-3 w-3" />
+                  <Minus className="h-4 w-4" />
                 </Button>
 
-                <span className="w-6 text-center text-sm font-medium tabular-nums">
+                <span className="w-8 text-center text-sm font-medium tabular-nums">
                   {item.quantity}
                 </span>
 
                 <Button
                   variant="outline"
                   size="icon"
-                  className="h-7 w-7 shrink-0"
+                  className="shrink-0"
                   onClick={() => onQuantityChange(item.line_id, 1)}
-                  aria-label="Increase quantity"
+                  aria-label={`Increase quantity of ${item.item_name}`}
                 >
-                  <Plus className="h-3 w-3" />
+                  <Plus className="h-4 w-4" />
                 </Button>
               </div>
 
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-7 w-7 shrink-0 text-red-600 hover:text-red-700 hover:bg-red-50"
+                className="shrink-0 text-red-600 hover:text-red-700 hover:bg-red-50"
                 onClick={() => setShowConfirm(true)}
-                aria-label="Remove item"
+                aria-label={`Remove ${item.item_name}`}
               >
-                <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                <Trash2 className="h-4 w-4 text-red-600" />
               </Button>
             </>
           ) : (

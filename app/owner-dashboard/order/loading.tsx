@@ -1,5 +1,5 @@
-import { OrderLoading } from "@/components/ui/dashboard-loading";
+import OrdersSkeleton from "@/components/order/OrdersSkeleton";
 
 export default function Loading() {
-  return <OrderLoading />;
+  return <OrdersSkeleton />;
 }

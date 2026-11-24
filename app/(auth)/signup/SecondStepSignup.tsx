@@ -228,7 +228,7 @@ export default function SecondStepSignup({
 
         <p className="text-center text-sm mt-4 mb-8">
           Already have an account?{" "}
-          <Link href="/login" className="text-primary">
+          <Link href="/login" className="text-primary-ink">
             Log In
           </Link>
         </p>
@@ -275,7 +275,7 @@ export default function SecondStepSignup({
             Already have an account?{" "}
             <Link
               href="/login"
-              className="text-primary font-medium hover:underline transition-colors duration-200"
+              className="text-primary-ink font-medium hover:underline transition-colors duration-200"
             >
               Log In
             </Link>

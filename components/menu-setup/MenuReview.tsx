@@ -213,11 +213,11 @@ export default function MenuReview({
         {/* Summary Stats */}
         <div className="flex justify-center gap-6 mt-4">
           <div className="text-center">
-            <p className="text-2xl font-bold text-primary">{totalCategories}</p>
+            <p className="text-2xl font-bold text-primary-ink">{totalCategories}</p>
             <p className="text-sm text-muted-foreground">Categories</p>
           </div>
           <div className="text-center">
-            <p className="text-2xl font-bold text-primary">{totalItems}</p>
+            <p className="text-2xl font-bold text-primary-ink">{totalItems}</p>
             <p className="text-sm text-muted-foreground">Menu Items</p>
           </div>
         </div>
@@ -234,7 +234,7 @@ export default function MenuReview({
               <Card key={category.template.id}>
                 <CardHeader>
                   <div className="flex items-center gap-3">
-                    <div className="p-2 rounded-md bg-primary/10 text-primary">
+                    <div className="p-2 rounded-md bg-primary/10 text-primary-ink">
                       <IconComponent className="h-5 w-5" />
                     </div>
                     <div>
@@ -357,7 +357,7 @@ export default function MenuReview({
         <Button
           onClick={handleFinishSetup}
           disabled={isLoading}
-          className="gap-2 bg-green-600 hover:bg-green-700 disabled:opacity-50"
+          className="gap-2 bg-green-600 hover:bg-green-700"
           size="lg"
         >
           {isLoading ? (

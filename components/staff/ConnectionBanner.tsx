@@ -41,14 +41,14 @@ export default function ConnectionBanner() {
 
   if (!online) {
     return (
-      <p role="alert" className="mb-2 rounded bg-orange-100 px-3 py-2 text-sm font-medium text-orange-800">
+      <p role="alert" className="mb-2 rounded bg-copper-100 px-3 py-2 text-sm font-medium text-primary-ink">
         No connection. New orders may be late. This screen will catch up when the connection is back.
       </p>
     );
   }
   if (back) {
     return (
-      <p role="status" className="mb-2 rounded bg-green-100 px-3 py-2 text-sm font-medium text-green-800">
+      <p role="status" className="mb-2 rounded bg-copper-100 px-3 py-2 text-sm font-medium text-copper-900">
         Back online. Checking for anything missed.
       </p>
     );

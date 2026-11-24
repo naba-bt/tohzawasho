@@ -62,7 +62,7 @@ export default function ProtectedRoute({
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
-          <Loader2 className="h-12 w-12 animate-spin text-primary mx-auto" />
+          <Loader2 className="h-12 w-12 animate-spin text-primary-ink mx-auto" />
           <p className="mt-4 text-gray-600">Loading...</p>
         </div>
       </div>
@@ -76,7 +76,7 @@ export default function ProtectedRoute({
           <p className="text-red-600">{error}</p>
           <button
             onClick={() => router.push("/login")}
-            className="mt-4 px-4 py-2 bg-primary text-white rounded hover:bg-primary/90"
+            className="mt-4 px-4 py-2 bg-primary-strong text-white rounded hover:bg-copper-800"
           >
             Back to Login
           </button>
