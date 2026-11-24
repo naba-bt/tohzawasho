@@ -260,12 +260,16 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
 // Close the table's session, or reset it. A reset also lets blocked phones back, takes away every
 // earlier party's right to continue the old tab (plan 7.4) and wipes the table's orders; a close leaves
 // all of that as it is. A reset is "cancel and write off the unpaid bill", so it needs the owner's reason and
-// the amount they saw when they confirmed (the bill may have grown since; the service then changes nothing).
+// the bill they were shown when they confirmed: its amount, the bill itself and the table session it belongs to.
+// The service checks all three under the table's locks and changes nothing if any is different by then (a new round
+// came in, or another party's bill took its place), so a late or repeated confirmation cannot hit a different bill.
 export async function closeTable(data: {
   tableId: string;
   reset?: boolean;
   note?: string;
   expectedTotal?: number;
+  expectedOrderId?: string | null;
+  expectedSessionId?: string | null;
 }): Promise<SessionActionResult<{ closed: boolean }>> {
   try {
     const who = await owner();
@@ -273,24 +277,42 @@ export async function closeTable(data: {
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
     let note: string | undefined;
     let expectedTotal: number | undefined;
+    let expectedOrderId: string | null | undefined;
+    let expectedSessionId: string | null | undefined;
     if (data.reset) {
       const clean = cleanWriteOffNote(data.note);
       if (!clean) {
         return { success: false, error: `Write why the bill is being written off (${WRITE_OFF_NOTE_MIN} to ${WRITE_OFF_NOTE_MAX} characters).` };
       }
-      if (typeof data.expectedTotal !== "number" || !Number.isFinite(data.expectedTotal) || data.expectedTotal < 0) {
-        return { success: false, error: "Reload the screen and try again: it did not say which bill was being written off." };
-      }
+      const which = "Reload the screen and try again: it did not say which bill was being written off.";
+      if (typeof data.expectedTotal !== "number" || !Number.isFinite(data.expectedTotal) || data.expectedTotal < 0) return { success: false, error: which };
+      if (data.expectedSessionId !== null && !isId(data.expectedSessionId)) return { success: false, error: which };
+      if (data.expectedOrderId !== null && !isId(data.expectedOrderId)) return { success: false, error: which };
       note = clean;
       expectedTotal = data.expectedTotal;
+      expectedOrderId = data.expectedOrderId;
+      expectedSessionId = data.expectedSessionId;
     }
     // Another restaurant's table is "not found" here like everywhere else, and changes nothing.
     const mine = await pool.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`, [data.tableId, who.businessId]);
     if (!mine.rowCount) return refused({ ok: false, reason: "not_found" });
-    const result = await closeTableSession({ ...who, tableId: data.tableId, reason: data.reset ? "owner_reset" : "owner_closed", note, expectedTotal });
+    const result = await closeTableSession({
+      ...who,
+      tableId: data.tableId,
+      reason: data.reset ? "owner_reset" : "owner_closed",
+      note,
+      expectedTotal,
+      expectedOrderId,
+      expectedSessionId,
+    });
     if (result.busy) return { success: false, error: "This table's order is being changed just now. Try again in a moment." };
     if (result.changed) {
-      return { success: false, error: `The bill changed while you were looking: it is now ${money(result.changed.total)}. Nothing was written off. Check it and try again.` };
+      return {
+        success: false,
+        error: result.changed.replaced
+          ? `This table has a different bill now (${money(result.changed.total)}). Nothing was written off. Look at it again.`
+          : `The bill changed while you were looking: it is now ${money(result.changed.total)}. Nothing was written off. Check it and try again.`,
+      };
     }
     invalidate(who.businessId);
     return { success: true, data: { closed: result.closed } };

@@ -490,8 +490,13 @@ export default function TableRequests({
           onConfirm={(note) => {
             const s = writeOff;
             setWriteOff(null);
-            // the amount sent is the one the dialog showed: the server refuses if the bill is different by now
-            void answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true, note, expectedTotal: s.tab.total }), `Table ${s.table_number}: bill written off`);
+            // What is sent is the bill the dialog showed: its amount, the bill itself and its table session. The
+            // server refuses if any is different by now, so a late or repeated tap cannot hit another party's bill.
+            void answer(
+              s.session_id,
+              () => closeTable({ tableId: s.table_id, reset: true, note, expectedTotal: s.tab.total, expectedOrderId: s.tab.orderId, expectedSessionId: s.session_id }),
+              `Table ${s.table_number}: bill written off`,
+            );
           }}
         />
       )}
