@@ -1,7 +1,6 @@
 // app/owner-dashboard/setup/page.tsx
 import Link from "next/link";
 import type { Metadata } from "next";
-import PracticeCard from "../settings/practice-card";
 import SeparateBarCard from "../settings/separate-bar-card";
 
 export const metadata: Metadata = { title: "Set up" };
@@ -30,7 +29,7 @@ export default function SetupPage() {
   return (
     <div className="mx-auto max-w-2xl space-y-6 p-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight">Set up in 3 steps</h1>
+        <h1 className="text-3xl font-bold tracking-tight">Set up in 2 steps</h1>
         <p className="text-muted-foreground">
           Do them once, in this order. Everything else is already set to a sensible default.
         </p>
@@ -45,14 +44,7 @@ export default function SetupPage() {
           <SeparateBarCard />
         </Step>
 
-        <Step number={2} title="Try it with a pretend order">
-          <p className="text-sm text-muted-foreground">
-            Press Try it, then use the kitchen (and bar) screen on a phone, the way your staff will. Nothing is charged.
-          </p>
-          <PracticeCard />
-        </Step>
-
-        <Step number={3} title="Print the guide and put the app on your phones">
+        <Step number={2} title="Print the guide and put the app on your phones">
           <p className="text-sm text-muted-foreground">
             One page for the counter and the kitchen: the three colours, the three buttons, the bell, and how to add
             the app to a phone&apos;s Home Screen.

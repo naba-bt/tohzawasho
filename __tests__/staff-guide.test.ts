@@ -37,14 +37,14 @@ describe("the printed guide", () => {
     expect(text).toContain("Menu Setup");
   });
 
-  it("uses the words on the table card's status menu and the practice card", () => {
+  it("uses the words on the table card's status menu", () => {
     expect(read("components/order/ItemStatusDropdown.tsx")).toContain('served: "Served"');
     expect(text).toContain("Served");
-    const card = read("app/owner-dashboard/settings/practice-card.tsx");
-    expect(card).toContain("Try it");
-    expect(card).toContain("Practice table");
-    expect(text).toContain("Practice table");
-    expect(text).toContain("Try it");
+  });
+
+  it("no longer teaches a Practice table (it was removed)", () => {
+    expect(text).not.toContain("Practice table");
+    expect(text).not.toContain("Try it");
   });
 
   it("says how to add the app to the Home Screen on Android and iPhone", () => {

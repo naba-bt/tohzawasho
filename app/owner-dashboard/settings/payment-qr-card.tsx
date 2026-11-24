@@ -3,8 +3,8 @@
 import { useRef, useState, useTransition } from "react";
 import { QrCode, Trash2, Upload } from "lucide-react";
 import jsQR from "jsqr";
-import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/shadcn-button";
+import { EmptyNote, SettingsSection, StatusPill } from "./settings-ui";
 import {
   updatePaymentQr,
   type PaymentQrSettings,
@@ -82,36 +82,55 @@ export default function PaymentQrCard({
   const shown = pending ?? saved;
 
   return (
-    <Card className="p-6">
-      <div className="flex items-center gap-2 mb-4">
-        <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-          <QrCode className="h-5 w-5 text-primary" />
-        </div>
-        <div>
-          <h2 className="font-semibold text-base">Payment QR</h2>
-          <p className="text-xs text-muted-foreground">
-            Upload your bank QR (mBOB, DK, BNB, BDB…). Customers scan it with
-            the bill amount already filled in.
-          </p>
-        </div>
-      </div>
-
-      {shown ? (
-        <div className="rounded-md border p-3 text-sm mb-4">
-          <p className="font-medium">{shown.merchant.merchantName || "Unnamed account"}</p>
-          {shown.merchant.city && (
-            <p className="text-xs text-muted-foreground">{shown.merchant.city}</p>
+    <SettingsSection
+      icon={QrCode}
+      title="Payment QR"
+      description="Upload your bank QR (mBOB, DK, BNB, BDB…). Guests scan it with the bill amount already filled in."
+      footer={
+        <>
+          {saved && !pending ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => save(null)}
+              disabled={isPending}
+              className="-ml-2 text-muted-foreground hover:text-destructive max-sm:h-10"
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              Remove
+            </Button>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              {pending ? "Check this is your account, then save." : "Upload a clear, uncropped image of the QR."}
+            </p>
           )}
-          <p className="text-xs mt-1 text-muted-foreground">
-            {pending ? "Check this is your account, then save." : "Currently in use"}
-          </p>
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground mb-4">
-          No payment QR yet. Payments are recorded with a journal number only.
-        </p>
-      )}
-
+          <div className="flex items-center gap-2">
+            {pending && (
+              <Button type="button" variant="ghost" size="sm" className="max-sm:h-10" onClick={() => setPending(null)} disabled={isPending}>
+                Cancel
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant={pending || saved ? "outline" : "default"}
+              size="sm"
+              className="max-sm:h-10"
+              onClick={() => fileRef.current?.click()}
+              disabled={isPending}
+            >
+              <Upload className="mr-2 h-4 w-4" />
+              {saved || pending ? "Replace QR" : "Upload QR"}
+            </Button>
+            {pending && (
+              <Button type="button" size="sm" className="max-sm:h-10" onClick={() => save(pending.payload)} disabled={isPending}>
+                {isPending ? "Saving..." : "Save QR"}
+              </Button>
+            )}
+          </div>
+        </>
+      }
+    >
       <input
         ref={fileRef}
         type="file"
@@ -119,33 +138,23 @@ export default function PaymentQrCard({
         className="hidden"
         onChange={(e) => onFile(e.target.files?.[0])}
       />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => fileRef.current?.click()}
-          disabled={isPending}
-        >
-          <Upload className="h-4 w-4 mr-2" />
-          {saved || pending ? "Replace QR" : "Upload QR"}
-        </Button>
-        {pending && (
-          <>
-            <Button type="button" onClick={() => save(pending.payload)} disabled={isPending}>
-              {isPending ? "Saving..." : "Save QR"}
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setPending(null)} disabled={isPending}>
-              Cancel
-            </Button>
-          </>
-        )}
-        {saved && !pending && (
-          <Button type="button" variant="ghost" onClick={() => save(null)} disabled={isPending}>
-            <Trash2 className="h-4 w-4 mr-2" />
-            Remove
-          </Button>
-        )}
-      </div>
-    </Card>
+
+      {shown ? (
+        <div className="flex items-center gap-4">
+          <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            <QrCode className="size-7" strokeWidth={1.5} aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium">{shown.merchant.merchantName || "Unnamed account"}</p>
+            {shown.merchant.city && <p className="truncate text-sm text-muted-foreground">{shown.merchant.city}</p>}
+          </div>
+          <StatusPill tone={pending ? "warn" : "good"}>{pending ? "Not saved yet" : "In use"}</StatusPill>
+        </div>
+      ) : (
+        <EmptyNote icon={QrCode} title="No payment QR yet">
+          Until you add one, payments are recorded with a journal number only.
+        </EmptyNote>
+      )}
+    </SettingsSection>
   );
 }

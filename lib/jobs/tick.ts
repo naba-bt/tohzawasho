@@ -26,7 +26,7 @@ export type TickResult =
       expiredRequests: number;
       closedBatches: number;
       finishedBatches: number;
-      pruned: { outbox: number; batches: number; practice: number };
+      pruned: { outbox: number; batches: number };
       // the jobs that run once a day, and what they did when they were due (null otherwise)
       housekeeping: Housekeeping;
       outbox: OutboxResult;
@@ -44,13 +44,11 @@ export async function runTick(): Promise<TickResult> {
     // (7 days; 30 for an announcement that never got through) is deleted, a bounded amount per tick.
     const finished = await db.query<{ finished: number }>(`SELECT public.finish_done_batches() AS finished`);
     const pruned = await db.query<{ outbox_rows: number; batches: number }>(`SELECT * FROM public.prune_batch_history()`);
-    // A practice order nobody ended (plan 9.6) is removed 3 hours after its last line was placed.
-    const practice = await db.query<{ removed: number }>(`SELECT public.end_practice(NULL, interval '3 hours') AS removed`);
     return {
       sessions,
       closedBatches: batches.rows[0].closed,
       finishedBatches: finished.rows[0].finished,
-      pruned: { outbox: pruned.rows[0].outbox_rows, batches: pruned.rows[0].batches, practice: practice.rows[0].removed },
+      pruned: { outbox: pruned.rows[0].outbox_rows, batches: pruned.rows[0].batches },
     };
   });
   if (!swept) return { ran: false };

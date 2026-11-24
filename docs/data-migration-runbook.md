@@ -106,11 +106,11 @@ docker exec tohzawasho-app-app-1 node -e "fetch('http://127.0.0.1:3000/api/inter
 ```
 
 The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N,"closedBatches":N,"finishedBatches":N,
-"pruned":{"outbox":N,"batches":N,"practice":N},"housekeeping":{"authCleanup":null},"outbox":{...}}` (the outbox part counts rows claimed, sent, retried and failed);
+"pruned":{"outbox":N,"batches":N},"housekeeping":{"authCleanup":null},"outbox":{...}}` (the outbox part counts rows claimed, sent, retried and failed);
 `"ran":false` means another tick was running. `finishedBatches` are closed batches whose lines are all ready or
 served, now history; `pruned` is the history deleted by retention: sent announcements after 7 days, failed ones
 after 30, finished batches after 7 (a line only forgets which batch it was in), at most 1000 of each kind per
-tick; `practice` is pretend orders from the owner's "Try it" that nobody ended, removed 3 hours after their last line. An announcement that is still pending is never deleted. `housekeeping` is the jobs that run once a day: `authCleanup` is `null` on every tick except the one that ran it, when it says how many expired sign-in sessions, old login-throttling rows and used or expired password-reset tokens it removed. Which tick runs it is decided in the database (`claim_housekeeping`, table `housekeeping_runs`), so two ticks or two servers never both run it and a restart does not repeat it; a failed run gives its claim back and the next tick tries again. The first tick after this release runs it at once (and clears whatever has built up since the cutover). The old `/api/auth/cleanup-expired-tokens` endpoint still works by hand but nothing needs to call it any more. Customer ordering is off by default per restaurant, so the timer can be set up before
+tick. An announcement that is still pending is never deleted. `housekeeping` is the jobs that run once a day: `authCleanup` is `null` on every tick except the one that ran it, when it says how many expired sign-in sessions, old login-throttling rows and used or expired password-reset tokens it removed. Which tick runs it is decided in the database (`claim_housekeeping`, table `housekeeping_runs`), so two ticks or two servers never both run it and a restart does not repeat it; a failed run gives its claim back and the next tick tries again. The first tick after this release runs it at once (and clears whatever has built up since the cutover). The old `/api/auth/cleanup-expired-tokens` endpoint still works by hand but nothing needs to call it any more. Customer ordering is off by default per restaurant, so the timer can be set up before
 anyone turns it on.
 
 ### Push notifications
