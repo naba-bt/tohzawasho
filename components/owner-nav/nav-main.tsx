@@ -1,11 +1,14 @@
-// Replace the entire components/owner-nav/nav-main.tsx file
 "use client";
 
 import {
   BarChart3,
+  BookOpen,
   ClipboardList,
   LayoutGrid,
+  ListChecks,
   Receipt,
+  Settings,
+  Store,
   Users,
   Utensils,
   type LucideIcon,
@@ -21,82 +24,55 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { OWNER_PAGES, type NavGroup } from "@/lib/owner/pages";
 
-// Icon mapping for string identifiers
 const iconMap: Record<string, LucideIcon> = {
   BarChart3,
-  Utensils,
-  LayoutGrid,
+  BookOpen,
   ClipboardList,
-  Users,
+  LayoutGrid,
+  ListChecks,
   Receipt,
+  Settings,
+  Store,
+  Users,
+  Utensils,
 };
 
-export function NavMain({
-  items,
-}: {
-  items: {
-    title: string;
-    url: string;
-    icon?: string | LucideIcon; // Accept both string and LucideIcon for flexibility
-    isActive?: boolean;
-    items?: {
-      title: string;
-      url: string;
-    }[];
-  }[];
-}) {
+export function NavMain({ groups }: { groups: NavGroup[] }) {
   const pathname = usePathname();
   const { isMobile, setOpenMobile } = useSidebar();
-
-  const isActiveLink = (url: string) => {
-    return pathname.split("/")[2] === url;
-  };
-
-  // Helper function to resolve icon
-  const getIconComponent = (icon: string | LucideIcon | undefined) => {
-    if (!icon) return null;
-
-    // If it's already a component, return it
-    if (typeof icon === "function") return icon;
-
-    // If it's a string, resolve it from iconMap
-    if (typeof icon === "string") {
-      const IconComponent = iconMap[icon];
-      return IconComponent || null;
-    }
-
-    return null;
-  };
+  const current = pathname.split("/")[2];
 
   return (
-    <SidebarGroup>
-      <SidebarGroupLabel>Owner Dashboard</SidebarGroupLabel>
-      <SidebarMenu>
-        {items.map((item) => {
-          const IconComponent = getIconComponent(item.icon);
-
-          return (
-            <Link
-              key={item.title}
-              href={item.url}
-              onClick={() => {
-                if (isMobile) setOpenMobile(false);
-              }}
-            >
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  tooltip={item.title}
-                  isActive={isActiveLink(item.url)}
-                >
-                  {IconComponent && <IconComponent />}
-                  <span>{item.title}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </Link>
-          );
-        })}
-      </SidebarMenu>
-    </SidebarGroup>
+    <>
+      {groups.map((group) => (
+        <SidebarGroup key={group.label} className="px-2 py-1">
+          <SidebarGroupLabel className="h-7">{group.label}</SidebarGroupLabel>
+          <SidebarMenu>
+            {group.items.map((key) => {
+              const page = OWNER_PAGES[key];
+              const Icon = iconMap[page.icon];
+              return (
+                <SidebarMenuItem key={key}>
+                  <SidebarMenuButton asChild tooltip={page.title} isActive={current === key}>
+                    <Link
+                      href={`/owner-dashboard/${key}`}
+                      aria-current={current === key ? "page" : undefined}
+                      onClick={() => {
+                        if (isMobile) setOpenMobile(false);
+                      }}
+                    >
+                      {Icon && <Icon />}
+                      <span>{page.title}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
+          </SidebarMenu>
+        </SidebarGroup>
+      ))}
+    </>
   );
 }

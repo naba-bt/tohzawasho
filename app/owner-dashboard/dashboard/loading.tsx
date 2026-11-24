@@ -1,25 +1,69 @@
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 
 // Shown while the server gathers today's numbers (the sidebar and header are already
-// on screen), so navigating to the dashboard responds at once.
+// on screen). Same blocks, in the same order, as the loaded dashboard so nothing jumps.
 export default function DashboardLoading() {
   return (
-    <div className="flex flex-col gap-4 p-2 sm:p-4 pt-0" aria-busy="true">
-      <div className="h-9 w-40 rounded-md bg-muted animate-pulse" />
-      <div className="h-9 w-72 max-w-full rounded-md bg-muted animate-pulse" />
-      <div className="grid gap-3 sm:gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
-        {Array.from({ length: 4 }, (_, i) => (
-          <Card key={i}>
-            <CardHeader className="pb-2">
-              <div className="h-4 w-24 rounded bg-muted animate-pulse" />
-            </CardHeader>
-            <CardContent>
-              <div className="h-7 w-32 rounded bg-muted animate-pulse" />
-            </CardContent>
-          </Card>
-        ))}
+    <PageShell>
+      <PageHeader title="Dashboard" />
+
+      <div aria-busy="true" aria-live="polite" className="space-y-6">
+        <p className="sr-only" role="status">
+          Loading dashboard
+        </p>
+
+        {/* Period control and summary line */}
+        <div className="space-y-3">
+          <Skeleton className="h-12 w-full sm:h-12 sm:w-[26rem]" />
+          <Skeleton className="h-5 w-56" />
+        </div>
+
+        {/* Key numbers: 2x2 on a phone */}
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <Card key={i}>
+                <CardContent className="space-y-3 p-4 sm:p-5">
+                  <Skeleton className="h-4 w-20" />
+                  <Skeleton className="h-7 w-28" />
+                  <Skeleton className="h-3 w-16" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+          <Skeleton className="h-5 w-72 max-w-full" />
+        </div>
+
+        {/* Revenue chart */}
+        <Card>
+          <CardHeader className="pb-0">
+            <Skeleton className="h-6 w-40" />
+          </CardHeader>
+          <CardContent>
+            <Skeleton className="mt-14 h-48 w-full" />
+            <Skeleton className="mt-2 h-5 w-full" />
+          </CardContent>
+        </Card>
+
+        {/* Dish and hour lists */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Card key={i}>
+              <CardHeader className="pb-3">
+                <Skeleton className="h-6 w-36" />
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {Array.from({ length: 3 }, (_, j) => (
+                  <Skeleton key={j} className="h-10 w-full" />
+                ))}
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       </div>
-      <div className="h-64 rounded-xl bg-muted animate-pulse" />
-    </div>
+    </PageShell>
   );
 }

@@ -45,7 +45,7 @@ export default function NavLinks({
         <Link
           href="/owner-dashboard/menu-setup"
           onClick={onLinkClick}
-          className="ml-2 text-base font-medium bg-primary text-white px-4 py-2 rounded-md hover:shadow-md hover:translate-y-[-2px] transition-all duration-200 ease-in-out"
+          className="ml-2 text-base font-medium bg-primary-strong text-white px-4 py-2 rounded-md hover:shadow-md hover:translate-y-[-2px] transition-all duration-200 ease-in-out"
         >
           Dashboard
         </Link>

@@ -35,7 +35,7 @@ export default function OpeningDaysSelector({
           type="button"
           className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
             isAllSelected
-              ? "bg-primary/10 border-primary text-primary"
+              ? "bg-primary/10 border-primary text-primary-ink"
               : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
           }`}
           onClick={() => onPresetSelect("all")}
@@ -46,7 +46,7 @@ export default function OpeningDaysSelector({
           type="button"
           className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
             isWeekdaysSelected
-              ? "bg-primary/10 border-primary text-primary"
+              ? "bg-primary/10 border-primary text-primary-ink"
               : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
           }`}
           onClick={() => onPresetSelect("weekdays")}
@@ -57,7 +57,7 @@ export default function OpeningDaysSelector({
           type="button"
           className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
             isWeekendsSelected
-              ? "bg-primary/10 border-primary text-primary"
+              ? "bg-primary/10 border-primary text-primary-ink"
               : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
           }`}
           onClick={() => onPresetSelect("weekends")}
@@ -74,7 +74,7 @@ export default function OpeningDaysSelector({
             type="button"
             className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
               selectedDays.includes(day)
-                ? "bg-primary/10 border-primary text-primary"
+                ? "bg-primary/10 border-primary text-primary-ink"
                 : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
             }`}
             onClick={() => onChange(day)}

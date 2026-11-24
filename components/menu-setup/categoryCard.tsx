@@ -9,14 +9,14 @@ import {
   Edit,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   Plus,
   Trash2,
   X,
   Upload,
   Loader2,
-  Eye,
-  EyeOff,
 } from "lucide-react";
+import toast from "react-hot-toast";
 import { Button } from "../ui/shadcn-button";
 import { Input } from "../ui/input";
 import { Card, CardContent, CardHeader } from "../ui/card";
@@ -47,28 +47,15 @@ import {
 } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import type { MenuCategoryKind } from "@/lib/types/menu-management";
+import { formatPriceRange, formatSizePrice } from "@/lib/utils/menu-price";
+import { setItemAvailability, type DatabaseMenuItem } from "./availability";
+import { AvailabilityButton } from "./MenuQuickAccess";
 
 const CATEGORY_KIND_OPTIONS: Array<{ value: MenuCategoryKind; label: string }> =
   [
     { value: "food", label: "Food" },
     { value: "drink", label: "Drinks" },
   ];
-
-// Database menu item interface (with sizes) - matches parent component type
-interface DatabaseMenuItem {
-  id: string;
-  name: string;
-  description?: string;
-  image_url?: string;
-  is_available: boolean;
-  is_vegetarian: boolean | null; // Fix: Allow null to match database type
-  has_multiple_sizes: boolean;
-  sizes?: Array<{
-    id: string;
-    size_name: string;
-    price: number;
-  }>;
-}
 
 interface CategoryCardProps {
   id: string;
@@ -122,6 +109,12 @@ function MenuItemForm({
 }: MenuItemFormProps) {
   const isEditMode = !!editItem;
   const formRef = React.useRef<HTMLDivElement>(null);
+  const uid = React.useId();
+  const [errors, setErrors] = useState<{
+    name?: string;
+    price?: string;
+    sizes?: string;
+  }>({});
 
   // Initialize form with existing data if editing
   const [name, setName] = useState(editItem?.name || "");
@@ -229,28 +222,33 @@ function MenuItemForm({
     }
   };
 
+  // Each problem is shown beside its field; focus moves to the first one.
   const validateForm = () => {
-    if (!name.trim()) {
-      alert("Please enter item name");
-      return false;
-    }
+    const next: typeof errors = {};
+
+    if (!name.trim()) next.name = "Enter the dish name.";
 
     if (hasMultipleSizes) {
       const validSizes = sizes.filter(
         (size) => size.size_name.trim() && size.price.trim(),
       );
       if (validSizes.length === 0) {
-        alert("Please add at least one option with a name and a price");
-        return false;
+        next.sizes = "Add at least one option with a name and a price.";
       }
-    } else {
-      if (!singlePrice.trim() || isNaN(parseFloat(singlePrice))) {
-        alert("Please enter a valid price");
-        return false;
-      }
+    } else if (!singlePrice.trim() || isNaN(parseFloat(singlePrice))) {
+      next.price = "Enter a price, for example 150.";
     }
 
-    return true;
+    setErrors(next);
+    const firstInvalid = next.name
+      ? `${uid}-name`
+      : next.price
+        ? `${uid}-price`
+        : next.sizes
+          ? `${uid}-size-0`
+          : null;
+    if (firstInvalid) document.getElementById(firstInvalid)?.focus();
+    return !firstInvalid;
   };
 
   const handleSave = async () => {
@@ -272,9 +270,7 @@ function MenuItemForm({
           finalImageUrl = uploadResult.url;
         } else {
           console.error("Image upload failed:", uploadResult.error);
-          alert(
-            "Image upload failed, but item will be saved with current image",
-          );
+          toast.error("The photo did not upload. The dish is saved with its current photo.");
         }
         setIsUploadingImage(false);
       }
@@ -306,7 +302,7 @@ function MenuItemForm({
       onSave(itemData);
     } catch (error) {
       console.error("Error saving item:", error);
-      alert("Error saving item");
+      toast.error("Could not save the dish. Try again.");
     } finally {
       setIsSaving(false);
       setIsUploadingImage(false);
@@ -320,28 +316,50 @@ function MenuItemForm({
       <CardContent className="p-4 space-y-4">
         <div className="flex items-center justify-between">
           <h4 className="font-medium">
-            {isEditMode ? "Edit Menu Item" : "Add New Menu Item"}
+            {isEditMode ? "Edit dish" : "Add dish"}
           </h4>
-          <Button variant="ghost" size="icon" onClick={() => onToggle(false)}>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => onToggle(false)}
+            aria-label={isEditMode ? "Close edit form" : "Close add dish form"}
+          >
             <X className="h-4 w-4" />
           </Button>
         </div>
 
         {/* Item Name */}
         <div>
-          <label className="text-sm font-medium">Item Name</label>
+          <label htmlFor={`${uid}-name`} className="text-sm font-medium">
+            Dish name
+          </label>
           <Input
-            placeholder="Enter item name"
+            id={`${uid}-name`}
+            placeholder="Enter dish name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              if (errors.name) setErrors((prev) => ({ ...prev, name: undefined }));
+            }}
             disabled={isLoading || isSaving || isUploadingImage}
+            aria-invalid={!!errors.name}
+            aria-describedby={errors.name ? `${uid}-name-error` : undefined}
+            className={errors.name ? "border-destructive" : undefined}
           />
+          {errors.name && (
+            <p id={`${uid}-name-error`} role="alert" className="mt-1 text-sm text-destructive">
+              {errors.name}
+            </p>
+          )}
         </div>
 
         {/* Description */}
         <div>
-          <label className="text-sm font-medium">Description</label>
+          <label htmlFor={`${uid}-description`} className="text-sm font-medium">
+            Description
+          </label>
           <Textarea
+            id={`${uid}-description`}
             placeholder="Enter item description"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
@@ -352,7 +370,7 @@ function MenuItemForm({
 
         {/* Image Upload */}
         <div>
-          <label className="text-sm font-medium">Item Image</label>
+          <span className="text-sm font-medium">Photo</span>
           <div className="flex items-center gap-4 mt-2">
             <div className="relative w-20 h-20 rounded-md border overflow-hidden">
               <Image
@@ -370,9 +388,9 @@ function MenuItemForm({
                 accept="image/*"
                 onChange={handleImageSelect}
                 className="hidden"
-                id="image-upload"
+                id={`${uid}-image`}
               />
-              <label htmlFor="image-upload">
+              <label htmlFor={`${uid}-image`}>
                 <Button
                   variant="outline"
                   size="sm"
@@ -381,12 +399,12 @@ function MenuItemForm({
                 >
                   <span>
                     <Upload className="h-4 w-4" />
-                    {selectedImageFile ? "Change Image" : "Upload Image"}
+                    {selectedImageFile ? "Change photo" : "Upload photo"}
                   </span>
                 </Button>
               </label>
               <p className="text-xs text-muted-foreground mt-1">
-                Upload an image for this item
+                A photo of this dish
               </p>
             </div>
           </div>
@@ -394,7 +412,9 @@ function MenuItemForm({
 
         {/* Vegetarian Option */}
         <div>
-          <label className="text-sm font-medium">Dietary Preference</label>
+          <label htmlFor={`${uid}-diet`} className="text-sm font-medium">
+            Dietary preference
+          </label>
           <Select
             value={
               isVegetarian === null ? "none" : isVegetarian ? "veg" : "non-veg"
@@ -406,7 +426,7 @@ function MenuItemForm({
             }}
             disabled={isLoading || isSaving || isUploadingImage}
           >
-            <SelectTrigger className="cursor-pointer">
+            <SelectTrigger id={`${uid}-diet`} className="cursor-pointer">
               <SelectValue placeholder="Select dietary preference" />
             </SelectTrigger>
             <SelectContent className="bg-white">
@@ -425,10 +445,13 @@ function MenuItemForm({
 
         {/* Pricing Type */}
         <div>
-          <label className="text-sm font-medium">Pricing</label>
-          <div className="flex gap-4 mt-2">
+          <span id={`${uid}-pricing`} className="text-sm font-medium">
+            Pricing
+          </span>
+          <div role="group" aria-labelledby={`${uid}-pricing`} className="flex gap-4 mt-2">
             <Button
               variant={!hasMultipleSizes ? "default" : "outline"}
+              aria-pressed={!hasMultipleSizes}
               size="sm"
               onClick={() => setHasMultipleSizes(false)}
               disabled={isLoading || isSaving || isUploadingImage}
@@ -437,6 +460,7 @@ function MenuItemForm({
             </Button>
             <Button
               variant={hasMultipleSizes ? "default" : "outline"}
+              aria-pressed={hasMultipleSizes}
               size="sm"
               onClick={() => setHasMultipleSizes(true)}
               disabled={isLoading || isSaving || isUploadingImage}
@@ -449,10 +473,14 @@ function MenuItemForm({
         {/* Pricing Input */}
         {hasMultipleSizes ? (
           <div className="space-y-3">
-            <label className="text-sm font-medium">Options and prices</label>
+            <span id={`${uid}-sizes`} className="block text-sm font-medium">
+              Options and prices
+            </span>
             {sizes.map((size, index) => (
               <div key={index} className="flex gap-2">
                 <Input
+                  id={`${uid}-size-${index}`}
+                  aria-label={`Option ${index + 1} name`}
                   placeholder="Option name (e.g., Small, Half, Large)"
                   value={size.size_name}
                   onChange={(e) =>
@@ -462,8 +490,10 @@ function MenuItemForm({
                   disabled={isLoading || isSaving || isUploadingImage}
                 />
                 <Input
+                  aria-label={`Option ${index + 1} price in Nu.`}
                   placeholder="Price"
                   type="number"
+                  inputMode="decimal"
                   value={size.price}
                   onChange={(e) => updateSize(index, "price", e.target.value)}
                   className="w-24"
@@ -475,6 +505,7 @@ function MenuItemForm({
                     size="icon"
                     onClick={() => removeSize(index)}
                     disabled={isLoading || isSaving || isUploadingImage}
+                    aria-label={`Remove option ${index + 1}`}
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>
@@ -488,19 +519,39 @@ function MenuItemForm({
               disabled={isLoading || isSaving || isUploadingImage}
             >
               <Plus className="h-4 w-4 mr-2" />
-              Add Option
+              Add option
             </Button>
+            {errors.sizes && (
+              <p role="alert" className="text-sm text-destructive">
+                {errors.sizes}
+              </p>
+            )}
           </div>
         ) : (
           <div>
-            <label className="text-sm font-medium">Price (Nu.)</label>
+            <label htmlFor={`${uid}-price`} className="text-sm font-medium">
+              Price (Nu.)
+            </label>
             <Input
+              id={`${uid}-price`}
               placeholder="Enter price"
               type="number"
+              inputMode="decimal"
               value={singlePrice}
-              onChange={(e) => setSinglePrice(e.target.value)}
+              onChange={(e) => {
+                setSinglePrice(e.target.value);
+                if (errors.price) setErrors((prev) => ({ ...prev, price: undefined }));
+              }}
               disabled={isLoading || isSaving || isUploadingImage}
+              aria-invalid={!!errors.price}
+              aria-describedby={errors.price ? `${uid}-price-error` : undefined}
+              className={errors.price ? "border-destructive" : undefined}
             />
+            {errors.price && (
+              <p id={`${uid}-price-error`} role="alert" className="mt-1 text-sm text-destructive">
+                {errors.price}
+              </p>
+            )}
           </div>
         )}
 
@@ -524,8 +575,8 @@ function MenuItemForm({
                   ? "Updating..."
                   : "Saving..."
                 : isEditMode
-                  ? "Update Item"
-                  : "Save Item"}
+                  ? "Save changes"
+                  : "Save dish"}
           </Button>
         </div>
       </CardContent>
@@ -605,13 +656,14 @@ export default function CategoryCard({
         if (onMenuItemAdd) {
           onMenuItemAdd(id, result.item);
         }
+        toast.success(`${result.item.name} added`);
       } else {
         console.error("❌ Failed to save menu item:", result.error);
-        alert("Failed to save menu item: " + result.error);
+        toast.error(result.error ? `Could not save the dish: ${result.error}` : "Could not save the dish.");
       }
     } catch (error) {
       console.error("❌ Error saving menu item:", error);
-      alert("Error saving menu item");
+      toast.error("Could not save the dish. Try again.");
     } finally {
       setIsCreatingItem(false);
     }
@@ -647,35 +699,24 @@ export default function CategoryCard({
         if (onMenuItemUpdate) {
           onMenuItemUpdate(id, result.item);
         }
+        toast.success(`${result.item.name} saved`);
       } else {
         console.error("❌ Failed to update menu item:", result.error);
-        alert("Failed to update menu item: " + result.error);
+        toast.error(result.error ? `Could not save the dish: ${result.error}` : "Could not save the dish.");
       }
     } catch (error) {
       console.error("❌ Error updating menu item:", error);
-      alert("Error updating menu item");
+      toast.error("Could not save the dish. Try again.");
     } finally {
       setIsUpdatingItem(false);
     }
   };
 
   const handleToggleAvailability = async (item: DatabaseMenuItem) => {
-    try {
-      setIsTogglingAvailability(item.id);
-      const result = await updateMenuItem(item.id, {
-        is_available: !item.is_available,
-      });
-      if (result.success && result.item) {
-        onMenuItemUpdate?.(id, result.item);
-      } else {
-        alert("Failed to update availability");
-      }
-    } catch (error) {
-      console.error("Error toggling availability:", error);
-      alert("Error updating availability");
-    } finally {
-      setIsTogglingAvailability(null);
-    }
+    setIsTogglingAvailability(item.id);
+    const updated = await setItemAvailability(item);
+    if (updated) onMenuItemUpdate?.(id, updated);
+    setIsTogglingAvailability(null);
   };
 
   const handleDeleteExistingItem = (itemId: string) => {
@@ -693,12 +734,13 @@ export default function CategoryCard({
         if (onMenuItemDelete) {
           onMenuItemDelete(id, itemId);
         }
+        toast.success("Dish deleted");
       } else {
-        alert("Failed to delete menu item");
+        toast.error(result.error ? `Could not delete the dish: ${result.error}` : "Could not delete the dish.");
       }
     } catch (error) {
       console.error("Error deleting menu item:", error);
-      alert("Error deleting menu item");
+      toast.error("Could not delete the dish. Try again.");
     } finally {
       setIsDeletingItem(null);
     }
@@ -722,11 +764,12 @@ export default function CategoryCard({
             if (onCategoryCreate) {
               onCategoryCreate(id, result.category);
             }
+            toast.success(`${result.category.name} created`);
           } else {
-            alert("Failed to create category");
+            toast.error(result.error ? `Could not create the category: ${result.error}` : "Could not create the category.");
           }
         } catch {
-          alert("Error creating category");
+          toast.error("Could not create the category. Try again.");
         } finally {
           setIsCreatingCategory(false);
         }
@@ -743,11 +786,11 @@ export default function CategoryCard({
             setIsEditingLocal(false);
             window.location.reload();
           } else {
-            alert("Failed to update category");
+            toast.error(result.error ? `Could not save the category: ${result.error}` : "Could not save the category.");
           }
         } catch (error) {
           console.error("❌ Error updating category:", error);
-          alert("Error updating category");
+          toast.error("Could not save the category. Try again.");
         }
       }
     }
@@ -762,25 +805,24 @@ export default function CategoryCard({
     }
   };
 
-  const getTotalItemCount = () => {
-    return (
-      existingItems.length + (showNewItemForm ? 1 : 0) + (editingItem ? 1 : 0)
-    );
+  // Only saved dishes count; the open add or edit form is a draft.
+  const itemCount = existingItems.length;
+  const panelId = `category-panel-${id}`;
+  const displayTitle = title || "Untitled category";
+
+  const toggleOpen = () => {
+    const newOpenState = !isOpen;
+    onOpenChange(newOpenState);
+    // Close edit forms when collapsing the category
+    if (!newOpenState) {
+      setEditingItem(null);
+      setShowNewItemForm(false);
+    }
   };
 
   const formatItemPrice = (item: DatabaseMenuItem) => {
-    if (!item.sizes || item.sizes.length === 0) return "Nu. 0";
-
-    if (item.has_multiple_sizes) {
-      const prices = item.sizes.map((s) => s.price);
-      const minPrice = Math.min(...prices);
-      const maxPrice = Math.max(...prices);
-      return minPrice === maxPrice
-        ? `Nu. ${minPrice}`
-        : `Nu. ${minPrice} - ${maxPrice}`;
-    } else {
-      return `Nu. ${item.sizes[0]?.price || 0}`;
-    }
+    if (!item.sizes || item.sizes.length === 0) return "No price set";
+    return formatPriceRange(item.sizes.map((s) => s.price));
   };
 
   if (isEditingLocal) {
@@ -788,6 +830,7 @@ export default function CategoryCard({
       <Card className="border bg-background">
         <CardContent className="p-4 space-y-4">
           <Input
+            aria-label="Category name"
             placeholder="Enter category name"
             value={editedTitle}
             onChange={(e) => setEditedTitle(e.target.value)}
@@ -836,7 +879,7 @@ export default function CategoryCard({
           <div className="flex justify-end gap-2">
             <Button
               variant="outline"
-              className="border-primary text-primary"
+              className="border-primary text-primary-ink"
               size="sm"
               onClick={handleCancelEdit}
               disabled={isCreatingCategory}
@@ -844,7 +887,7 @@ export default function CategoryCard({
               Cancel
             </Button>
             <Button
-              className="bg-primary text-white"
+              className="bg-primary-strong text-white"
               size="sm"
               onClick={handleSaveEdit}
               disabled={!editedTitle.trim() || isCreatingCategory}
@@ -868,25 +911,21 @@ export default function CategoryCard({
     <>
       <Card className="border bg-background shadow-sm hover:shadow-md transition-shadow">
         <CardHeader className="p-4">
-          <div className="flex items-center justify-between">
-            <div
-              className="flex items-center gap-3 flex-1 cursor-pointer"
-              onClick={() => {
-                const newOpenState = !isOpen;
-                onOpenChange(newOpenState);
-                if (!newOpenState) {
-                  setEditingItem(null);
-                  setShowNewItemForm(false);
-                }
-              }}
+          <div className="flex items-center justify-between gap-2">
+            <GripVertical className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            {/* The whole title area opens and closes the category; it is one real button. */}
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              aria-controls={panelId}
+              aria-label={`${isOpen ? "Collapse" : "Expand"} ${displayTitle}`}
+              onClick={toggleOpen}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             >
-              <div className="flex items-center justify-center w-8 h-8 rounded bg-primary/10 text-primary">
-                <span className="text-lg font-medium">=</span>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-base font-medium">
-                    {title || "Untitled Category"}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-x-2">
+                  <span className="break-words text-base font-medium">
+                    {displayTitle}
                   </span>
                   {kind === "drink" && (
                     <Badge variant="outline" className="text-xs">
@@ -895,7 +934,7 @@ export default function CategoryCard({
                   )}
                 </div>
                 {!isOpen && existingItems.length > 0 && (
-                  <p className="text-sm text-muted-foreground">
+                  <p className="truncate text-sm text-muted-foreground">
                     {existingItems
                       .slice(0, 2)
                       .map((item) => item.name)
@@ -905,17 +944,26 @@ export default function CategoryCard({
                   </p>
                 )}
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {getTotalItemCount() > 0 && (
-                <Badge variant="secondary" className="text-xs">
-                  {getTotalItemCount()} items
+              {itemCount > 0 && (
+                <Badge variant="secondary" className="shrink-0 text-xs">
+                  {itemCount} {itemCount === 1 ? "item" : "items"}
                 </Badge>
               )}
+              {isOpen ? (
+                <ChevronUp className="h-5 w-5 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-5 w-5 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-1">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`More actions for ${displayTitle}`}
+                  >
                     <MoreVertical className="h-4 w-4" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -926,53 +974,32 @@ export default function CategoryCard({
                       setEditedKind(kind);
                       setIsEditingLocal(true);
                     }}
-                    className="cursor-pointer"
+                    className="min-h-11 cursor-pointer md:min-h-0"
                   >
                     <Edit className="mr-2 h-4 w-4" />
-                    Edit Category
+                    Edit category
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={() => onDelete?.(id)}
-                    className="cursor-pointer text-red-600 hover:text-red-700"
+                    className="min-h-11 cursor-pointer text-red-600 hover:text-red-700 md:min-h-0"
                   >
                     <Trash2 className="mr-2 h-4 w-4" />
-                    Delete Category
+                    Delete category
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => {
-                  const newOpenState = !isOpen;
-                  onOpenChange(newOpenState);
-                  // Close edit forms when collapsing the category
-                  if (!newOpenState) {
-                    setEditingItem(null);
-                    setShowNewItemForm(false);
-                  }
-                }}
-              >
-                {isOpen ? (
-                  <ChevronUp className="h-4 w-4" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" />
-                )}
-              </Button>
             </div>
           </div>
         </CardHeader>
 
         {isOpen && (
-          <CardContent className="px-4 pb-4 space-y-3">
+          <CardContent id={panelId} className="px-4 pb-4 space-y-3">
             {/* Existing Items */}
             {existingItems.map((item) => (
               <React.Fragment key={item.id}>
                 <Card className="border">
                   <CardContent className="p-3">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
                       {/* Item Image */}
                       <div className="relative w-12 h-12 rounded-md overflow-hidden flex-shrink-0">
                         <Image
@@ -986,13 +1013,13 @@ export default function CategoryCard({
                       </div>
 
                       {/* Item Details */}
-                      <div className="flex-1 min-w-0">
+                      <div className="min-w-0 flex-1 basis-40">
                         <div className="flex items-center gap-2">
                           <h4 className="text-sm font-medium truncate">
                             {item.name}
                           </h4>
                           {!item.is_available && (
-                            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700 shrink-0">
+                            <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700 shrink-0">
                               Sold out
                             </span>
                           )}
@@ -1003,28 +1030,34 @@ export default function CategoryCard({
                           </p>
                         )}
                         <div
-                          className={`text-sm font-medium ${item.is_available ? "text-primary" : "text-muted-foreground"}`}
+                          className={`text-sm font-medium ${item.is_available ? "text-primary-ink" : "text-muted-foreground"}`}
                         >
                           {formatItemPrice(item)}
                         </div>
                         {item.has_multiple_sizes && item.sizes && (
                           <div className="text-xs text-muted-foreground">
                             {item.sizes
-                              .map((s) => `${s.size_name}: Nu.${s.price}`)
+                              .map((s) => formatSizePrice(s.size_name, s.price))
                               .join(", ")}
                           </div>
                         )}
                       </div>
 
                       {/* Action Buttons */}
-                      <div className="flex items-center gap-1 flex-shrink-0">
+                      <div className="ml-auto flex flex-shrink-0 items-center gap-1">
                         {item.is_vegetarian !== null && (
                           <div
                             className="px-3 py-2"
+                            role="img"
+                            aria-label={
+                              item.is_vegetarian
+                                ? "Vegetarian"
+                                : "Non-vegetarian"
+                            }
                             title={
                               item.is_vegetarian
                                 ? "Vegetarian"
-                                : "Non-Vegetarian"
+                                : "Non-vegetarian"
                             }
                           >
                             <div
@@ -1045,48 +1078,29 @@ export default function CategoryCard({
                           </div>
                         )}
                         {/* Availability toggle */}
+                        <AvailabilityButton
+                          item={item}
+                          busy={isTogglingAvailability === item.id}
+                          onToggle={() => handleToggleAvailability(item)}
+                          className={isDeletingItem === item.id ? "pointer-events-none opacity-50" : undefined}
+                        />
                         <Button
                           variant="ghost"
-                          size="sm"
-                          onClick={() => handleToggleAvailability(item)}
-                          disabled={
-                            isTogglingAvailability === item.id ||
-                            isDeletingItem === item.id
-                          }
-                          title={
-                            item.is_available
-                              ? "Mark as sold out"
-                              : "Mark as available again"
-                          }
-                          className={
-                            item.is_available
-                              ? "text-green-600 hover:text-green-700 hover:bg-green-50"
-                              : "text-muted-foreground hover:text-foreground"
-                          }
-                        >
-                          {isTogglingAvailability === item.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : item.is_available ? (
-                            <Eye className="h-3 w-3" />
-                          ) : (
-                            <EyeOff className="h-3 w-3" />
-                          )}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
+                          size="icon"
                           onClick={() => setEditingItem(item)}
+                          aria-label={`Edit ${item.name}`}
                           disabled={
                             isDeletingItem === item.id ||
                             isTogglingAvailability === item.id
                           }
                         >
-                          <Edit className="h-3 w-3" />
+                          <Edit className="h-4 w-4" />
                         </Button>
                         <Button
                           variant="ghost"
-                          size="sm"
+                          size="icon"
                           onClick={() => handleDeleteExistingItem(item.id)}
+                          aria-label={`Delete ${item.name}`}
                           className="text-red-600 hover:text-red-700"
                           disabled={
                             isDeletingItem === item.id ||
@@ -1094,9 +1108,9 @@ export default function CategoryCard({
                           }
                         >
                           {isDeletingItem === item.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <Loader2 className="h-4 w-4 animate-spin" />
                           ) : (
-                            <Trash2 className="h-3 w-3" />
+                            <Trash2 className="h-4 w-4" />
                           )}
                         </Button>
                       </div>
@@ -1129,10 +1143,11 @@ export default function CategoryCard({
               />
             )}
 
-            {/* Add Item Button */}
+            {/* Add dish button (the empty state below has its own) */}
+            {existingItems.length > 0 || showNewItemForm || editingItem ? (
             <Button
               variant="outline"
-              className="w-full border-dashed border-primary text-primary hover:bg-primary/5"
+              className="w-full border-dashed border-primary text-primary-ink hover:bg-primary/5"
               onClick={() => setShowNewItemForm(true)}
               disabled={
                 showNewItemForm ||
@@ -1144,16 +1159,23 @@ export default function CategoryCard({
               }
             >
               <Plus className="h-4 w-4 mr-2" />
-              Add Item to {title}
+              Add dish to {title}
             </Button>
+            ) : null}
 
             {/* Empty State */}
             {existingItems.length === 0 && !showNewItemForm && !editingItem && (
-              <div className="text-center py-6 text-muted-foreground">
-                <p className="text-sm">No items in this category yet</p>
-                <p className="text-xs mt-1">
-                  Click the button above to add your first item
+              <div className="py-6 text-center">
+                <p className="text-sm text-muted-foreground">
+                  No dishes in this category yet.
                 </p>
+                <Button
+                  className="mt-3"
+                  onClick={() => setShowNewItemForm(true)}
+                >
+                  <Plus className="h-4 w-4 mr-2" />
+                  Add dish
+                </Button>
               </div>
             )}
           </CardContent>
@@ -1161,8 +1183,8 @@ export default function CategoryCard({
       </Card>
       <ConfirmDialog
         open={!!pendingDeleteItemId}
-        title="Delete menu item?"
-        description="This item will be permanently removed from this category."
+        title="Delete dish?"
+        description="This dish will be permanently removed from this category."
         confirmLabel="Delete"
         destructive
         isPending={!!isDeletingItem}

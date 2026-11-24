@@ -142,7 +142,7 @@ export async function proxy(request: NextRequest) {
   ) {
     if (profile?.role === "restaurant-owner") {
       return NextResponse.redirect(
-        new URL("/owner-dashboard/dashboard", request.url),
+        new URL("/owner-dashboard", request.url),
       );
     }
     if (isStaffRole(profile?.role)) {

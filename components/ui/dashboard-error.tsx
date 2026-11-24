@@ -118,7 +118,7 @@ export function TablesError({
   return (
     <DashboardError
       showHeader={true}
-      headerTitle="Table Management"
+      headerTitle="Tables"
       headerSubtitle="Create tables and generate QR codes for your restaurant"
       title="Failed to load tables"
       message={message}
@@ -137,7 +137,7 @@ export function MenuSetupError({
   return (
     <DashboardError
       showHeader={true}
-      headerTitle="Menu Setup"
+      headerTitle="Menu"
       headerSubtitle="Create and manage your restaurant menu"
       title="Failed to load menu"
       message={message}
@@ -156,7 +156,7 @@ export function ProfileError({
   return (
     <DashboardError
       showHeader={true}
-      headerTitle="Restaurant Profile"
+      headerTitle="Profile"
       headerSubtitle="Manage your restaurant information and settings"
       title="Failed to load profile"
       message={message}
@@ -175,7 +175,7 @@ export function OrderError({
   return (
     <DashboardError
       showHeader={true}
-      headerTitle="Order Management"
+      headerTitle="Orders"
       headerSubtitle="View and manage customer orders"
       title="Failed to load orders"
       message={message}
@@ -194,7 +194,7 @@ export function EmployeeError({
   return (
     <DashboardError
       showHeader={true}
-      headerTitle="Employee Management"
+      headerTitle="Staff"
       headerSubtitle="Manage your business staff"
       title="Failed to load employees"
       message={message}

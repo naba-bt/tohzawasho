@@ -50,14 +50,15 @@ function PasswordInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         disabled={disabled}
-        className="pr-10"
+        className="pr-11"
         autoComplete="new-password"
       />
       <button
         type="button"
         onClick={() => setShow((s) => !s)}
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-        tabIndex={-1}
+        className="absolute right-0 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-muted-foreground hover:text-foreground"
+        aria-label={show ? "Hide password" : "Show password"}
+        aria-pressed={show}
       >
         {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>
@@ -157,7 +158,7 @@ export default function EditEmployeeModal({
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Edit employee</DialogTitle>
+          <DialogTitle>Edit staff account</DialogTitle>
           <DialogDescription>
             Update{" "}
             <span className="font-medium text-foreground">
@@ -169,16 +170,16 @@ export default function EditEmployeeModal({
         </DialogHeader>
 
         <Tabs defaultValue="username" className="mt-2">
-          <TabsList className="w-full h-10 bg-transparent border-b rounded-none p-0 gap-0">
+          <TabsList className="w-full h-11 bg-transparent border-b rounded-none p-0 gap-0">
             <TabsTrigger
               value="username"
-              className="flex-1 h-full rounded-none border-b-2 border-transparent data-[state=active]:border-[#C78853] data-[state=active]:text-[#C78853] data-[state=active]:shadow-none data-[state=active]:bg-transparent text-muted-foreground font-medium transition-colors"
+              className="flex-1 h-full rounded-none border-b-2 border-transparent data-[state=active]:border-primary-strong data-[state=active]:text-primary-ink data-[state=active]:shadow-none data-[state=active]:bg-transparent text-muted-foreground font-medium transition-colors"
             >
               Username
             </TabsTrigger>
             <TabsTrigger
               value="password"
-              className="flex-1 h-full rounded-none border-b-2 border-transparent data-[state=active]:border-[#C78853] data-[state=active]:text-[#C78853] data-[state=active]:shadow-none data-[state=active]:bg-transparent text-muted-foreground font-medium transition-colors"
+              className="flex-1 h-full rounded-none border-b-2 border-transparent data-[state=active]:border-primary-strong data-[state=active]:text-primary-ink data-[state=active]:shadow-none data-[state=active]:bg-transparent text-muted-foreground font-medium transition-colors"
             >
               Reset Password
             </TabsTrigger>

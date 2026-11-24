@@ -301,7 +301,7 @@ export default function SuperAdminDashboardPage() {
                 <div className="text-center pt-4 border-t">
                   <Link
                     href="/super-admin-dashboard/pending-registrations"
-                    className="text-primary hover:underline text-sm font-medium"
+                    className="text-primary-ink hover:underline text-sm font-medium"
                   >
                     View all {dashboardData.pendingRegistrations.length} pending
                     registrations →

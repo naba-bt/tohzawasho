@@ -1,6 +1,9 @@
 "use client";
 
 import AccountInfo from "./_components/accountInfo";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
+import { Skeleton } from "@/components/ui/skeleton";
 import ImageUploader from "@/components/ui/ImageUploader";
 import { useState, useEffect, useCallback, useRef } from "react";
 // import PasswordCard from "./_components/passwordCard"; // Commented out for future use
@@ -158,17 +161,22 @@ export default function ProfileClient({
   }, [formData.coverPhoto, formData.logo, handleImageUpload]);
 
   return (
-    <div className="min-h-screen bg-gray-50 lg:bg-white">
-      {/* Mobile Layout */}
-      <div className="lg:hidden">
-        <div className="bg-white">
-          {/* Image Uploader for Mobile */}
-          <div className="p-4 pb-24">
-            {" "}
-            {/* NEW: Added extra bottom padding for business name */}
+    <PageShell>
+      <PageHeader
+        title="Profile"
+        description="Your restaurant's logo, photos, opening hours and contact details. Guests see these on your menu."
+      />
+
+      {/* One layout for every width: stacked on a phone, side by side on a wide screen */}
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <div className="lg:sticky lg:top-8 lg:h-fit">
+          {/* Extra bottom padding leaves room for the business name under the logo */}
+          <div className="pb-24">
             {loading ? (
-              <div className="flex items-center justify-center h-64">
-                <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+              <div aria-busy="true" className="space-y-4">
+                <span className="sr-only">Loading photos</span>
+                <Skeleton className="h-48 w-full rounded-xl" />
+                <Skeleton className="-mt-12 ml-6 h-24 w-24 rounded-full border-4 border-background" />
               </div>
             ) : (
               <ImageUploader
@@ -183,47 +191,12 @@ export default function ProfileClient({
               />
             )}
           </div>
+        </div>
 
-          {/* Account Info for Mobile */}
-          <div className="p-4">
-            <AccountInfo initialData={initialProfile} />
-          </div>
+        <div>
+          <AccountInfo initialData={initialProfile} />
         </div>
       </div>
-
-      {/* Desktop Layout */}
-      <div className="hidden lg:block">
-        <div className="w-full grid grid-cols-1 lg:grid-cols-2 gap-8 p-6 max-w-7xl mx-auto">
-          {/* Left Column - Image Uploader */}
-          <div className="lg:sticky lg:top-8 lg:h-fit">
-            <div className="pb-24">
-              {" "}
-              {/* NEW: Added extra bottom padding for business name */}
-              {loading ? (
-                <div className="flex items-center justify-center h-64">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-                </div>
-              ) : (
-                <ImageUploader
-                  coverPhoto={formData.coverPhoto}
-                  logo={formData.logo}
-                  existingCoverUrl={existingImages.coverPhotoUrl}
-                  existingLogoUrl={existingImages.logoUrl}
-                  onCoverPhotoChange={handleCoverPhotoChange}
-                  onLogoChange={handleLogoChange}
-                  uploading={uploadingImages}
-                  businessName={businessName} // NEW: Pass business name
-                />
-              )}
-            </div>
-          </div>
-
-          {/* Right Column - Account Info */}
-          <div className="lg:col-span-1">
-            <AccountInfo initialData={initialProfile} />
-          </div>
-        </div>
-      </div>
-    </div>
+    </PageShell>
   );
 }

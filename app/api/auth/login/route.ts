@@ -20,7 +20,7 @@ interface LoginProfile {
 function redirectFor(profile: LoginProfile): string {
   if (profile.first_login) return "/information-setup";
   if (profile.role === "super-admin") return "/super-admin-dashboard/dashboard";
-  if (profile.role === "restaurant-owner") return "/owner-dashboard/dashboard";
+  if (profile.role === "restaurant-owner") return "/owner-dashboard"; // Orders while open, else the Dashboard
   return "/owner-dashboard/order"; // waiter, kitchen, bar
 }
 

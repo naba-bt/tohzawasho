@@ -7,7 +7,9 @@ import type { OrderNotification } from "@/components/order/OrderNotificationBann
 import TableAccordionList from "@/components/order/TableAccordionList";
 import TableGridView from "@/components/order/TableGridView";
 import { OrderError } from "@/components/ui/dashboard-error";
-import { OrderLoading } from "@/components/ui/dashboard-loading";
+import OrdersSkeleton from "@/components/order/OrdersSkeleton";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
@@ -653,28 +655,24 @@ export default function OrderClient({
     fetchData();
   }, [fetchData]);
 
-  if (isLoading) return <OrderLoading />;
+  if (isLoading) return <OrdersSkeleton />;
   if (error) return <OrderError message={error} onRetry={fetchData} />;
 
   return (
-    <div className="p-6 space-y-6">
+    <PageShell>
       <ConnectionBanner />
       <PushToggle />
-      {/* Page header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">
-            Order Management
-          </h1>
-          <p className="text-muted-foreground">
-            {activePanel
-              ? "Adding order"
-              : `${tables.filter((t) => t.active_order).length} of ${
-                  tables.length
-                } table${tables.length !== 1 ? "s" : ""} occupied`}
-          </p>
-        </div>
-        {role === "restaurant-owner" && !activePanel && requests.visible && (
+      <PageHeader
+        title="Orders"
+        description={
+          activePanel
+            ? "Adding order"
+            : `${tables.filter((t) => t.active_order).length} of ${
+                tables.length
+              } table${tables.length !== 1 ? "s" : ""} occupied`
+        }
+        actions={
+          role === "restaurant-owner" && !activePanel && requests.visible ? (
           <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
             {(
               [
@@ -685,8 +683,9 @@ export default function OrderClient({
               <button
                 key={key}
                 onClick={() => setView(key)}
-                className={`shrink-0 rounded-md px-2.5 py-1.5 sm:px-3 ${
-                  view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                aria-pressed={view === key}
+                className={`min-h-11 shrink-0 rounded-md px-3 py-1.5 md:min-h-9 ${
+                  view === key ? "bg-primary-strong text-white" : "text-muted-foreground"
                 }`}
               >
                 {label}
@@ -701,8 +700,9 @@ export default function OrderClient({
               </button>
             ))}
           </div>
-        )}
-      </div>
+          ) : undefined
+        }
+      />
 
       {role === "restaurant-owner" && (
         <TableRequests
@@ -712,9 +712,15 @@ export default function OrderClient({
         />
       )}
 
+      {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
+        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          No orders yet. Orders appear here as tables order.
+        </p>
+      )}
+
       {/* Content */}
       <div
-        className={`${activePanel ? "max-w-2xl mx-auto" : ""} ${
+        className={`${activePanel ? "max-w-5xl" : ""} ${
           role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
         }`}
       >
@@ -723,6 +729,7 @@ export default function OrderClient({
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
             existingOrder={activePanel.existingOrder}
+            canEditMenu={role === "restaurant-owner"}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
             onOrderSubmitting={handleOrderSubmitting}
@@ -787,7 +794,7 @@ export default function OrderClient({
           </>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }
 

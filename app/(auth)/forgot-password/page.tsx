@@ -113,7 +113,7 @@ export default function ForgotPasswordPage() {
 
                 <p className="text-center text-sm mt-4 text-text">
                   Remember your password?{" "}
-                  <Link href="/login" className="text-primary hover:underline">
+                  <Link href="/login" className="text-primary-ink hover:underline">
                     Log In
                   </Link>
                 </p>

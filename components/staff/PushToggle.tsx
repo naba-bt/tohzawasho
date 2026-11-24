@@ -147,7 +147,7 @@ export default function PushToggle() {
             </button>
           </>
         ) : (
-          <button disabled={busy} onClick={turnOn} className={`${button} bg-orange-500 text-white active:bg-orange-600`}>
+          <button disabled={busy} onClick={turnOn} className={`${button} bg-primary-strong text-white active:bg-copper-800`}>
             Turn on notifications
           </button>
         )}

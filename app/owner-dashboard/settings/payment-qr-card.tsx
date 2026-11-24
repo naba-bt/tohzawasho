@@ -141,7 +141,7 @@ export default function PaymentQrCard({
 
       {shown ? (
         <div className="flex items-center gap-4">
-          <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+          <span className="grid size-14 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary-ink">
             <QrCode className="size-7" strokeWidth={1.5} aria-hidden />
           </span>
           <div className="min-w-0 flex-1">

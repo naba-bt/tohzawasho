@@ -55,7 +55,7 @@ export function SettingsSection({
     <section className="grid gap-4 py-7 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-10 lg:grid-cols-[16rem_minmax(0,1fr)] xl:grid-cols-[18rem_minmax(0,1fr)] xl:gap-14 2xl:grid-cols-[20rem_minmax(0,1fr)]">
       <header>
         <div className="flex items-center gap-2.5">
-          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+          <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary-ink">
             <Icon className="size-[1.125rem]" strokeWidth={1.75} />
           </span>
           <h3 className="text-base font-semibold tracking-tight">{title}</h3>
@@ -123,7 +123,7 @@ export function ToggleSwitch({
           "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors duration-200",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
           "disabled:cursor-not-allowed disabled:opacity-50",
-          checked ? "bg-primary" : "bg-stone-300",
+          checked ? "bg-primary-strong" : "bg-stone-300",
         )}
       >
         <span
@@ -186,7 +186,7 @@ export function ChoiceChip({
         "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3.5 text-sm font-medium transition-[background-color,border-color,color,transform] duration-150 active:scale-[0.97]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2",
         selected
-          ? "border-primary bg-primary/10 text-primary"
+          ? "border-primary bg-primary/10 text-primary-ink"
           : "border-border bg-background text-muted-foreground hover:border-stone-400 hover:text-foreground",
       )}
     >

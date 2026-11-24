@@ -21,6 +21,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import Link from "next/link";
+import UnreadBadge from "./UnreadBadge";
 import { statusCounts } from "@/lib/utils/table-status";
 
 interface TableAccordionListProps {
@@ -67,8 +69,18 @@ export default function TableAccordionList({
   if (tables.length === 0) {
     return (
       <div className="text-center py-16 text-muted-foreground">
-        <p className="text-sm">No tables found.</p>
-        <p className="text-xs mt-1">Add tables in the Tables section first.</p>
+        <p className="text-sm font-medium text-foreground">No tables yet.</p>
+        <p className="mt-1 text-sm">
+          Orders appear here as tables order.{" "}
+          {role === "restaurant-owner" && (
+            <Link
+              href="/owner-dashboard/tables"
+              className="font-medium text-primary-ink underline underline-offset-2"
+            >
+              Add a table
+            </Link>
+          )}
+        </p>
       </div>
     );
   }
@@ -102,7 +114,7 @@ export default function TableAccordionList({
             className={cn(
               "border rounded-xl overflow-hidden transition-shadow",
               hasOrder && "border-primary/40 shadow-sm",
-              hasReady && "border-green-500 ring-1 ring-green-500",
+              hasReady && "border-copper-900 ring-1 ring-copper-900",
             )}
           >
             <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/30">
@@ -112,7 +124,7 @@ export default function TableAccordionList({
                   className={cn(
                     "h-2.5 w-2.5 shrink-0",
                     hasOrder
-                      ? "fill-green-500 text-green-500"
+                      ? "fill-copper-900 text-copper-900"
                       : "fill-muted text-muted-foreground",
                   )}
                 />
@@ -126,7 +138,7 @@ export default function TableAccordionList({
                         role="button"
                         tabIndex={0}
                         className={cn(
-                          "inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors",
+                          "inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-md transition-colors",
                           availableTargetTables.length > 0
                             ? "text-muted-foreground hover:text-foreground hover:bg-muted/50"
                             : "text-muted-foreground/40 cursor-not-allowed",
@@ -158,10 +170,10 @@ export default function TableAccordionList({
                         }}
                         aria-label="Switch table"
                       >
-                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                        <ArrowLeftRight className="h-4 w-4" />
                       </span>
                     </TooltipTrigger>
-                    <TooltipContent className="bg-primary text-white">
+                    <TooltipContent className="bg-primary-strong text-white">
                       {availableTargetTables.length > 0
                         ? "Switch table"
                         : "No empty table available"}
@@ -170,11 +182,7 @@ export default function TableAccordionList({
                 )}
                 <div className="ml-auto flex items-center gap-2">
                   {/* Unread badge */}
-                  {unread > 0 && (
-                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold leading-none px-1 animate-bounce">
-                      {unread > 9 ? "9+" : unread}
-                    </span>
-                  )}
+                <UnreadBadge count={unread} />
                   {hasOrder ? (
                     !isStationRole(role) && (
                       <span className="text-sm font-semibold tabular-nums">
@@ -204,7 +212,7 @@ export default function TableAccordionList({
                         n.variant === "info"
                           ? "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-300"
                           : n.variant === "success"
-                            ? "bg-green-50 border-green-200 text-green-800 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300"
+                            ? "bg-copper-50 border-copper-200 text-copper-900 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300"
                             : "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300",
                       )}
                     >
@@ -251,7 +259,7 @@ export default function TableAccordionList({
                   {!isStationRole(role) ? (
                     <Button
                       variant="outline"
-                      className="w-full border-primary text-primary"
+                      className="w-full border-primary text-primary-ink"
                       onClick={() => onAddOrder(table.id, table.table_number)}
                     >
                       <Plus className="h-4 w-4 mr-1.5" />

@@ -137,7 +137,7 @@ export default function MenuSearchBar({ onSelect }: MenuSearchBarProps) {
                 {/* Price — show range if multiple sizes */}
                 <div className="text-right shrink-0">
                   {item.sizes.length > 0 && (
-                    <p className="text-xs font-semibold text-primary">
+                    <p className="text-xs font-semibold text-primary-ink">
                       {item.has_multiple_sizes
                         ? `Nu. ${Math.min(...item.sizes.map((s) => s.price)).toFixed(0)}+`
                         : `Nu. ${item.sizes[0]?.price.toFixed(2)}`}

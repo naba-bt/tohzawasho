@@ -269,7 +269,7 @@ function VerifyOTPForm() {
                     <div className="space-y-1">
                       <p className="text-gray-600">
                         Code expires in:{" "}
-                        <span className="font-medium text-primary">
+                        <span className="font-medium text-primary-ink">
                           {formatTime(timer)}
                         </span>
                       </p>
@@ -287,7 +287,7 @@ function VerifyOTPForm() {
                       type="button"
                       onClick={handleResendOtp}
                       disabled={loading}
-                      className="text-primary hover:underline font-medium"
+                      className="text-primary-ink hover:underline font-medium"
                     >
                       {loading ? "Resending..." : "Resend Code"}
                     </button>
@@ -304,7 +304,7 @@ function VerifyOTPForm() {
 
                 <p className="text-center text-sm mt-4 text-text">
                   Remember your password?{" "}
-                  <Link href="/login" className="text-primary hover:underline">
+                  <Link href="/login" className="text-primary-ink hover:underline">
                     Log In
                   </Link>
                 </p>

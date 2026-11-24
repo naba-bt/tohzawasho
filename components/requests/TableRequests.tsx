@@ -187,7 +187,7 @@ export default function TableRequests({
   return (
     <div className="space-y-6 p-3 sm:p-4">
       {error && (
-        <p role="alert" className="rounded bg-orange-100 px-3 py-1 text-sm text-orange-800">
+        <p role="alert" className="rounded bg-copper-100 px-3 py-1 text-sm text-primary-ink">
           {error}
         </p>
       )}
@@ -195,7 +195,7 @@ export default function TableRequests({
       {board?.orderingEnabled && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
-            board.orderingPaused ? "border-orange-300 bg-orange-50" : "bg-white"
+            board.orderingPaused ? "border-copper-200 bg-copper-50" : "bg-white"
           }`}
         >
           <span className="font-medium">
@@ -218,7 +218,7 @@ export default function TableRequests({
               )
             }
             className={`h-12 shrink-0 rounded-lg px-4 text-sm font-semibold disabled:opacity-40 ${
-              board.orderingPaused ? "bg-orange-500 text-white active:bg-orange-600" : "border text-gray-700"
+              board.orderingPaused ? "bg-primary-strong text-white active:bg-copper-800" : "border text-gray-700"
             }`}
           >
             {board.orderingPaused ? "Resume ordering" : "Pause ordering"}
@@ -239,7 +239,7 @@ export default function TableRequests({
                   <Lines lines={card.lines} />
                   {hasTab ? (
                     <>
-                      <p className="mb-2 rounded bg-orange-50 px-2 py-1.5 text-sm text-orange-800">
+                      <p className="mb-2 rounded bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
                         This table has an unpaid tab of {money(card.unpaid_tab_total!)}. Choose what happens to it.
                       </p>
                       <Buttons>
@@ -380,7 +380,7 @@ export default function TableRequests({
             <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
               <header className="mb-2 flex items-baseline justify-between">
                 <span className="text-lg font-bold">Table {s.table_number}</span>
-                <span className={`text-sm font-medium ${s.status === "open" ? "text-green-700" : "text-orange-700"}`}>
+                <span className={`text-sm font-medium ${s.status === "open" ? "text-copper-900" : "text-primary-ink"}`}>
                   {s.status === "open" ? "Ordering" : "Waiting for you"}
                 </span>
               </header>
@@ -532,7 +532,7 @@ function Card({
   return (
     <article
       onClick={() => onTap(id)}
-      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "ring-2 ring-orange-400" : ""}`}
+      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "ring-2 ring-primary" : ""}`}
     >
       <header className="mb-2 flex items-baseline justify-between gap-2">
         <span className="text-lg font-bold">{title}</span>
@@ -567,7 +567,7 @@ const Buttons = ({ children }: { children: React.ReactNode }) => <div className=
 
 function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="h-12 w-full rounded-lg bg-green-600 px-3 font-semibold text-white active:bg-green-700 disabled:opacity-40">
+    <button {...rest} className="h-12 w-full rounded-lg bg-copper-900 px-3 font-semibold text-white active:bg-copper-950 disabled:opacity-40">
       {children}
     </button>
   );

@@ -308,7 +308,7 @@ export default function LeafletMapModal({
             <button
               onClick={handleSearch}
               disabled={isSearching}
-              className="px-3 sm:px-4 py-2 bg-primary text-white text-sm sm:text-base rounded-md hover:bg-primary/90 disabled:bg-gray-400 whitespace-nowrap"
+              className="px-3 sm:px-4 py-2 bg-primary-strong text-white text-sm sm:text-base rounded-md hover:bg-copper-800 disabled:bg-gray-400 whitespace-nowrap"
             >
               {isSearching ? "Searching..." : "Search"}
             </button>
@@ -345,7 +345,7 @@ export default function LeafletMapModal({
               </button>
               <button
                 onClick={handleConfirm}
-                className="px-3 sm:px-4 py-2 text-sm sm:text-base bg-primary text-white rounded-md hover:bg-primary/90"
+                className="px-3 sm:px-4 py-2 text-sm sm:text-base bg-primary-strong text-white rounded-md hover:bg-copper-800"
                 disabled={!address}
               >
                 Confirm Location

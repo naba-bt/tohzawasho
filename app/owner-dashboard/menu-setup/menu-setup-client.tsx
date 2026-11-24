@@ -28,6 +28,11 @@ import type {
 import { MenuSetupLoading } from "@/components/ui/dashboard-loading";
 import { MenuSetupError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
+import toast from "react-hot-toast";
+import { setItemAvailability, type DatabaseMenuItem } from "@/components/menu-setup/availability";
+import { ItemSearchResults, SoldOutToday } from "@/components/menu-setup/MenuQuickAccess";
 
 // Consistent interface definition matching all components
 interface SelectedCategory {
@@ -95,8 +100,11 @@ export default function MenuSetupClient({
     })),
   );
 
-  // Narrows the category list on the manage screen; blank shows everything.
+  // Narrows the category list on the manage screen and lists matching dishes from every category;
+  // blank shows everything.
   const [categorySearch, setCategorySearch] = React.useState("");
+  // The dish whose sold-out switch is saving, from the Sold out today list or the search results.
+  const [togglingItemId, setTogglingItemId] = React.useState<string | null>(null);
 
   // State for complete menu data (categories with items)
   const [completeMenuData, setCompleteMenuData] = React.useState<
@@ -252,12 +260,14 @@ export default function MenuSetupClient({
             ),
           );
         } else {
-          alert(
-            "Failed to update category: " + (result.error || "Unknown error"),
+          toast.error(
+            result.error
+              ? `Could not save the category: ${result.error}`
+              : "Could not save the category.",
           );
         }
       } catch {
-        alert("Error updating category. Please try again.");
+        toast.error("Could not save the category. Try again.");
       }
     }
   };
@@ -329,7 +339,7 @@ export default function MenuSetupClient({
         setIsMenuAlreadySetup(true);
 
         // Show success message
-        alert(result.message || "Menu setup completed successfully!");
+        toast.success(result.message || "Menu saved");
       } else {
         console.error("❌ Failed to fetch fresh menu data:", menuResult.error);
         // Fallback - reload the page to get fresh data
@@ -337,7 +347,7 @@ export default function MenuSetupClient({
       }
     } catch (error) {
       console.error("❌ Error saving menu setup:", error);
-      alert("Failed to save menu setup. Please try again.");
+      toast.error("Could not save the menu. Try again.");
     } finally {
       setIsSaving(false);
     }
@@ -504,15 +514,29 @@ export default function MenuSetupClient({
         setCompleteMenuData((menuData) =>
           menuData.filter((category) => category.id !== categoryId),
         );
+        toast.success("Category deleted");
       } else {
-        alert(
-          "Failed to delete category: " + (result.error || "Unknown error"),
+        toast.error(
+          result.error
+            ? `Could not delete the category: ${result.error}`
+            : "Could not delete the category.",
         );
       }
     } catch (error) {
       console.error("❌ Error deleting category:", error);
-      alert("Error deleting category. Please try again.");
+      toast.error("Could not delete the category. Try again.");
     }
+  };
+
+  // Sold out / available again from the quick list or the search results: the same action as the dish row.
+  const handleQuickToggleAvailability = async (
+    categoryId: string,
+    item: DatabaseMenuItem,
+  ) => {
+    setTogglingItemId(item.id);
+    const updated = await setItemAvailability(item);
+    if (updated) handleMenuItemUpdate(categoryId, updated);
+    setTogglingItemId(null);
   };
 
   const startQuickSetup = () => {
@@ -537,6 +561,12 @@ export default function MenuSetupClient({
           !category.title || category.title.toLowerCase().includes(searchText),
       )
     : manualCategories;
+
+  const hasDishMatch =
+    !!searchText &&
+    completeMenuData.some((category) =>
+      category.items.some((item) => item.name.toLowerCase().includes(searchText)),
+    );
 
   // Loading state
   if (isLoading) {
@@ -584,23 +614,26 @@ export default function MenuSetupClient({
           }}
           onCancel={() => setShowQuickSetupConfirm(false)}
         />
-        <div className="p-6 space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-2xl font-bold">Menu Management</h1>
-              <p className="text-muted-foreground">
-                Manage your menu categories and items
-              </p>
-            </div>
+        <PageShell>
+          <PageHeader
+            title="Menu"
+            description="Your categories and dishes"
+            actions={
+              /* Only show template button if menu is NOT already setup */
+              !isMenuAlreadySetup ? (
+                <Button onClick={startQuickSetup} variant="outline">
+                  <Plus className="h-4 w-4 mr-2" />
+                  Quick setup
+                </Button>
+              ) : undefined
+            }
+          />
 
-            {/* Only show template button if menu is NOT already setup */}
-            {!isMenuAlreadySetup && (
-              <Button onClick={startQuickSetup} variant="outline">
-                <Plus className="h-4 w-4 mr-2" />
-                Quick Setup
-              </Button>
-            )}
-          </div>
+          <SoldOutToday
+            categories={completeMenuData}
+            togglingId={togglingItemId}
+            onToggle={handleQuickToggleAvailability}
+          />
 
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
@@ -609,15 +642,14 @@ export default function MenuSetupClient({
                 type="search"
                 value={categorySearch}
                 onChange={(e) => setCategorySearch(e.target.value)}
-                placeholder="Search categories"
-                aria-label="Search categories"
-                className="pl-9"
+                placeholder="Search the menu"
+                aria-label="Search dishes and categories"
+                className="h-11 pl-9 text-base md:h-9 md:text-sm"
               />
             </div>
             <Button
               variant="outline"
-              size="sm"
-              className="shrink-0 border-primary text-primary"
+              className="shrink-0 border-primary text-primary-ink"
               onClick={handleAddManualCategory}
             >
               <Plus className="h-4 w-4 mr-1" />
@@ -625,10 +657,28 @@ export default function MenuSetupClient({
             </Button>
           </div>
 
+          <ItemSearchResults
+            categories={completeMenuData}
+            query={categorySearch}
+            togglingId={togglingItemId}
+            onToggle={handleQuickToggleAvailability}
+          />
+
           <div className="space-y-4">
-            {visibleCategories.length === 0 && searchText && (
+            {manualCategories.length === 0 && !searchText && (
+              <div className="rounded-lg border border-dashed px-4 py-10 text-center">
+                <p className="text-sm text-muted-foreground">
+                  No categories yet. Add a category, then add dishes to it.
+                </p>
+                <Button className="mt-3" onClick={handleAddManualCategory}>
+                  <Plus className="h-4 w-4 mr-1" />
+                  Add category
+                </Button>
+              </div>
+            )}
+            {visibleCategories.length === 0 && searchText && !hasDishMatch && (
               <p className="py-8 text-center text-sm text-muted-foreground">
-                No categories match &ldquo;{categorySearch.trim()}&rdquo;.
+                No dishes or categories match &ldquo;{categorySearch.trim()}&rdquo;.
               </p>
             )}
             {visibleCategories.map((category) => {
@@ -660,23 +710,23 @@ export default function MenuSetupClient({
               );
             })}
           </div>
-        </div>
+        </PageShell>
       </>
     );
   }
 
   return (
-    <div className="p-6 max-w-4xl mx-auto">
+    <PageShell narrow>
       {/* Header */}
-      <div className="text-center mb-8">
-        <h1 className="text-3xl font-bold mb-2">
-          {isMenuAlreadySetup ? "Add More Categories" : "Quick Menu Setup"}
-        </h1>
-        <p className="text-muted-foreground">
-          {isMenuAlreadySetup
-            ? "Add more categories to your existing menu"
-            : "Set up your menu in minutes using our templates"}
-        </p>
+      <div>
+        <PageHeader
+          title="Menu"
+          description={
+            isMenuAlreadySetup
+              ? "Quick setup: add more categories to your existing menu"
+              : "Quick setup: set up your menu in minutes using our templates"
+          }
+        />
 
         {/* Progress Bar */}
         <div className="mt-6 space-y-2">
@@ -684,28 +734,28 @@ export default function MenuSetupClient({
           <div className="flex justify-between text-sm text-muted-foreground">
             <span
               className={
-                currentStep === "template" ? "text-primary font-medium" : ""
+                currentStep === "template" ? "text-primary-ink font-medium" : ""
               }
             >
               Choose Categories
             </span>
             <span
               className={
-                currentStep === "items" ? "text-primary font-medium" : ""
+                currentStep === "items" ? "text-primary-ink font-medium" : ""
               }
             >
               Select Items
             </span>
             <span
               className={
-                currentStep === "review" ? "text-primary font-medium" : ""
+                currentStep === "review" ? "text-primary-ink font-medium" : ""
               }
             >
               Review & Customize
             </span>
             <span
               className={
-                currentStep === "manage" ? "text-primary font-medium" : ""
+                currentStep === "manage" ? "text-primary-ink font-medium" : ""
               }
             >
               Manage Menu
@@ -757,6 +807,6 @@ export default function MenuSetupClient({
           </Button>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

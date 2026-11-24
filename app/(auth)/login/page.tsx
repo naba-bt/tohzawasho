@@ -111,7 +111,7 @@ export default function LoginPage() {
 
           <Link
             href="/forgot-password"
-            className="block text-right text-primary mb-4 text-sm hover:underline"
+            className="block text-right text-primary-ink mb-4 text-sm hover:underline"
           >
             Forgot password?
           </Link>
@@ -131,7 +131,7 @@ export default function LoginPage() {
             Don&apos;t have an account?{" "}
             <Link
               href="/signup"
-              className="text-primary font-medium hover:underline"
+              className="text-primary-ink font-medium hover:underline"
             >
               Sign up
             </Link>

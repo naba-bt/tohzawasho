@@ -173,7 +173,7 @@ export default function FirstStepSignup({
               Already have an account?{" "}
               <Link
                 href="/login"
-                className="text-primary font-medium hover:underline transition-colors duration-200"
+                className="text-primary-ink font-medium hover:underline transition-colors duration-200"
               >
                 Log In
               </Link>

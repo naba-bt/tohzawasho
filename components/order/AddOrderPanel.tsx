@@ -1,9 +1,11 @@
 "use client";
 
-import { useState, useTransition, useRef, useEffect } from "react";
+import { useState, useTransition, useRef, useEffect, useMemo } from "react";
 import { ArrowLeft, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import MenuSearchBar from "./MenuSearchBar";
+import MenuPicker from "./MenuPicker";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import OrderItemRow, { CartItem } from "./OrderItemRow";
 import SizePickerModal from "./SizePickerModal";
 import { Order, MenuSearchResult } from "@/lib/types/order";
@@ -22,6 +24,8 @@ interface AddOrderPanelProps {
   onOrderFailed?: () => void;
   /** Called instead of onOrderPlaced when saving an EDIT (no fetchData - realtime UPDATE handles state). */
   onOrderUpdated?: (tableId: string, orderId: string) => void;
+  /** Owners can jump to the Menu page from the empty picker. */
+  canEditMenu?: boolean;
 }
 
 function makeItemKey(menuItemId: string, sizeId: string): string {
@@ -67,6 +71,7 @@ export default function AddOrderPanel({
   onOrderUpdated,
   onOrderSubmitting,
   onOrderFailed,
+  canEditMenu = false,
 }: AddOrderPanelProps) {
   // Initialise cart from existing order in edit mode (including status)
   const [cartItems, setCartItems] = useState<CartItem[]>(
@@ -92,6 +97,38 @@ export default function AddOrderPanel({
     null,
   );
   const [isPending, startTransition] = useTransition();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // If the tappable menu cannot load at all, the typed search stays available.
+  const [pickerFailed, setPickerFailed] = useState(false);
+
+  // What the cart looked like when the panel opened, to tell whether leaving would lose anything.
+  const [initialSignature] = useState(() =>
+    JSON.stringify([
+      (existingOrder?.items ?? []).map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}`),
+      existingOrder?.special_note ?? "",
+    ]),
+  );
+  const currentSignature = JSON.stringify([
+    cartItems.map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}`),
+    specialNote,
+  ]);
+  const hasUnsavedChanges = currentSignature !== initialSignature;
+  const unitCount = cartItems.reduce((n, i) => n + i.quantity, 0);
+
+  const handleBack = () => {
+    if (hasUnsavedChanges && !isPending) {
+      setConfirmDiscard(true);
+      return;
+    }
+    onBack();
+  };
+
+  // How many of each dish are in the order, for the badge on its tile
+  const quantities = useMemo(() => {
+    const byItem: Record<string, number> = {};
+    for (const c of cartItems) byItem[c.menu_item_id] = (byItem[c.menu_item_id] ?? 0) + c.quantity;
+    return byItem;
+  }, [cartItems]);
 
   // Scroll to the most recently added/incremented line
   const [lastAddedLineId, setLastAddedLineId] = useState<string | null>(null);
@@ -253,28 +290,41 @@ export default function AddOrderPanel({
     <div className="flex flex-col h-full">
       {/* Header */}
       <div className="flex items-center gap-3 pb-4 border-b mb-4">
-        <button
-          onClick={onBack}
-          className="p-1 rounded-md hover:bg-muted transition-colors"
-          aria-label="Go back"
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={handleBack}
+          aria-label="Back to tables"
         >
           <ArrowLeft className="h-5 w-5" />
-        </button>
+        </Button>
         <h2 className="font-semibold text-base leading-none flex-1">
           {existingOrder ? "Edit Order" : "Add Order"}
         </h2>
-        <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-sm font-semibold text-primary">
+        <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-sm font-semibold text-primary-ink">
           Table {tableNumber}
         </span>
       </div>
 
-      {/* Search bar */}
-      <div className="mb-4">
-        <MenuSearchBar onSelect={handleSearchSelect} />
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
+      {/* Menu: tap a dish to add it */}
+      <div className="min-w-0">
+        {pickerFailed ? (
+          <MenuSearchBar onSelect={handleSearchSelect} />
+        ) : (
+          <MenuPicker
+            onPick={handleSearchSelect}
+            quantities={quantities}
+            canEditMenu={canEditMenu}
+            onLoadFailed={() => setPickerFailed(true)}
+          />
+        )}
       </div>
 
+      <div className="flex min-w-0 flex-col">
       {/* Added items */}
-      <div ref={cartScrollRef} className="flex-1 overflow-y-auto min-h-0">
+      <div ref={cartScrollRef} className="flex-1 min-h-0">
         {cartItems.length > 0 ? (
           <div className="border rounded-lg p-3 mb-4">
             <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
@@ -322,16 +372,20 @@ export default function AddOrderPanel({
           <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
             <ShoppingBag className="h-10 w-10 mb-3 opacity-30" />
             <p className="text-sm">No items added yet</p>
-            <p className="text-xs mt-1">Search the menu above to add items</p>
+            <p className="text-sm mt-1">Tap a dish to add it</p>
           </div>
         )}
 
         {/* Special note */}
         <div className="mb-4">
-          <label className="text-xs font-medium text-muted-foreground mb-1.5 block">
+          <label
+            htmlFor="order-special-note"
+            className="text-sm font-medium text-muted-foreground mb-1.5 block"
+          >
             Special note (optional)
           </label>
           <textarea
+            id="order-special-note"
             value={specialNote}
             onChange={(e) => setSpecialNote(e.target.value)}
             placeholder="e.g. Less spicy, extra sauce, no onions..."
@@ -361,6 +415,31 @@ export default function AddOrderPanel({
               : "Place Order"}
         </Button>
       </div>
+
+      </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirmDiscard}
+        title={
+          existingOrder
+            ? "Discard changes?"
+            : `Discard ${unitCount} item${unitCount !== 1 ? "s" : ""}?`
+        }
+        description={
+          existingOrder
+            ? "Your changes to this order will not be saved. The order stays as it was."
+            : "They have not been sent to the kitchen yet."
+        }
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onCancel={() => setConfirmDiscard(false)}
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          onBack();
+        }}
+      />
 
       {/* Size picker */}
       <SizePickerModal

@@ -49,7 +49,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${poppins.variable} bg-screen`}>
+      <body className={`${poppins.variable} bg-screen font-sans antialiased`}>
         <AuthProvider>
           {children} <Toaster position="top-right" containerClassName="print:hidden" />
         </AuthProvider>

@@ -102,7 +102,7 @@ describe("owner and super-admin are unchanged", () => {
 
   it("sends an owner away from the super-admin area, and a super-admin away from owner pages", async () => {
     asRole("restaurant-owner", { employer_business_id: null });
-    expect(outcome(await go("/super-admin-dashboard/dashboard"))).toBe("redirect:/owner-dashboard/dashboard");
+    expect(outcome(await go("/super-admin-dashboard/dashboard"))).toBe("redirect:/owner-dashboard");
     asRole("super-admin", { employer_business_id: null });
     expect(outcome(await go("/owner-dashboard/order"))).toBe("redirect:/super-admin-dashboard/dashboard");
   });

@@ -14,7 +14,7 @@ const text = renderToStaticMarkup(createElement(GuidePage)).replace(/<[^>]+>/g, 
 
 describe("the printed guide", () => {
   it("teaches the three colours and the three buttons", () => {
-    for (const word of ["Grey", "Green", "Orange", "Start", "Ready", "Served"]) expect(text).toContain(word);
+    for (const word of ["Grey", "Brown", "Copper", "Start", "Ready", "Served"]) expect(text).toContain(word);
   });
 
   it("uses the words on the kitchen and bar screen", () => {
@@ -31,10 +31,10 @@ describe("the printed guide", () => {
     expect(text).toContain("Bulk");
   });
 
-  it("does not teach a button the stations no longer have (Sold out is the owner's, in Menu Setup)", () => {
+  it("does not teach a button the stations no longer have (Sold out is the owner's, in Menu)", () => {
     expect(read("components/station/StationScreen.tsx")).not.toMatch(/>\s*(Sold out|Cancel)\s*</);
     expect(text).not.toMatch(/Tap\s+Sold out/);
-    expect(text).toContain("Menu Setup");
+    expect(text).toContain("Menu page");
   });
 
   it("uses the words on the table card's status menu", () => {
