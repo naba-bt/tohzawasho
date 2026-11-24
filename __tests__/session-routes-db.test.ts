@@ -185,6 +185,120 @@ suite("customer endpoints (real database)", () => {
     expect((await call("state", "GET", { cookies, tableId: t2 })).json.basket.rows[0].menuItemId).toBe(TEA);
   });
 
+  // #101 (F02): staff move an order from T1 to T2. The database moves the party's phones with it, but a phone's
+  // cookie is named for the table it joined (tzs_table_<T1>). The party must find its way to T2 on its own.
+  describe("when staff move the table's order", () => {
+    const T2 = "33333333-1111-0000-0000-000000000002";
+    const T3 = "33333333-1111-0000-0000-000000000003";
+    let token2 = "";
+    const asT1 = (cookie: string) => `tzs_table_${T1}=${cookie}`;
+    const cookieOf = (setCookie: string | null) => /tzs_table_[^=]+=([^;]+)/.exec(setCookie ?? "")![1];
+    const publicToken = async (id: string) => (await db.query(`SELECT public_token FROM public.restaurant_tables WHERE id = $1`, [id])).rows[0].public_token as string;
+
+    beforeEach(async () => {
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $3, 'T2'), ($2, $3, 'T3')`, [T2, T3, BIZ_A]);
+      token2 = await publicToken(T2);
+    });
+    // what the owner's "move this table's order" does: the order's table changes and the database trigger follows
+    const moveOrder = (to: string) => db.query(`UPDATE public.orders SET table_id = $1 WHERE table_id = $2 AND payment_status = 'pending'`, [to, T1]);
+
+    it("before the move the phone is a member at T1", async () => {
+      const { cookie } = await openTable();
+      expect((await call("state", "GET", { cookies: asT1(cookie), tableId: T1 })).json.view).toMatchObject({ state: "member", tableId: T1 });
+    });
+
+    it("the old table's page tells the phone its party moved to T2 and where, and gives it the T2 cookie", async () => {
+      const { cookie } = await openTable();
+      await moveOrder(T2);
+      const old = await call("state", "GET", { cookies: asT1(cookie), tableId: T1 });
+      expect(old.status).toBe(200);
+      expect(old.json.view).toEqual({ state: "moved", tableNumber: "T2", tableToken: token2 });
+      expect(old.json.basket).toBeUndefined(); // nothing of the party's list is shown on the table it left
+      expect(old.setCookie).toContain(`tzs_table_${T2}=${cookie}`);
+    });
+
+    it("the new table's page lets the phone straight in with the cookie it already holds, and keeps its list and bill", async () => {
+      const { cookie } = await openTable();
+      await moveOrder(T2);
+      const fresh = await call("state", "GET", { cookies: asT1(cookie), tableId: T2 });
+      expect(fresh.json.view).toMatchObject({ state: "member", tableId: T2, tableNumber: "T2" });
+      expect(fresh.json.order).toBeTruthy(); // the same bill follows the party
+      expect(fresh.setCookie).toContain(`tzs_table_${T2}=${cookie}`); // the cookie is renamed for the new table
+      // and once it has the new name it needs nothing else
+      const again = await call("state", "GET", { cookies: `tzs_table_${T2}=${cookie}`, tableId: T2 });
+      expect(again.json.view).toMatchObject({ state: "member", tableId: T2 });
+      expect(again.setCookie).toBeNull();
+    });
+
+    it("every phone of the party finds the new table by itself, a guest as well as the captain", async () => {
+      const { cookie: captain } = await openTable();
+      const joined = await call("join", "POST", { tableId: T1, params: { token: tableToken }, body: { nickname: "Dorji" } });
+      const guest = cookieOf(joined.setCookie);
+      await call("respond", "POST", { cookies: asT1(captain), tableId: T1, params: { id: joined.json.requestId }, body: { decision: "allow" } });
+      await moveOrder(T2);
+      for (const [name, cookie, isCaptain] of [["captain", captain, true], ["guest", guest, false]] as const) {
+        const moved = await call("state", "GET", { cookies: asT1(cookie), tableId: T1 });
+        expect(moved.json.view, name).toMatchObject({ state: "moved", tableNumber: "T2" });
+        const there = await call("state", "GET", { cookies: asT1(cookie), tableId: T2 });
+        expect(there.json.view, name).toMatchObject({ state: "member", tableId: T2, you: { isCaptain } });
+      }
+    });
+
+    it("the moved phone can keep ordering at T2 with its old cookie", async () => {
+      const { cookie } = await openTable();
+      await moveOrder(T2);
+      const add = await call("basket", "POST", { cookies: asT1(cookie), tableId: T2, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+      expect(add.status).toBe(200);
+    });
+
+    it("only a phone that is really part of the party: a stranger scanning either QR gets nothing", async () => {
+      await openTable();
+      await moveOrder(T2);
+      for (const tableId of [T1, T2]) {
+        const stranger = await call("state", "GET", { tableId });
+        expect(stranger.json.view).toEqual({ state: "none" });
+        expect(stranger.setCookie).toBeNull();
+      }
+      // a made-up cookie is a stranger too
+      expect((await call("state", "GET", { cookies: `tzs_table_${T1}=${"x".repeat(40)}`, tableId: T2 })).json.view).toEqual({ state: "none" });
+    });
+
+    it("keeps tables apart: a phone at another table is not pulled into T2, and keeps its own table", async () => {
+      const { cookie } = await openTable();
+      const other = await call("draft", "POST", { tableId: T3, params: { token: await publicToken(T3) }, body: { nickname: "Karma" } });
+      const otherCookie = cookieOf(other.setCookie);
+      await moveOrder(T2);
+      // T3's phone at T2: not a member, not "moved" (it was never at T1 or T2)
+      expect((await call("state", "GET", { cookies: `tzs_table_${T3}=${otherCookie}`, tableId: T2 })).json.view).toEqual({ state: "none" });
+      expect((await call("state", "GET", { cookies: `tzs_table_${T3}=${otherCookie}`, tableId: T3 })).json.view).toMatchObject({ state: "member", tableId: T3 });
+      // a phone holding BOTH cookies keeps both tables apart
+      const both = `${asT1(cookie)}; tzs_table_${T3}=${otherCookie}`;
+      expect((await call("state", "GET", { cookies: both, tableId: T3 })).json.view).toMatchObject({ state: "member", tableId: T3 });
+      expect((await call("state", "GET", { cookies: both, tableId: T2 })).json.view).toMatchObject({ state: "member", tableId: T2, tableNumber: "T2" });
+    });
+
+    it("says nothing once the party's table is closed", async () => {
+      const { cookie } = await openTable();
+      await moveOrder(T2);
+      await db.query(`UPDATE public.table_sessions SET status = 'closed', closed_at = now(), close_reason = 'owner_closed'`);
+      expect((await call("state", "GET", { cookies: asT1(cookie), tableId: T1 })).json.view).toEqual({ state: "none" });
+      expect((await call("state", "GET", { cookies: asT1(cookie), tableId: T2 })).json.view).toEqual({ state: "none" });
+    });
+
+    it("does not point a phone at a table of another restaurant", async () => {
+      const { cookie } = await openTable();
+      await moveOrder(T2);
+      const bizB = "22222222-0000-0000-0000-00000000000b";
+      const userB = "11111111-0000-0000-0000-00000000000b";
+      const tB = "33333333-2222-0000-0000-000000000001";
+      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, 'b@example.test', 'x')`, [userB]);
+      await db.query(`INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login) VALUES ($1, 'Cafe b', '17000001', 'restaurant-owner', 'approved', false)`, [userB]);
+      await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate) VALUES ($1, $2, 'cafe', 'Paro', 0, 0)`, [bizB, userB]);
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'B1')`, [tB, bizB]);
+      expect((await call("state", "GET", { cookies: `tzs_table_${tB}=${cookie}`, tableId: tB })).json.view).toEqual({ state: "none" });
+    });
+  });
+
   it.each(["captain", "member"])("a stale tab cannot replace its %s identity by joining the same table", async (role) => {
     const captain = await call("draft", "POST", { tableId: T1, params: { token: tableToken }, body: { nickname: "Pema" } });
     expect(captain.status).toBe(200);
