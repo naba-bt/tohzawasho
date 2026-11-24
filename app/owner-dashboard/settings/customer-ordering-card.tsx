@@ -1,28 +1,25 @@
 "use client";
 
-// "Let guests order from their phones" (plan 7.11): the restaurant's own switch for customer ordering, off by
-// default, and the one-tap pause for a rush. Off, the whole feature is invisible to guests. On, a guest scans the
-// QR on the table and sends orders from the phone; the owner answers each table's first order on the Requests
-// tab, and nothing reaches the kitchen or the bar until the owner accepts it. Paused, guests can still look at
-// the menu, nothing new is sent, and the owner carries on as usual.
+// "Ordering from guests' phones" (plan 7.11). Whether a restaurant has this feature is decided by the Toh Zawa
+// Sho team (super admin), not by the owner: it is a plan feature. So this card only SHOWS which it is, and has no
+// controls. Where it is switched on, a guest scans the QR on the table and sends orders from the phone; the owner
+// answers each table's first order on the Requests tab, and nothing reaches the kitchen or the bar until the owner
+// accepts it. Where it is not, guests only see the menu.
 
-import { useCallback, useEffect, useState, useTransition } from "react";
-import { Smartphone } from "lucide-react";
-import toast from "react-hot-toast";
-import { SettingsSection } from "./settings-section";
-import { Button } from "@/components/ui/shadcn-button";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { getCustomerOrdering, setCustomerOrdering, type CustomerOrdering } from "@/lib/actions/settings/actions";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { ArrowRight, Check, Lock, Smartphone } from "lucide-react";
+import { getCustomerOrdering } from "@/lib/actions/settings/actions";
+import { EmptyNote, SectionError, SectionSkeleton, SettingsSection, StatusPill, StepNumber } from "./settings-ui";
 
 export default function CustomerOrderingCard() {
-  const [state, setState] = useState<CustomerOrdering | null>(null);
+  const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmOn, setConfirmOn] = useState(false);
-  const [isPending, startTransition] = useTransition();
 
   const load = useCallback(async () => {
+    setError(null);
     const result = await getCustomerOrdering();
-    if (result.success && result.data) setState(result.data);
+    if (result.success && result.data) setEnabled(result.data.enabled);
     else setError(result.error ?? "Failed to load");
   }, []);
 
@@ -31,93 +28,57 @@ export default function CustomerOrderingCard() {
     return () => clearTimeout(first);
   }, [load]);
 
-  const change = (next: { enabled?: boolean; paused?: boolean }, done: string) =>
-    startTransition(async () => {
-      const result = await setCustomerOrdering(next);
-      if (result.success && result.data) {
-        setState(result.data);
-        toast.success(done);
-      } else toast.error(result.error ?? "Failed to save");
-    });
-
   return (
     <SettingsSection
-      icon={<Smartphone className="h-5 w-5" />}
-      title="Ordering from guests' phones"
+      icon={Smartphone}
+      title="Ordering from phones"
       description="Guests scan the QR on their table and send their order from the phone."
+      aside={
+        enabled === true ? (
+          <StatusPill tone="good">
+            <Check className="size-3" strokeWidth={2.5} aria-hidden />
+            Included in your plan
+          </StatusPill>
+        ) : enabled === false ? (
+          <StatusPill>
+            <Lock className="size-3" aria-hidden />
+            Not in your plan
+          </StatusPill>
+        ) : undefined
+      }
     >
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {state === null && !error && <div className="h-16 animate-pulse rounded bg-muted" />}
+      {error && <SectionError message={error} onRetry={load} />}
+      {enabled === null && !error && <SectionSkeleton rows={1} />}
 
-      {state && (
+      {enabled === true && (
         <div className="space-y-4">
-          <div role="radiogroup" aria-label="Ordering from guests' phones" className="grid grid-cols-2 gap-2">
-            {(
-              [
-                [false, "Off"],
-                [true, "On"],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={label}
-                type="button"
-                role="radio"
-                aria-checked={state.enabled === value}
-                disabled={isPending}
-                onClick={() => {
-                  if (state.enabled === value) return;
-                  if (value) setConfirmOn(true);
-                  else change({ enabled: false }, "Ordering from phones is off");
-                }}
-                className={`min-h-11 rounded-lg border px-2 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40 ${
-                  state.enabled === value ? "bg-primary-strong text-primary-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {label}
-              </button>
+          <ol className="space-y-3 text-sm">
+            {[
+              "A guest scans the QR on the table and builds a list.",
+              "You accept the table's first order on the Requests tab.",
+              "From then on their orders go straight to the kitchen and bar.",
+            ].map((step, i) => (
+              <li key={step} className="flex items-start gap-3">
+                <StepNumber n={i + 1} />
+                <span className="text-muted-foreground">{step}</span>
+              </li>
             ))}
-          </div>
-
-          {state.enabled ? (
-            <>
-              <p className="text-xs text-muted-foreground">
-                You answer each table&apos;s first order on the Requests tab of the Orders screen. Nothing reaches the
-                kitchen or the bar until you accept it. You can still take orders yourself, and guests can still pay.
-              </p>
-              <Button
-                variant={state.paused ? "default" : "outline"}
-                disabled={isPending}
-                onClick={() =>
-                  change(
-                    { paused: !state.paused },
-                    state.paused ? "Ordering from phones is back on" : "Ordering from phones is paused",
-                  )
-                }
-                className="w-full sm:w-auto"
-              >
-                {state.paused ? "Ordering is paused. Resume" : "Pause ordering for a while"}
-              </Button>
-            </>
-          ) : (
-            <p className="text-xs text-muted-foreground">
-              Off: guests see the menu and can make a list to show you, but cannot send orders. Turn it on when your
-              staff are ready (try the Practice table first).
-            </p>
-          )}
+          </ol>
+          <Link
+            href="/owner-dashboard/order"
+            className="group inline-flex items-center gap-1.5 rounded-sm text-sm font-semibold text-copper-800 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          >
+            Go to Orders
+            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+          </Link>
         </div>
       )}
 
-      <ConfirmDialog
-        open={confirmOn}
-        title="Let guests order from their phones?"
-        description="Guests at your tables will be able to send orders from their phones. You will answer each table's first order on the Requests tab, and nothing reaches the kitchen until you accept it. You can pause or turn it off at any time."
-        confirmLabel="Turn on"
-        onCancel={() => setConfirmOn(false)}
-        onConfirm={() => {
-          setConfirmOn(false);
-          change({ enabled: true }, "Ordering from phones is on");
-        }}
-      />
+      {enabled === false && (
+        <EmptyNote icon={Lock} title="Guests can look at your menu, but not order from it">
+          Ordering from phones isn&apos;t part of your current plan. Contact the Toh Zawa Sho team to have it switched on.
+        </EmptyNote>
+      )}
     </SettingsSection>
   );
 }

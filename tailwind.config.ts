@@ -38,6 +38,7 @@ export default {
           700: "#A26635",
           800: "#8B582D",
           900: "#5E3B1E",
+          950: "#46290F", // pressed state on copper-900 fills
         },
         screen: "#FBFEF9",
         buttonText: "#FCFAF9",

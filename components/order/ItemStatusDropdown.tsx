@@ -41,7 +41,7 @@ const DOT_STYLES: Record<ItemStatus, string> = {
 const TRIGGER_STYLES: Record<ItemStatus, string> = {
   pending: "border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100",
   preparing: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
-  ready: "border-copper-900 bg-copper-900 text-white hover:bg-[#46290f]",
+  ready: "border-copper-900 bg-copper-900 text-white hover:bg-copper-950",
   served: "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100",
 };
 
@@ -49,7 +49,7 @@ const TRIGGER_STYLES: Record<ItemStatus, string> = {
 
 const NEXT_BTN_STYLES: Partial<Record<ItemStatus, string>> = {
   preparing: "border-primary bg-primary text-text hover:bg-copper-600",
-  ready: "border-copper-900 bg-copper-900 text-white hover:bg-[#46290f]",
+  ready: "border-copper-900 bg-copper-900 text-white hover:bg-copper-950",
   served: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
 };
 

@@ -156,7 +156,7 @@ export default function TablesClient({
     <PageShell>
       <PageHeader
         title="Tables"
-        description="Add tables, then print a QR card for each one so guests can order from their seat."
+        description="Add tables, then print a QR card for each one so guests can open your menu from their seat."
         count={tables.length > 0 ? tables.length : undefined}
         actions={
           tables.length > 0 ? (

@@ -105,13 +105,6 @@ export default function GuidePage() {
               A copper bar says so. The screen keeps trying, and catches up by itself when the connection is back.
             </p>
           </div>
-          <div>
-            <h3 className="mb-1 text-xl font-semibold">Practice first</h3>
-            <p>
-              Owner: Settings, then <strong>Practice table</strong>, then <strong>Try it</strong>. A pretend order for
-              table TEST appears. Nothing is charged.
-            </p>
-          </div>
         </section>
 
         <section>

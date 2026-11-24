@@ -1,7 +1,6 @@
 // app/owner-dashboard/setup/page.tsx
 import Link from "next/link";
 import type { Metadata } from "next";
-import PracticeCard from "../settings/practice-card";
 import SeparateBarCard from "../settings/separate-bar-card";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
@@ -34,26 +33,19 @@ export default function SetupPage() {
     <PageShell narrow>
       <PageHeader
         title="Setup"
-        description="Three steps, done once and in this order. Everything else is already set to a sensible default."
+        description="Two steps, done once and in this order. Everything else is already set to a sensible default."
       />
 
       <ol className="space-y-8">
-        <Step number={1} title="Set up the bar">
+        <Step number={1} title="Does your restaurant have a separate bar?">
           <p className="text-sm text-muted-foreground">
             If drinks are made at a bar, they go to the bar screen. If not, leave it off: everything goes to the
             kitchen screen.
           </p>
-          <SeparateBarCard variant="card" />
+          <SeparateBarCard />
         </Step>
 
-        <Step number={2} title="Try it with a pretend order">
-          <p className="text-sm text-muted-foreground">
-            Press Try it, then use the kitchen (and bar) screen on a phone, the way your staff will. Nothing is charged.
-          </p>
-          <PracticeCard variant="card" />
-        </Step>
-
-        <Step number={3} title="Print the guide and put the app on your phones">
+        <Step number={2} title="Print the guide and put the app on your phones">
           <p className="text-sm text-muted-foreground">
             One page for the counter and the kitchen: the three colours, the three buttons, the bell, and how to add
             the app to a phone&apos;s Home Screen.

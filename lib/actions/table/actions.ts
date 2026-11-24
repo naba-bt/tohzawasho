@@ -679,8 +679,8 @@ export async function getPublicMenuData(
 
         const popularIds = await getPopularItemIds(businessId, categories || [], menuItems || []);
 
-        // Whether guests can send orders from their phones (off by default). When off, the list
-        // they build is only a shortlist to show the server ("Your picks").
+        // Whether the platform has switched ordering from phones on for this restaurant (off by default;
+        // only a super admin changes it). When off, the menu is view-only for guests.
         const { data: settingsRows } = await supabase
           .from("business_settings")
           .select("customer_ordering_enabled")

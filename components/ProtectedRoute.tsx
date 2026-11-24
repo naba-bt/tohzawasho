@@ -49,7 +49,7 @@ export default function ProtectedRoute({
         if (profile.role === "super-admin") {
           router.push("/super-admin-dashboard/dashboard");
         } else if (profile.role === "restaurant-owner") {
-          router.push("/owner-dashboard/dashboard");
+          router.push("/owner-dashboard");
         } else {
           router.push("/login");
         }

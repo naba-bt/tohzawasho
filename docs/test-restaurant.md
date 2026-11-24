@@ -33,8 +33,9 @@ in your password manager. **Never put the login in the repository, in a chat or 
 5. **Make the staff logins.** As the owner, open *Staff* and create a **kitchen** and a **bar** login. Use these on two
    other phones. (The bar login is offered only when the server's `app/.env` has `BAR_ROLE_ENABLED=true`. If it is not
    there, create the kitchen login and ask before switching the bar role on for everyone.)
-6. **Turn the features on.** In *Settings*: **Ordering from guests' phones: On**. Leave it on: only you hold this
-   restaurant's QR links.
+6. **Turn the features on.** Customer ordering is switched on by a **super admin**, not by the owner: in the super
+   admin dashboard open *Restaurants* and press **Enable ordering** on the TEST restaurant. The owner's *Settings* then
+   shows **Ordering from guests' phones** with the Pause button. Leave it on: only you hold this restaurant's QR links.
 
 Keep four things written down in your password manager: the owner login, the kitchen login, the bar login, and the
 four QR links.
@@ -55,7 +56,6 @@ note what you saw and the time, and do not switch a feature on for real restaura
 - [ ] Turn the screen off. Place another order: a notification arrives within about a minute (push), and tapping it opens
       the order screen. *Settings is not needed: use "Turn on notifications" on the kitchen phone once.*
 - [ ] On an iPhone, the app added to the Home Screen opens full screen and shows the notification switch.
-- [ ] Settings, *Practice table*, **Try it**: a TEST ticket reaches the kitchen and the bar, can be started and made ready, and **End practice** removes it. It never shows in Transactions.
 
 **Customer ordering**
 - [ ] Customer phone: open table T1's QR link. Add a dish (the name is asked once). The list is "Our order".
@@ -87,14 +87,13 @@ note what you saw and the time, and do not switch a feature on for real restaura
   under its table. Order the same dish again after Start: it is a new group. A single order of one dish is never a group.
 - *Staff or roles:* sign in as each of owner, kitchen, bar and waiter and check each sees only its own screens.
 - *Money, bills, receipts, analytics:* take a payment, open Transactions and the receipt, and check the analytics
-  dashboard counts only the real payment (the practice order never appears).
+  dashboard counts only the real payment.
 - *Anything about the idle lock or sessions:* leave a table idle past the limit (set *session idle minutes* low in the
   database for this restaurant only), then **Add** from the customer phone: it asks the owner to reopen the table.
 
 ## Keeping it tidy
 
-- Close the tables when you finish (the Tables screen, *Close*), and **End practice** if you used it. Practice orders
-  also delete themselves after 3 hours.
+- Close the tables when you finish (the Tables screen, *Close*).
 - The test restaurant's payments are real rows for it alone. They do not affect any other restaurant's reports.
 - If its data gets messy, run the seed script again (it adds what is missing), or archive tables from the Tables screen.
 - If a login is ever lost, reset the password the normal way (the *Forgot password* link); do not edit the database.

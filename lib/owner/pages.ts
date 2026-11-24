@@ -36,7 +36,7 @@ export interface NavGroup {
 export const OWNER_NAV_GROUPS: NavGroup[] = [
   { label: "Business", items: ["dashboard", "order", "tables", "menu-setup", "employee", "transactions"] },
   { label: "Restaurant", items: ["settings", "profile"] },
-  { label: "Help", items: ["guide", "setup"] },
+  { label: "Help", items: ["guide"] },
 ];
 
 export const STAFF_NAV_GROUPS: NavGroup[] = [{ label: "Service", items: ["order"] }];

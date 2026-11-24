@@ -9,7 +9,7 @@ export function TablesSkeleton() {
       <div aria-busy="true" aria-live="polite" className="space-y-6">
         <PageHeader
           title="Tables"
-          description="Add tables, then print a QR card for each one so guests can order from their seat."
+          description="Add tables, then print a QR card for each one so guests can open your menu from their seat."
           actions={<Skeleton className="h-11 w-28 rounded-md md:h-9" />}
         />
         <span className="sr-only">Loading tables</span>

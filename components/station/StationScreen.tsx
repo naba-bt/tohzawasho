@@ -219,7 +219,7 @@ export default function StationScreen({
           press(group.lines, to, `${group.quantity} × ${dishName(group.first)}`)
         }
         className={`mt-2 h-14 w-full rounded-lg text-lg font-semibold disabled:opacity-40 ${
-          to === "preparing" ? "bg-primary text-text active:bg-copper-600" : "bg-copper-900 text-white active:bg-[#46290f]"
+          to === "preparing" ? "bg-primary text-text active:bg-copper-600" : "bg-copper-900 text-white active:bg-copper-950"
         }`}
       >
         {to === "preparing" ? `Start all ${group.quantity}` : `Ready, all ${group.quantity}`}
@@ -249,7 +249,7 @@ export default function StationScreen({
               <button
                 disabled={busy}
                 onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
-                className="h-10 shrink-0 rounded-lg bg-copper-900 px-4 font-semibold text-white active:bg-[#46290f] disabled:opacity-40"
+                className="h-10 shrink-0 rounded-lg bg-copper-900 px-4 font-semibold text-white active:bg-copper-950 disabled:opacity-40"
               >
                 Ready
               </button>

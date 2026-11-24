@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Minus, Plus, Trash2 } from "lucide-react";
+import { Minus, Plus, Trash2, Check, CheckCheck, Circle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { ItemStatus } from "@/lib/types/order";
 import {
@@ -36,6 +36,15 @@ function getStatusLabel(status: ItemStatus): string {
   if (status === "preparing") return "Preparing";
   if (status === "ready") return "Ready";
   return "Served";
+}
+
+// A shape for each state, so the badge is not told apart by colour alone.
+function StatusIcon({ status }: { status: ItemStatus }) {
+  const cls = "h-3 w-3";
+  if (status === "pending") return <Circle className={cls} aria-hidden />;
+  if (status === "preparing") return <Clock className={cls} aria-hidden />;
+  if (status === "ready") return <Check className={cls} aria-hidden />;
+  return <CheckCheck className={cls} aria-hidden />;
 }
 
 function getStatusClasses(status: ItemStatus): string {
@@ -111,10 +120,11 @@ export default function OrderItemRow({
           </p>
           <span
             className={cn(
-              "shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full border",
+              "inline-flex shrink-0 items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border",
               getStatusClasses(item.status),
             )}
           >
+            <StatusIcon status={item.status} />
             {getStatusLabel(item.status)}
           </span>
         </div>
