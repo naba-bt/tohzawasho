@@ -1,0 +1,90 @@
+--- a/__tests__/session-rounds-db.test.ts
++++ b/__tests__/session-rounds-db.test.ts
+@@ -806,4 +806,30 @@
+       expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: big.submissionId })).ok).toBe(true);
+     });
+   });
++  it("AUDIT: repeating an add creates two distinct rows", async () => {
++    const { captain } = await openTable();
++    const one = await add(captain.token, TEA, TEA_R);
++    const two = await add(captain.token, TEA, TEA_R);
++    expect(one).not.toBe(two);
++    expect((await basket.readBasket(captain.token))!.rows).toHaveLength(2);
++  });
++  it("AUDIT: two stale absolute increments both succeed but lose one increment", async () => {
++    const { captain } = await openTable();
++    const rowId = await add(captain.token, TEA, TEA_R);
++    const results = await Promise.all([1,2].map(() => basket.updateBasketRow({cookieToken: captain.token, rowId, quantity: 2})));
++    expect(results.every(r => r.ok)).toBe(true);
++    expect((await basket.readBasket(captain.token))!.rows[0].quantity).toBe(2);
++  });
++  it("AUDIT: price changes do not invalidate reviewed basket versions", async () => {
++    const { captain } = await openTable();
++    await add(captain.token, TEA, TEA_R);
++    const reviewed = await rowsOf(captain.token);
++    await db.query('UPDATE public.menu_item_sizes SET price=90 WHERE id=$1', [TEA_R]);
++    const sent = await sendRound(captain.token, reviewed);
++    expect(sent.ok).toBe(true);
++    const placed = await db.query('SELECT unit_price FROM public.order_items WHERE menu_item_id=$1', [TEA]);
++    expect(Number(placed.rows[0].unit_price)).toBe(90);
++  });
+ });
++
++
+--- a/__tests__/stations-db.test.ts
++++ b/__tests__/stations-db.test.ts
+@@ -596,4 +596,15 @@
+       expect(rows[0].n).toBe(2);
+     });
+   });
++  it("AUDIT: station undo works five minutes after start", async () => {
++    const order = await placed([line(MOMO, MOMO_R, 'Pork Momo')]);
++    const moved = await service.advanceStationTicket({businessId:BIZ_A,orderId:order.id,role:'kitchen',station:'kitchen',to:'preparing'});
++    if (!moved.ok) throw Error(moved.error);
++    await db.query("UPDATE public.order_items SET preparing_started_at=now()-interval '5 minutes' WHERE order_id=$1", [order.id]);
++    const undone = await service.undoStationTicket({businessId:BIZ_A,orderId:order.id,role:'kitchen',station:'kitchen',undoOf:'preparing',lineIds:moved.movedLineIds});
++    expect(undone.ok).toBe(true);
++    expect((await service.readOrderLines(BIZ_A,order.id))[0].status).toBe('pending');
++  });
+ });
++
++
+--- a/__tests__/session-routes-db.test.ts
++++ b/__tests__/session-routes-db.test.ts
+@@ -455,4 +455,18 @@
+       expect((await call("state", "GET", { cookie })).json.resume).toMatchObject({ state: "waiting", requestId: asked.json.requestId });
+     });
+   });
++  it("AUDIT: moving the order strands a table-specific cookie on both menus", async () => {
++    const {cookie} = await openTable();
++    const t2 = '33333333-1111-0000-0000-000000000002';
++    await db.query("INSERT INTO public.restaurant_tables (id,business_id,table_number) VALUES ($1,$2,'T2')",[t2,BIZ_A]);
++    const before = await call('state','GET',{cookies:`tzs_table_${T1}=${cookie}`,tableId:T1});
++    expect(before.json.view.state).toBe('member');
++    await db.query("UPDATE public.orders SET table_id=$1 WHERE table_id=$2 AND payment_status='pending'",[t2,T1]);
++    const oldMenu = await call('state','GET',{cookies:`tzs_table_${T1}=${cookie}`,tableId:T1});
++    const newMenu = await call('state','GET',{cookies:`tzs_table_${T1}=${cookie}`,tableId:t2});
++    expect(oldMenu.json.view.state).toBe('none');
++    expect(newMenu.json.view.state).toBe('none');
++  });
+ });
++
++
+--- a/__tests__/station-queue.test.ts
++++ b/__tests__/station-queue.test.ts
+@@ -195,3 +195,15 @@
+     expect(dishName({ item_name: "Pork Momo", size_name: "Large" })).toBe("Pork Momo (Large)");
+   });
+ });
++
++describe('audit grouping reproductions', () => {
++  it('AUDIT: separate starts at 0, 4 and 8 seconds become one Preparing group', () => {
++    const lines = [0,4000,8000].map((ms,i) => line({order_id:`o${i}`,table_number:`T${i}`,status:'preparing',preparing_started_at:new Date(NOW+ms).toISOString()}));
++    expect(preparingQueue(lines).bulk[0].lines).toHaveLength(3);
++  });
++  it('AUDIT: different order-level preparation notes do not prevent bulk grouping', () => {
++    const items = newQueue([line({order_id:'o1',special_note:'No chilli for this table'}),line({order_id:'o2',special_note:'Extra chilli'})]);
++    expect(items).toHaveLength(1);
++    expect(items[0].kind).toBe('bulk');
++  });
++});

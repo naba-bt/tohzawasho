@@ -212,7 +212,23 @@ export default function StationScreen({
         {group.quantity} × {dishName(group.first)}
       </p>
       {note(group.first.note, "text-sm text-primary-ink")}
-      <p className="mt-1 text-sm text-gray-600">{tablesText(group)}</p>
+      {group.tables.some((t) => t.notes.length > 0) ? (
+        // A table's own instruction ("no chilli for this table") must stay next to that table's quantity.
+        <ul className="mt-1 space-y-1 text-sm text-gray-600">
+          {group.tables.map((t) => (
+            <li key={t.table_number}>
+              {tableLabel(t.table_number)} ×{t.quantity}
+              {t.notes.map((n) => (
+                <p key={n} className="mt-0.5 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink">
+                  “{n}”
+                </p>
+              ))}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-sm text-gray-600">{tablesText(group)}</p>
+      )}
       <button
         disabled={busy}
         onClick={() =>
