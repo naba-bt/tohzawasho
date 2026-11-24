@@ -1,5 +1,7 @@
 # Ordering flow audit and recommended design
 
+> **Superseded by the [revised audit](ordering-flow-audit-2026-11-24-revised.md); kept for reference.** The revised version corrects several points here (F05 send already has a request ID, F07 is narrower, the F05b, F06 and F15 nuances, and the flow diagram) and re-prioritises the findings.
+
 Date: 24 November 2026 (Asia/Thimphu). Application: Toh Zawa Sho, `tohzawasho.com`, the production VPS.
 
 ## 1. Main conclusion

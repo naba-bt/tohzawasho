@@ -8,7 +8,7 @@ Revision of [ordering-flow-audit-2026-11-24.md](ordering-flow-audit-2026-11-24.m
 
 | Change | Why |
 |---|---|
-| P1 list cut from 8 findings to 4 | The original ranked everything high. Cart-concurrency items moved to P2. **This is a product-priority call, not evidence that those defects are harmless**: F03 is real, and F05b (lost-response recovery for Send) is a confirmed gap with partial mitigations (10 s send guard, state refresh). Rank it P2, and promote it to P1 if a browser test on a throttled connection shows the guest is left unsure whether the order went through. |
+| P1 list cut from 10 findings to 4 | The original ranked everything high. Cart-concurrency items moved to P2. **This is a product-priority call, not evidence that those defects are harmless**: F03 is real, and F05b (lost-response recovery for Send) is a confirmed gap with partial mitigations (10 s send guard, state refresh). Rank it P2, and promote it to P1 if a browser test on a throttled connection shows the guest is left unsure whether the order went through. |
 | Evidence relabelled (see §2) | Some "reproduced" tests only show behavior that is correct or intended. |
 | F05 and the diagram corrected | Send already has a request ID and server replay. The gap is smaller than the original said. |
 | F07 narrowed | The order update is already guarded on status and total. The remaining holes are narrower. |
@@ -40,7 +40,7 @@ Also: the move trigger currently closes any draft or awaiting session at the des
 
 **F01 — Staff screens fail around deployments** · *Reported (log counts only)* · effort: investigate first
 The original found 688 "missing Server Action" errors and 549 HTTP 409s on `/owner-dashboard/order` in one day.
-- *Correction to my first revision:* I said a stale action ID would not normally return 409. That was wrong. The Next.js action handler returns **409** for a well-formed but unrecognized action ID (`getUnrecognizedActionStatusCode` in `next/dist/server/app-render/action-handler.js`, checked in the installed 16.4.6, and Codex reports the same for the deployed 16.4.2). The customer API's `statusFor()` is unrelated to staff-page POSTs. So deployment mismatch is a supported explanation for both the 409s and the missing-action errors.
+- *Correction to an earlier draft:* it said a stale action ID would not normally return 409. That was wrong. The Next.js action handler returns **409** for a well-formed but unrecognized action ID (`getUnrecognizedActionStatusCode` in `next/dist/server/app-render/action-handler.js`, checked in the installed 16.4.6, and the same behaviour was reported for the deployed 16.4.2). The customer API's `statusFor()` is unrelated to staff-page POSTs. So deployment mismatch is a supported explanation for both the 409s and the missing-action errors.
 - Still unproven: that *every* logged error is a deploy mismatch. Correlating individual requests to a release is not done.
 **First step:** tag logs with the build/release ID so errors can be attributed, then handle deployment skew: check the installed Next docs in `node_modules/next/dist/docs/` for deployment IDs (AGENTS.md warns this version differs from older docs), show "an update is ready" on staff screens, and keep unsent drafts across the reload.
 
@@ -134,7 +134,7 @@ Same as the original §6, plus: the F16 race was not executed; authenticated cus
 
 ## 8. Handling the evidence patch
 
-[ordering-audit-reproductions.patch](evidence/ordering-audit-reproductions.patch) asserts the **buggy** behavior, so each test will fail as soon as its bug is fixed. Do not merge it as-is. When fixing a finding, invert that test to assert the desired behavior, or mark it `it.fails` until then. Three of the seven tests (F03, F04, F06, see §2) do not demonstrate the defect on their own. Rewrite them around the real failure: F03 as two clients each sending + from quantity 1, F04 as a committed add with a lost response, F06 as a changed reviewed breakdown.
+[ordering-audit-reproductions.patch](evidence/ordering-audit-reproductions.patch) asserts the **buggy** behavior, so each test will fail as soon as its bug is fixed. Do not merge it as-is. It applies cleanly to `development` at `55d5aed` (checked with `git apply --check`), and nothing in CI applies it. When fixing a finding, invert that test to assert the desired behavior, or mark it `it.fails` until then. Three of the seven tests (F03, F04, F06, see §2) do not demonstrate the defect on their own. Rewrite them around the real failure: F03 as two clients each sending + from quantity 1, F04 as a committed add with a lost response, F06 as a changed reviewed breakdown.
 
 ## 9. Verification record (second pass, 24 Nov 2026)
 
@@ -153,7 +153,7 @@ Independent re-check of this revision, done in an isolated copy of commit `41ec2
 The audit patch's tests all pass, which means each reproduced the behavior it describes. Postgres 18 compatibility of the existing DB suite is now confirmed. The original audit left it as a to-do.
 
 ### New test: F05b
-[f05b-lost-response.test-snippet.ts](evidence/f05b-lost-response.test-snippet.ts). After a committed send, the basket re-read is empty; resending with the original key and **empty** rows returns `nothing_to_send`; the server replays correctly if given the original rows and key; and a later add produces a **new** submission, but only after the 10 s `too_fast` guard expires (the first attempt returns `too_fast`).
+[f05b-lost-response.test-snippet.ts.txt](evidence/f05b-lost-response.test-snippet.ts.txt). After a committed send, the basket re-read is empty; resending with the original key and **empty** rows returns `nothing_to_send`; the server replays correctly if given the original rows and key; and a later add produces a **new** submission, but only after the 10 s `too_fast` guard expires (the first attempt returns `too_fast`).
 
 ### Findings re-verified against source
 
