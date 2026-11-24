@@ -391,7 +391,7 @@ suite("session change signals and the member's order view (real database)", () =
         sentBy: { guestNumber: 1, nickname: "Pema" },
       });
       expect(order.rounds[0].lines).toEqual([
-        expect.objectContaining({ itemName: "Pork Momo", sizeName: "Regular", quantity: 2, unitPrice: 100, subtotal: 200, status: "waiting", mine: true, canCancel: false }),
+        expect.objectContaining({ menuItemId: MOMO, itemName: "Pork Momo", sizeName: "Regular", quantity: 2, unitPrice: 100, subtotal: 200, status: "waiting", mine: true, canCancel: false }),
       ]);
     });
 
@@ -406,11 +406,11 @@ suite("session change signals and the member's order view (real database)", () =
       expect(theirs.rounds).toHaveLength(2);
       const [firstRound, secondRound] = theirs.rounds;
       expect(firstRound).toMatchObject({ state: "placed", mine: false, sentBy: { guestNumber: 1, nickname: "Pema" }, undoSecondsLeft: null });
-      expect(firstRound.lines[0]).toMatchObject({ itemName: "Pork Momo", status: "sent", mine: false, canCancel: false });
+      expect(firstRound.lines[0]).toMatchObject({ menuItemId: MOMO, itemName: "Pork Momo", status: "sent", mine: false, canCancel: false });
       expect(secondRound).toMatchObject({ mine: true, sentBy: { guestNumber: 2, nickname: "Dorji" } });
       expect(secondRound.undoSecondsLeft).toBeGreaterThan(0);
       expect(secondRound.undoSecondsLeft).toBeLessThanOrEqual(10);
-      expect(secondRound.lines[0]).toMatchObject({ itemName: "Suja", quantity: 3, note: "no sugar", status: "sent", mine: true, canCancel: true });
+      expect(secondRound.lines[0]).toMatchObject({ menuItemId: TEA, itemName: "Suja", quantity: 3, note: "no sugar", status: "sent", mine: true, canCancel: true });
       // subtotal 2 x 100 + 3 x 40 = 320; the restaurant's 5% and 10% were stored on the tab
       expect(theirs.subtotal).toBe(320);
       expect(theirs.total).toBeCloseTo(320 * 1.15, 6);

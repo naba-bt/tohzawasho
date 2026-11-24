@@ -543,6 +543,34 @@ export async function placeAcceptedCustomerLines(
   return { ok: true, order, appended };
 }
 
+// The owner's Reset wipes the table (plan 7.4): every line on the table's open order is cancelled in
+// whatever state it is, a served one too, because the owner is starting over and nothing on it is charged.
+// Runs inside the caller's transaction. Returns the number of lines cancelled.
+export async function cancelTableLines(
+  client: PoolClient,
+  input: { businessId: string; tableId: string; reason: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const orders = await client.query<{ id: string }>(
+    `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
+    [input.businessId, input.tableId],
+  );
+  let cancelled = 0;
+  for (const { id } of orders.rows) {
+    if (!(await lockOrder(client, input.businessId, id))) continue;
+    const conflict = await syncFromLegacyWriter(client, id);
+    if (conflict) return conflict;
+    const result = await client.query(
+      `UPDATE public.order_items
+          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+        WHERE business_id = $1 AND order_id = $2 AND status <> 'cancelled'`,
+      [input.businessId, id, input.reason],
+    );
+    cancelled += result.rowCount ?? 0;
+    await refreshOrder(client, input.businessId, id);
+  }
+  return { ok: true, cancelled };
+}
+
 // "Nobody at this table?" (plan 7.5): every line that the session's submissions put on the order(s) is
 // cancelled while it is still in play (pending, preparing or ready; a served line stays, the food is
 // gone). Runs inside the caller's transaction. Returns the number of lines cancelled.
@@ -991,6 +1019,8 @@ export type StationTicketLine = {
   note: string | null;
   status: "pending" | "preparing" | "ready";
   placed_at: string;
+  // When Start was pressed for the line: dishes started in the same press are made, and finished, together.
+  preparing_started_at: string | null;
   ready_at: string | null;
 };
 
@@ -1014,7 +1044,7 @@ const isoOf = (value: string | Date): string =>
 // mutation may never come, so the read does what the mutations do. Fingerprints agree for every
 // order the new app wrote, so this costs one cheap comparison per active order and locks nothing
 // when nothing differs.
-async function resyncStaleOrders(businessId: string): Promise<void> {
+export async function resyncStaleOrders(businessId: string): Promise<void> {
   const stale = await pool.query<{ id: string }>(
     `SELECT o.id FROM public.orders o
       WHERE o.business_id = $1 AND o.payment_status = 'pending'
@@ -1034,17 +1064,18 @@ export async function readStationQueue(
   await resyncStaleOrders(businessId);
 
   const { rows } = await pool.query<
-    Omit<StationTicketLine, "placed_at" | "ready_at"> & {
+    Omit<StationTicketLine, "placed_at" | "preparing_started_at" | "ready_at"> & {
       order_id: string;
       table_id: string;
       table_number: string;
       special_note: string | null;
       placed_at: string | Date;
+      preparing_started_at: string | Date | null;
       ready_at: string | Date | null;
     }
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status, i.placed_at, i.ready_at,
+            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.ready_at,
             o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
@@ -1081,6 +1112,7 @@ export async function readStationQueue(
       note: row.note,
       status: row.status,
       placed_at: isoOf(row.placed_at),
+      preparing_started_at: row.preparing_started_at ? isoOf(row.preparing_started_at) : null,
       ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
   }
@@ -1092,7 +1124,7 @@ export async function readStationQueue(
 // The window starts when the send became an order line (decided_at: at once for a later round, at Accept
 // for the first order) and is business_settings.undo_seconds long. Staff orders have no such window.
 // `line` is the alias of the order_items row being tested.
-const inUndoWindow = (line: string) => `EXISTS (
+export const inUndoWindow = (line: string) => `EXISTS (
   SELECT 1 FROM public.order_submissions sub
   LEFT JOIN public.business_settings bs ON bs.business_id = sub.business_id
   WHERE sub.id = ${line}.submission_id AND sub.business_id = ${line}.business_id AND sub.source = 'customer'
@@ -1101,9 +1133,9 @@ const inUndoWindow = (line: string) => `EXISTS (
 
 const JUST_SENT = "Just sent. Start is available in a few seconds, while the customer can still take it back.";
 
-// The ticket's one big button (plan 9.2): Start moves every pending line of this station forward to
-// preparing, Ready every preparing line to ready. The whole ticket moves at once; single lines are
-// not moved from the station screen (the owner's per-line dropdown stays for corrections).
+// A station's button (plan 9.2): Start moves pending lines of this station forward to preparing, Ready
+// preparing lines to ready. Since 2026-11-21 a press names the lines it moves (one dish of a table, or a bulk
+// group's lines of this order); omitted, every line of the order at this station in the right state moves.
 // When two devices press the same button, the second finds nothing to move and is told so (rule 9).
 // Returns the moved line ids so the caller can offer Undo for exactly these lines.
 export async function advanceStationTicket(input: {
@@ -1112,6 +1144,7 @@ export async function advanceStationTicket(input: {
   role: "restaurant-owner" | StationRole;
   station: Station;
   to: "preparing" | "ready";
+  lineIds?: string[];
 }): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1139,16 +1172,18 @@ export async function advanceStationTicket(input: {
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
+            AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
             AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
           RETURNING i.id`,
-        [input.businessId, input.orderId, input.station, input.to, from],
+        [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null],
       );
       if (rows.length === 0) {
         if (input.to === "preparing") {
           const fresh = await client.query(
             `SELECT 1 FROM public.order_items i
-              WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending' AND ${inUndoWindow("i")} LIMIT 1`,
-            [input.businessId, input.orderId, input.station],
+              WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending'
+                AND ($4::uuid[] IS NULL OR i.id = ANY($4::uuid[])) AND ${inUndoWindow("i")} LIMIT 1`,
+            [input.businessId, input.orderId, input.station, input.lineIds ?? null],
           );
           if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
         }

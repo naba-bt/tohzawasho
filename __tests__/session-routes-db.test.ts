@@ -79,7 +79,7 @@ suite("customer endpoints (real database)", () => {
       await admin.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
       await admin.end();
     }
-  });
+  }, 30_000); // the pool and the drop can be slow when the whole suite runs at once
 
   beforeEach(async () => {
     await db.query(
@@ -110,10 +110,12 @@ suite("customer endpoints (real database)", () => {
   async function call(
     route: string,
     method: string,
-    opts: { cookie?: string; body?: unknown; raw?: string; contentType?: string | null; params?: Record<string, string> } = {},
+    opts: { cookie?: string; cookies?: string; tableId?: string; body?: unknown; raw?: string; contentType?: string | null; params?: Record<string, string> } = {},
   ) {
     const headers: Record<string, string> = {};
     if (opts.cookie) headers.cookie = `tzs_table=${opts.cookie}`;
+    if (opts.cookies) headers.cookie = opts.cookies;
+    if (opts.tableId) headers["X-Table-Id"] = opts.tableId;
     const body = opts.raw ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body));
     if (body !== undefined && opts.contentType !== null) headers["content-type"] = opts.contentType ?? "application/json";
     const request = new NextRequest("http://localhost/api/x", { method, headers, body });
@@ -155,6 +157,64 @@ suite("customer endpoints (real database)", () => {
     await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
     return { cookie };
   }
+
+  it("a new QR isolates identity and basket while an older tab keeps its own table", async () => {
+    const t2 = "33333333-1111-0000-0000-000000000002";
+    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T2')`, [t2, BIZ_A]);
+    const token2 = (await db.query(`SELECT public_token FROM public.restaurant_tables WHERE id = $1`, [t2])).rows[0].public_token;
+    // An existing browser from before this change still resumes on its original table.
+    const old = await startAt();
+    const legacy = `tzs_table=${old.cookie}`;
+    await call("basket", "POST", { cookie: old.cookie, body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 2 } });
+    expect((await call("state", "GET", { cookies: legacy, tableId: T1 })).json.view.state).toBe("member");
+    const fresh = await call("state", "GET", { cookies: legacy, tableId: t2 });
+    expect(fresh.json.view.state).toBe("none");
+    expect(fresh.json.basket).toBeUndefined();
+    const started = await call("draft", "POST", { cookies: legacy, tableId: t2, params: { token: token2 }, body: { nickname: "New visit" } });
+    expect(started.status).toBe(200);
+    expect(started.setCookie).toContain(`tzs_table_${t2}=`);
+    const cookies = `${legacy}; ${started.setCookie!.split(";")[0]}`;
+    const second = await call("state", "GET", { cookies, tableId: t2 });
+    expect(second.json.view.tableId).toBe(t2);
+    expect(second.json.basket.rows).toHaveLength(0);
+    await call("basket", "POST", { cookies, tableId: t2, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+    const first = await call("state", "GET", { cookies, tableId: T1 });
+    expect(first.json.view.tableId).toBe(T1);
+    expect(first.json.basket.rows).toHaveLength(1);
+    expect(first.json.basket.rows[0].menuItemId).toBe(MOMO);
+    expect((await call("state", "GET", { cookies, tableId: t2 })).json.basket.rows[0].menuItemId).toBe(TEA);
+  });
+
+  it.each(["captain", "member"])("a stale tab cannot replace its %s identity by joining the same table", async (role) => {
+    const captain = await call("draft", "POST", { tableId: T1, params: { token: tableToken }, body: { nickname: "Pema" } });
+    expect(captain.status).toBe(200);
+    const captainCookie = captain.setCookie!.split(";")[0];
+    let cookies = captainCookie;
+    if (role === "member") {
+      const joined = await call("join", "POST", { tableId: T1, params: { token: tableToken }, body: { nickname: "Dorji" } });
+      expect(joined.status).toBe(200);
+      cookies = joined.setCookie!.split(";")[0];
+      const allowed = await call("respond", "POST", { cookies: captainCookie, tableId: T1, params: { id: joined.json.requestId }, body: { decision: "allow" } });
+      expect(allowed.status).toBe(200);
+    }
+    const before = await call("state", "GET", { cookies, tableId: T1 });
+    expect(before.json.view).toMatchObject({ state: "member", you: { isCaptain: role === "captain" } });
+    const devices = (await db.query(`SELECT * FROM public.table_session_devices ORDER BY id`)).rows;
+    const requests = (await db.query(`SELECT * FROM public.table_access_requests ORDER BY id`)).rows;
+    // The stale tab first tries to start, then displays the join question.
+    const start = await call("draft", "POST", { cookies, tableId: T1, params: { token: tableToken }, body: { nickname: "Stale tab" } });
+    expect(start.json.reason).toBe("session_exists");
+    expect(start.setCookie).toBeNull();
+    const join = await call("join", "POST", { cookies, tableId: T1, params: { token: tableToken }, body: { nickname: "Stale tab" } });
+    expect(join.status).toBe(409);
+    expect(join.json).toEqual({ ok: false, reason: "already_member" });
+    expect(join.setCookie).toBeNull();
+    expect((await db.query(`SELECT * FROM public.table_session_devices ORDER BY id`)).rows).toEqual(devices);
+    expect((await db.query(`SELECT * FROM public.table_access_requests ORDER BY id`)).rows).toEqual(requests);
+    const after = await call("state", "GET", { cookies, tableId: T1 });
+    expect(after.json.view).toEqual(before.json.view);
+    expect((await call("basket", "POST", { cookies, tableId: T1, body: { menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 } })).status).toBe(200);
+  });
 
   describe("the cookie and the answers", () => {
     it("starting a draft sets an httpOnly cookie and never puts the token in the body", async () => {
@@ -347,10 +407,10 @@ suite("customer endpoints (real database)", () => {
       expect(asked.json).not.toHaveProperty("token");
       const guest = asked.cookie!;
 
-      // still waiting: no names, no list
+      // still waiting: no list and no other guests, only the name of the person whose order it asked to join
       const waiting = await call("state", "GET", { cookie: guest });
-      expect(waiting.json.view).toMatchObject({ state: "visitor", waiting: true });
-      expect(waiting.text).not.toContain("Pema");
+      expect(waiting.json.view).toMatchObject({ state: "visitor", waiting: true, captainName: "Pema" });
+      expect(waiting.text).not.toContain("Pork Momo");
       expect((await call("basket", "POST", { cookie: guest, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } })).status).toBe(401);
 
       // the captain's own state lists the request; only the captain may answer it
@@ -372,7 +432,7 @@ suite("customer endpoints (real database)", () => {
       expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "x" } })).status).toBe(404);
       expect((await call("remove", "POST", { params: { guestNumber: "2" } })).status).toBe(401);
       expect((await call("remove", "POST", { cookie: captain, params: { guestNumber: "2" } })).status).toBe(200);
-      expect((await call("state", "GET", { cookie: guest })).json.view).toEqual({ state: "none" });
+      expect((await call("state", "GET", { cookie: guest })).json.view).toMatchObject({ state: "visitor", waiting: false, answer: "removed" });
     });
   });
 
@@ -382,9 +442,14 @@ suite("customer endpoints (real database)", () => {
       await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'idle', closed_at = now()`);
       const state = await call("state", "GET", { cookie });
       expect(state.json).toMatchObject({ view: { state: "none" }, resume: { state: "can_resume" } });
-      expect((await call("resume", "POST", { cookie, body: { nickname: "  " } })).status).toBe(400);
-      expect((await call("resume", "POST", { body: { nickname: "Pema" } })).status).toBe(409); // not eligible without the old cookie
-      const asked = await call("resume", "POST", { cookie, body: { nickname: "Pema" } });
+      const tableId = (state.json.resume as { tableId: string }).tableId;
+      expect((await call("resume", "POST", { cookie, body: { nickname: "  ", tableId } })).status).toBe(400);
+      expect((await call("resume", "POST", { body: { nickname: "Pema", tableId } })).status).toBe(409); // not eligible without the old cookie
+      // a phone looking at another table's menu cannot ask to reopen this one
+      const other = await call("resume", "POST", { cookie, body: { nickname: "Pema", tableId: "66666666-0000-0000-0000-00000000ffff" } });
+      expect(other.status).toBe(409);
+      expect(other.json).toMatchObject({ ok: false, reason: "wrong_table" });
+      const asked = await call("resume", "POST", { cookie, body: { nickname: "Pema", tableId } });
       expect(asked.status).toBe(200);
       expect(asked.json).toMatchObject({ ok: true, replayed: false });
       expect((await call("state", "GET", { cookie })).json.resume).toMatchObject({ state: "waiting", requestId: asked.json.requestId });

@@ -1,50 +1,32 @@
 "use client";
 
-import React from "react";
 import { usePathname } from "next/navigation";
 import {
   Breadcrumb,
-  BreadcrumbList,
   BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbSeparator,
+  BreadcrumbList,
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb";
+import { ownerPageTitle } from "@/lib/owner/pages";
 
+// The header shows the page you are on, under the same name the sidebar and the page title use. The old
+// first crumb ("Owner Dashboard") linked to a page that does not exist, so it is gone.
 export function Breadcrumbs() {
   const pathname = usePathname();
-
-  const pathSegments = pathname
-    .split("/")
-    .filter((segment) => segment !== "")
-    .map((segment) => ({
-      title: segment
-        .split("-")
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(" "),
-      href: `/${pathname
-        .split("/")
-        .slice(1, pathname.split("/").indexOf(segment) + 1)
-        .join("/")}`,
-    }));
+  const segments = pathname.split("/").filter(Boolean);
+  const title =
+    ownerPageTitle(segments[1]) ??
+    (segments.at(-1) ?? "")
+      .split("-")
+      .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+      .join(" ");
 
   return (
     <Breadcrumb>
       <BreadcrumbList>
-        {pathSegments.map((segment, index) => (
-          <React.Fragment key={segment.href}>
-            {index > 0 && <BreadcrumbSeparator />}
-            <BreadcrumbItem>
-              {index === pathSegments.length - 1 ? (
-                <BreadcrumbPage>{segment.title}</BreadcrumbPage>
-              ) : (
-                <BreadcrumbLink href={segment.href}>
-                  {segment.title}
-                </BreadcrumbLink>
-              )}
-            </BreadcrumbItem>
-          </React.Fragment>
-        ))}
+        <BreadcrumbItem>
+          <BreadcrumbPage>{title}</BreadcrumbPage>
+        </BreadcrumbItem>
       </BreadcrumbList>
     </Breadcrumb>
   );

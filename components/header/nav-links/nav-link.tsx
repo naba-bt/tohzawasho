@@ -34,11 +34,11 @@ export default function NavLink({
         ${baseClasses}
         ${
           isButton
-            ? "bg-primary text-white px-4 py-2 rounded-md hover:shadow-md hover:translate-y-[-2px]"
+            ? "bg-primary-strong text-white px-4 py-2 rounded-md hover:shadow-md hover:translate-y-[-2px]"
             : `relative px-3 py-2 ${
                 isActive
-                  ? "text-primary font-semibold"
-                  : "text-[#040403] hover:text-primary"
+                  ? "text-primary-ink font-semibold"
+                  : "text-[#040403] hover:text-primary-ink"
               }`
         }
         ${className}

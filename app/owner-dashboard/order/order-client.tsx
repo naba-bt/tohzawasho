@@ -2,16 +2,19 @@
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
-import OwnerStations from "@/components/station/OwnerStations";
-import ToServeList from "@/components/station/ToServeList";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
 import TableGridView from "@/components/order/TableGridView";
 import { OrderError } from "@/components/ui/dashboard-error";
-import { OrderLoading } from "@/components/ui/dashboard-loading";
+import OrdersSkeleton from "@/components/order/OrdersSkeleton";
+import { PageHeader } from "@/components/owner-nav/page-header";
+import { PageShell } from "@/components/owner-nav/page-shell";
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
+import ConnectionBanner from "@/components/staff/ConnectionBanner";
+import PushToggle from "@/components/staff/PushToggle";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
+import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   playItemReadySound,
@@ -21,6 +24,7 @@ import {
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
+import { tableRank } from "@/lib/utils/table-status";
 
 // Mirrors the sort applied by getTablesWithOrderStatus on the server so that
 // realtime updates keep the list in the correct order without a full refetch.
@@ -30,6 +34,9 @@ function sortTables(tables: TableWithOrder[]): TableWithOrder[] {
     const aOrder = a.active_order;
     const bOrder = b.active_order;
     if (aOrder && bOrder) {
+      // ready to serve first, then not started, preparing, all served; the oldest order first within each
+      const byNeed = tableRank(aOrder.items) - tableRank(bOrder.items);
+      if (byNeed !== 0) return byNeed;
       return (
         new Date(aOrder.created_at).getTime() -
         new Date(bOrder.created_at).getTime()
@@ -76,10 +83,15 @@ export default function OrderClient({
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
-  const [view, setView] = useState<"tables" | "stations" | "serve" | "requests">("tables");
+  const [view, setView] = useState<"tables" | "requests">("tables");
+  useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
   const [requests, setRequests] = useState<RequestsState>({ count: 0, visible: false });
+  // Customer ordering switched off while the Requests tab is open: there is no tab left, so go back to the tables.
+  useEffect(() => {
+    if (!requests.visible && view === "requests") setView("tables");
+  }, [requests.visible, view]);
   // Per-table unread count — incremented on new events, cleared when the user opens the table
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   // Per-table notification history — populated alongside the top banner so
@@ -301,7 +313,7 @@ export default function OrderClient({
         !isSuppressed &&
         !isTableSwitch &&
         existingOrder &&
-        updatedOrder.payment_status !== "completed"
+        updatedOrder.payment_status === "pending"
       ) {
         const bumpUnread = () =>
           setUnreadCounts((prev) => ({
@@ -539,8 +551,9 @@ export default function OrderClient({
             if (t.id !== updatedOrder.table_id) return t;
             return {
               ...t,
+              // paid or written off (a reset, a walkout, an empty tab): the table is free again
               active_order:
-                updatedOrder.payment_status === "completed"
+                updatedOrder.payment_status !== "pending"
                   ? null
                   : updatedOrder,
             };
@@ -642,40 +655,37 @@ export default function OrderClient({
     fetchData();
   }, [fetchData]);
 
-  if (isLoading) return <OrderLoading />;
+  if (isLoading) return <OrdersSkeleton />;
   if (error) return <OrderError message={error} onRetry={fetchData} />;
 
   return (
-    <div className="p-6 space-y-6">
-      {/* Page header */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">
-            Order Management
-          </h1>
-          <p className="text-muted-foreground">
-            {activePanel
-              ? "Adding order"
-              : `${tables.filter((t) => t.active_order).length} of ${
-                  tables.length
-                } table${tables.length !== 1 ? "s" : ""} occupied`}
-          </p>
-        </div>
-        {role === "restaurant-owner" && !activePanel && (
+    <PageShell>
+      <ConnectionBanner />
+      <PushToggle />
+      <PageHeader
+        title="Orders"
+        description={
+          activePanel
+            ? "Adding order"
+            : `${tables.filter((t) => t.active_order).length} of ${
+                tables.length
+              } table${tables.length !== 1 ? "s" : ""} occupied`
+        }
+        actions={
+          role === "restaurant-owner" && !activePanel && requests.visible ? (
           <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
             {(
               [
                 ["tables", "Tables"],
-                ["stations", "Stations"],
-                ["serve", "To serve"],
                 ...(requests.visible ? ([["requests", "Requests"]] as const) : []),
               ] as const
             ).map(([key, label]) => (
               <button
                 key={key}
                 onClick={() => setView(key)}
-                className={`shrink-0 rounded-md px-2.5 py-1.5 sm:px-3 ${
-                  view === key ? "bg-primary text-primary-foreground" : "text-muted-foreground"
+                aria-pressed={view === key}
+                className={`min-h-11 shrink-0 rounded-md px-3 py-1.5 md:min-h-9 ${
+                  view === key ? "bg-primary-strong text-white" : "text-muted-foreground"
                 }`}
               >
                 {label}
@@ -690,15 +700,9 @@ export default function OrderClient({
               </button>
             ))}
           </div>
-        )}
-      </div>
-
-      {role === "restaurant-owner" && !activePanel && view === "stations" && (
-        <OwnerStations businessId={businessId} />
-      )}
-      {role === "restaurant-owner" && !activePanel && view === "serve" && (
-        <ToServeList businessId={businessId} />
-      )}
+          ) : undefined
+        }
+      />
 
       {role === "restaurant-owner" && (
         <TableRequests
@@ -708,9 +712,15 @@ export default function OrderClient({
         />
       )}
 
+      {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
+        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+          No orders yet. Orders appear here as tables order.
+        </p>
+      )}
+
       {/* Content */}
       <div
-        className={`${activePanel ? "max-w-2xl mx-auto" : ""} ${
+        className={`${activePanel ? "max-w-5xl" : ""} ${
           role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
         }`}
       >
@@ -719,6 +729,7 @@ export default function OrderClient({
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
             existingOrder={activePanel.existingOrder}
+            canEditMenu={role === "restaurant-owner"}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
             onOrderSubmitting={handleOrderSubmitting}
@@ -783,7 +794,7 @@ export default function OrderClient({
           </>
         )}
       </div>
-    </div>
+    </PageShell>
   );
 }
 

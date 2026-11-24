@@ -1,5 +1,5 @@
-import { TablesLoading } from "@/components/ui/dashboard-loading";
+import { TablesSkeleton } from "@/components/table/tables-skeleton";
 
 export default function Loading() {
-  return <TablesLoading />;
+  return <TablesSkeleton />;
 }

@@ -72,7 +72,7 @@ export default function LocationInput({
           // className="bg-white rounded-md md:px-4 md:py-2.5 flex items-center gap-2 hover:bg-gray-50 transition-colors "
           onClick={openMap}
         >
-          <LocateFixedIcon className="text-primary" />
+          <LocateFixedIcon className="text-primary-ink" />
           {/* <svg
             xmlns="http://www.w3.org/2000/svg"
             width="20"
@@ -88,7 +88,7 @@ export default function LocationInput({
             <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
             <circle cx="12" cy="10" r="3" />
           </svg> */}
-          {/* <span className="text-primary md:text-base">Locate on Map</span> */}
+          {/* <span className="text-primary-ink md:text-base">Locate on Map</span> */}
         </button>
         {/* </div> */}
       </div>

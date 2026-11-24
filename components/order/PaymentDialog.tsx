@@ -1,8 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from "react";
-import { X } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -428,31 +433,31 @@ export default function PaymentDialog({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="relative bg-background rounded-xl shadow-xl w-full max-w-4xl mx-auto max-h-[90vh] overflow-y-auto">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close payment dialog"
-          className="absolute right-3 top-3 z-10 rounded-md p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-        >
-          <X className="h-4 w-4" />
-        </button>
-
+    <Dialog open onOpenChange={(open) => !open && !isPending && onClose()}>
+      <DialogContent
+        className="max-w-4xl max-h-[90vh] gap-0 overflow-y-auto p-0"
+        onInteractOutside={(e) => e.preventDefault()}
+      >
         <div className="px-6 pt-6 pb-4 border-b">
-          <h3 className="font-semibold text-base">Record Payment</h3>
-          <p className="text-sm text-muted-foreground mt-0.5">
+          <DialogTitle className="text-base font-semibold">
+            Record Payment
+          </DialogTitle>
+          <DialogDescription className="mt-0.5">
             Total:{" "}
             <span className="font-bold text-foreground">
               Nu. {totalAmount.toFixed(2)}
             </span>
-          </p>
+          </DialogDescription>
         </div>
 
         <div className="px-6 py-4 space-y-4">
           <div className="space-y-2">
-            <Label>Payment Type</Label>
-            <div className="grid grid-cols-2 gap-2">
+            <Label id="pay-type-label">Payment Type</Label>
+            <div
+              role="group"
+              aria-labelledby="pay-type-label"
+              className="grid grid-cols-2 gap-2"
+            >
               <Button
                 type="button"
                 variant={paymentMode === "pay_all" ? "default" : "outline"}
@@ -473,8 +478,9 @@ export default function PaymentDialog({
           {paymentMode === "split_bill" && (
             <>
               <div className="space-y-1.5">
-                <Label>Number of Persons</Label>
+                <Label htmlFor="pay-persons">Number of Persons</Label>
                 <Input
+                  id="pay-persons"
                   type="number"
                   min={MIN_SPLIT_PARTICIPANTS}
                   step={1}
@@ -504,14 +510,14 @@ export default function PaymentDialog({
               </div>
 
               <div className="space-y-1.5">
-                <Label>Split Strategy</Label>
+                <Label htmlFor="pay-split-strategy">Split Strategy</Label>
                 <Select
                   value={splitStrategy}
                   onValueChange={(value) =>
                     setSplitStrategy(value as Exclude<SplitStrategy, "none">)
                   }
                 >
-                  <SelectTrigger>
+                  <SelectTrigger id="pay-split-strategy">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="bg-white">
@@ -570,8 +576,12 @@ export default function PaymentDialog({
 
                   {paymentMode === "split_bill" &&
                     splitStrategy === "by_item" && (
-                      <div className="space-y-2">
-                        <Label>Items</Label>
+                      <div
+                        role="group"
+                        aria-labelledby={`pay-${index}-items-label`}
+                        className="space-y-2"
+                      >
+                        <Label id={`pay-${index}-items-label`}>Items</Label>
                         {uniqueItems.map((item) => {
                           const personQty = Number(
                             itemAllocations[index]?.[item.item_key] || 0,
@@ -632,8 +642,9 @@ export default function PaymentDialog({
                   {paymentMode === "split_bill" &&
                     splitStrategy === "percentage" && (
                       <div className="space-y-1.5">
-                        <Label>Percentage</Label>
+                        <Label htmlFor={`pay-${index}-percentage`}>Percentage</Label>
                         <Input
+                          id={`pay-${index}-percentage`}
                           type="number"
                           min={0}
                           max={100}
@@ -661,8 +672,9 @@ export default function PaymentDialog({
                     )}
 
                   <div className="space-y-1.5">
-                    <Label>Customer Phone Number</Label>
+                    <Label htmlFor={`pay-${index}-phone`}>Customer Phone Number</Label>
                     <Input
+                      id={`pay-${index}-phone`}
                       type="tel"
                       placeholder="e.g. 17xxxxxx"
                       value={participant.phone_number}
@@ -687,7 +699,7 @@ export default function PaymentDialog({
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label>Payment Method</Label>
+                    <Label htmlFor={`pay-${index}-method`}>Payment Method</Label>
                     <Select
                       value={participant.bank_name}
                       onValueChange={(value) =>
@@ -699,6 +711,7 @@ export default function PaymentDialog({
                       }
                     >
                       <SelectTrigger
+                        id={`pay-${index}-method`}
                         className={
                           errors[`participant-${index}-bank`]
                             ? "border-red-500"
@@ -731,8 +744,9 @@ export default function PaymentDialog({
 
                   {!isCash && (
                     <div className="space-y-1.5">
-                      <Label>Transaction / Journal Number</Label>
+                      <Label htmlFor={`pay-${index}-journal`}>Transaction / Journal Number</Label>
                       <Input
+                        id={`pay-${index}-journal`}
                         placeholder="e.g. TXN123456"
                         value={participant.journal_number}
                         onChange={(e) =>
@@ -787,14 +801,14 @@ export default function PaymentDialog({
             Cancel
           </Button>
           <Button
-            className="flex-1 bg-primary hover:bg-primary/90 text-white"
+            className="flex-1"
             onClick={handleConfirm}
             disabled={isPending}
           >
             {isPending ? "Processing..." : "Confirm Payment"}
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

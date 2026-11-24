@@ -1,30 +1,21 @@
 // lib/actions/station/actions.ts
 "use server";
 
-// The station screens (plan 9.2): the kitchen's and the bar's queue, the one big button per ticket,
-// its 10-second undo, the pending-line cancel and the one-tap "sold out". Every action resolves the
-// caller's role itself and fails closed; kitchen and bar only ever reach their own station (the
-// service checks it again per line). The owner may call everything for either station: part 3's
-// "All" view uses that.
+// The station screens (plan 9.2): the kitchen's and the bar's queue, a Start or Ready button per dish (or per
+// bulk group), and its 10-second undo. Every action resolves the caller's role itself and fails closed; kitchen and bar
+// only ever reach their own station (the service checks it again per line). The owner may call everything
+// for either station: part 3's "All" view uses that. A station neither cancels a dish nor marks one sold
+// out (decision of 2026-11-21): the owner does both from the Tables screen and Menu Setup.
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { pool } from "@/lib/db";
-import { OWNER_ONLY, OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
-import { invalidateAvailability } from "@/lib/menu/availability";
+import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import type { Order } from "@/lib/types/order";
+import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import {
-  advanceStationTicket,
-  cancelPendingLine,
-  readReadyLines,
-  readStationCounts,
   readStationQueue,
   serveReadyLines,
-  undoStationTicket,
   unserveLines,
-  type ReadyTable,
   type Station,
-  type StationCounts,
   type StationTicket,
 } from "@/lib/orders/service";
 
@@ -59,176 +50,93 @@ function invalidate(businessId: string) {
   notifyAnalyticsUpdate(businessId);
 }
 
-// A sold-out change is a menu change: the owner's menu setup (cached 300 s), the staff ordering
-// check and the customers' sold-out poll all read these caches, so they are dropped the same way
-// the menu actions drop them (invalidateMenuCache there; the helper cannot be shared because a
-// "use server" file may only export async functions).
-function invalidateMenu(businessId: string) {
-  revalidateTag(`menu-${businessId}`, { expire: 0 });
-  invalidateAvailability(businessId);
-  revalidatePath("/owner-dashboard/order");
-  revalidatePath("/owner-dashboard/menu-setup");
-}
-
 export async function getStationQueue(
   station?: Station,
 ): Promise<{ success: true; station: Station; tickets: StationTicket[] } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const tickets = await readStationQueue(caller.businessId, caller.station);
-    return { success: true, station: caller.station, tickets };
+    return { success: true, station: caller.station, tickets: await readStationQueue(caller.businessId, caller.station) };
   } catch (error) {
     console.error("Error reading station queue:", error);
     return { success: false, error: "Failed to load the queue" };
   }
 }
 
-export async function advanceTicket(data: {
-  order_id: string;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_MOVES = 100;
+const MAX_LINES_PER_MOVE = 200;
+
+// What the screen sent, checked before it reaches SQL: a list of orders, each with the lines to move.
+function cleanMoves(moves: unknown): LineMove[] | null {
+  if (!Array.isArray(moves) || moves.length === 0 || moves.length > MAX_MOVES) return null;
+  const clean: LineMove[] = [];
+  for (const m of moves as Array<Partial<LineMove>>) {
+    if (typeof m?.orderId !== "string" || !UUID.test(m.orderId)) return null;
+    if (!Array.isArray(m.lineIds) || m.lineIds.length === 0 || m.lineIds.length > MAX_LINES_PER_MOVE) return null;
+    if (!m.lineIds.every((id) => typeof id === "string" && UUID.test(id))) return null;
+    clean.push({ orderId: m.orderId, lineIds: [...new Set(m.lineIds)] });
+  }
+  return clean;
+}
+
+// Start or Ready for the lines a press names: one dish of a table, or a bulk group's lines across tables.
+export async function advanceLines(data: {
+  moves: LineMove[];
   to: "preparing" | "ready";
   station?: Station;
-}): Promise<{ success: true; order: Order; movedLineIds: string[] } | { success: false; error: string }> {
+}): Promise<{ success: true; moves: LineMove[]; skipped: number } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(data.station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const moved = await advanceStationTicket({
+    const moves = cleanMoves(data.moves);
+    if (!moves || (data.to !== "preparing" && data.to !== "ready")) return { success: false, error: "That is not a valid request" };
+    const moved = await advanceLinesService({
       businessId: caller.businessId,
-      orderId: data.order_id,
       role: caller.role,
       station: caller.station,
       to: data.to,
+      moves,
     });
     if (!moved.ok) return { success: false, error: moved.error };
     invalidate(caller.businessId);
-    return { success: true, order: moved.order, movedLineIds: moved.movedLineIds };
+    return { success: true, moves: moved.moves, skipped: moved.skipped };
   } catch (error) {
-    console.error("Error advancing ticket:", error);
-    return { success: false, error: "Failed to update the ticket" };
+    console.error("Error moving lines:", error);
+    return { success: false, error: "Failed to update the order" };
   }
 }
 
-export async function undoTicket(data: {
-  order_id: string;
-  line_ids: string[];
+// The 10-second Undo of a press: exactly the lines it moved go back one step.
+export async function undoLines(data: {
+  moves: LineMove[];
   undo_of: "preparing" | "ready";
   station?: Station;
-}): Promise<{ success: true; order: Order } | { success: false; error: string }> {
+}): Promise<{ success: true } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(data.station);
     if ("error" in caller) return { success: false, error: caller.error };
-    const undone = await undoStationTicket({
+    const moves = cleanMoves(data.moves);
+    if (!moves || (data.undo_of !== "preparing" && data.undo_of !== "ready")) return { success: false, error: "That is not a valid request" };
+    const undone = await undoLineMoves({
       businessId: caller.businessId,
-      orderId: data.order_id,
       role: caller.role,
       station: caller.station,
-      lineIds: data.line_ids,
       undoOf: data.undo_of,
+      moves,
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(caller.businessId);
-    return { success: true, order: undone.order };
-  } catch (error) {
-    console.error("Error undoing ticket:", error);
-    return { success: false, error: "Failed to undo" };
-  }
-}
-
-export async function cancelLine(data: {
-  order_id: string;
-  line_id: string;
-  reason: string;
-}): Promise<{ success: true; order: Order } | { success: false; error: string }> {
-  try {
-    const caller = await stationCaller();
-    if ("error" in caller) return { success: false, error: caller.error };
-    const cancelled = await cancelPendingLine({
-      businessId: caller.businessId,
-      orderId: data.order_id,
-      userId: caller.userId,
-      role: caller.role,
-      lineId: data.line_id,
-      reason: data.reason,
-    });
-    if (!cancelled.ok) return { success: false, error: cancelled.error };
-    invalidate(caller.businessId);
-    return { success: true, order: cancelled.order };
-  } catch (error) {
-    console.error("Error cancelling line:", error);
-    return { success: false, error: "Failed to cancel the item" };
-  }
-}
-
-// One tap on the ticket marks a dish sold out (plan 9.2, D10). Kitchen and bar may do it only for a
-// dish their own station makes, and may only turn availability OFF; turning it back on is the
-// owner's (the existing menu setup screen). The guard lives in the SQL so there is no gap between
-// the check and the write.
-export async function markItemSoldOut(data: {
-  menu_item_id: string;
-}): Promise<{ success: true } | { success: false; error: string }> {
-  try {
-    const caller = await stationCaller();
-    if ("error" in caller) return { success: false, error: caller.error };
-    const { rowCount } = await pool.query(
-      `UPDATE public.menu_items mi
-          SET is_available = false, updated_at = now()
-         FROM public.menu_categories mc
-        WHERE mi.id = $1 AND mc.id = mi.category_id AND mc.business_id = $2
-          AND ($3 OR public.effective_station($2, $1) = $4)`,
-      [data.menu_item_id, caller.businessId, caller.role === "restaurant-owner", caller.station],
-    );
-    if (!rowCount) return { success: false, error: "This dish is not one your station makes" };
-    invalidateMenu(caller.businessId);
     return { success: true };
   } catch (error) {
-    console.error("Error marking item sold out:", error);
-    return { success: false, error: "Failed to mark the dish sold out" };
-  }
-}
-
-// The undo of one's own sold-out tap, within its 15-second window. After that only the owner can
-// bring a dish back (menu setup), so a mistap is cheap but the owner's rule (D10) still holds.
-export async function undoItemSoldOut(data: {
-  menu_item_id: string;
-}): Promise<{ success: true } | { success: false; error: string }> {
-  try {
-    const caller = await stationCaller();
-    if ("error" in caller) return { success: false, error: caller.error };
-    const { rowCount } = await pool.query(
-      `UPDATE public.menu_items mi
-          SET is_available = true, updated_at = now()
-         FROM public.menu_categories mc
-        WHERE mi.id = $1 AND mc.id = mi.category_id AND mc.business_id = $2
-          AND mi.is_available = false
-          AND ($3 OR (public.effective_station($2, $1) = $4
-                      AND mi.updated_at > now() - interval '15 seconds'))`,
-      [data.menu_item_id, caller.businessId, caller.role === "restaurant-owner", caller.station],
-    );
-    if (!rowCount) return { success: false, error: "The undo window has passed; ask the owner" };
-    invalidateMenu(caller.businessId);
-    return { success: true };
-  } catch (error) {
-    console.error("Error undoing sold out:", error);
+    console.error("Error undoing:", error);
     return { success: false, error: "Failed to undo" };
   }
 }
 
 // ---------------------------------------------------------------------------
-// The "To serve" list (owner and waiter): ready lines across all tables and both stations
+// Serve (owner and waiter): every ready dish of a table in one tap, with an Undo
 // ---------------------------------------------------------------------------
-
-export async function getToServe(): Promise<
-  { success: true; tables: ReadyTable[] } | { success: false; error: string }
-> {
-  try {
-    const check = await requireRole(OWNER_OR_WAITER);
-    if (!check.ok) return { success: false, error: check.error };
-    return { success: true, tables: await readReadyLines(check.businessId) };
-  } catch (error) {
-    console.error("Error reading the to-serve list:", error);
-    return { success: false, error: "Failed to load the list" };
-  }
-}
 
 export async function serveTable(data: {
   order_id: string;
@@ -269,19 +177,5 @@ export async function undoServe(data: {
   } catch (error) {
     console.error("Error undoing serve:", error);
     return { success: false, error: "Failed to undo" };
-  }
-}
-
-// What each station has waiting, for the owner's Kitchen | Bar tabs.
-export async function getStationCounts(): Promise<
-  { success: true; counts: StationCounts } | { success: false; error: string }
-> {
-  try {
-    const check = await requireRole(OWNER_ONLY);
-    if (!check.ok) return { success: false, error: check.error };
-    return { success: true, counts: await readStationCounts(check.businessId) };
-  } catch (error) {
-    console.error("Error reading station counts:", error);
-    return { success: false, error: "Failed to load the counts" };
   }
 }

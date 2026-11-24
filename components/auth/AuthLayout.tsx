@@ -23,7 +23,7 @@ export default function AuthLayout({ children }: AuthLayoutProps) {
         {/* Back to Home — overlaid on hero image */}
         <Link
           href="/"
-          className="absolute top-4 left-4 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary text-white text-sm font-medium hover:bg-primary/90 transition-colors shadow-md"
+          className="absolute top-4 left-4 z-10 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary-strong text-white text-sm font-medium hover:bg-copper-800 transition-colors shadow-md"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Home

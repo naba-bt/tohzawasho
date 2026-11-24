@@ -19,8 +19,11 @@ import {
   closeTableSession,
   decideJoinRequest,
   listOwnerRequests,
+  readBlockedTables,
   readStaffSessions,
   removeMember,
+  unblockTablePhones,
+  type BlockedTable,
   type OwnerRequestCard,
   type StaffSession,
 } from "@/lib/sessions/service";
@@ -96,11 +99,15 @@ export type SessionBoard = {
   // customer ordering is switched on for this restaurant; the screen shows the Requests tab only then
   // (or while something is still live after it was switched off)
   orderingEnabled: boolean;
+  // the owner paused it: guests can look at the menu, nothing new is sent
+  orderingPaused: boolean;
   firstOrders: FirstOrderCard[];
   largeOrders: LargeOrderCard[];
   resumes: ResumeCard[];
   joins: OwnerRequestCard[];
   sessions: StaffSession[];
+  // tables with a phone blocked for the day, to be let back in (their table is closed, so no card has Reset)
+  blockedTables: BlockedTable[];
 };
 
 // Everything the owner is being asked, and which tables are live. No cards carry a name: a join is a guest
@@ -109,9 +116,10 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
-    const [enabled, firstOrders, largeOrders, resumes, joins, sessions] = await Promise.all([
-      pool.query<{ on: boolean }>(
-        `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on`,
+    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables] = await Promise.all([
+      pool.query<{ on: boolean; paused: boolean }>(
+        `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on,
+                coalesce((SELECT ordering_paused FROM public.business_settings WHERE business_id = $1), false) AS paused`,
         [who.businessId],
       ),
       listFirstOrderCards(who.businessId),
@@ -119,8 +127,9 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
       listResumeCards(who.businessId),
       listOwnerRequests(who.businessId),
       readStaffSessions(who.businessId),
+      readBlockedTables(who.businessId),
     ]);
-    return { success: true, data: { orderingEnabled: enabled.rows[0].on, firstOrders, largeOrders, resumes, joins, sessions } };
+    return { success: true, data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables } };
   } catch (error) {
     return unexpected("reading the session board", error);
   }
@@ -247,8 +256,9 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
   }
 }
 
-// Close the table's session, or reset it. A reset also lets blocked phones back and takes away every
-// earlier party's right to continue the old tab (plan 7.4); a close leaves both as they are.
+// Close the table's session, or reset it. A reset also lets blocked phones back, takes away every
+// earlier party's right to continue the old tab (plan 7.4) and wipes the table's orders; a close leaves
+// all of that as it is.
 export async function closeTable(data: { tableId: string; reset?: boolean }): Promise<SessionActionResult<{ closed: boolean }>> {
   try {
     const who = await owner();
@@ -258,10 +268,28 @@ export async function closeTable(data: { tableId: string; reset?: boolean }): Pr
     const mine = await pool.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`, [data.tableId, who.businessId]);
     if (!mine.rowCount) return refused({ ok: false, reason: "not_found" });
     const result = await closeTableSession({ ...who, tableId: data.tableId, reason: data.reset ? "owner_reset" : "owner_closed" });
+    if (result.busy) return { success: false, error: "This table's order is being changed just now. Try again in a moment." };
     invalidate(who.businessId);
-    return { success: true, data: result };
+    return { success: true, data: { closed: result.closed } };
   } catch (error) {
     return unexpected("closing a table", error);
+  }
+}
+
+// Lets the phones blocked at a table back in (the owner's "Let it back in" on the Blocked phones list). Only the
+// block is lifted: a live session at the table and any party's right to continue a tab are left as they are.
+export async function unblockPhones(data: { tableId: string }): Promise<SessionActionResult<{ unblocked: number }>> {
+  try {
+    const who = await owner();
+    if ("error" in who) return { success: false, error: who.error };
+    if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
+    // Another restaurant's table is "not found" here like everywhere else, and changes nothing.
+    const mine = await pool.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`, [data.tableId, who.businessId]);
+    if (!mine.rowCount) return refused({ ok: false, reason: "not_found" });
+    const result = await unblockTablePhones({ ...who, tableId: data.tableId });
+    return { success: true, data: result };
+  } catch (error) {
+    return unexpected("letting a blocked phone back in", error);
   }
 }
 

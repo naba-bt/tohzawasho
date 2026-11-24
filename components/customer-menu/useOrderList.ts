@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { MenuItem } from "@/lib/types/menu";
+import type { RoundView } from "@/lib/sessions/table-order";
 import { priceSummary, sizePrice } from "./price";
 
 export interface OrderLine {
@@ -29,6 +30,10 @@ export interface PricedLine extends OrderLine {
   soldOut: boolean;
   /** The chosen size was renamed or removed since it was added. */
   sizeGone: boolean;
+  /** Only on the table's shared list: who added it, and whether this phone may change it. */
+  addedBy?: { guestNumber: number; nickname: string | null } | null;
+  mine?: boolean;
+  editable?: boolean;
 }
 
 export const MAX_QTY = 20;
@@ -53,6 +58,32 @@ function clampQty(qty: number): number {
   return Math.max(0, Math.min(MAX_QTY, Math.floor(qty)));
 }
 
+/**
+ * The list after a line's note is changed. The line moves to its noted key; when a line with that
+ * key already exists the two are joined, unless together they pass MAX_QTY: then nothing changes
+ * (ok is false), so a note edit never drops dishes the guest picked.
+ */
+export function changeNote(
+  lines: OrderLine[],
+  key: string,
+  rawNote: string | null,
+): { lines: OrderLine[]; ok: boolean } {
+  const note = cleanNote(rawNote);
+  const line = lines.find((l) => l.key === key);
+  if (!line) return { lines, ok: true };
+  const nextKey = lineKey(line.itemId, line.size, note);
+  if (nextKey === key) return { lines, ok: true };
+  const twin = lines.find((l) => l.key === nextKey);
+  if (!twin) {
+    return { lines: lines.map((l) => (l.key === key ? { ...l, key: nextKey, note } : l)), ok: true };
+  }
+  if (twin.qty + line.qty > MAX_QTY) return { lines, ok: false };
+  return {
+    lines: lines.filter((l) => l.key !== key).map((l) => (l.key === nextKey ? { ...l, qty: twin.qty + line.qty } : l)),
+    ok: true,
+  };
+}
+
 function readStored(storageKey: string): OrderLine[] {
   try {
     const raw = window.localStorage.getItem(storageKey);
@@ -75,7 +106,7 @@ function readStored(storageKey: string): OrderLine[] {
   }
 }
 
-export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
+export function useOrderList(token: string | undefined, menuItems: MenuItem[]): OrderList {
   const storageKey = token ? `tzs-order-${token}` : null;
   const [lines, setLines] = useState<OrderLine[]>([]);
   // The storage key whose saved list has been read; saving waits for it, so the empty first
@@ -124,23 +155,16 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
   }, []);
 
   // Adding or changing a note after the fact moves the dish to its noted line; when that line
-  // already exists (same dish, size and note), the two are joined.
-  const setNote = useCallback((key: string, rawNote: string | null) => {
-    const note = cleanNote(rawNote);
-    setLines((current) => {
-      const line = current.find((l) => l.key === key);
-      if (!line) return current;
-      const nextKey = lineKey(line.itemId, line.size, note);
-      if (nextKey === key) return current;
-      const twin = current.find((l) => l.key === nextKey);
-      if (twin) {
-        return current
-          .filter((l) => l.key !== key)
-          .map((l) => (l.key === nextKey ? { ...l, qty: clampQty(l.qty + line.qty) } : l));
-      }
-      return current.map((l) => (l.key === key ? { ...l, key: nextKey, note } : l));
-    });
-  }, []);
+  // already exists (same dish, size and note), the two are joined. Returns false, and leaves the
+  // list as it was, when the join would pass MAX_QTY.
+  const setNote = useCallback(
+    (key: string, rawNote: string | null): boolean => {
+      const result = changeNote(lines, key, rawNote);
+      if (result.ok) setLines((current) => changeNote(current, key, rawNote).lines);
+      return result.ok;
+    },
+    [lines],
+  );
 
   const clear = useCallback(() => setLines([]), []);
 
@@ -175,4 +199,40 @@ export function useOrderList(token: string | undefined, menuItems: MenuItem[]) {
   return { lines: priced, count, total, qtyByItem, add, setQty, setNote, clear };
 }
 
-export type OrderList = ReturnType<typeof useOrderList>;
+/** What the menu screens use: the phone's own list above, or the table's shared one. */
+export interface OrderList {
+  lines: PricedLine[];
+  count: number;
+  total: number;
+  /** The dish's quantity on this phone's own lines (what its + and - change). */
+  qtyByItem: Map<string, number>;
+  add: (itemId: string, size: string | null, qty?: number, note?: string | null) => void;
+  setQty: (key: string, qty: number) => void;
+  /** False when the note could not be saved here (a join of same-dish lines past the limit). */
+  setNote: (key: string, note: string | null) => boolean;
+  clear: () => void;
+  /** Set only for the table's shared list ("Our order"). */
+  shared?: {
+    youGuestNumber: number;
+    isCaptain: boolean;
+    /** The first order waits for the owner, so the list is read-only for now. */
+    locked: boolean;
+    members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
+    removeMember: (guestNumber: number) => Promise<void>;
+    /** Before the first send the table is a draft; then it waits for the owner; then it is open. */
+    status: "draft" | "awaiting_staff" | "open";
+    /** What this party has sent, round by round, with each line's status. */
+    rounds: RoundView[];
+    /** What has been sent so far, taxes included, or null before the table has an order. */
+    sentTotal: number | null;
+    /** The same before the rates are added (the bill's subtotal), or null before the table has an order. */
+    sentSubtotal: number | null;
+    /** A sent dish's picture and whether it has sizes to tell apart; null when the dish has left the menu. */
+    dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
+    sending: boolean;
+    sendError: string | null;
+    send: () => void;
+    undoRound: (roundId: string) => Promise<void>;
+    cancelLine: (lineId: string) => Promise<void>;
+  };
+}

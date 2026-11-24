@@ -31,7 +31,7 @@ export default async function PublicMenuPage({ params }: PublicMenuPageProps) {
     notFound();
   }
 
-  return <CustomerMenuClient menuData={result.data} token={token} />;
+  return <CustomerMenuClient key={token} menuData={result.data} token={token} />;
 }
 
 export async function generateMetadata({ params }: PublicMenuPageProps) {

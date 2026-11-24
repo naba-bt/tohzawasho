@@ -8,23 +8,10 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { getSidebarData } from "@/lib/actions/user/actions";
+import { OWNER_NAV_GROUPS, STAFF_NAV_GROUPS } from "@/lib/owner/pages";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { StaffLogoutButton } from "./staff-logout-button";
-
-// All possible nav items
-const ownerNavItems = [
-  { title: "Dashboard", url: "dashboard", icon: "BarChart3" as const },
-  { title: "Menu Setup", url: "menu-setup", icon: "Utensils" as const },
-  { title: "Tables", url: "tables", icon: "LayoutGrid" as const },
-  { title: "Orders", url: "order", icon: "ClipboardList" as const },
-  { title: "Transactions", url: "transactions", icon: "Receipt" as const },
-  { title: "Staff", url: "employee", icon: "Users" as const },
-];
-
-const staffNavItems = [
-  { title: "Orders", url: "order", icon: "ClipboardList" as const },
-];
 
 export async function AppSidebar({
   ...props
@@ -50,7 +37,7 @@ export async function AppSidebar({
     sidebarData.role === "waiter" ||
     sidebarData.role === "kitchen" ||
     sidebarData.role === "bar";
-  const navItems = isStaff ? staffNavItems : ownerNavItems;
+  const navGroups = isStaff ? STAFF_NAV_GROUPS : OWNER_NAV_GROUPS;
 
   const formatBusinessType = (type: string): string =>
     type
@@ -73,7 +60,7 @@ export async function AppSidebar({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <UtensilsCrossed className="h-6 w-6 text-primary" />
+              <UtensilsCrossed className="h-6 w-6 text-primary-ink" />
             )}
           </div>
 
@@ -91,7 +78,7 @@ export async function AppSidebar({
 
       {/* Navigation Content */}
       <SidebarContent>
-        <NavMain items={navItems} />
+        <NavMain groups={navGroups} />
       </SidebarContent>
 
       {/* Footer Section */}

@@ -146,17 +146,19 @@ suite("table sessions (real database)", () => {
       expect((await db.query(`SELECT 1 FROM public.table_sessions WHERE status <> 'closed'`)).rowCount).toBe(1);
     });
 
+    it("tells a phone that finds the table taken who started the order, so it can say whose order it asks to join", async () => {
+      await start("Pema");
+      expect(await start("Dorji")).toEqual({ ok: false, reason: "session_exists", captainName: "Pema" });
+      // once the session closes the names are gone, and so is the answer
+      await db.query(`UPDATE public.table_sessions SET status = 'closed', closed_at = now(), close_reason = 'owner_closed'`);
+      expect((await start("Dorji")).ok).toBe(true);
+    });
+
     it("tells the pre-join screen only whether the table has an order", async () => {
       expect(await svc.tableHasLiveSession(T1)).toBe(false);
       await draft();
       expect(await svc.tableHasLiveSession(T1)).toBe(true);
       expect(await svc.tableHasLiveSession(T2)).toBe(false);
-    });
-
-    it("keeps a browser at one table at a time", async () => {
-      const first = await draft();
-      expect(await start("Pema", T2, first.token)).toEqual({ ok: false, reason: "already_here" });
-      expect(await join("Pema", T1, first.token)).toEqual({ ok: false, reason: "already_here" });
     });
 
     it("allows at most 5 new drafts per table in 10 minutes", async () => {
@@ -179,8 +181,8 @@ suite("table sessions (real database)", () => {
       const karma = await joiner("Karma");
       expect([dorji.guestNumber, karma.guestNumber]).toEqual([2, 3]);
 
-      // a phone that is not admitted learns nothing about the people
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true });
+      // a phone that is not admitted learns nothing about the other guests, only the name of the person whose order it asked to join
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true, answer: "pending", nickname: "Dorji", captainName: "Pema", declinedBy: null });
 
       const view = await svc.readMemberView(captain.token);
       if (view.state !== "member") throw new Error("captain should be a member");
@@ -257,23 +259,99 @@ suite("table sessions (real database)", () => {
       expect((await svc.readMemberView(dorji.token)).state).toBe("visitor");
     });
 
-    it("a No removes the name and keeps that browser out of this session only", async () => {
-      const captain = await draft();
+    it("a No tells that phone who said it, and the phone may ask again", async () => {
+      const captain = await draft("Pema");
       const dorji = await joiner("Dorji");
       await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: false, answer: "captain_declined", nickname: "Dorji", captainName: "Pema", declinedBy: "Pema" });
+
+      // nothing waits for the captain any more, and the friend's second ask is a new one (new guest number, new cookie)
+      const again = await join("Dorji", T1, dorji.token);
+      if (!again.ok) throw new Error(`asking again failed: ${again.reason}`);
+      expect(again.requestId).not.toBe(dorji.requestId);
+      expect(again.guestNumber).toBe(3);
+      expect(await svc.readMemberView(again.token)).toMatchObject({ state: "visitor", waiting: true, answer: "pending" });
+      // the old cookie is retired: it is no longer anyone at the table
       expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
-      expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "blocked" });
-      expect((await db.query(`SELECT nickname FROM public.table_session_devices WHERE id = $1`, [dorji.deviceId])).rows[0].nickname).toBeNull();
-      expect((await db.query(`SELECT blocked_until FROM public.table_session_devices WHERE id = $1`, [dorji.deviceId])).rows[0].blocked_until).toBeNull();
 
-      // another table is not affected
-      const elsewhere = await start("Dorji", T2, dorji.token);
-      expect(elsewhere.ok).toBe(true);
-      await svc.closeTableSession({ businessId: BIZ_A, tableId: T2, userId: USER_A, reason: "owner_closed" });
+      const seen = await svc.readMemberView(captain.token);
+      if (seen.state !== "member") throw new Error("captain should be a member");
+      expect(seen.joinRequests.map((r) => [r.guestNumber, r.nickname])).toEqual([[3, "Dorji"]]);
 
-      // once the session is closed, a new party may include this browser again
-      await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
-      expect((await start("Dorji", T1, dorji.token)).ok).toBe(true);
+      await svc.decideJoinRequest({ requestId: again.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const admitted = await svc.readMemberView(again.token);
+      if (admitted.state !== "member") throw new Error("admitted");
+      expect(admitted.members.map((m) => m.nickname)).toEqual(["Pema", "Dorji"]);
+    });
+
+    it("tells the phone when the owner said no, or when nobody answered in time, and either may ask again", async () => {
+      await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: owner });
+      expect(await svc.readMemberView(dorji.token)).toMatchObject({ state: "visitor", waiting: false, answer: "owner_declined" });
+
+      const karma = await joiner("Karma");
+      await backdate(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [karma.requestId]);
+      expect(await svc.readMemberView(karma.token)).toMatchObject({ state: "visitor", waiting: false, answer: "expired" });
+      expect((await join("Karma", T1, karma.token)).ok).toBe(true);
+    });
+
+    it("a phone that still waits for an answer cannot pile up asks, and asking again stays under the table's limits", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      expect(await join("Dorji", T1, dorji.token)).toEqual({ ok: false, reason: "already_waiting" });
+
+      // declined again and again: the 5 asks in 10 minutes stop it
+      let token = dorji.token;
+      let requestId = dorji.requestId;
+      let last: Awaited<ReturnType<typeof join>> | null = null;
+      for (let i = 0; i < 6; i++) {
+        await svc.decideJoinRequest({ requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+        last = await join("Dorji", T1, token);
+        if (!last.ok) break;
+        token = last.token;
+        requestId = last.requestId;
+      }
+      expect(last).toEqual({ ok: false, reason: "too_many_requests" });
+    });
+
+    it("someone the captain removed after letting them in is told, may ask again, and is let in only if the captain allows", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status <> 'closed'`)).rows[0].id;
+      expect(await svc.removeMember({ sessionId, guestNumber: dorji.guestNumber, by: { kind: "captain", cookieToken: captain.token } })).toEqual({ ok: true });
+      expect(await svc.readMemberView(dorji.token)).toMatchObject({ state: "visitor", waiting: false, answer: "removed" });
+
+      const again = await join("Dorji", T1, dorji.token);
+      if (!again.ok) throw new Error(`asking again failed: ${again.reason}`);
+      expect(again.requestId).not.toBe(dorji.requestId);
+      expect(await svc.readMemberView(again.token)).toMatchObject({ state: "visitor", waiting: true, answer: "pending" });
+      // not in until the captain says so
+      const before = await svc.readMemberView(captain.token);
+      if (before.state !== "member") throw new Error("captain should be a member");
+      expect(before.members.map((m) => m.nickname)).toEqual(["Pema"]);
+
+      await svc.decideJoinRequest({ requestId: again.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      const admitted = await svc.readMemberView(again.token);
+      if (admitted.state !== "member") throw new Error("admitted");
+      expect(admitted.members.map((m) => m.nickname)).toEqual(["Pema", "Dorji"]);
+    });
+
+    it("the owner giving the table to another phone still shuts the old captain out of this session", async () => {
+      const captain = await draft("Squatter");
+      const real = await joiner("Real");
+      await svc.decideJoinRequest({ requestId: real.requestId, decision: "give_table", by: owner });
+      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
+      expect(await join("Squatter", T1, captain.token)).toEqual({ ok: false, reason: "blocked" });
+    });
+
+    it("a phone told no at one table may start its own at another", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      const own = await start("Dorji", T2, dorji.token);
+      expect(own.ok).toBe(true);
     });
 
     it("a browser blocked for the day (the first-order Decline, part 2) is refused everywhere until the owner's Reset", async () => {
@@ -283,6 +361,19 @@ suite("table sessions (real database)", () => {
       expect(await start("Pema", T2, captain.token)).toEqual({ ok: false, reason: "blocked" });
       await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_reset" });
       expect((await start("Pema", T2, captain.token)).ok).toBe(true);
+    });
+
+    it("a No stays with the person who said it when the owner then gives the table to someone else", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "captain", cookieToken: captain.token } });
+      const karma = await joiner("Karma");
+      await svc.decideJoinRequest({ requestId: karma.requestId, decision: "give_table", by: owner });
+      const view = await svc.readMemberView(dorji.token);
+      if (view.state !== "visitor") throw new Error("visitor");
+      // the retry goes to the new captain, but Karma never said no: the old captain's name went with the handoff, so
+      // the screen says "the person who started this order said no" and never "Karma said no"
+      expect(view).toMatchObject({ answer: "captain_declined", captainName: "Karma", declinedBy: null });
     });
 
     it("the owner can give the table to a phone: it becomes captain and the old captain is removed and blocked", async () => {
@@ -311,9 +402,14 @@ suite("table sessions (real database)", () => {
       expect(byCaptainOwnerAdmitted).toEqual({ ok: false, reason: "not_allowed" });
       const byCaptain = await svc.removeMember({ sessionId, guestNumber: dorji.guestNumber, by: { kind: "captain", cookieToken: captain.token } });
       expect(byCaptain).toEqual({ ok: true });
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "none" });
+      // taken off the table, but not shut out: the phone is told and may ask again
+      expect(await svc.readMemberView(dorji.token)).toMatchObject({ state: "visitor", waiting: false, answer: "removed", nickname: "Dorji" });
       expect(await svc.removeMember({ sessionId, guestNumber: karma.guestNumber, by: owner })).toEqual({ ok: true });
-      expect(await namesInDb()).toBe(1); // only the captain's name is left
+      const seen = await svc.readMemberView(captain.token);
+      if (seen.state !== "member") throw new Error("captain should be a member");
+      expect(seen.members.map((m) => m.nickname)).toEqual(["Pema"]); // both are off the table
+      // a phone already told it was removed is not a guest to remove again
+      expect(await svc.removeMember({ sessionId, guestNumber: dorji.guestNumber, by: owner })).toEqual({ ok: false, reason: "not_found" });
     });
 
     it("a member cannot remove anyone", async () => {

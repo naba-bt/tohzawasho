@@ -11,7 +11,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const submissionId = uuid.safeParse((await params).id);
   if (!submissionId.success) return notFound();
   try {
-    return fromResult(await undoRound({ cookieToken: tableCookie(request), submissionId: submissionId.data }));
+    return fromResult(await undoRound({ cookieToken: await tableCookie(request), submissionId: submissionId.data }));
   } catch (error) {
     return failed(error);
   }

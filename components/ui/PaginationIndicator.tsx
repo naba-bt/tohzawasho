@@ -14,7 +14,7 @@ export default function PaginationIndicator({
           <div
             className={`w-6 h-6 rounded-full flex items-center justify-center ${
               step <= currentStep
-                ? "bg-primary text-white"
+                ? "bg-primary-strong text-white"
                 : "bg-gray-200 text-gray-500"
             }`}
           >
@@ -25,7 +25,7 @@ export default function PaginationIndicator({
             <div className="mx-2">
               <div
                 className={`w-12 h-1 ${
-                  currentStep >= step + 1 ? "bg-primary" : "bg-gray-300"
+                  currentStep >= step + 1 ? "bg-primary-strong" : "bg-gray-300"
                 }`}
               ></div>
             </div>

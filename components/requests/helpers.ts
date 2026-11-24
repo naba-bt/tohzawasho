@@ -10,6 +10,19 @@ export const endsIn = (expiresAt: string, now: number): string => {
   return left < 60_000 ? "ends in under a minute" : `ends in ${formatElapsed(left)}`;
 };
 
-// What the badge on the Requests tab counts: everything the owner is being asked, nothing that is only a table.
+// What the badge on the Requests tab counts: everything the owner is being asked, and nothing that is only a table.
 export const pendingCount = (board: SessionBoard | null): number =>
-  board ? board.firstOrders.length + board.largeOrders.length + board.resumes.length + board.joins.length : 0;
+  board
+    ? board.firstOrders.length +
+      board.largeOrders.length +
+      board.resumes.length +
+      board.joins.length
+    : 0;
+
+// What is left of a day-long phone block, as the owner reads it: "40 min", "1 hour", "23 hours".
+export const blockedLeftText = (blockedUntil: string, now: number): string => {
+  const minutes = Math.max(1, Math.ceil((new Date(blockedUntil).getTime() - now) / 60_000));
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+};

@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import GuidePage from "@/app/owner-dashboard/guide/page";
+
+// The printed guide must use the words the screens use (plan 9.5 rule 7), or a guide that says "Done" next to a
+// screen that says "Ready" does more harm than none. The guide is rendered, and each button word it teaches is
+// looked for in the source of the screen that shows it.
+
+const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
+const text = renderToStaticMarkup(createElement(GuidePage)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+describe("the printed guide", () => {
+  it("teaches the three colours and the three buttons", () => {
+    for (const word of ["Grey", "Brown", "Copper", "Start", "Ready", "Served"]) expect(text).toContain(word);
+  });
+
+  it("uses the words on the kitchen and bar screen", () => {
+    const station = read("components/station/StationScreen.tsx");
+    for (const word of ["Start", "Ready", "Got it", "Undo"]) {
+      // a button whose whole label is this word
+      expect(station, word).toMatch(new RegExp(`>\\s*${word}\\s*</button>`));
+      expect(text).toContain(word);
+    }
+  });
+
+  it("teaches the Bulk card the stations show", () => {
+    expect(read("components/station/StationScreen.tsx")).toMatch(/>\s*Bulk\s*</);
+    expect(text).toContain("Bulk");
+  });
+
+  it("does not teach a button the stations no longer have (Sold out is the owner's, in Menu)", () => {
+    expect(read("components/station/StationScreen.tsx")).not.toMatch(/>\s*(Sold out|Cancel)\s*</);
+    expect(text).not.toMatch(/Tap\s+Sold out/);
+    expect(text).toContain("Menu page");
+  });
+
+  it("uses the words on the table card's status menu", () => {
+    expect(read("components/order/ItemStatusDropdown.tsx")).toContain('served: "Served"');
+    expect(text).toContain("Served");
+  });
+
+  it("no longer teaches a Practice table (it was removed)", () => {
+    expect(text).not.toContain("Practice table");
+    expect(text).not.toContain("Try it");
+  });
+
+  it("says how to add the app to the Home Screen on Android and iPhone", () => {
+    expect(text).toContain("Add to Home screen");
+    expect(text).toContain("Add to Home Screen");
+  });
+
+  it("prints only the guide", () => {
+    const html = renderToStaticMarkup(createElement(GuidePage));
+    expect(html).toContain('id="staff-guide"');
+    expect(html).toContain("@media print");
+  });
+});

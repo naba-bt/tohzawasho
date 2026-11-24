@@ -1,12 +1,15 @@
 "use client";
 
 import { useState, useMemo } from "react";
-import { Edit, CheckCircle } from "lucide-react";
+import { AlertCircle, Edit, CheckCircle, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
+import { serveTable, undoServe } from "@/lib/actions/station/actions";
 import { cn } from "@/lib/utils";
+import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
+import { DISH_ROW_ORDER, statusCounts } from "@/lib/utils/table-status";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 
@@ -25,6 +28,8 @@ export default function OrderSummary({
 }: OrderSummaryProps) {
   const router = useRouter();
   const [showPayConfirm, setShowPayConfirm] = useState(false);
+  const [showTotals, setShowTotals] = useState(false);
+  const [serving, setServing] = useState(false);
   const openReceiptPage = (paymentId: string) => {
     const returnTo = encodeURIComponent("/owner-dashboard/order");
     router.push(`/receipt/${paymentId}?returnTo=${returnTo}`);
@@ -39,12 +44,12 @@ export default function OrderSummary({
 
   const isOwner = role === "restaurant-owner";
   const allServed = order.items.every((i) => i.status === "served");
-  const unservedCount = order.items.filter((i) => i.status !== "served").length;
+  // portions, like the pills in the card header
+  const unservedCount = order.items.filter((i) => i.status !== "served").reduce((n, i) => n + i.quantity, 0);
 
   // Sort items so the most actionable ones appear first for each role.
   // Kitchen: pending → preparing → ready → served (unfinished work first).
-  // Waiter: ready items float to the top (need to be picked up ASAP).
-  // Owner: unchanged.
+  // Owner and waiter: ready → pending → preparing → served.
   const STATUS_KITCHEN_ORDER: Record<ItemStatus, number> = {
     pending: 0,
     preparing: 1,
@@ -58,26 +63,70 @@ export default function OrderSummary({
           STATUS_KITCHEN_ORDER[a.status] - STATUS_KITCHEN_ORDER[b.status],
       );
     }
-    if (role === "waiter") {
-      return [...order.items].sort((a, b) => {
-        const aScore = a.status === "ready" ? 0 : 1;
-        const bScore = b.status === "ready" ? 0 : 1;
-        return aScore - bScore;
-      });
-    }
-    return order.items;
+    // Owner and waiter: what they act on first (ready to serve), then not started, preparing, and served last.
+    return [...order.items].sort((a, b) => DISH_ROW_ORDER[a.status] - DISH_ROW_ORDER[b.status]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.items, role]);
 
+  // The same dish in the same state is one row with a count (the lines behind it are unchanged).
+  const rows = useMemo(() => groupLines(sortedItems, orderLineKey), [sortedItems]);
+
+  // "Serve all ready": every ready dish of this table, both stations, in one tap, with an Undo.
+  const readyCount = statusCounts(order.items).ready;
+  const canServeAll = (isOwner || role === "waiter") && readyCount > 0;
+  const serveAllReady = async () => {
+    setServing(true);
+    const result = await serveTable({ order_id: order.id });
+    setServing(false);
+    if (!result.success) {
+      toast.error(result.error);
+      return;
+    }
+    toast.custom(
+      (t) => (
+        <div
+          className={cn(
+            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
+            t.visible ? "animate-in fade-in" : "opacity-0",
+          )}
+        >
+          <span>
+            {result.movedLineIds.length === 1 ? "1 dish served" : `${result.movedLineIds.length} dishes served`}
+          </span>
+          <button
+            onClick={async () => {
+              toast.dismiss(t.id);
+              const undone = await undoServe({ order_id: order.id, line_ids: result.movedLineIds });
+              if (!undone.success) toast.error(undone.error);
+            }}
+            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
+          >
+            Undo
+          </button>
+        </div>
+      ),
+      { duration: 10_000 },
+    );
+  };
+
   return (
     <div className="pt-4">
+      {canServeAll && (
+        <Button
+          onClick={serveAllReady}
+          disabled={serving}
+          className="mb-3 h-12 w-full rounded-xl bg-copper-900 text-base font-semibold text-white hover:bg-copper-950"
+        >
+          Serve all ready ({readyCount})
+        </Button>
+      )}
       <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
         Order Summary
       </p>
 
       {/* Items */}
       <div className="space-y-3 mb-4">
-        {sortedItems.map((item, idx) => (
+        {rows.map(({ line: item, quantity, members }, idx) => (
           <div
             key={item.line_id ?? `${item.menu_item_id}-${item.size_id}-${idx}`}
             className={cn(
@@ -88,10 +137,10 @@ export default function OrderSummary({
                 : "",
             )}
           >
-            {/* Row 1: name + (status dropdown for owner/kitchen) */}
+            {/* Row 1: name + status (the owner picks any status; kitchen and waiter get their one action button) */}
             <div className="flex items-center justify-between gap-3">
               <span className="text-muted-foreground min-w-0">
-                {item.quantity}
+                {quantity}
                 {" \u00d7 "}
                 <span className="font-medium text-foreground">
                   {item.item_name}
@@ -103,21 +152,24 @@ export default function OrderSummary({
                 )}
               </span>
 
-              {/* Status dropdown — all roles see it, but options are gated by role */}
+              {/* Status — the owner picks any of the four; kitchen and bar staff move theirs on their own screens too */}
               <ItemStatusDropdown
                 orderId={order.id}
                 lineId={item.line_id}
+                lineIds={members.length > 1 ? members.flatMap((m) => (m.line_id ? [m.line_id] : [])) : undefined}
                 menuItemId={item.menu_item_id}
                 sizeId={item.size_id}
                 initialStatus={item.status}
                 role={role}
+                label={`${quantity} \u00d7 ${item.item_name}`}
+                itemName={item.item_name}
               />
             </div>
 
             {/* Row 2: price below item name — owner only */}
             {isOwner && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
-                = Nu. {(item.unit_price * item.quantity).toFixed(2)}
+                = Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
             )}
           </div>
@@ -157,41 +209,39 @@ export default function OrderSummary({
           );
         })()}
 
-      {/* Totals — owner only */}
+      {/* Totals — owner only: one line, the breakdown opens on a tap */}
       {isOwner && (
-        <div className="border-t pt-4 space-y-2.5 mb-5">
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">Subtotal</span>
-            <span className="font-medium tabular-nums">
-              Nu. {subtotal.toFixed(2)}
-            </span>
-          </div>
-
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">
-              GST {gstRate > 0 ? `(${gstRate}%)` : "(0%)"}
-            </span>
-            <span className="tabular-nums">
-              {gstRate > 0 ? `Nu. ${gstAmount.toFixed(2)}` : "\u2014"}
-            </span>
-          </div>
-
-          <div className="flex justify-between text-sm">
-            <span className="text-muted-foreground">
-              Service charge{" "}
-              {serviceChargeRate > 0 ? `(${serviceChargeRate}%)` : "(0%)"}
-            </span>
-            <span className="tabular-nums">
-              {serviceChargeRate > 0
-                ? `Nu. ${serviceChargeAmount.toFixed(2)}`
-                : "\u2014"}
-            </span>
-          </div>
-
-          <div className="flex justify-between font-semibold text-base border-t pt-3 mt-1">
+        <div className="border-t border-dashed pt-2 mb-4">
+          <button
+            type="button"
+            aria-expanded={showTotals}
+            onClick={() => setShowTotals((open) => !open)}
+            className="flex w-full items-center justify-between py-1.5 text-base font-semibold"
+          >
             <span>Total</span>
-            <span className="tabular-nums">Nu. {total.toFixed(2)}</span>
-          </div>
+            <span className="flex items-center gap-1.5 tabular-nums">
+              Nu. {total.toFixed(2)}
+              <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", showTotals && "rotate-180")} />
+            </span>
+          </button>
+          {showTotals && (
+            <div className="space-y-1.5 pb-1 text-sm text-muted-foreground">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="tabular-nums">Nu. {subtotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>GST {gstRate > 0 ? `(${gstRate}%)` : "(0%)"}</span>
+                <span className="tabular-nums">{gstRate > 0 ? `Nu. ${gstAmount.toFixed(2)}` : "\u2014"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Service charge {serviceChargeRate > 0 ? `(${serviceChargeRate}%)` : "(0%)"}</span>
+                <span className="tabular-nums">
+                  {serviceChargeRate > 0 ? `Nu. ${serviceChargeAmount.toFixed(2)}` : "\u2014"}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -201,7 +251,7 @@ export default function OrderSummary({
           <div className="flex gap-2">
             <Button
               variant="outline"
-              className="flex-1 border-primary text-primary"
+              className="flex-1 border-primary text-primary-ink"
               onClick={onEdit}
             >
               <Edit className="h-4 w-4 mr-1.5" />
@@ -210,9 +260,10 @@ export default function OrderSummary({
 
             {isOwner && (
               <Button
-                className="flex-1 bg-primary hover:bg-primary/90 text-white disabled:opacity-50"
+                className="flex-1"
                 onClick={() => setShowPayConfirm(true)}
                 disabled={!allServed}
+                aria-describedby={!allServed ? `paid-reason-${order.id}` : undefined}
               >
                 <CheckCircle className="h-4 w-4 mr-1.5" />
                 {"Paid"}
@@ -220,9 +271,12 @@ export default function OrderSummary({
             )}
           </div>
           {isOwner && !allServed && (
-            <p className="text-xs text-muted-foreground mt-2 text-center">
-              {unservedCount} item{unservedCount !== 1 ? "s" : ""} not yet
-              served
+            <p
+              id={`paid-reason-${order.id}`}
+              className="mt-2 flex items-center justify-center gap-1.5 text-sm text-muted-foreground"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {unservedCount} item{unservedCount !== 1 ? "s" : ""} not served yet
             </p>
           )}
         </>

@@ -4,10 +4,9 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { Save, Percent } from "lucide-react";
-import { Card } from "@/components/ui/card";
+import { Percent } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
-import FloatingLabelInput from "@/components/floating-label-input";
+import { Input } from "@/components/ui/input";
 import {
   getTaxSettings,
   updateTaxSettings,
@@ -15,6 +14,8 @@ import {
 } from "@/lib/actions/settings/actions";
 import PaymentQrCard from "./payment-qr-card";
 import SeparateBarCard from "./separate-bar-card";
+import CustomerOrderingCard from "./customer-ordering-card";
+import { SaveState, SectionError, SettingsGroup, SettingsSection } from "./settings-ui";
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
 
@@ -35,6 +36,53 @@ const schema = z.object({
 
 type FormData = z.infer<typeof schema>;
 
+/** A rate field with a % on its right edge. */
+function RateField({
+  id,
+  label,
+  hint,
+  error,
+  inputProps,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  error?: string;
+  inputProps: React.ComponentProps<"input">;
+}) {
+  return (
+    <div>
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <div className="relative mt-1.5">
+        <Input
+          id={id}
+          type="number"
+          inputMode="decimal"
+          step="0.1"
+          min="0"
+          max="100"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={`${id}-hint`}
+          className={`h-11 pr-9 text-base tabular-nums ${
+            error
+              ? "border-destructive focus-visible:ring-destructive"
+              : "focus-visible:border-primary focus-visible:ring-primary"
+          }`}
+          {...inputProps}
+        />
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground">
+          %
+        </span>
+      </div>
+      <p id={`${id}-hint`} className={`mt-1.5 text-sm ${error ? "text-destructive" : "text-muted-foreground"}`}>
+        {error ?? hint}
+      </p>
+    </div>
+  );
+}
+
 export default function SettingsClient({
   initialSettings,
   initialPaymentQr,
@@ -51,7 +99,6 @@ export default function SettingsClient({
     register,
     handleSubmit,
     reset,
-    watch,
     formState: { errors, isDirty },
   } = useForm<FormData>({
     resolver: zodResolver(schema),
@@ -60,9 +107,6 @@ export default function SettingsClient({
       service_charge_rate: String(initialSettings?.service_charge_rate ?? 0),
     },
   });
-
-  const gstRateValue = watch("gst_rate");
-  const serviceChargeRateValue = watch("service_charge_rate");
 
   const loadSettings = useCallback(async () => {
     try {
@@ -109,100 +153,89 @@ export default function SettingsClient({
     });
   };
 
+  // Wide enough that a laptop or a monitor is filled: the page grows to 1440px (it was 896px), and the title column
+  // beside the controls grows with the screen (see SettingsSection).
+  const shell = "mx-auto w-full max-w-[90rem] px-5 py-6 sm:px-8 md:py-10 lg:px-12";
+
   if (isLoading) {
     return (
-      <div className="p-4 max-w-lg space-y-4">
-        <div className="h-8 w-40 bg-muted animate-pulse rounded" />
-        <div className="h-40 bg-muted animate-pulse rounded-xl" />
+      <div className={shell} aria-busy="true" aria-label="Loading settings">
+        <div className="h-9 w-40 animate-pulse rounded-lg bg-muted" />
+        <div className="mt-2 h-4 w-72 max-w-full animate-pulse rounded bg-muted" />
+        <div className="mt-10 grid gap-6 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-10 lg:grid-cols-[16rem_minmax(0,1fr)] xl:grid-cols-[18rem_minmax(0,1fr)] xl:gap-14 2xl:grid-cols-[20rem_minmax(0,1fr)]">
+          <div className="space-y-3">
+            <div className="h-9 w-44 animate-pulse rounded-lg bg-muted" />
+            <div className="h-16 animate-pulse rounded-lg bg-muted" />
+          </div>
+          <div className="h-64 animate-pulse rounded-2xl bg-muted" />
+        </div>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="p-4 max-w-lg">
-        <p className="text-destructive text-sm">{error}</p>
-        <Button variant="outline" onClick={loadSettings} className="mt-2">
-          Retry
-        </Button>
+      <div className={shell}>
+        <SectionError message={error} onRetry={loadSettings} />
       </div>
     );
   }
 
   return (
-    <div className="p-4 max-w-lg space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-muted-foreground text-sm">
-          Configure tax rates applied to your restaurant orders
+    <div className={shell}>
+      <header className="animate-in fade-in-0 slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
+        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
+        <p className="mt-1.5 text-sm text-muted-foreground sm:text-base">
+          How your restaurant charges, serves and takes orders.
         </p>
+      </header>
+
+      <div className="mt-8 space-y-10">
+        <SettingsGroup label="Billing" index={1}>
+          <SettingsSection
+            icon={Percent}
+            title="Tax and charges"
+            description="These rates are filled in when you place an order, and you can still change them on any single order."
+            footer={
+              <>
+                <SaveState dirty={isDirty} />
+                <Button type="submit" form="tax-form" size="sm" className="max-sm:h-10" disabled={isPending || !isDirty}>
+                  {isPending ? "Saving..." : "Save changes"}
+                </Button>
+              </>
+            }
+          >
+            <form id="tax-form" onSubmit={handleSubmit(onSubmit)} noValidate>
+              <div className="grid gap-5 sm:grid-cols-2">
+                <RateField
+                  id="gst_rate"
+                  label="GST"
+                  hint="Tax on the subtotal"
+                  error={errors.gst_rate?.message}
+                  inputProps={register("gst_rate")}
+                />
+                <RateField
+                  id="service_charge_rate"
+                  label="Service charge"
+                  hint="Added to the subtotal"
+                  error={errors.service_charge_rate?.message}
+                  inputProps={register("service_charge_rate")}
+                />
+              </div>
+            </form>
+          </SettingsSection>
+
+          <PaymentQrCard initial={initialPaymentQr} />
+        </SettingsGroup>
+
+        <SettingsGroup label="Kitchen" index={2}>
+          <SeparateBarCard />
+        </SettingsGroup>
+
+        <SettingsGroup label="Ordering" index={3}>
+          <CustomerOrderingCard />
+        </SettingsGroup>
       </div>
-
-      {/* Tax Settings Card */}
-      <Card className="p-6">
-        <div className="flex items-center gap-2 mb-4">
-          <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center">
-            <Percent className="h-5 w-5 text-primary" />
-          </div>
-          <div>
-            <h2 className="font-semibold text-base">Tax & Charges</h2>
-            <p className="text-xs text-muted-foreground">
-              Rates are pre-filled when placing orders and can be adjusted per
-              order
-            </p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-          <div className="space-y-1">
-            <FloatingLabelInput
-              label="GST Rate (%)"
-              type="number"
-              step="0.1"
-              min="0"
-              max="100"
-              value={gstRateValue}
-              error={errors.gst_rate?.message}
-              {...register("gst_rate")}
-            />
-            <p className="text-xs text-muted-foreground px-1">
-              Goods and Services Tax applied to the subtotal
-            </p>
-          </div>
-
-          <div className="space-y-1">
-            <FloatingLabelInput
-              label="Service Charge Rate (%)"
-              type="number"
-              step="0.1"
-              min="0"
-              max="100"
-              value={serviceChargeRateValue}
-              error={errors.service_charge_rate?.message}
-              {...register("service_charge_rate")}
-            />
-            <p className="text-xs text-muted-foreground px-1">
-              Service charge applied to the subtotal
-            </p>
-          </div>
-
-          <div className="pt-2">
-            <Button
-              type="submit"
-              disabled={isPending || !isDirty}
-              className="w-full"
-            >
-              <Save className="h-4 w-4 mr-2" />
-              {isPending ? "Saving..." : "Save Settings"}
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      <SeparateBarCard />
-
-      <PaymentQrCard initial={initialPaymentQr} />
     </div>
   );
 }

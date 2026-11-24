@@ -15,6 +15,8 @@ export type LineStatus = "waiting" | "sent" | "preparing" | "ready" | "served";
 
 export type OrderLineView = {
   id: string;
+  /** The menu dish it was, so a phone can show its picture; the dish may since have left the menu. */
+  menuItemId: string;
   itemName: string;
   sizeName: string;
   quantity: number;
@@ -127,10 +129,10 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
   const held = submissions.rows.filter((s) => s.status === "held").map((s) => s.id);
 
   const placed = await db.query<{
-    id: string; submission_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
+    id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
     unit_price: number; status: string; added_by_device_id: string | null; guest_number: number | null; nickname: string | null;
   }>(
-    `SELECT i.id, i.submission_id, i.item_name, i.size_name, i.quantity, i.note, i.unit_price::float8 AS unit_price,
+    `SELECT i.id, i.submission_id, i.menu_item_id, i.item_name, i.size_name, i.quantity, i.note, i.unit_price::float8 AS unit_price,
             i.status, i.added_by_device_id, d.guest_number, d.nickname
        FROM public.order_items i
        LEFT JOIN public.table_session_devices d ON d.id = i.added_by_device_id AND d.session_id = $2
@@ -139,10 +141,10 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
     [accepted, sessionId],
   );
   const waiting = await db.query<{
-    id: string; submission_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
+    id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
     unit_price: number; device_id: string; guest_number: number | null; nickname: string | null;
   }>(
-    `SELECT b.id, b.consumed_by_submission_id AS submission_id, coalesce(mi.name, '?') AS item_name,
+    `SELECT b.id, b.consumed_by_submission_id AS submission_id, b.menu_item_id, coalesce(mi.name, '?') AS item_name,
             coalesce(sz.size_name, '?') AS size_name, b.quantity, b.note, coalesce(sz.price, 0)::float8 AS unit_price,
             b.device_id, d.guest_number, d.nickname
        FROM public.basket_items b
@@ -165,6 +167,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
               const lineMine = l.added_by_device_id === device.id;
               return {
                 id: l.id,
+                menuItemId: l.menu_item_id,
                 itemName: l.item_name,
                 sizeName: l.size_name,
                 quantity: l.quantity,
@@ -181,6 +184,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
             .filter((l) => l.submission_id === s.id)
             .map((l) => ({
               id: l.id,
+              menuItemId: l.menu_item_id,
               itemName: l.item_name,
               sizeName: l.size_name,
               quantity: l.quantity,

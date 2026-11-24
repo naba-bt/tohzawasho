@@ -10,7 +10,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const lineId = uuid.safeParse((await params).id);
   if (!lineId.success) return notFound();
   try {
-    return fromResult(await cancelMyLine({ cookieToken: tableCookie(request), lineId: lineId.data }));
+    return fromResult(await cancelMyLine({ cookieToken: await tableCookie(request), lineId: lineId.data }));
   } catch (error) {
     return failed(error);
   }

@@ -47,7 +47,7 @@ export default function SizePickerModal({
               className="flex items-center justify-between px-4 py-3 rounded-lg border hover:border-primary hover:bg-primary/5 transition-colors text-left"
             >
               <span className="font-medium text-sm">{size.size_name}</span>
-              <span className="text-sm font-semibold text-primary">
+              <span className="text-sm font-semibold text-primary-ink">
                 Nu. {size.price.toFixed(2)}
               </span>
             </button>

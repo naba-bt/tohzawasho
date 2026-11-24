@@ -9,6 +9,7 @@ import {
   getOwnedBusinessId,
 } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 
 export interface TaxSettings {
@@ -270,5 +271,64 @@ export async function updateStationSettings(settings: {
   } catch (error) {
     console.error("Error updating station settings:", error);
     return { success: false, error: "Failed to save the bar settings" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Customer ordering (plan 7.11): whether the restaurant has the feature is the super admin's switch
+// (`setRestaurantCustomerOrdering` in lib/actions/admin/actions.ts); the owner only pauses and resumes it
+// ---------------------------------------------------------------------------
+
+export type CustomerOrdering = { enabled: boolean; paused: boolean };
+
+/** Whether the platform has switched ordering from guests' phones on for this restaurant, and whether the owner paused it. Owner only. */
+export async function getCustomerOrdering(): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
+      `SELECT customer_ordering_enabled AS enabled, ordering_paused AS paused
+         FROM public.business_settings WHERE business_id = $1`,
+      [access.businessId],
+    );
+    // No settings row means every default: off.
+    return { success: true, data: { enabled: rows[0]?.enabled === true, paused: rows[0]?.paused === true } };
+  } catch (error) {
+    console.error("Error reading customer ordering:", error);
+    return { success: false, error: "Failed to load the customer ordering setting" };
+  }
+}
+
+/**
+ * The owner's one switch for customer ordering: pause it for a rush, or resume (plan 7.11). Paused: guests can look
+ * at the menu, nothing new reaches the kitchen, and the owner can still answer, order and take payment. Open tables
+ * keep their lists and can still pay and take back what they sent. Whether the restaurant HAS the feature at all is
+ * the super admin's decision, so this refuses while it is not switched on for the restaurant. Owner only.
+ */
+export async function setOrderingPaused(
+  paused: boolean,
+): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    if (typeof paused !== "boolean") return { success: false, error: "Choose pause or resume" };
+    const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
+      `UPDATE public.business_settings
+          SET ordering_paused = $2, updated_at = now()
+        WHERE business_id = $1 AND customer_ordering_enabled
+       RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
+      [access.businessId, paused],
+    );
+    if (!rows[0]) return { success: false, error: "Ordering from phones is not switched on for your restaurant" };
+    // The cached customer menu carries the setting it was built with, and open menus read it through the
+    // availability cache: both are dropped so guests see the change within seconds, not 15 minutes.
+    revalidateTag(`menu-${access.businessId}`, { expire: 0 });
+    invalidateAvailability(access.businessId);
+    revalidatePath("/owner-dashboard/settings");
+    revalidatePath("/owner-dashboard/order");
+    return { success: true, data: { enabled: rows[0].enabled, paused: rows[0].paused } };
+  } catch (error) {
+    console.error("Error pausing customer ordering:", error);
+    return { success: false, error: "Failed to save the customer ordering setting" };
   }
 }

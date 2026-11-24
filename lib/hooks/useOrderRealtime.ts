@@ -30,13 +30,21 @@ interface UseOrderRealtimeOptions {
    * asks the server again (the owner's actions), which is where the data is checked.
    */
   onSessions?: () => void;
+  /**
+   * Fired when the station was announced something (a batch closed). The event has ids only; it can arrive
+   * more than once (delivery is at least once), so `id` is what a screen deduplicates by.
+   */
+  onStation?: (event: StationSignal) => void;
 }
+
+export type StationSignal = { id: string; kind: string; station: "kitchen" | "bar" | null; batch_id: string | null };
 
 export function useOrderRealtime({
   businessId,
   onInsert,
   onUpdate,
   onSessions,
+  onStation,
 }: UseOrderRealtimeOptions) {
   // Sync refs synchronously so the latest callback is always used
   // without ever needing to re-subscribe.
@@ -46,6 +54,11 @@ export function useOrderRealtime({
   onInsertRef.current = onInsert;
   onUpdateRef.current = onUpdate;
   onSessionsRef.current = onSessions;
+  const onStationRef = useRef<((event: StationSignal) => void) | undefined>(onStation);
+  // After each render (not during it), so the latest callback is used without a lint warning about refs.
+  useEffect(() => {
+    onStationRef.current = onStation;
+  });
 
   useEffect(() => {
     if (!businessId) return;
@@ -70,6 +83,13 @@ export function useOrderRealtime({
     });
 
     source.addEventListener("sessions", () => onSessionsRef.current?.());
+    source.addEventListener("station", (e) => {
+      try {
+        onStationRef.current?.(JSON.parse((e as MessageEvent).data) as StationSignal);
+      } catch {
+        // a malformed signal is ignored; the screen's own refresh still catches up
+      }
+    });
 
     return () => source.close();
   }, [businessId]);

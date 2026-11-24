@@ -28,7 +28,7 @@ export interface OrderNotification {
 
 const BANNER_STYLES: Record<NotificationVariant, string> = {
   info: "bg-blue-50 border-blue-200 text-blue-800",
-  success: "bg-green-50 border-green-200 text-green-800",
+  success: "bg-copper-50 border-copper-200 text-copper-900",
   warning: "bg-amber-50 border-amber-200 text-amber-800",
 };
 

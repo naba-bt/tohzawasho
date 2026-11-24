@@ -42,11 +42,13 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
       // Transform sizes and prices
       const sizes = item.sizes.map((size) => size.size_name);
       const price: { [key: string]: number } = {};
+      const sizeIds: { [key: string]: string } = {};
 
       // Create price object with size keys (lowercase for consistency)
       item.sizes.forEach((size) => {
         const sizeKey = size.size_name.toLowerCase();
         price[sizeKey] = size.price;
+        sizeIds[sizeKey] = size.id;
       });
 
       // If only one size, also create a "regular" key for backward compatibility
@@ -60,6 +62,7 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
         description: item.description || "",
         price,
         sizes,
+        sizeIds,
         image: normalizeMenuImageUrl(item.image_url),
         isVeg: item.is_vegetarian ?? null,
         isAvailable: item.is_available ?? true,

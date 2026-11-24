@@ -10,8 +10,8 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest, { params }: { params: Promise<{ guestNumber: string }> }) {
   const guestNumber = z.coerce.number().int().min(1).max(10_000).safeParse((await params).guestNumber);
   if (!guestNumber.success) return notFound();
-  const cookieToken = tableCookie(request);
   try {
+    const cookieToken = await tableCookie(request);
     const member = await memberOf(cookieToken);
     if (!member || !cookieToken) return reply({ ok: false, reason: "not_a_member" }, 401);
     return fromResult(

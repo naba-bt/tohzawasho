@@ -2,10 +2,12 @@
 // PUBLIC and unauthenticated on purpose: it answers one question for anyone holding a table's QR
 // link, "which dishes are sold out right now?", and nothing else (item ids only). The customer
 // menu page is cached for 15 minutes, so open menus poll this to show the owner's change within
-// seconds. It is only a mirror: placing an order checks availability again on the server.
+// seconds. It also says whether ordering from the phone is on and whether the owner paused it (the page
+// carries only the state it was built with). It is only a mirror: placing an order checks the dishes and
+// the switches again on the server.
 import { NextResponse } from "next/server";
 import { resolveTableToken } from "@/lib/actions/table/actions";
-import { getSoldOutItemIds } from "@/lib/menu/availability";
+import { getOrderingState, getSoldOutItemIds } from "@/lib/menu/availability";
 
 export const dynamic = "force-dynamic";
 
@@ -33,10 +35,10 @@ export async function GET(
   }
 
   try {
-    const soldOut = await getSoldOutItemIds(ids.businessId);
-    return NextResponse.json({ soldOut }, { headers: NO_STORE });
+    const [soldOut, ordering] = await Promise.all([getSoldOutItemIds(ids.businessId), getOrderingState(ids.businessId)]);
+    return NextResponse.json({ soldOut, ordering }, { headers: NO_STORE });
   } catch (error) {
-    console.error("Error reading sold-out items:", error);
+    console.error("Error reading the live menu state:", error);
     // The screen keeps what it already shows when this fails.
     return NextResponse.json({ error: "Unavailable" }, { status: 503, headers: NO_STORE });
   }

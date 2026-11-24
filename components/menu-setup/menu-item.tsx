@@ -34,7 +34,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 // SIMPLIFIED: Clean schema without confusing default logic
 const sizeSchema = z.object({
-  name: z.string().min(1, "Size name is required"),
+  name: z.string().min(1, "Option name is required"),
   price: z.string().min(1, "Price is required"),
 });
 
@@ -54,7 +54,7 @@ const menuItemSchema = z
       return data.simplePrice && data.simplePrice.trim().length > 0;
     },
     {
-      message: "Please provide either a price or size options",
+      message: "Please provide either a price or options with prices",
     },
   );
 
@@ -245,7 +245,7 @@ export function MenuItemCard({
                               e.stopPropagation();
                               triggerImageUpload();
                             }}
-                            className="absolute -top-1 -right-1 w-6 h-6 bg-primary text-white rounded-full flex items-center justify-center text-xs hover:bg-primary/90"
+                            className="absolute -top-1 -right-1 w-6 h-6 bg-primary-strong text-white rounded-full flex items-center justify-center text-xs hover:bg-copper-800"
                           >
                             <Edit className="w-3 h-3" />
                           </button>
@@ -281,7 +281,7 @@ export function MenuItemCard({
                           size="sm"
                           onClick={() => togglePricingType(true)}
                         >
-                          Multiple Sizes
+                          Options
                         </Button>
                       </div>
 
@@ -299,7 +299,7 @@ export function MenuItemCard({
                           {fields.map((field, index) => (
                             <div key={field.id} className="flex gap-2">
                               <Input
-                                placeholder="Size (e.g., Small)"
+                                placeholder="Option (e.g., Small)"
                                 {...form.register(`sizes.${index}.name`)}
                                 className="w-32" // Fixed width for size
                               />
@@ -329,7 +329,7 @@ export function MenuItemCard({
                             className="w-full"
                           >
                             <Plus className="h-4 w-4 mr-2" />
-                            Add Size
+                            Add Option
                           </Button>
                         </div>
                       )}

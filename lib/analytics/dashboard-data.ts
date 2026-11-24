@@ -7,6 +7,7 @@ import {
   getPeakHoursAnalytics,
   getRevenueAnalytics,
 } from "@/lib/actions/analytics/actions";
+import { DISH_RANKING_SIZE } from "@/lib/analytics/dish-ranking";
 import {
   AnalyticsTimeRange,
   ItemCombinationAnalytics,
@@ -25,13 +26,14 @@ export interface DashboardAnalytics {
   combinations: ItemCombinationAnalytics[];
 }
 
+// `limit` sizes the combinations list; the best and low dish lists always show DISH_RANKING_SIZE dishes.
 export async function loadDashboardAnalytics(
   timeRange: AnalyticsTimeRange,
   limit = 5,
 ): Promise<{ success: true; data: DashboardAnalytics } | { success: false; error: string }> {
   const [revenue, menuItems, peakHours, combinations] = await Promise.all([
     getRevenueAnalytics(timeRange),
-    getMenuItemAnalytics(timeRange, limit),
+    getMenuItemAnalytics(timeRange, DISH_RANKING_SIZE),
     getPeakHoursAnalytics(timeRange),
     getItemCombinations(timeRange, limit),
   ]);

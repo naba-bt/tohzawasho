@@ -3,6 +3,7 @@
 // small uncached endpoint (app/api/t/[token]/availability) tells open menus what changed. This
 // module is the shared piece: a very short per-restaurant cache that every menu change drops.
 import { revalidateTag, unstable_cache } from "next/cache";
+import { pool } from "@/lib/db";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 // Short on purpose: the owner's toggle also drops it at once, so this only bounds how often many
@@ -15,6 +16,32 @@ export const availabilityTag = (businessId: string) =>
 /** Drop the cached sold-out list so the next poll sees the owner's change straight away. */
 export function invalidateAvailability(businessId: string) {
   revalidateTag(availabilityTag(businessId), { expire: 0 });
+}
+
+export type OrderingState = { enabled: boolean; paused: boolean };
+
+/**
+ * Whether guests can order from their phones right now, and whether the owner paused it. The cached menu page
+ * says whether it is on, but only as of its last build, so an open menu asks this too and a switch the owner
+ * flips shows within seconds. Cached for a few seconds like the sold-out list, and dropped by the same call
+ * (`invalidateAvailability`) when the owner changes either switch. It is only a mirror: every send checks the
+ * switches again on the server.
+ */
+export async function getOrderingState(businessId: string): Promise<OrderingState> {
+  const lookup = unstable_cache(
+    async (): Promise<OrderingState> => {
+      const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
+        `SELECT customer_ordering_enabled AS enabled, ordering_paused AS paused
+           FROM public.business_settings WHERE business_id = $1`,
+        [businessId],
+      );
+      // No settings row means every default: off.
+      return { enabled: rows[0]?.enabled === true, paused: rows[0]?.paused === true };
+    },
+    ["ordering-state", businessId],
+    { tags: [availabilityTag(businessId)], revalidate: SOLD_OUT_CACHE_SECONDS },
+  );
+  return lookup();
 }
 
 /** Ids of the restaurant's menu items that are marked sold out (not available). */

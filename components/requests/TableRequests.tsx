@@ -18,13 +18,18 @@ import {
   getSessionBoard,
   nobodyAtThisTable,
   removeGuest,
+  unblockPhones,
   type SessionActionResult,
   type SessionBoard,
 } from "@/lib/actions/session/actions";
+import { setOrderingPaused } from "@/lib/actions/settings/actions";
+import { useAlarm } from "@/lib/hooks/useAlarm";
+import type { AlarmItem } from "@/lib/utils/alarm";
+import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
-import { playNewOrderSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
-import { endsIn, pendingCount } from "./helpers";
+import { blockedLeftText, endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
 // How long the Undo after a decline stays on screen. The server's window is 5 to 15 seconds (the restaurant's
@@ -37,6 +42,8 @@ const money = (n: number) => `Nu. ${n.toFixed(2)}`;
 
 
 export type RequestsState = { count: number; visible: boolean };
+
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
 
 type Confirm = { title: string; description: string; label: string; run: () => Promise<void> } | null;
 
@@ -81,7 +88,9 @@ export default function TableRequests({
       ...result.data.resumes.map((c) => c.request_id),
       ...result.data.joins.map((c) => c.request_id),
     ]);
-    if (seen.current && [...ids].some((id) => !seen.current!.has(id))) playNewOrderSound();
+    if (seen.current) {
+      if ([...ids].some((id) => !seen.current!.has(id))) playRequestSound();
+    }
     seen.current = ids;
   }, []);
 
@@ -103,8 +112,23 @@ export default function TableRequests({
 
   useOrderRealtime({ businessId, onSessions: refresh });
 
+  // A request rings again every 60 seconds until the owner taps its card (or answers it), at most 3 more times;
+  // after that only the badge stays, so a flood cannot keep the phone ringing (plan 7.5).
+  const waiting = useMemo((): AlarmItem[] => {
+    if (!board) return [];
+    const requests = [...board.firstOrders, ...board.largeOrders, ...board.resumes, ...board.joins];
+    return requests.map((c): AlarmItem => ({ id: c.request_id, kind: "request" }));
+  }, [board]);
+  const alarm = useAlarm(waiting, ALARM_SOUNDS);
+  const unacknowledged = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
+  useEffect(() => {
+    // Back online: read what was missed (the focus refresh above covers a phone woken from sleep).
+    window.addEventListener("online", refresh);
+    return () => window.removeEventListener("online", refresh);
+  }, [refresh]);
+
   const count = pendingCount(board);
-  const visible = board !== null && (board.orderingEnabled || count > 0 || board.sessions.length > 0);
+  const visible = board !== null && (board.orderingEnabled || count > 0 || board.sessions.length > 0 || board.blockedTables.length > 0);
   useEffect(() => {
     onState?.({ count, visible });
   }, [count, visible, onState]);
@@ -163,9 +187,43 @@ export default function TableRequests({
   return (
     <div className="space-y-6 p-3 sm:p-4">
       {error && (
-        <p role="alert" className="rounded bg-orange-100 px-3 py-1 text-sm text-orange-800">
+        <p role="alert" className="rounded bg-copper-100 px-3 py-1 text-sm text-primary-ink">
           {error}
         </p>
+      )}
+
+      {board?.orderingEnabled && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
+            board.orderingPaused ? "border-copper-200 bg-copper-50" : "bg-white"
+          }`}
+        >
+          <span className="font-medium">
+            {board.orderingPaused
+              ? "Ordering from phones is paused. Guests can only look at the menu."
+              : "Ordering from phones is on."}
+          </span>
+          <button
+            disabled={busy === "pause"}
+            onClick={() =>
+              void answer(
+                "pause",
+                async () => {
+                  const result = await setOrderingPaused(!board.orderingPaused);
+                  return result.success
+                    ? { success: true as const, data: {} }
+                    : { success: false as const, error: result.error ?? "Failed to save" };
+                },
+                board.orderingPaused ? "Ordering from phones is back on" : "Ordering from phones is paused",
+              )
+            }
+            className={`h-12 shrink-0 rounded-lg px-4 text-sm font-semibold disabled:opacity-40 ${
+              board.orderingPaused ? "bg-primary-strong text-white active:bg-copper-800" : "border text-gray-700"
+            }`}
+          >
+            {board.orderingPaused ? "Resume ordering" : "Pause ordering"}
+          </button>
+        </div>
       )}
 
       <section aria-label="Needs your answer">
@@ -177,11 +235,11 @@ export default function TableRequests({
               const card = item.card;
               const hasTab = card.unpaid_tab_total !== null;
               return (
-                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <Lines lines={card.lines} />
                   {hasTab ? (
                     <>
-                      <p className="mb-2 rounded bg-orange-50 px-2 py-1.5 text-sm text-orange-800">
+                      <p className="mb-2 rounded bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
                         This table has an unpaid tab of {money(card.unpaid_tab_total!)}. Choose what happens to it.
                       </p>
                       <Buttons>
@@ -239,7 +297,7 @@ export default function TableRequests({
             if (item.kind === "large") {
               const card = item.card;
               return (
-                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <Lines lines={card.lines} />
                   <Buttons>
                     <Primary
@@ -260,7 +318,7 @@ export default function TableRequests({
             if (item.kind === "resume") {
               const card = item.card;
               return (
-                <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
                   <p className="mb-1 text-sm text-gray-600">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
                   <Lines lines={card.lines} />
                   <p className="mb-2 text-sm font-medium">Tab so far {money(card.tab_total)}</p>
@@ -281,7 +339,7 @@ export default function TableRequests({
             }
             const card = item.card;
             return (
-              <Card key={card.request_id} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
+              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
                 <p className="mb-2 text-sm text-gray-600">Guest {card.guest_number} asked to join and the person ordering has not answered.</p>
                 <Buttons>
                   <Primary
@@ -322,7 +380,7 @@ export default function TableRequests({
             <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
               <header className="mb-2 flex items-baseline justify-between">
                 <span className="text-lg font-bold">Table {s.table_number}</span>
-                <span className={`text-sm font-medium ${s.status === "open" ? "text-green-700" : "text-orange-700"}`}>
+                <span className={`text-sm font-medium ${s.status === "open" ? "text-copper-900" : "text-primary-ink"}`}>
                   {s.status === "open" ? "Ordering" : "Waiting for you"}
                 </span>
               </header>
@@ -386,7 +444,7 @@ export default function TableRequests({
                   onClick={() =>
                     setConfirm({
                       title: `Reset Table ${s.table_number}?`,
-                      description: "Closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
+                      description: "Removes every order on this table (the kitchen, the bar and the Tables screen clear at once, and nothing is charged), closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
                       label: "Reset the table",
                       run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true }), `Table ${s.table_number} reset`),
                     })
@@ -399,6 +457,38 @@ export default function TableRequests({
           ))}
         </div>
       </section>
+
+      {board && board.blockedTables.length > 0 && (
+        <section aria-label="Blocked phones">
+          <h2 className="mb-2 text-lg font-semibold">Blocked phones</h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {board.blockedTables.map((b) => (
+              <article key={b.table_id} className="rounded-lg border bg-white p-3 shadow-sm">
+                <header className="mb-1">
+                  <span className="text-lg font-bold">Table {b.table_number}</span>
+                </header>
+                <p className="mb-2 text-sm text-gray-600">
+                  A phone here cannot order for another {blockedLeftText(b.blocked_until, now)}. The guest sees &ldquo;We could not
+                  add you to this table&rdquo;.
+                </p>
+                <Secondary
+                  disabled={busy === b.table_id}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Let the phone back in at Table ${b.table_number}?`,
+                      description: "That phone can order from this table again. Use it when the block was a mistake or the guest is really there. Nothing else at the table changes.",
+                      label: "Let it back in",
+                      run: () => answer(b.table_id, () => unblockPhones({ tableId: b.table_id }), `Table ${b.table_number}: phone let back in`),
+                    })
+                  }
+                >
+                  Let it back in
+                </Secondary>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <ConfirmDialog
         open={confirm !== null}
@@ -417,9 +507,33 @@ export default function TableRequests({
   );
 }
 
-function Card({ title, tag, age, ends, now, children }: { title: string; tag: string; age: string; ends: string; now: number; children: React.ReactNode }) {
+function Card({
+  id,
+  fresh,
+  onTap,
+  title,
+  tag,
+  age,
+  ends,
+  now,
+  children,
+}: {
+  id: string;
+  /** Not tapped yet: its alarm is still repeating. */
+  fresh: boolean;
+  onTap: (id: string) => void;
+  title: string;
+  tag: string;
+  age: string;
+  ends: string;
+  now: number;
+  children: React.ReactNode;
+}) {
   return (
-    <article className="rounded-lg border bg-white p-3 shadow-sm">
+    <article
+      onClick={() => onTap(id)}
+      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "ring-2 ring-primary" : ""}`}
+    >
       <header className="mb-2 flex items-baseline justify-between gap-2">
         <span className="text-lg font-bold">{title}</span>
         <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">{tag}</span>
@@ -432,16 +546,17 @@ function Card({ title, tag, age, ends, now, children }: { title: string; tag: st
   );
 }
 
+// The same dish at the same price is one row with a count, however many guests added it (like the receipt).
 function Lines({ lines }: { lines: Line[] }) {
   return (
     <ul className="mb-2 divide-y">
-      {lines.map((l, i) => (
+      {groupLines(lines, receiptLineKey).map(({ line: l, quantity }, i) => (
         <li key={i} className="flex justify-between gap-2 py-1.5 text-sm">
           <span>
-            {l.quantity} × {l.item_name}
+            {quantity} × {l.item_name}
             {l.size_name !== "Regular" && <span className="text-gray-500"> ({l.size_name})</span>}
           </span>
-          <span className="tabular-nums text-gray-600">{money(l.unit_price * l.quantity)}</span>
+          <span className="tabular-nums text-gray-600">{money(l.unit_price * quantity)}</span>
         </li>
       ))}
     </ul>
@@ -452,7 +567,7 @@ const Buttons = ({ children }: { children: React.ReactNode }) => <div className=
 
 function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="h-12 w-full rounded-lg bg-green-600 px-3 font-semibold text-white active:bg-green-700 disabled:opacity-40">
+    <button {...rest} className="h-12 w-full rounded-lg bg-copper-900 px-3 font-semibold text-white active:bg-copper-950 disabled:opacity-40">
       {children}
     </button>
   );

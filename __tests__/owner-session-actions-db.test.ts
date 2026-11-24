@@ -173,6 +173,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
         actions.answerJoin({ requestId, decision: "decline" }),
         actions.removeGuest({ sessionId: requestId, guestNumber: 2 }),
         actions.closeTable({ tableId: T1, reset: true }),
+        actions.unblockPhones({ tableId: T1 }),
         actions.nobodyAtThisTable({ tableId: T1 }),
         actions.writeOffUnpaidTab({ orderId: requestId }),
       ];
@@ -201,7 +202,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.closeTable({ tableId: T1, reset: true })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
-        .toEqual({ success: true, data: { orderingEnabled: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [] } });
+        .toEqual({ success: true, data: { orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [] } });
       expect(await requestStatus(requestId)).toBe("pending");
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
     });
@@ -358,6 +359,40 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rows[0].n).toBe(0);
     });
 
+    it("lists a phone blocked by 'Nobody here', lets it back in without touching anything else, and only for the owner's own table", async () => {
+      const { captain } = await openTable();
+      expect(await actions.nobodyAtThisTable({ tableId: T1 })).toMatchObject({ success: true });
+
+      // The table closed, so there is no card to Reset from: the phone is on the blocked list instead, and refused.
+      expect(await actions.getSessionBoard()).toMatchObject({ success: true, data: { sessions: [], blockedTables: [{ table_id: T1, table_number: "T1" }] } });
+      expect(await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema", cookieToken: captain.token })).toMatchObject({ ok: false, reason: "blocked" });
+
+      // Another restaurant sees nothing, and cannot lift it.
+      asOtherOwner();
+      expect(await actions.getSessionBoard()).toMatchObject({ success: true, data: { blockedTables: [] } });
+      expect(await actions.unblockPhones({ tableId: T1 })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.unblockPhones({ tableId: "nope" })).toMatchObject({ success: false });
+      caller.value = { ok: true, userId: USER_A, businessId: BIZ_A, role: "restaurant-owner" };
+      expect(await actions.getSessionBoard()).toMatchObject({ data: { blockedTables: [{ table_id: T1 }] } });
+
+      // The owner lets it back in: the list empties, the phone can order again, one audit row says so.
+      expect(await actions.unblockPhones({ tableId: T1 })).toEqual({ success: true, data: { unblocked: 1 } });
+      expect(await actions.getSessionBoard()).toMatchObject({ data: { blockedTables: [] } });
+      expect(await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema", cookieToken: captain.token })).toMatchObject({ ok: true });
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_events WHERE kind = 'phone_unblocked'`)).rows[0].n).toBe(1);
+      // Nothing left to lift: success, zero, and no second audit row.
+      expect(await actions.unblockPhones({ tableId: T1 })).toEqual({ success: true, data: { unblocked: 0 } });
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_events WHERE kind = 'phone_unblocked'`)).rows[0].n).toBe(1);
+
+      // Unlike Reset it leaves the live session at the table alone.
+      await db.query(
+        `UPDATE public.table_session_devices SET blocked_until = now() + interval '1 day'
+          WHERE session_id IN (SELECT id FROM public.table_sessions WHERE status <> 'closed')`,
+      );
+      expect(await actions.unblockPhones({ tableId: T1 })).toEqual({ success: true, data: { unblocked: 1 } });
+      expect((await db.query(`SELECT status FROM public.table_sessions WHERE status <> 'closed'`)).rows).toEqual([{ status: "draft" }]);
+    });
+
     it("writes off an unpaid tab as a loss, once", async () => {
       const { orderId } = await openTable();
       expect(await actions.writeOffUnpaidTab({ orderId: "nope" })).toMatchObject({ success: false });
@@ -377,11 +412,11 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       const draft = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
       if (!draft.ok) throw new Error(draft.reason);
       await expireEverything();
-      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1, expiredRequests: 0 });
       const closed = (await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows;
       expect(closed).toEqual([{ status: "closed", close_reason: "draft_ended" }]);
       expect((await db.query(`SELECT nickname FROM public.table_session_devices`)).rows).toEqual([{ nickname: null }]);
-      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 0, expiredRequests: 0 });
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 0, expiredRequests: 0 });
     });
 
     it("a session that cannot be closed does not stop the others, and is tried again on the next tick", async () => {
@@ -399,7 +434,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
           FOR EACH ROW WHEN (OLD.table_id = '${T1}' AND NEW.status = 'closed') EXECUTE FUNCTION public.test_refuse_close();`);
       const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
       try {
-        expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+        expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1, expiredRequests: 0 });
         expect(logged).toHaveBeenCalledWith(expect.stringContaining("[sweep] session"), expect.anything());
       } finally {
         logged.mockRestore();
@@ -409,7 +444,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await state()).toEqual({ [T1]: "draft", [T2]: "closed" });
 
       await db.query(`DROP TRIGGER test_refuse_close ON public.table_sessions; DROP FUNCTION public.test_refuse_close()`);
-      expect(await tick.runTick()).toEqual({ ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await tick.runTick()).toMatchObject({ ran: true, closedSessions: 1, expiredRequests: 0 });
       expect(await state()).toEqual({ [T1]: "closed", [T2]: "closed" });
     });
 
@@ -465,7 +500,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
 
       const ok = await post({ authorization: "Bearer s3cret-value" });
       expect(ok.status).toBe(200);
-      expect(await ok.json()).toEqual({ ok: true, ran: true, closedSessions: 1, expiredRequests: 0 });
+      expect(await ok.json()).toMatchObject({ ok: true, ran: true, closedSessions: 1, expiredRequests: 0 });
     });
   });
 });

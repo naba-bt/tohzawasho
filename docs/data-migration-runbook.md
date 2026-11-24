@@ -86,18 +86,52 @@ curl -fsS -X POST -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/
 ```
 
 `POST /api/internal/tick` is the once-a-minute runner for customer ordering (it closes tables whose time
-ran out and marks requests nobody answered). It uses the same `CRON_SECRET` and is off while it is unset
-(it answers 503). Nothing a customer or the owner sees depends on it being prompt, because every read
-checks expiry itself; without it, closed tables and expired requests are tidied late. Two ticks at once
-are safe (one skips). Run it every minute from cron on the VPS:
+ran out and marks requests nobody answered). It also closes the kitchen's and the bar's prep-list batches
+whose window ran out, and delivers the queued station announcements (the notification outbox: rows are
+claimed with a two-minute lease, so a tick that crashed halfway is picked up by the next one). It uses
+the same `CRON_SECRET` and is off while it is unset (it answers 503). Nothing a customer or the owner
+sees depends on it being prompt, because every read checks expiry itself and a line placed after a
+batch's time opens the next batch by itself; without the tick, closed tables and expired requests are
+tidied late and a quiet station hears about its last batch late. Two ticks at once are safe (one skips
+the database work; the outbox claims never overlap).
+
+The timer is the `tick` service of the app stack (`deploy/app/docker-compose.yml`): a container that runs the
+app image and calls the endpoint once a minute inside the compose network, started by every deploy. No cron
+entry is needed. `deploy.sh` makes a `CRON_SECRET` in the server's `.env` when it has none (it is only ever
+used between the two containers), and the tick answers are visible with
+`docker logs tohzawasho-app-tick-1` (only failures are logged). To run it by hand from the host instead:
 
 ```
-* * * * * curl -fsS -m 20 -X POST -H "Authorization: Bearer $CRON_SECRET" https://<your-domain>/api/internal/tick
+docker exec tohzawasho-app-app-1 node -e "fetch('http://127.0.0.1:3000/api/internal/tick',{method:'POST',headers:{authorization:'Bearer '+process.env.CRON_SECRET}}).then(r=>r.text()).then(console.log)"
 ```
 
-The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N}`; `"ran":false` means another
-tick was running. Customer ordering is off by default per restaurant, so the timer can be set up before
+The answer is `{"ok":true,"ran":true,"closedSessions":N,"expiredRequests":N,"closedBatches":N,"finishedBatches":N,
+"pruned":{"outbox":N,"batches":N},"housekeeping":{"authCleanup":null},"outbox":{...}}` (the outbox part counts rows claimed, sent, retried and failed);
+`"ran":false` means another tick was running. `finishedBatches` are closed batches whose lines are all ready or
+served, now history; `pruned` is the history deleted by retention: sent announcements after 7 days, failed ones
+after 30, finished batches after 7 (a line only forgets which batch it was in), at most 1000 of each kind per
+tick. An announcement that is still pending is never deleted. `housekeeping` is the jobs that run once a day: `authCleanup` is `null` on every tick except the one that ran it, when it says how many expired sign-in sessions, old login-throttling rows and used or expired password-reset tokens it removed. Which tick runs it is decided in the database (`claim_housekeeping`, table `housekeeping_runs`), so two ticks or two servers never both run it and a restart does not repeat it; a failed run gives its claim back and the next tick tries again. The first tick after this release runs it at once (and clears whatever has built up since the cutover). The old `/api/auth/cleanup-expired-tokens` endpoint still works by hand but nothing needs to call it any more. Customer ordering is off by default per restaurant, so the timer can be set up before
 anyone turns it on.
+
+### Push notifications
+
+Staff phones can be notified of a new order while the screen is closed (plan 10, phase 8b). The screen's own bell
+and repeating alarm stay the main channel; push is the backup, and best effort (a phone in battery saver may get
+it late or never).
+
+- **Keys.** `deploy.sh` makes the server's VAPID key pair on the first deploy and keeps it in `app/.env`
+  (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`). **Never replace or delete it afterwards**: every phone's subscription
+  is tied to the public key, and each phone would have to turn notifications on again. Back `.env` up with the rest
+  of the server's settings. Without keys, push is simply off.
+- **Speed.** Announcements go out with the tick, so a notification can arrive up to a minute after the order.
+- **Who hears what.** The owner's devices hear every new order (kitchen and bar) and batches; a kitchen login hears
+  the kitchen, a bar login the bar. A waiter has no notification. The text says only "A new order for the kitchen":
+  no dish, name or table.
+- **Subscriptions** are in `push_subscriptions` (at most 5 per person; the oldest goes). A phone that was
+  uninstalled or turned notifications off is forgotten the first time its push service answers 404 or 410.
+- **Which services.** Only the browsers' own push services are accepted as an address (Google, Mozilla, Apple,
+  Microsoft), so a signed-in user cannot make the server call any other address.
+- **Check by hand.** `docker exec tohzawasho-db psql -U <user> <db> -c "select station, count(*), max(last_success_at) from push_subscriptions group by 1"`.
 
 ## Known limits
 

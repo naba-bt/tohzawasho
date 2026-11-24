@@ -17,9 +17,9 @@ import toast from "react-hot-toast";
 
 const STATUS_BADGE_STYLES: Record<ItemStatus, string> = {
   pending: "border-gray-300 bg-gray-50 text-gray-600",
-  preparing: "border-amber-300 bg-amber-50 text-amber-700",
-  ready: "border-blue-300 bg-blue-50 text-blue-700",
-  served: "border-green-300 bg-green-50 text-green-700",
+  preparing: "border-copper-200 bg-copper-50 text-primary-ink",
+  ready: "border-copper-900 bg-copper-900 text-white",
+  served: "border-copper-200 bg-copper-50 text-primary-ink",
 };
 
 const STATUS_LABELS: Record<ItemStatus, string> = {
@@ -31,26 +31,26 @@ const STATUS_LABELS: Record<ItemStatus, string> = {
 
 const DOT_STYLES: Record<ItemStatus, string> = {
   pending: "bg-gray-400",
-  preparing: "bg-amber-500",
-  ready: "bg-blue-500",
-  served: "bg-green-500",
+  preparing: "bg-primary",
+  ready: "bg-copper-900",
+  served: "bg-gray-400",
 };
 
 // ─── Owner dropdown styles ────────────────────────────────────────────────────
 
 const TRIGGER_STYLES: Record<ItemStatus, string> = {
-  pending: "border-gray-300 bg-gray-50 text-gray-600 hover:bg-gray-100",
-  preparing: "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100",
-  ready: "border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100",
-  served: "border-green-300 bg-green-50 text-green-700 hover:bg-green-100",
+  pending: "border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100",
+  preparing: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
+  ready: "border-copper-900 bg-copper-900 text-white hover:bg-copper-950",
+  served: "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100",
 };
 
 // ─── Kitchen / waiter action button styles ────────────────────────────────────
 
 const NEXT_BTN_STYLES: Partial<Record<ItemStatus, string>> = {
-  preparing: "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100",
-  ready: "border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100",
-  served: "border-green-300 bg-green-50 text-green-700 hover:bg-green-100",
+  preparing: "border-primary bg-primary text-text hover:bg-copper-600",
+  ready: "border-copper-900 bg-copper-900 text-white hover:bg-copper-950",
+  served: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
 };
 
 const NEXT_BTN_LABELS: Partial<Record<ItemStatus, string>> = {
@@ -59,12 +59,10 @@ const NEXT_BTN_LABELS: Partial<Record<ItemStatus, string>> = {
   served: "Mark Served",
 };
 
-const ALL_STATUSES: { value: ItemStatus; label: string }[] = [
-  { value: "pending", label: "Not started" },
-  { value: "preparing", label: "Preparing" },
-  { value: "ready", label: "Ready" },
-  { value: "served", label: "Served" },
-];
+const ALL_STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
+
+// How long the Undo stays on the screen after the owner changes a status.
+const UNDO_MS = 10_000;
 
 // ─── Role-to-next-status logic ────────────────────────────────────────────────
 
@@ -85,7 +83,7 @@ function getNextStatus(
     if (current === "ready") return "served";
     return null; // only ready → served for waiters
   }
-  return null; // owner uses the full dropdown below
+  return null; // the owner picks any status from the dropdown below
 }
 
 // ─── Props ────────────────────────────────────────────────────────────────────
@@ -93,10 +91,16 @@ function getNextStatus(
 interface ItemStatusDropdownProps {
   orderId: string;
   lineId?: string;
+  // A row that shows several identical lines as one (group-lines.ts): the change goes to every one of them.
+  lineIds?: string[];
   menuItemId: string;
   sizeId: string;
   initialStatus: ItemStatus;
   role: OrderRole;
+  // "2 × Pork Momo": names the dish in the owner's Undo message
+  label?: string;
+  // The dish name, for the screen-reader name of the status control
+  itemName?: string;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -104,10 +108,13 @@ interface ItemStatusDropdownProps {
 export default function ItemStatusDropdown({
   orderId,
   lineId,
+  lineIds,
   menuItemId,
   sizeId,
   initialStatus,
   role,
+  label,
+  itemName,
 }: ItemStatusDropdownProps) {
   const [status, setStatus] = useState<ItemStatus>(initialStatus);
   const [isPending, startTransition] = useTransition();
@@ -118,27 +125,68 @@ export default function ItemStatusDropdown({
     setStatus(initialStatus);
   }, [initialStatus]);
 
+  // One line at a time, so each is checked against the role rules on its own; the first refusal stops the rest.
+  const apply = async (target: ItemStatus): Promise<boolean> => {
+    for (const id of lineIds && lineIds.length > 0 ? lineIds : [lineId]) {
+      const result = await updateItemStatus({
+        order_id: orderId,
+        line_id: id,
+        menu_item_id: menuItemId,
+        size_id: sizeId,
+        status: target,
+      });
+      if (!result.success) {
+        toast.error(result.error ?? "Failed to update status");
+        return false;
+      }
+    }
+    return true;
+  };
+
+  // The owner's Undo: put the dish back where it was, for 10 seconds after a change.
+  const offerUndo = (changedTo: ItemStatus, previous: ItemStatus) => {
+    toast.custom(
+      (t) => (
+        <div
+          className={cn(
+            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
+            t.visible ? "animate-in fade-in" : "opacity-0",
+          )}
+        >
+          <span>{label ? `${label}: ${STATUS_LABELS[changedTo]}` : STATUS_LABELS[changedTo]}</span>
+          <button
+            onClick={() => {
+              toast.dismiss(t.id);
+              setStatus(previous);
+              startTransition(async () => {
+                if (!(await apply(previous))) setStatus(changedTo);
+              });
+            }}
+            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
+          >
+            Undo
+          </button>
+        </div>
+      ),
+      { duration: UNDO_MS },
+    );
+  };
+
   const callUpdate = (newStatus: ItemStatus) => {
     if (newStatus === status) return;
     const prev = status;
     setStatus(newStatus); // optimistic
 
     startTransition(async () => {
-      const result = await updateItemStatus({
-        order_id: orderId,
-        line_id: lineId,
-        menu_item_id: menuItemId,
-        size_id: sizeId,
-        status: newStatus,
-      });
-      if (!result.success) {
-        setStatus(prev); // revert
-        toast.error(result.error ?? "Failed to update status");
+      if (!(await apply(newStatus))) {
+        setStatus(prev); // revert; the next refresh shows which lines did move
+        return;
       }
+      if (role === "restaurant-owner") offerUndo(newStatus, prev);
     });
   };
 
-  // ── Owner: full dropdown ───────────────────────────────────────────────────
+  // ── Owner: pick any of the four statuses ───────────────────────────────────
   if (role === "restaurant-owner") {
     return (
       <Select
@@ -147,8 +195,9 @@ export default function ItemStatusDropdown({
         disabled={isPending}
       >
         <SelectTrigger
+          aria-label={`Status for ${itemName ?? "item"}, currently ${STATUS_LABELS[status]}`}
           className={cn(
-            "h-7 w-[130px] text-xs font-medium px-2.5 gap-1.5 rounded-full border",
+            "h-10 w-[148px] shrink-0 gap-2 rounded-full border px-3.5 text-sm font-semibold",
             TRIGGER_STYLES[status],
             isPending && "opacity-50 pointer-events-none",
           )}
@@ -156,13 +205,11 @@ export default function ItemStatusDropdown({
           <SelectValue />
         </SelectTrigger>
         <SelectContent className="bg-white dark:bg-gray-950">
-          {ALL_STATUSES.map((opt) => (
-            <SelectItem key={opt.value} value={opt.value} className="text-xs">
-              <span className="flex items-center gap-2">
-                <span
-                  className={cn("h-2 w-2 rounded-full", DOT_STYLES[opt.value])}
-                />
-                {opt.label}
+          {ALL_STATUSES.map((s) => (
+            <SelectItem key={s} value={s} className="min-h-11 text-sm">
+              <span className="flex items-center gap-2.5">
+                <span className={cn("h-2.5 w-2.5 rounded-full", DOT_STYLES[s])} />
+                {STATUS_LABELS[s]}
               </span>
             </SelectItem>
           ))}
@@ -183,6 +230,7 @@ export default function ItemStatusDropdown({
       <button
         onClick={() => callUpdate(nextStatus)}
         disabled={isPending}
+        aria-label={itemName ? `${NEXT_BTN_LABELS[nextStatus]}: ${itemName}` : undefined}
         className={cn(
           "h-8 px-3 text-xs font-semibold rounded-full border transition-colors flex items-center gap-1.5",
           NEXT_BTN_STYLES[nextStatus],
@@ -190,7 +238,7 @@ export default function ItemStatusDropdown({
         )}
       >
         {isUrgent && (
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
+          <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse shrink-0" />
         )}
         {isPending ? "…" : NEXT_BTN_LABELS[nextStatus]}
       </button>

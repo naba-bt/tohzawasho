@@ -105,8 +105,10 @@ async function resumableSession(db: Db, sessionId: string): Promise<Resumable> {
 
 export type ResumeOffer =
   | { state: "none" }
-  | { state: "can_resume" }
-  | { state: "waiting"; requestId: string; expiresAt: string };
+  // tableId: the table the old session sat at. The cookie is browser-wide, so a phone that scans another
+  // table's QR gets this offer too; the screen only uses it on its own table's menu.
+  | { state: "can_resume"; tableId: string }
+  | { state: "waiting"; requestId: string; expiresAt: string; tableId: string };
 
 export async function readResumeOffer(cookieToken: string | undefined): Promise<ResumeOffer> {
   const device = await deviceByToken(pool, cookieToken);
@@ -121,7 +123,9 @@ export async function readResumeOffer(cookieToken: string | undefined): Promise<
       WHERE device_id = $1 AND kind = 'resume' AND status = 'pending' AND expires_at > now()`,
     [device.id],
   );
-  if (pending.rows[0]) return { state: "waiting", requestId: pending.rows[0].id, expiresAt: pending.rows[0].expires_at };
+  if (pending.rows[0]) {
+    return { state: "waiting", requestId: pending.rows[0].id, expiresAt: pending.rows[0].expires_at, tableId: old.table_id };
+  }
   const open = await pool.query(
     `SELECT 1 FROM public.table_sessions s
       WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open') AND NOT public.table_session_expired(s)`,
@@ -134,7 +138,7 @@ export async function readResumeOffer(cookieToken: string | undefined): Promise<
       WHERE o.id = $1 AND o.business_id = $2 AND o.table_id = $3 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
     [old.order_id, old.business_id, old.table_id],
   );
-  return tab.rows.length > 0 ? { state: "can_resume" } : { state: "none" };
+  return tab.rows.length > 0 ? { state: "can_resume", tableId: old.table_id } : { state: "none" };
 }
 
 // ---------------------------------------------------------------------------
@@ -148,6 +152,7 @@ export type RequestResumeResult =
       reason:
         | "bad_name"
         | "not_eligible"
+        | "wrong_table"
         | "not_available"
         | "table_unknown"
         | "session_exists"
@@ -157,7 +162,13 @@ export type RequestResumeResult =
         | "too_many_requests";
     };
 
-export async function requestResume(input: { cookieToken: string | undefined; nickname: string }): Promise<RequestResumeResult> {
+// tableId: the table whose menu the guest is on. The cookie says which table was closed; when the guest is
+// looking at another one, asking to reopen the old table is a mistake the phone must not make for them.
+export async function requestResume(input: {
+  cookieToken: string | undefined;
+  nickname: string;
+  tableId?: string;
+}): Promise<RequestResumeResult> {
   const nickname = cleanName(input.nickname);
   if (!nickname) return { ok: false, reason: "bad_name" };
   return withTransaction(async (db): Promise<RequestResumeResult> => {
@@ -165,6 +176,7 @@ export async function requestResume(input: { cookieToken: string | undefined; ni
     if (!device || !device.session_id || device.blocked || (device.role !== "captain" && device.role !== "member")) {
       return { ok: false, reason: "not_eligible" };
     }
+    if (input.tableId !== undefined && input.tableId !== device.table_id) return { ok: false, reason: "wrong_table" };
     const closed = await db.query<{ business_id: string; close_reason: string | null }>(
       `SELECT business_id, close_reason FROM public.table_sessions WHERE id = $1 AND status = 'closed'`,
       [device.session_id],

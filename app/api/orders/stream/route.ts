@@ -3,9 +3,10 @@
 // the request, so a client can only ever receive its own business's orders.
 import { cookies } from "next/headers";
 import { queryOne } from "@/lib/db";
-import { getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
+import { getContextByToken, getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import { subscribeToOrderChanges } from "@/lib/realtime/orderChanges";
 import { coalesce, subscribeToSessionChanges } from "@/lib/realtime/sessionChanges";
+import { subscribeToStationEvents } from "@/lib/realtime/stationEvents";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ async function resolveBusinessId(userId: string): Promise<string | null> {
 
 export async function GET(request: Request) {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const user = token ? await getUserByToken(token) : null;
+  const user = token ? await getContextByToken(token) : null;
   if (!token || !user) return new Response("Unauthorized", { status: 401 });
 
   const businessId = await resolveBusinessId(user.id);
@@ -55,6 +56,15 @@ export async function GET(request: Request) {
         { businessId, kinds: ["table_sessions", "table_access_requests"] },
         () => sessionsChanged.call(),
       );
+      // A station announcement (a batch closed): ids only, and only for the station the account works. The
+      // kitchen hears the kitchen, the bar the bar, the owner both; a waiter hears none.
+      const station = user.role === "kitchen" || user.role === "bar" ? user.role : user.role === "restaurant-owner" ? null : undefined;
+      const unsubscribeStation =
+        station === undefined
+          ? () => {}
+          : subscribeToStationEvents({ businessId, station }, (event) => {
+              write(`event: station\ndata: ${JSON.stringify({ id: event.id, kind: event.kind, station: event.station, batch_id: event.batchId })}\n\n`);
+            });
       // The stream outlives the request that authorised it, so check the session again on every
       // tick: logging out, suspending or rejecting the account, or a password change ends it.
       const keepAlive = setInterval(async () => {
@@ -76,6 +86,7 @@ export async function GET(request: Request) {
         clearInterval(keepAlive);
         sessionsChanged.cancel();
         unsubscribeSessions();
+        unsubscribeStation();
         unsubscribe();
         try {
           controller.close();

@@ -1,13 +1,16 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { motion } from "framer-motion";
-import SelectField from "@/components/ui/SelectField";
-import LocationInput from "@/components/ui/LocationButton";
-import OpeningDaysSelector from "@/components/ui/OpeningDaysSelector";
-import TimeSelector from "@/components/ui/TimeSelector";
-import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  LocationField,
+  OpeningDaysField,
+  OpeningHoursField,
+  SelectBox,
+  TextAreaField,
+  TextField,
+} from "./profile-fields";
 import {
   getProfileData,
   updateProfileData,
@@ -36,6 +39,23 @@ const EMPTY_FORM = {
   description: "",
 };
 
+// The time selects offer "09:00 AM"-style half-hour times. The database can hand back "09:00:00" or
+// "21:30" instead; show those as the matching option so the select does not fall back to its first one
+// (and so saving without touching them does not move the hours to 12:00 AM).
+function toTimeOption(raw: string | undefined, fallback: string): string {
+  const match = raw?.trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+  if (!match) return fallback;
+  let hour = Number(match[1]);
+  const minute = Number(match[2]) < 30 ? "00" : "30";
+  let period = match[3]?.toUpperCase();
+  if (!period) {
+    period = hour >= 12 ? "PM" : "AM";
+    hour = hour % 12 || 12;
+  }
+  if (hour < 1 || hour > 12) return fallback;
+  return `${String(hour).padStart(2, "0")}:${minute} ${period}`;
+}
+
 function profileToForm(data: ProfileData): typeof EMPTY_FORM {
   // Convert business hours to opening days format
   const openingDays = data.business_hours
@@ -49,8 +69,8 @@ function profileToForm(data: ProfileData): typeof EMPTY_FORM {
     email: data.email,
     phoneNumber: data.phone_number,
     openingDays,
-    openingTime: firstHour?.opening_time || "09:00 AM",
-    closingTime: firstHour?.closing_time || "08:00 PM",
+    openingTime: toTimeOption(firstHour?.opening_time, "09:00 AM"),
+    closingTime: toTimeOption(firstHour?.closing_time, "08:00 PM"),
     businessType: data.business_type,
     location: data.location,
     description: data.description,
@@ -100,18 +120,9 @@ export default function AccountInfo({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleChange = (
-    e: React.ChangeEvent<
-      HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-    >
-  ) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
-
-    // Clear error when user starts typing
+  // One setter for every field; typing clears that field's error.
+  const setField = (name: keyof typeof EMPTY_FORM, value: string) => {
+    setFormData((prev) => ({ ...prev, [name]: value }));
     if (errors[name]) {
       setErrors((prev) => ({ ...prev, [name]: "" }));
     }
@@ -145,10 +156,6 @@ export default function AccountInfo({
     }
   };
 
-  const handleMapClick = () => {
-    // Map popup logic can go here
-  };
-
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
 
@@ -163,7 +170,7 @@ export default function AccountInfo({
     }
 
     if (!formData.businessType) {
-      newErrors.businessType = "Please select a business type";
+      newErrors.businessType = "Choose a business type";
     }
 
     if (!formData.location.trim()) {
@@ -171,7 +178,7 @@ export default function AccountInfo({
     }
 
     if (formData.openingDays.length === 0) {
-      newErrors.openingDays = "Please select at least one opening day";
+      newErrors.openingDays = "Choose at least one opening day";
     }
 
     setErrors(newErrors);
@@ -215,7 +222,7 @@ export default function AccountInfo({
       const result = await updateProfileData(updateData);
 
       if (result.success) {
-        toast.success("Profile updated successfully!");
+        toast.success("Profile saved");
         // Reload data to get updated values
         const refreshResult = await getProfileData();
         if (refreshResult.success && refreshResult.data) {
@@ -234,34 +241,7 @@ export default function AccountInfo({
 
   const handleCancel = () => {
     if (originalData) {
-      // Convert business hours back to form format
-      const openingDays = originalData.business_hours
-        .filter((hour) => !hour.is_closed)
-        .map((hour) => {
-          const dayMap: { [key: string]: string } = {
-            monday: "Mon",
-            tuesday: "Tue",
-            wednesday: "Wed",
-            thursday: "Thu",
-            friday: "Fri",
-            saturday: "Sat",
-            sunday: "Sun",
-          };
-          return dayMap[hour.day_of_week] || hour.day_of_week;
-        });
-
-      const firstHour = originalData.business_hours[0];
-
-      setFormData({
-        email: originalData.email,
-        phoneNumber: originalData.phone_number,
-        openingDays,
-        openingTime: firstHour?.opening_time || "09:00 AM",
-        closingTime: firstHour?.closing_time || "08:00 PM",
-        businessType: originalData.business_type,
-        location: originalData.location,
-        description: originalData.description,
-      });
+      setFormData(profileToForm(originalData));
     }
     setErrors({});
   };
@@ -270,122 +250,107 @@ export default function AccountInfo({
     { value: "restaurant", label: "Restaurant" },
     { value: "cafe", label: "Café" },
     { value: "bakery", label: "Bakery" },
-    { value: "food_truck", label: "Food Truck" },
+    { value: "food_truck", label: "Food truck" },
     { value: "bar", label: "Bar" },
     { value: "other", label: "Other" },
   ];
 
   if (loading) {
-    return (
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        className="border-primary border-2 p-6 rounded-lg"
-      >
-        <div className="flex items-center justify-center h-64">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-        </div>
-      </motion.div>
-    );
+    return <AccountInfoSkeleton />;
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      className="border-primary border-2 p-6 rounded-lg"
-    >
-      <form
-        onSubmit={handleSubmit}
-        className="grid grid-cols-1 md:grid-cols-2 gap-6"
-      >
-        <InputField
+    <div className="rounded-xl border bg-background p-4 shadow-sm sm:p-6">
+      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+        <TextField
           type="email"
-          placeholder="Enter your business email"
           label="Email"
-          name="email"
+          placeholder="Your business email"
+          autoComplete="email"
           value={formData.email}
-          onChange={handleChange}
+          onValueChange={(v) => setField("email", v)}
           error={errors.email}
-          className="col-span-2"
         />
-        <InputField
+        <TextField
           type="tel"
+          label="Phone number"
           placeholder="+975-17-xxx-xxx"
-          label="Phone Number"
-          name="phoneNumber"
+          autoComplete="tel"
           value={formData.phoneNumber}
-          onChange={handleChange}
+          onValueChange={(v) => setField("phoneNumber", v)}
           error={errors.phoneNumber}
-          className="col-span-2"
         />
-        <div className="col-span-2">
-          <OpeningDaysSelector
-            selectedDays={formData.openingDays}
-            onChange={handleDaySelection}
-            onPresetSelect={handlePresetDays}
-            error={errors.openingDays}
-          />
-        </div>
-        <div className="grid grid-cols-2 col-span-2 gap-4">
-          <TimeSelector
-            label="Opening Time"
-            name="openingTime"
-            value={formData.openingTime}
-            onChange={handleChange}
-          />
-          <TimeSelector
-            label="Closing Time"
-            name="closingTime"
-            value={formData.closingTime}
-            onChange={handleChange}
-          />
-        </div>
-        <SelectField
-          label="Business Type"
-          name="businessType"
+        <OpeningDaysField
+          selected={formData.openingDays}
+          onToggle={handleDaySelection}
+          onPreset={handlePresetDays}
+          error={errors.openingDays}
+        />
+        <OpeningHoursField
+          opens={formData.openingTime}
+          closes={formData.closingTime}
+          onOpensChange={(v) => setField("openingTime", v)}
+          onClosesChange={(v) => setField("closingTime", v)}
+        />
+        <SelectBox
+          label="Business type"
           value={formData.businessType}
-          onChange={handleChange}
+          onValueChange={(v) => setField("businessType", v)}
           options={businessTypeOptions}
-          placeholder="Select Business Type"
+          placeholder="Choose a business type"
           error={errors.businessType}
-          className="col-span-2"
         />
-        <div className="col-span-2">
-          <LocationInput
-            value={formData.location}
-            onChange={handleChange}
-            onMapClick={handleMapClick}
-            error={errors.location}
-          />
-        </div>
-        <div className="col-span-2">
-          <label className="text-text font-normal block mb-2 md:mb-3">
-            Description
-          </label>
-          <textarea
-            name="description"
-            placeholder="Enter your business description"
-            value={formData.description}
-            onChange={handleChange}
-            rows={4}
-            className="w-full px-4 py-3 rounded-lg border border-text/40 focus:outline-none focus:border-primary resize-none"
-          />
-        </div>
-        <div className="col-span-2 flex justify-between mt-4">
+        <LocationField
+          value={formData.location}
+          onValueChange={(v) => setField("location", v)}
+          error={errors.location}
+        />
+        <TextAreaField
+          label="Description"
+          placeholder="Tell guests about your restaurant"
+          value={formData.description}
+          onValueChange={(v) => setField("description", v)}
+        />
+        <div className="flex justify-between gap-3 pt-2">
           <Button
             variant="outline"
             type="button"
             onClick={handleCancel}
             disabled={saving}
           >
-            Cancel
+            Discard changes
           </Button>
           <Button type="submit" disabled={saving}>
-            {saving ? "Saving..." : "Save Changes"}
+            {saving ? "Saving..." : "Save profile"}
           </Button>
         </div>
       </form>
-    </motion.div>
+    </div>
+  );
+}
+
+// Same shape as the form: seven labelled fields and the two buttons.
+export function AccountInfoSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      className="space-y-6 rounded-xl border bg-background p-4 shadow-sm sm:p-6"
+    >
+      <span className="sr-only">Loading profile</span>
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className="space-y-2">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-11 w-full" />
+        </div>
+      ))}
+      <div className="space-y-2">
+        <Skeleton className="h-4 w-24" />
+        <Skeleton className="h-24 w-full" />
+      </div>
+      <div className="flex justify-between">
+        <Skeleton className="h-11 w-32" />
+        <Skeleton className="h-11 w-28" />
+      </div>
+    </div>
   );
 }

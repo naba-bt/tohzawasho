@@ -13,7 +13,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const body = await readJson(request, z.object({ nickname }).strict());
   if (!body.ok) return body.response;
   try {
-    return fromResult(await requestJoin({ ...table, nickname: body.data.nickname, cookieToken: tableCookie(request) }));
+    return fromResult(await requestJoin({ ...table, nickname: body.data.nickname, cookieToken: await tableCookie(request, table.tableId) }), request.headers.has("X-Table-Id") ? table.tableId : undefined);
   } catch (error) {
     return failed(error);
   }

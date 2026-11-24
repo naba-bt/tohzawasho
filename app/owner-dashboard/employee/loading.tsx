@@ -1,5 +1,5 @@
-import { EmployeeLoading } from "@/components/ui/dashboard-loading";
+import { EmployeeSkeleton } from "@/components/employee/employee-skeleton";
 
 export default function Loading() {
-  return <EmployeeLoading />;
+  return <EmployeeSkeleton />;
 }
