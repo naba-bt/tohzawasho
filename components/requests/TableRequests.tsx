@@ -22,7 +22,7 @@ import {
   type SessionActionResult,
   type SessionBoard,
 } from "@/lib/actions/session/actions";
-import { setCustomerOrdering } from "@/lib/actions/settings/actions";
+import { setOrderingPaused } from "@/lib/actions/settings/actions";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AlarmItem } from "@/lib/utils/alarm";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
@@ -209,7 +209,7 @@ export default function TableRequests({
               void answer(
                 "pause",
                 async () => {
-                  const result = await setCustomerOrdering({ paused: !board.orderingPaused });
+                  const result = await setOrderingPaused(!board.orderingPaused);
                   return result.success
                     ? { success: true as const, data: {} }
                     : { success: false as const, error: result.error ?? "Failed to save" };

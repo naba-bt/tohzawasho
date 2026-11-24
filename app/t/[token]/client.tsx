@@ -21,7 +21,6 @@ import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderB
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
-import { useOrderList } from "@/components/customer-menu/useOrderList";
 import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
 import { lineToStep } from "@/components/customer-menu/tableSessionApi";
 import {
@@ -90,13 +89,13 @@ export default function CustomerMenuClient({
     [transformed.sections, soldOutIds],
   );
 
-  // Where guests can send orders from their phones the list is the table's shared one (the server
-  // keeps it); otherwise it is a list kept on this phone to show the server.
+  // Where the platform has switched ordering from phones on for this restaurant, the list is the table's shared
+  // one (the server keeps it). Where it has not, the menu is view-only: no + buttons, no list, no order bar.
   const orderingEnabled = liveOrdering ? liveOrdering.enabled : menuData.restaurant.ordering_enabled === true;
   const orderingPaused = orderingEnabled && liveOrdering?.paused === true;
-  const ownList = useOrderList(token, menuItems);
-  const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
-  const order = orderingEnabled ? tableList : ownList;
+  const order = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
+  // The table's list and order bar exist only while ordering is on.
+  const showList = orderingEnabled && hasList(order);
   const [orderOpen, setOrderOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -432,6 +431,7 @@ export default function CustomerMenuClient({
   const dishProps = (item: MenuItem) => ({
     item,
     qty: order.qtyByItem.get(item.id) ?? 0,
+    canOrder: orderingEnabled,
     onSelect: openItem,
     onAdd: addOne,
     onChange: changeQty,
@@ -742,7 +742,7 @@ export default function CustomerMenuClient({
             Ordering is paused, please ask the owner. You can still look at the menu.
           </p>
         )}
-        <main className={cn("px-4", hasList(order) ? "pb-24" : "pb-6")}>
+        <main className={cn("px-4", showList ? "pb-24" : "pb-6")}>
           {isSearching ? (
             <section aria-live="polite" className="pt-4">
               <h2 className="text-sm text-stone-600">
@@ -837,7 +837,7 @@ export default function CustomerMenuClient({
 
         <footer className="mt-6 border-t border-stone-200 px-4 py-8 text-center">
           <p className="text-sm text-stone-600">Thank you for dining with us.</p>
-          <p className={cn("mt-4 text-xs text-stone-400", hasList(order) && "pb-20")}>
+          <p className={cn("mt-4 text-xs text-stone-400", showList && "pb-20")}>
             Toh Zawa Sho · Powered by NabaTech
           </p>
         </footer>
@@ -845,26 +845,26 @@ export default function CustomerMenuClient({
 
       {orderingEnabled && (
         <>
-          <TableStatusBar order={tableList} />
-          <TableGate order={tableList} tableNumber={tableNumber} />
+          <TableStatusBar order={order} />
+          <TableGate order={order} tableNumber={tableNumber} />
+          <OrderBar
+            order={order}
+            orderingEnabled={orderingEnabled}
+            gstRate={menuData.restaurant.gst_rate}
+            serviceChargeRate={menuData.restaurant.service_charge_rate}
+            onOpen={() => setOrderOpen(true)}
+          />
+          <OrderSheet
+            order={order}
+            tableNumber={tableNumber}
+            orderingEnabled={orderingEnabled}
+            gstRate={menuData.restaurant.gst_rate}
+            serviceChargeRate={menuData.restaurant.service_charge_rate}
+            open={orderOpen}
+            onOpenChange={setOrderOpen}
+          />
         </>
       )}
-      <OrderBar
-        order={order}
-        orderingEnabled={orderingEnabled}
-        gstRate={menuData.restaurant.gst_rate}
-        serviceChargeRate={menuData.restaurant.service_charge_rate}
-        onOpen={() => setOrderOpen(true)}
-      />
-      <OrderSheet
-        order={order}
-        tableNumber={tableNumber}
-        orderingEnabled={orderingEnabled}
-        gstRate={menuData.restaurant.gst_rate}
-        serviceChargeRate={menuData.restaurant.service_charge_rate}
-        open={orderOpen}
-        onOpenChange={setOrderOpen}
-      />
       <CategorySheet
         open={categoriesOpen}
         onOpenChange={setCategoriesOpen}
@@ -888,6 +888,7 @@ export default function CustomerMenuClient({
         item={selectedItem}
         onClose={() => setSelectedItem(null)}
         returnFocusRef={openerRef}
+        canOrder={orderingEnabled}
         onAdd={(item, size, qty, note) => order.add(item.id, size, qty, note)}
       />
     </div>

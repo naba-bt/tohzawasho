@@ -275,12 +275,13 @@ export async function updateStationSettings(settings: {
 }
 
 // ---------------------------------------------------------------------------
-// Customer ordering (plan 7.11): the owner's two switches
+// Customer ordering (plan 7.11): whether the restaurant has the feature is the super admin's switch
+// (`setRestaurantCustomerOrdering` in lib/actions/admin/actions.ts); the owner only pauses and resumes it
 // ---------------------------------------------------------------------------
 
 export type CustomerOrdering = { enabled: boolean; paused: boolean };
 
-/** Whether guests can order from their phones, and whether it is paused. Owner only. */
+/** Whether the platform has switched ordering from guests' phones on for this restaurant, and whether the owner paused it. Owner only. */
 export async function getCustomerOrdering(): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
   try {
     const access = await requireRole(OWNER_ONLY);
@@ -299,36 +300,26 @@ export async function getCustomerOrdering(): Promise<{ success: boolean; data?: 
 }
 
 /**
- * Turns customer ordering on or off for the restaurant, or pauses and resumes it (plan 7.11). Off: the whole
- * feature is invisible to guests. Paused: guests can look at the menu, nothing new reaches the kitchen, and the
- * owner can still answer, order and take payment. Open tables keep their lists and can still pay and take back
- * what they sent. Turning it on also clears an old pause, so "On" means on. Owner only.
+ * The owner's one switch for customer ordering: pause it for a rush, or resume (plan 7.11). Paused: guests can look
+ * at the menu, nothing new reaches the kitchen, and the owner can still answer, order and take payment. Open tables
+ * keep their lists and can still pay and take back what they sent. Whether the restaurant HAS the feature at all is
+ * the super admin's decision, so this refuses while it is not switched on for the restaurant. Owner only.
  */
-export async function setCustomerOrdering(change: {
-  enabled?: boolean;
-  paused?: boolean;
-}): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
+export async function setOrderingPaused(
+  paused: boolean,
+): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
   try {
     const access = await requireRole(OWNER_ONLY);
     if (!access.ok) return { success: false, error: access.error };
-    if (
-      (change.enabled !== undefined && typeof change.enabled !== "boolean") ||
-      (change.paused !== undefined && typeof change.paused !== "boolean") ||
-      (change.enabled === undefined && change.paused === undefined)
-    ) {
-      return { success: false, error: "Choose on, off, pause or resume" };
-    }
-    const paused = change.paused ?? (change.enabled === true ? false : undefined);
+    if (typeof paused !== "boolean") return { success: false, error: "Choose pause or resume" };
     const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
-      `INSERT INTO public.business_settings (business_id, customer_ordering_enabled, ordering_paused)
-       VALUES ($1, coalesce($2::boolean, false), coalesce($3::boolean, false))
-       ON CONFLICT (business_id) DO UPDATE
-         SET customer_ordering_enabled = coalesce($2::boolean, public.business_settings.customer_ordering_enabled),
-             ordering_paused = coalesce($3::boolean, public.business_settings.ordering_paused),
-             updated_at = now()
+      `UPDATE public.business_settings
+          SET ordering_paused = $2, updated_at = now()
+        WHERE business_id = $1 AND customer_ordering_enabled
        RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
-      [access.businessId, change.enabled ?? null, paused ?? null],
+      [access.businessId, paused],
     );
+    if (!rows[0]) return { success: false, error: "Ordering from phones is not switched on for your restaurant" };
     // The cached customer menu carries the setting it was built with, and open menus read it through the
     // availability cache: both are dropped so guests see the change within seconds, not 15 minutes.
     revalidateTag(`menu-${access.businessId}`, { expire: 0 });
@@ -337,7 +328,7 @@ export async function setCustomerOrdering(change: {
     revalidatePath("/owner-dashboard/order");
     return { success: true, data: { enabled: rows[0].enabled, paused: rows[0].paused } };
   } catch (error) {
-    console.error("Error updating customer ordering:", error);
+    console.error("Error pausing customer ordering:", error);
     return { success: false, error: "Failed to save the customer ordering setting" };
   }
 }

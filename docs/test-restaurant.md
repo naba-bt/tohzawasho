@@ -33,8 +33,9 @@ in your password manager. **Never put the login in the repository, in a chat or 
 5. **Make the staff logins.** As the owner, open *Staff* and create a **kitchen** and a **bar** login. Use these on two
    other phones. (The bar login is offered only when the server's `app/.env` has `BAR_ROLE_ENABLED=true`. If it is not
    there, create the kitchen login and ask before switching the bar role on for everyone.)
-6. **Turn the features on.** In *Settings*: **Ordering from guests' phones: On**. Leave it on: only you hold this
-   restaurant's QR links.
+6. **Turn the features on.** Customer ordering is switched on by a **super admin**, not by the owner: in the super
+   admin dashboard open *Restaurants* and press **Enable ordering** on the TEST restaurant. The owner's *Settings* then
+   shows **Ordering from guests' phones** with the Pause button. Leave it on: only you hold this restaurant's QR links.
 
 Keep four things written down in your password manager: the owner login, the kitchen login, the bar login, and the
 four QR links.

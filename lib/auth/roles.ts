@@ -8,6 +8,8 @@
 import { getCurrentUserContext } from "@/lib/auth/business";
 
 export const OWNER_ONLY = ["restaurant-owner"] as const;
+/** Platform-level decisions (which restaurants get which features). A super admin has no business of their own. */
+export const SUPER_ADMIN_ONLY = ["super-admin"] as const;
 /** Staff ordering: the owner and, where a restaurant has one, a waiter (as the order page does today). */
 export const OWNER_OR_WAITER = ["restaurant-owner", "waiter"] as const;
 

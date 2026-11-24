@@ -27,9 +27,12 @@ import {
   ChefHat,
   Wine,
   Ban,
+  Smartphone,
 } from "lucide-react";
 import { RestaurantsLoading } from "@/components/ui/dashboard-loading";
 import { RestaurantsError } from "@/components/ui/dashboard-error";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { setRestaurantCustomerOrdering } from "@/lib/actions/admin/actions";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,6 +53,10 @@ interface Restaurant {
   logo?: string | null;
   description?: string | null;
   coverPhoto?: string | null;
+  /** The restaurant's business id (what the per-restaurant features are keyed by); null before setup. */
+  businessId: string | null;
+  /** Whether guests can order from their phones at this restaurant. Only a super admin changes this. */
+  customerOrdering: boolean;
 }
 
 export default function RestaurantsPage() {
@@ -176,6 +183,27 @@ export default function RestaurantsPage() {
       console.error("Error updating restaurant status:", err);
       alert("Failed to update restaurant status. Please try again.");
     }
+  };
+
+  // Customer ordering: the restaurant being asked about (to confirm) and the one being saved.
+  const [orderingTarget, setOrderingTarget] = useState<Restaurant | null>(null);
+  const [orderingSaving, setOrderingSaving] = useState(false);
+
+  const confirmCustomerOrdering = async () => {
+    const target = orderingTarget;
+    if (!target?.businessId) return;
+    const enabled = !target.customerOrdering;
+    setOrderingSaving(true);
+    const result = await setRestaurantCustomerOrdering(target.businessId, enabled);
+    setOrderingSaving(false);
+    if (!result.success) {
+      alert(result.error ?? "Failed to update customer ordering. Please try again.");
+      return;
+    }
+    setRestaurants((prev) =>
+      prev.map((r) => (r.id === target.id ? { ...r, customerOrdering: enabled } : r)),
+    );
+    setOrderingTarget(null);
   };
 
   const filteredRestaurants = restaurants
@@ -397,11 +425,32 @@ export default function RestaurantsPage() {
                         <Badge className={getStatusColor(restaurant.status)}>
                           {restaurant.status}
                         </Badge>
+                        <Badge
+                          className={
+                            restaurant.customerOrdering
+                              ? "bg-blue-100 text-blue-800"
+                              : "bg-gray-100 text-gray-600"
+                          }
+                        >
+                          Ordering {restaurant.customerOrdering ? "on" : "off"}
+                        </Badge>
                       </div>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2">
+                    {restaurant.businessId && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setOrderingTarget(restaurant)}
+                      >
+                        <Smartphone className="h-4 w-4 mr-2" />
+                        {restaurant.customerOrdering
+                          ? "Disable ordering"
+                          : "Enable ordering"}
+                      </Button>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="outline" size="sm">
@@ -471,6 +520,25 @@ export default function RestaurantsPage() {
           ))
         )}
       </div>
+
+      <ConfirmDialog
+        open={orderingTarget !== null}
+        title={
+          orderingTarget?.customerOrdering
+            ? `Disable customer ordering for ${orderingTarget.businessName}?`
+            : `Enable customer ordering for ${orderingTarget?.businessName}?`
+        }
+        description={
+          orderingTarget?.customerOrdering
+            ? "Guests will only be able to view the menu: no adding dishes and no sending orders from their phones. Staff can still take orders and payments themselves. The owner cannot turn this back on."
+            : "Guests at this restaurant will be able to build a list and send orders from their phones. The owner answers each table's first order."
+        }
+        confirmLabel={orderingTarget?.customerOrdering ? "Disable" : "Enable"}
+        destructive={orderingTarget?.customerOrdering === true}
+        isPending={orderingSaving}
+        onCancel={() => setOrderingTarget(null)}
+        onConfirm={confirmCustomerOrdering}
+      />
     </div>
   );
 }
