@@ -37,7 +37,9 @@ export type BulkGroup = {
   first: QueueLine;
   lines: QueueLine[];
   quantity: number;
-  tables: Array<{ table_number: string; quantity: number }>;
+  // Each table's quantity and its own note(s) ("no chilli for this table"), so the card can show an instruction the
+  // grouping would otherwise hide. A table's notes are its orders' distinct, nonempty special notes.
+  tables: Array<{ table_number: string; quantity: number; notes: string[] }>;
   since: string;
 };
 
@@ -107,14 +109,20 @@ function toGroups(buckets: Array<[string, QueueLine[]]>): { bulk: BulkGroup[]; s
       single.push(...group);
       continue;
     }
-    const tables = new Map<string, number>();
-    for (const l of group) tables.set(l.table_number, (tables.get(l.table_number) ?? 0) + l.quantity);
+    const tables = new Map<string, { quantity: number; notes: string[] }>();
+    for (const l of group) {
+      const entry = tables.get(l.table_number) ?? { quantity: 0, notes: [] };
+      entry.quantity += l.quantity;
+      const note = l.special_note?.trim();
+      if (note && !entry.notes.includes(note)) entry.notes.push(note);
+      tables.set(l.table_number, entry);
+    }
     bulk.push({
       key,
       first: group[0],
       lines: group,
       quantity: group.reduce((n, l) => n + l.quantity, 0),
-      tables: [...tables].map(([table_number, quantity]) => ({ table_number, quantity })),
+      tables: [...tables].map(([table_number, { quantity, notes }]) => ({ table_number, quantity, notes })),
       since: oldest(group.map(sinceOf)),
     });
   }

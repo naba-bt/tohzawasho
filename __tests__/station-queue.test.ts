@@ -83,7 +83,10 @@ describe("bulk groups", () => {
     expect(item.kind).toBe("bulk");
     if (item.kind !== "bulk") return;
     expect(item.group.quantity).toBe(5);
-    expect(item.group.tables).toEqual([{ table_number: "T1", quantity: 2 }, { table_number: "T2", quantity: 3 }]);
+    expect(item.group.tables).toEqual([
+      { table_number: "T1", quantity: 2, notes: [] },
+      { table_number: "T2", quantity: 3, notes: [] },
+    ]);
     expect(item.group.since).toBe(ago(4 * MIN)); // as old as its oldest line
   });
 
@@ -193,5 +196,79 @@ describe("words", () => {
     expect(tableLabel("Garden 3")).toBe("Garden 3");
     expect(dishName({ item_name: "Pork Momo", size_name: "Regular" })).toBe("Pork Momo");
     expect(dishName({ item_name: "Pork Momo", size_name: "Large" })).toBe("Pork Momo (Large)");
+  });
+});
+
+// The bulk card used to show only the dish's own note, so a table's instruction ("no chilli for this table") vanished
+// when its dish was grouped with another table's. Every table now carries its notes behind its quantity.
+describe("a table's own note on a bulk card", () => {
+  const bulkOf = (lines: QueueLine[], column: "new" | "preparing") => {
+    if (column === "new") {
+      const item = newQueue(lines)[0];
+      return item.kind === "bulk" ? item.group : undefined;
+    }
+    return preparingQueue(lines).bulk[0];
+  };
+  const started = (over: Partial<QueueLine>) => ({ status: "preparing" as const, preparing_started_at: ago(MIN), ...over });
+
+  for (const column of ["new", "preparing"] as const) {
+    const make = (over: Partial<QueueLine>) => line(column === "new" ? over : started(over));
+
+    it(`${column}: shows each table's different note next to that table's quantity`, () => {
+      const group = bulkOf(
+        [
+          make({ order_id: "o1", table_number: "T1", quantity: 2, special_note: "No chilli for this table" }),
+          make({ order_id: "o2", table_number: "T2", quantity: 3, special_note: "Extra chilli" }),
+        ],
+        column,
+      );
+      expect(group?.tables).toEqual([
+        { table_number: "T1", quantity: 2, notes: ["No chilli for this table"] },
+        { table_number: "T2", quantity: 3, notes: ["Extra chilli"] },
+      ]);
+    });
+
+    it(`${column}: still shows the note when two tables have the same nonempty note`, () => {
+      const group = bulkOf(
+        [
+          make({ order_id: "o1", table_number: "T1", special_note: "Allergy: peanuts" }),
+          make({ order_id: "o2", table_number: "T2", special_note: "Allergy: peanuts" }),
+        ],
+        column,
+      );
+      expect(group?.tables.map((t) => t.notes)).toEqual([["Allergy: peanuts"], ["Allergy: peanuts"]]);
+    });
+
+    it(`${column}: a table with no note has none, next to a table that has one`, () => {
+      const group = bulkOf(
+        [
+          make({ order_id: "o1", table_number: "T1", special_note: null }),
+          make({ order_id: "o2", table_number: "T2", special_note: "Less salt" }),
+          make({ order_id: "o3", table_number: "T3", special_note: "   " }),
+        ],
+        column,
+      );
+      expect(group?.tables).toEqual([
+        { table_number: "T1", quantity: 1, notes: [] },
+        { table_number: "T2", quantity: 1, notes: ["Less salt"] },
+        { table_number: "T3", quantity: 1, notes: [] },
+      ]);
+    });
+  }
+
+  it("keeps both notes when two orders share a table number, and does not repeat one that is the same", () => {
+    const group = bulkOf(
+      [
+        line({ order_id: "o1", table_number: "T1", special_note: "No chilli" }),
+        line({ order_id: "o2", table_number: "T1", special_note: "No chilli" }),
+        line({ order_id: "o3", table_number: "T1", special_note: "Extra rice" }),
+        line({ order_id: "o4", table_number: "T2" }),
+      ],
+      "new",
+    );
+    expect(group?.tables).toEqual([
+      { table_number: "T1", quantity: 3, notes: ["No chilli", "Extra rice"] },
+      { table_number: "T2", quantity: 1, notes: [] },
+    ]);
   });
 });
