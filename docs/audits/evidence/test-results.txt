@@ -1,0 +1,68 @@
+Ordering audit verification — deployed source 41ec240
+Original locked dependencies; database harness uses disposable PostgreSQL 17.
+
+tzs-audit-unit.log
+
+> tho-zawa-sho@0.1.0 test
+> vitest run
+
+
+ RUN  v5.0.5 /private/tmp/tzs-audit-41ec240
+
+
+ Test Files  46 passed | 18 skipped (64)
+      Tests  475 passed | 431 skipped (906)
+   Start at  16:09:19
+   Duration  1.28s (transform 45%, import 40%, tests 10%, worker 4%)
+
+    Isolate  64 workers spawned · ~83ms startup each (spawn + environment, per file)
+             at least ~507ms faster with isolate: false — reuses workers across files instead of one per file
+
+
+tzs-audit-db.log
+
+> tho-zawa-sho@0.1.0 test:db
+> node scripts/test-db.mjs
+
+
+ RUN  v5.0.5 /private/tmp/tzs-audit-41ec240
+
+(node:28309) DeprecationWarning: Calling client.query() when the client is already executing a query is deprecated and will be removed in pg@9.0. Use async/await or an external async flow control mechanism instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+ Test Files  18 passed (18)
+      Tests  431 passed (431)
+   Start at  16:09:24
+   Duration  9.97s (tests 99%, import 1%)
+
+
+tzs-audit-repros.log
+
+> tho-zawa-sho@0.1.0 test:db
+> node scripts/test-db.mjs audit-
+
+
+ RUN  v5.0.5 /private/tmp/tzs-audit-41ec240
+
+
+ Test Files  3 passed (3)
+      Tests  6 passed (6)
+   Start at  16:10:46
+   Duration  510ms (tests 88%, transform 6%, import 5%, worker 1%)
+
+
+tzs-audit-move.log
+
+> tho-zawa-sho@0.1.0 test:db
+> node scripts/test-db.mjs audit-move
+
+
+ RUN  v5.0.5 /private/tmp/tzs-audit-41ec240
+
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  16:12:34
+   Duration  346ms (tests 78%, import 15%, transform 7%, worker 1%)
+
+
