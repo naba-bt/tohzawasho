@@ -337,7 +337,7 @@ export default function PaymentDialog({
     const e: Record<string, string> = {};
 
     participants.forEach((participant, index) => {
-      if (!participant.phone_number.trim())
+      if (participant.bank_name !== "Cash" && !participant.phone_number.trim())
         e[`participant-${index}-phone`] = "Phone number is required";
       if (!participant.bank_name)
         e[`participant-${index}-bank`] = "Payment method is required";

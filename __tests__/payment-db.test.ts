@@ -402,4 +402,102 @@ suite("recording a payment (real database)", () => {
       }
     });
   });
+  // The dialog works the split out; the server must not take its word for it (audit F08, issue #118).
+  describe("a split whose payers do not follow from the bill", () => {
+    const KEY_MOMO = `${MOMO}::${MOMO_R}`;
+    const KEY_SUJA = `${SUJA}::${SUJA_R}`;
+    const item = (key: string, name: string, quantity: number, over: Record<string, unknown> = {}) => {
+      const [menu_item_id, size_id] = key.split("::");
+      return { selection_id: key, menu_item_id, size_id, item_name: name, size_name: "Regular", unit_price: 100, quantity, subtotal: 100 * quantity, ...over };
+    };
+    const split = (order: { total: number }, strategy: "equal" | "by_item" | "percentage", people: Array<Record<string, unknown>>) => ({
+      paymentMode: "split_bill" as const,
+      splitStrategy: strategy,
+      participants: people.map((over, i) => participant(Number(over.amount), { person_index: i + 1, ...over })),
+      header: { phone_number: "17123456", journal_number: null, bank_name: null },
+    });
+    const refusedAndUnchanged = async (orderId: string, result: Awaited<ReturnType<typeof pay>>, message: RegExp) => {
+      expect(result).toMatchObject({ ok: false, code: "invalid", error: expect.stringMatching(message) });
+      expect(await orderStatus(orderId)).toBe("pending");
+      expect(await paymentCount()).toBe(0);
+    };
+
+    it("records a by-item split that gives every item to one payer, as the dialog sends it", async () => {
+      const order = await served([momo(2), suja(1)]);
+      const total = Number(order.total); // 300 + 5% + 10%
+      const first = Math.round(total * (200 / 300) * 100) / 100;
+      const result = await pay(order, split(order, "by_item", [
+        { amount: first, selected_items: [item(KEY_MOMO, "Pork Momo", 2)] },
+        { amount: Math.round((total - first) * 100) / 100, selected_items: [item(KEY_SUJA, "Suja", 1)] },
+      ]));
+      expect(result).toMatchObject({ ok: true });
+      expect(await orderStatus(order.id)).toBe("completed");
+    });
+
+    it("refuses a by-item split that names a dish that is not on the bill", async () => {
+      const order = await served([momo(2), suja(1)]);
+      const total = Number(order.total);
+      const forged = "99999999-0000-0000-0000-000000000009";
+      const result = await pay(order, split(order, "by_item", [
+        { amount: total / 2, selected_items: [item(KEY_MOMO, "Pork Momo", 2)] },
+        { amount: total / 2, selected_items: [item(`${forged}::${SUJA_R}`, "Suja", 1)] },
+      ]));
+      await refusedAndUnchanged(order.id, result, /not all on this bill/);
+    });
+
+    it("refuses a by-item split that hands out more portions than were ordered, or leaves some with nobody", async () => {
+      const order = await served([momo(2), suja(1)]);
+      const total = Number(order.total);
+      const over = await pay(order, split(order, "by_item", [
+        { amount: total / 2, selected_items: [item(KEY_MOMO, "Pork Momo", 2)] },
+        { amount: total / 2, selected_items: [item(KEY_MOMO, "Pork Momo", 1), item(KEY_SUJA, "Suja", 1)] },
+      ]));
+      await refusedAndUnchanged(order.id, over, /exactly one payer/);
+      const short = await pay(order, split(order, "by_item", [
+        { amount: total / 2, selected_items: [item(KEY_MOMO, "Pork Momo", 1)] },
+        { amount: total / 2, selected_items: [item(KEY_SUJA, "Suja", 1)] },
+      ]));
+      await refusedAndUnchanged(order.id, short, /exactly one payer/);
+    });
+
+    it("refuses amounts that add up to the bill but do not follow the split", async () => {
+      const order = await served([momo(2), suja(1)]);
+      const total = Number(order.total);
+      const equal = await pay(order, split(order, "equal", [{ amount: total - 1 }, { amount: 1 }]));
+      await refusedAndUnchanged(order.id, equal, /do not match how the bill was split/);
+      const percent = await pay(order, split(order, "percentage", [{ amount: total - 1, percentage: 50 }, { amount: 1, percentage: 50 }]));
+      await refusedAndUnchanged(order.id, percent, /do not match how the bill was split/);
+    });
+
+    it("refuses percentages that do not total 100, and a mode and strategy that disagree", async () => {
+      const order = await served([momo(2), suja(1)]);
+      const total = Number(order.total);
+      const percent = await pay(order, split(order, "percentage", [{ amount: total / 2, percentage: 30 }, { amount: total / 2, percentage: 30 }]));
+      await refusedAndUnchanged(order.id, percent, /Percentages must total 100/);
+      const mismatch = await pay(order, { paymentMode: "pay_all", splitStrategy: "equal" });
+      await refusedAndUnchanged(order.id, mismatch, /cannot be split/);
+    });
+
+    it("refuses a by-item split of a bill where one dish has two prices, and still takes an equal split", async () => {
+      // the same dish and size twice on one bill, the second at a new price
+      const order = await place([momo(1), { ...momo(1), unit_price: 200 }, suja(1)]);
+      await setAll(order.id, "served");
+      const total = Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [order.id])).rows[0].total);
+      const result = await pay({ id: order.id, total }, split({ total }, "by_item", [
+        { amount: 1, selected_items: [item(KEY_MOMO, "Pork Momo", 2)] },
+        { amount: Math.round((total - 1) * 100) / 100, selected_items: [item(KEY_SUJA, "Suja", 1)] },
+      ]));
+      await refusedAndUnchanged(order.id, result, /two different prices, so it cannot be split by item/);
+      const half = Math.round((total / 2) * 100) / 100;
+      const equal = await pay({ id: order.id, total }, split({ total }, "equal", [{ amount: half }, { amount: Math.round((total - half) * 100) / 100 }]));
+      expect(equal).toMatchObject({ ok: true });
+    });
+
+    it("does not need a phone number for cash", async () => {
+      const order = await served();
+      const result = await pay(order, { participants: [participant(Number(order.total), { phone_number: "" })], header: { phone_number: null, journal_number: null, bank_name: "Cash" } });
+      expect(result).toMatchObject({ ok: true });
+      expect((await db.query(`SELECT phone_number FROM public.payments`)).rows[0].phone_number).toBeNull();
+    });
+  });
 });

@@ -3,6 +3,7 @@
 import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { recordOrderPayment } from "@/lib/orders/payment";
+import { payerProblem } from "@/lib/orders/split-validation";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
@@ -23,7 +24,6 @@ import {
 } from "@/lib/utils/transactions-query";
 import { revalidatePath, revalidateTag } from "next/cache";
 
-const MONEY_TOLERANCE = 0.01;
 
 function round2(value: number) {
   return Math.round(value * 100) / 100;
@@ -37,7 +37,7 @@ function sanitizeParticipantArray(
       participant.participant_id?.trim() ||
       `participant-${index + 1}-${Date.now().toString(36)}`,
     person_index: participant.person_index || index + 1,
-    phone_number: participant.phone_number.trim(),
+    phone_number: (participant.phone_number ?? "").trim(),
     journal_number:
       participant.bank_name === "Cash"
         ? null
@@ -70,7 +70,7 @@ function inferHeaderFromParticipants(participants: PaymentParticipant[]) {
   );
 
   return {
-    phone_number: firstParticipant?.phone_number ?? null,
+    phone_number: firstParticipant?.phone_number || null,
     journal_number:
       participants.length === 1
         ? (firstParticipant?.journal_number ?? null)
@@ -110,76 +110,13 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     if (!dto.participants?.length) {
       return { success: false, error: "At least one participant is required" };
     }
-    if (dto.payment_mode === "pay_all" && dto.participants.length !== 1) {
-      return {
-        success: false,
-        error: "Pay-all mode must include exactly one participant",
-      };
-    }
-    if (dto.payment_mode === "split_bill" && dto.participants.length < 2) {
-      return {
-        success: false,
-        error: "Split bill mode must include at least two participants",
-      };
-    }
-
-    for (const participant of dto.participants) {
-      if (!participant.phone_number.trim()) {
-        return {
-          success: false,
-          error: "Participant phone number is required",
-        };
-      }
-      if (!participant.bank_name) {
-        return {
-          success: false,
-          error: "Participant payment method is required",
-        };
-      }
-      if (
-        participant.bank_name !== "Cash" &&
-        !participant.journal_number?.trim()
-      ) {
-        return {
-          success: false,
-          error: "Journal number is required for non-cash payment methods",
-        };
-      }
-      if (participant.amount <= 0) {
-        return {
-          success: false,
-          error: "Participant amount must be greater than zero",
-        };
-      }
-    }
-
-    if (
-      dto.payment_mode === "split_bill" &&
-      dto.split_strategy === "percentage"
-    ) {
-      const percentageTotal = round2(
-        dto.participants.reduce((sum, p) => sum + Number(p.percentage || 0), 0),
-      );
-      if (Math.abs(percentageTotal - 100) > MONEY_TOLERANCE) {
-        return { success: false, error: "Percentages must total 100" };
-      }
-    }
-
-    if (dto.payment_mode === "split_bill" && dto.split_strategy === "by_item") {
-      const hasSelections = dto.participants.some(
-        (participant) => (participant.selected_items || []).length > 0,
-      );
-      if (!hasSelections) {
-        return {
-          success: false,
-          error: "Split-by-item mode requires item selections",
-        };
-      }
-    }
 
     const participantsJson = sanitizeParticipantArray(dto.participants);
+    // The payers are checked from the request alone first (recordOrderPayment checks them again, so no other caller
+    // can skip it), then everything that depends on the order itself (open, served, the amount, the split) under its lock.
+    const problem = payerProblem(dto.payment_mode, dto.split_strategy, participantsJson);
+    if (problem) return { success: false, error: problem };
 
-    // The checks that depend on the order itself (open, served, the amount) are made under its lock.
     const recorded = await recordOrderPayment({
       businessId,
       orderId: dto.order_id,
@@ -331,8 +268,8 @@ export async function updatePaymentParticipant(
         : {}),
     };
 
-    if (!nextParticipant.phone_number?.trim()) {
-      return { success: false, error: "Phone number is required" };
+    if (nextParticipant.bank_name !== "Cash" && !nextParticipant.phone_number?.trim()) {
+      return { success: false, error: "Phone number is required for non-cash payments" };
     }
     if (
       nextParticipant.bank_name !== "Cash" &&
