@@ -264,6 +264,91 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
     });
   });
 
+  // #103 (F05b): a phone that sent and never saw the answer asks what became of its key before it does anything
+  // else. The answer is read-only and per device.
+  describe("what became of a send (audit F05b)", () => {
+    const status = (token: string | undefined, clientRequestId: string) => rounds.readSendStatus({ cookieToken: token, clientRequestId });
+    const submissionCount = async () => (await db.query(`SELECT count(*)::int AS n FROM public.order_submissions`)).rows[0].n as number;
+
+    it("says 'placed' for a send whose answer was lost, and the original rows and key still replay it after another dish was added", async () => {
+      // The audit's reproduction, turned round: the basket is empty after the send, so the client cannot rebuild the
+      // send from it; it keeps its key and asks.
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R);
+      const reviewed = await rowsOf(captain.token);
+      const keyA = key();
+      const first = await sendRound(captain.token, reviewed, keyA); // commits; imagine the answer is lost
+      expect(first).toMatchObject({ ok: true, status: "placed" });
+      expect(await rowsOf(captain.token)).toEqual([]);
+
+      expect(await status(captain.token, keyA)).toMatchObject({ ok: true, state: "placed", submissionId: (first as { submissionId: string }).submissionId, undoSeconds: expect.any(Number) });
+
+      // another dish is added and the 10 second guard passes; the original send is still the original send
+      await add(captain.token, TEA, TEA_R);
+      await age(11);
+      expect(await status(captain.token, keyA)).toMatchObject({ ok: true, state: "placed" });
+      expect(await sendRound(captain.token, reviewed, keyA)).toMatchObject({ ok: true, replayed: true, submissionId: (first as { submissionId: string }).submissionId });
+      expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1); // placed once, the new dish is not in it
+    });
+
+    it("says 'waiting' for the first order and a large order held for the owner, then 'placed' once the owner accepts", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, MOMO, MOMO_R, 2);
+      const firstKey = key();
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: firstKey });
+      if (!sent.ok) throw new Error(sent.reason);
+      expect(await status(started.token, firstKey)).toMatchObject({ ok: true, state: "waiting", undoSeconds: null });
+      const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId);
+      await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
+      expect(await status(started.token, firstKey)).toMatchObject({ ok: true, state: "placed" });
+      await age();
+
+      for (let i = 0; i < 16; i++) await add(started.token, TEA, TEA_R, 1); // over the line limit: held
+      const bigKey = key();
+      expect(await sendAll(started.token, bigKey)).toMatchObject({ ok: true, status: "waiting" });
+      expect(await status(started.token, bigKey)).toMatchObject({ ok: true, state: "waiting" });
+    });
+
+    it("says 'withdrawn' for a send that was taken back, whose rows are on the list again", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R);
+      const keyA = key();
+      const sent = (await sendAll(captain.token, keyA)) as { submissionId: string };
+      await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId });
+      expect(await status(captain.token, keyA)).toMatchObject({ ok: true, state: "withdrawn" });
+      expect(await rowsOf(captain.token)).toHaveLength(1);
+    });
+
+    it("says 'not_received' for a key the server never saw, and only the sending phone's own keys count", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await add(captain.token, TEA, TEA_R);
+      const keyA = key();
+      await sendAll(captain.token, keyA);
+      expect(await status(captain.token, key())).toMatchObject({ ok: true, state: "not_received", submissionId: null });
+      // a guest's phone cannot learn anything about the captain's send
+      expect(await status(guestJoin.token, keyA)).toMatchObject({ ok: true, state: "not_received" });
+    });
+
+    it("answers only a phone at the table, and only a key the server accepts", async () => {
+      const { captain } = await openTable();
+      expect(await status(undefined, key())).toEqual({ ok: false, reason: "not_a_member" });
+      expect(await status("not-a-real-cookie", key())).toEqual({ ok: false, reason: "not_a_member" });
+      expect(await status(captain.token, "short")).toEqual({ ok: false, reason: "bad_request_id" });
+      expect(await status(captain.token, "x".repeat(65))).toEqual({ ok: false, reason: "bad_request_id" });
+    });
+
+    it("only reads: asking places nothing, takes nothing and counts for no limit", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R);
+      const before = { subs: await submissionCount(), lines: (await lines()).length, rows: (await rowsOf(captain.token)).length };
+      for (let i = 0; i < 12; i++) await status(captain.token, key());
+      expect({ subs: await submissionCount(), lines: (await lines()).length, rows: (await rowsOf(captain.token)).length }).toEqual(before);
+      expect(await sendAll(captain.token)).toMatchObject({ ok: true }); // the send limits were not touched
+    });
+  });
+
   describe("limits per device and per table (plan 7.10)", () => {
     it("a second send within 10 seconds is told to wait, and the wait is said", async () => {
       const { captain } = await openTable();

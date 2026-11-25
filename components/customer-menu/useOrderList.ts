@@ -231,7 +231,12 @@ export interface OrderList {
     dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
     sending: boolean;
     sendError: string | null;
-    send: () => void;
+    /** Some dishes cannot be ordered: how many could be sent and how many are left out. The guest decides. */
+    sendChoice: { sendable: number; unavailable: number } | null;
+    dismissSendChoice: () => void;
+    /** A send was made and its answer was lost: pressing Send asks the server what became of it first. */
+    sendUnsettled: boolean;
+    send: (options?: { skipUnavailable?: boolean }) => void;
     undoRound: (roundId: string) => Promise<void>;
     cancelLine: (lineId: string) => Promise<void>;
   };

@@ -310,6 +310,43 @@ export async function sendRound(input: {
 }
 
 // ---------------------------------------------------------------------------
+// What became of a send (audit F05b)
+// ---------------------------------------------------------------------------
+
+export type SendStatusResult =
+  | {
+      ok: true;
+      // placed: the lines are on the table's order. waiting: held for the owner (the first order, or a large
+      // one). withdrawn: undone, declined or run out, its rows are back on the list. not_received: the
+      // server never saw this key, so nothing was sent (and nothing will be taken for it later but a new send).
+      state: "placed" | "waiting" | "withdrawn" | "not_received";
+      submissionId: string | null;
+      undoSeconds: number | null;
+    }
+  | { ok: false; reason: "bad_request_id" | "not_a_member" };
+
+// A phone that sent and never got the answer (a dropped connection, a gateway timeout) asks this before it
+// does anything else, with the key it sent under. It only reads: the key is per device, so one phone cannot
+// ask about another's send, and nothing is placed by asking. It answers for the first order and for later rounds.
+export async function readSendStatus(input: { cookieToken: string | undefined; clientRequestId: string }): Promise<SendStatusResult> {
+  if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
+  const member = await withTransaction((db) => resolveMember(db, input.cookieToken));
+  if (!member) return { ok: false, reason: "not_a_member" };
+  const { rows } = await pool.query<{ id: string; status: string; order_id: string | null }>(
+    `SELECT id, status, order_id FROM public.order_submissions WHERE actor_device_id = $1 AND client_request_id = $2`,
+    [member.device.id, input.clientRequestId],
+  );
+  const found = rows[0];
+  if (!found) return { ok: true, state: "not_received", submissionId: null, undoSeconds: null };
+  if (found.status === "accepted") {
+    const settings = await settingsOf(pool, member.session.businessId);
+    return { ok: true, state: "placed", submissionId: found.id, undoSeconds: settings.undo_seconds };
+  }
+  if (found.status === "held") return { ok: true, state: "waiting", submissionId: found.id, undoSeconds: null };
+  return { ok: true, state: "withdrawn", submissionId: found.id, undoSeconds: null };
+}
+
+// ---------------------------------------------------------------------------
 // Undo (the customer, plan 8.2)
 // ---------------------------------------------------------------------------
 
