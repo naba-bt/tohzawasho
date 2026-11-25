@@ -21,6 +21,7 @@ import {
   resumeHere,
   takeBackWords,
 } from "./tableSessionApi";
+import { addDish, newRequestKey } from "./addFlow";
 import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
@@ -231,7 +232,13 @@ export function useSharedOrder(
       },
     ]);
     void run(async () => {
-      const result = await callApi("/api/table-session/basket", "POST", { menuItemId: item.id, sizeId, quantity, note });
+      // One key for this press: if the answer is lost, the same request is sent again and cannot add the dish twice.
+      const result = await addDish({
+        post: (body) => callApi("/api/table-session/basket", "POST", body),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        body: { menuItemId: item.id, sizeId, quantity, note },
+        requestKey: newRequestKey(),
+      });
       if (result.ok) realIds.current.set(tmp, String(result.rowId));
       else tell(result.reason);
     });

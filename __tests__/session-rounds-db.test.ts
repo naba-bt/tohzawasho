@@ -433,6 +433,80 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
     });
   });
 
+  // #121 (F04): a phone whose "add" got no answer asks again with the same key, and the dish is on the list once.
+  describe("adding a dish with a request key (audit F04)", () => {
+    const rowsInList = async () => (await db.query(`SELECT quantity FROM public.basket_items WHERE consumed_by_submission_id IS NULL`)).rows.length;
+    const addWith = (token: string, requestKey: string | null | undefined, over: { menuItemId?: string; sizeId?: string; quantity?: number } = {}) =>
+      basket.addToBasket({ cookieToken: token, menuItemId: over.menuItemId ?? TEA, sizeId: over.sizeId ?? TEA_R, quantity: over.quantity ?? 1, requestKey });
+
+    it("the same key again adds nothing and names the row it made", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      const first = await addWith(captain.token, "press-0000001");
+      const again = await addWith(captain.token, "press-0000001"); // the answer was lost, the phone asks again
+      expect(first).toMatchObject({ ok: true, replayed: false });
+      expect(again).toMatchObject({ ok: true, replayed: true });
+      expect(again.ok && first.ok && again.rowId).toBe(first.ok && first.rowId);
+      expect(await rowsInList()).toBe(before + 1);
+    });
+
+    it("two presses (two keys) are two portions, as before", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      await addWith(captain.token, "press-0000001");
+      await addWith(captain.token, "press-0000002");
+      expect(await rowsInList()).toBe(before + 2);
+    });
+
+    it("requests without a key (a page from before this) all add", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      await addWith(captain.token, undefined);
+      await addWith(captain.token, null);
+      expect(await rowsInList()).toBe(before + 2);
+    });
+
+    it("the same request twice at the same moment makes one row", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      const both = await Promise.all([addWith(captain.token, "press-0000001"), addWith(captain.token, "press-0000001")]);
+      expect(both.every((r) => r.ok)).toBe(true);
+      expect(new Set(both.map((r) => (r.ok ? r.rowId : ""))).size).toBe(1);
+      expect(await rowsInList()).toBe(before + 1);
+    });
+
+    it("a key belongs to the device: another guest with the same key adds their own", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const before = await rowsInList();
+      await addWith(captain.token, "press-0000001");
+      const theirs = await addWith(guestJoin.token, "press-0000001");
+      expect(theirs).toMatchObject({ ok: true, replayed: false });
+      expect(await rowsInList()).toBe(before + 2);
+    });
+
+    it("a repeated request is answered even when the list has filled up since", async () => {
+      const { captain } = await openTable();
+      const first = await addWith(captain.token, "press-0000001");
+      while ((await rowsInList()) < basket.MAX_ROWS_IN_LIST) await addWith(captain.token, null);
+      expect(await addWith(captain.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
+      expect(await addWith(captain.token, "press-0000009")).toEqual({ ok: false, reason: "list_full" }); // a new press is still refused
+    });
+
+    it("refuses a key that is too short or too long, and adds nothing", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      for (const k of ["short", "x".repeat(65)]) expect(await addWith(captain.token, k), k).toEqual({ ok: false, reason: "bad_request_key" });
+      expect(await rowsInList()).toBe(before);
+    });
+
+    it("a key does not get past the other checks: not a member, an unavailable dish", async () => {
+      const { captain } = await openTable();
+      expect(await addWith("not-a-cookie", "press-0000001")).toEqual({ ok: false, reason: "not_a_member" });
+      expect(await addWith(captain.token, "press-0000002", { menuItemId: OTHER, sizeId: OTHER_R })).toEqual({ ok: false, reason: "dish_unavailable" });
+    });
+  });
+
   describe("limits per device and per table (plan 7.10)", () => {
     it("a second send within 10 seconds is told to wait, and the wait is said", async () => {
       const { captain } = await openTable();

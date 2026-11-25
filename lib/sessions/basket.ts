@@ -18,7 +18,8 @@ export type BasketError =
   | "list_full"
   | "not_found"
   | "not_allowed"
-  | "row_changed";
+  | "row_changed"
+  | "bad_request_key";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; reason: BasketError };
 
@@ -42,20 +43,35 @@ export async function dishIsOrderable(db: Db, businessId: string, menuItemId: st
   return rows.length > 0;
 }
 
+// `requestKey` (audit F04, issue #121): made up by the phone for one press of Add and sent again if the answer was lost.
+// A key this device has already used gets the row it made, so a repeated request adds the dish once. Without a key
+// (a page from before this) every request adds.
 export async function addToBasket(input: {
   cookieToken: string | undefined;
   menuItemId: string;
   sizeId: string;
   quantity: number;
   note?: string | null;
-}): Promise<Result<{ rowId: string }>> {
+  requestKey?: string | null;
+}): Promise<Result<{ rowId: string; replayed: boolean }>> {
   if (!validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
   const note = cleanNote(input.note);
   if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
+  const requestKey = input.requestKey ?? null;
+  if (requestKey !== null && (requestKey.length < 8 || requestKey.length > 64)) return { ok: false, reason: "bad_request_key" };
 
   return withTransaction(async (db) => {
     const member = await resolveMember(db, input.cookieToken);
     if (!member) return { ok: false, reason: "not_a_member" } as const;
+    // An add this device already made with this key: say so, and add nothing. Checked before the other limits, because
+    // the dish is already on the list and refusing now would only make the phone think it is not.
+    if (requestKey !== null) {
+      const known = await db.query<{ id: string }>(
+        `SELECT id FROM public.basket_items WHERE device_id = $1 AND client_request_id = $2`,
+        [member.device.id, requestKey],
+      );
+      if (known.rows[0]) return { ok: true, rowId: known.rows[0].id, replayed: true } as const;
+    }
     // While the first order waits for the owner, nothing is added: the owner is deciding on this content.
     if (member.session.status === "awaiting_staff") return { ok: false, reason: "list_locked" } as const;
     if (!(await dishIsOrderable(db, member.session.businessId, input.menuItemId, input.sizeId))) {
@@ -68,13 +84,23 @@ export async function addToBasket(input: {
     if (count.rows[0].n >= MAX_ROWS_IN_LIST) return { ok: false, reason: "list_full" } as const;
 
     // Two portions of the same dish are two rows on purpose (plan 8.2).
+    // Two requests with one key at the same moment: the unique index lets one in, the other is told which row it made.
     const row = await db.query<{ id: string }>(
-      `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity, note)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note],
+      `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity, note, client_request_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (device_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING
+       RETURNING id`,
+      [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note, requestKey],
     );
+    if (!row.rows[0]) {
+      const winner = await db.query<{ id: string }>(
+        `SELECT id FROM public.basket_items WHERE device_id = $1 AND client_request_id = $2`,
+        [member.device.id, requestKey],
+      );
+      return { ok: true, rowId: winner.rows[0].id, replayed: true } as const;
+    }
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [member.session.id]);
-    return { ok: true, rowId: row.rows[0].id } as const;
+    return { ok: true, rowId: row.rows[0].id, replayed: false } as const;
   });
 }
 
