@@ -16,7 +16,7 @@ import type { ApiResult } from "@/components/customer-menu/tableSessionApi";
 // real one does: it checks each row's version, takes the rows it sends, replays a key it has seen, and can lose
 // an answer, never receive a request, or fail at the gateway after committing.
 
-type Row = { id: string; version: number; quantity: number; note: string | null; available: boolean };
+type Row = { id: string; version: number; quantity: number; note: string | null; available: boolean; unitPrice?: number };
 
 function pretendServer() {
   const s = {
@@ -33,6 +33,8 @@ function pretendServer() {
     lateRefused: 0,
     holdSends: false, // large order: sent but held for the owner
     calls: [] as string[],
+    rates: { gst: 5, service: 10 } as { gst: number; service: number }, // the tab's rates now
+    posted: [] as unknown[], // what each send carried
   };
   const open = () => s.rows.filter((r) => !s.consumed.has(r.id));
   const answer = (over: Record<string, unknown>): ApiResult => ({ ok: true, status: 200, ...over }) as ApiResult;
@@ -42,7 +44,7 @@ function pretendServer() {
   const api = async (path: string, method: "GET" | "POST", body?: unknown): Promise<ApiResult> => {
     s.calls.push(`${method} ${path.split("?")[0]}`);
     if (s.down) return unreachable();
-    if (method === "GET" && path === "/api/table-session") return answer({ basket: { rows: open() } });
+    if (method === "GET" && path === "/api/table-session") return answer({ basket: { rows: open(), rates: s.rates } });
     if (method === "GET" && path.startsWith("/api/table-session/send?clientRequestId=")) {
       if (s.statusDown) return { ok: false, status: 502, reason: "unavailable" } as ApiResult;
       const known = s.submissions.get(decodeURIComponent(path.split("=")[1]));
@@ -50,7 +52,8 @@ function pretendServer() {
       return answer({ state: known.status === "accepted" ? "placed" : known.status === "held" ? "waiting" : "withdrawn", undoSeconds: known.status === "accepted" ? 10 : null });
     }
     if (method === "POST" && path === "/api/table-session/send") {
-      const { rows, clientRequestId } = body as { rows: Array<{ id: string; version: number }>; clientRequestId: string };
+      const { rows, clientRequestId, rates } = body as { rows: Array<{ id: string; version: number; unitPrice?: number }>; clientRequestId: string; rates?: { gst: number; service: number } };
+      s.posted.push(body);
       const mode = s.next;
       s.next = "ok";
       if (mode === "drop") return unreachable();
@@ -72,6 +75,9 @@ function pretendServer() {
       if (rows.some((r) => !s.rows.some((x) => x.id === r.id))) return refused("list_changed");
       if (rows.some((r) => s.consumed.has(r.id))) return refused("already_sent");
       if (rows.some((r) => s.rows.find((x) => x.id === r.id)!.version !== r.version)) return refused("list_changed");
+      // what the guest was shown is held to what the send is billed at now (audit F06)
+      if (rows.some((r) => typeof r.unitPrice === "number" && r.unitPrice !== s.rows.find((x) => x.id === r.id)!.unitPrice)) return refused("price_changed");
+      if (rates && (rates.gst !== s.rates.gst || rates.service !== s.rates.service)) return refused("price_changed");
       rows.forEach((r) => s.consumed.add(r.id));
       s.submissions.set(clientRequestId, { rows: rows.map((r) => r.id), status: s.holdSends ? "held" : "accepted" });
       s.committed++;
@@ -377,6 +383,82 @@ describe("a send whose answer is lost (F05b)", () => {
     const refused = await runSend({ api: server.api, storage, reviewed: seen(row("a")), skipUnavailable: false, makeKey });
     expect(refused).toMatchObject({ kind: "error", unsure: false, message: expect.stringMatching(/already sent/i) });
     expect(storage.value).toBeNull();
+  });
+});
+
+describe("sending only what the guest saw priced (F06)", () => {
+  const priced = (...rows: Row[]) => rows.map(({ id, quantity, note, unitPrice }) => ({ id, quantity, note, unitPrice }));
+  const rates = { gst: 5, service: 10 };
+  const pressWith = (reviewed: ReturnType<typeof priced>, shown = rates) => runSend({ api: server.api, storage, reviewed, rates: shown, skipUnavailable: false, makeKey });
+
+  it("sends the prices and rates the guest saw along with the list", async () => {
+    server.rows = [row("a", { unitPrice: 40, quantity: 2 }), row("b", { unitPrice: 100 })];
+    expect(await pressWith(priced(...server.rows))).toMatchObject({ kind: "sent" });
+    expect(server.posted[0]).toMatchObject({ rows: [{ id: "a", unitPrice: 40 }, { id: "b", unitPrice: 100 }], rates });
+  });
+
+  it("a price that changed since the guest looked: nothing is sent and the change is said", async () => {
+    server.rows = [row("a", { unitPrice: 40 })];
+    const reviewed = priced(...server.rows);
+    server.rows[0].unitPrice = 55;
+    const outcome = await pressWith(reviewed);
+    expect(outcome).toMatchObject({ kind: "changed", repriced: 1, added: 0, removed: 0, changed: 0 });
+    expect(outcome.kind === "changed" && outcome.message).toMatch(/1 price changed/);
+    expect(server.committed).toBe(0);
+    expect(server.posted).toEqual([]); // not even asked: the phone saw it first
+    // looking again and pressing Send goes through
+    expect(await pressWith(priced(...server.open()))).toMatchObject({ kind: "sent" });
+  });
+
+  it("one price up and another down by the same amount is still a change", async () => {
+    server.rows = [row("a", { unitPrice: 40 }), row("b", { unitPrice: 100 })];
+    const reviewed = priced(...server.rows);
+    server.rows[0].unitPrice = 50;
+    server.rows[1].unitPrice = 90;
+    expect(await pressWith(reviewed)).toMatchObject({ kind: "changed", repriced: 2 });
+  });
+
+  it("the tax or service charge changed: nothing is sent and it is said", async () => {
+    server.rows = [row("a", { unitPrice: 40 })];
+    const reviewed = priced(...server.rows);
+    server.rates = { gst: 0, service: 0 };
+    const outcome = await pressWith(reviewed);
+    expect(outcome).toMatchObject({ kind: "changed", ratesChanged: true });
+    expect(outcome.kind === "changed" && outcome.message).toMatch(/tax or service charge changed/);
+    expect(server.committed).toBe(0);
+  });
+
+  it("a price that moves AFTER the phone looked but before the send arrives is refused by the server, and the key is not kept", async () => {
+    server.rows = [row("a", { unitPrice: 40 })];
+    const reviewed = priced(...server.rows);
+    const real = server.api;
+    // the list read at press time still shows 40; by the time the send arrives the price is 55
+    const racing: typeof real = async (path, method, body) => {
+      const answer = JSON.parse(JSON.stringify(await real(path, method, body))); // what was read, as it was then
+      if (method === "GET" && path === "/api/table-session") server.rows[0].unitPrice = 55;
+      return answer;
+    };
+    const outcome = await runSend({ api: racing, storage, reviewed, rates, skipUnavailable: false, makeKey });
+    expect(outcome).toMatchObject({ kind: "error", unsure: false });
+    expect(outcome.kind === "error" && outcome.message).toMatch(/price changed/i);
+    expect(server.committed).toBe(0);
+    expect(storage.value).toBeNull(); // a clear refusal: nothing was sent under this key
+  });
+
+  it("a guest whose list has no prices (older screen) is not held to them", async () => {
+    server.rows = [row("a", { unitPrice: 40 })];
+    server.rows[0].unitPrice = 99;
+    expect(await press(seen(row("a")))).toMatchObject({ kind: "sent" });
+    expect(server.posted[0]).toMatchObject({ rows: [{ id: "a" }] });
+    expect((server.posted[0] as { rows: Array<Record<string, unknown>> }).rows[0]).not.toHaveProperty("unitPrice");
+  });
+
+  it("words and differences: prices and rates are told after the dishes", () => {
+    expect(changedWords({ added: 0, removed: 0, changed: 0, repriced: 2, ratesChanged: true })).toBe(
+      "The list changed while you were looking (2 prices changed, the tax or service charge changed). Please check it and send again.",
+    );
+    expect(differenceOf([{ id: "a", quantity: 1, note: null, unitPrice: 40 }], [{ id: "a", quantity: 1, note: null, unitPrice: 40 }], { reviewed: rates, now: rates })).toBeNull();
+    expect(differenceOf([{ id: "a", quantity: 1, note: null, unitPrice: 40 }], [{ id: "a", quantity: 1, note: null, unitPrice: 40.004 }])).toBeNull(); // below a chhertum
   });
 });
 

@@ -13,8 +13,10 @@ export const dynamic = "force-dynamic";
 
 const sendSchema = z
   .object({
-    rows: z.array(z.object({ id: uuid, version: z.number().int() }).strict()).max(100),
+    // `unitPrice` and `rates`: what the guest was shown. A page from before this leaves them out.
+    rows: z.array(z.object({ id: uuid, version: z.number().int(), unitPrice: z.number().finite().min(0).optional() }).strict()).max(100),
     clientRequestId: z.string().min(1).max(100),
+    rates: z.object({ gst: z.number().finite().min(0).max(100), service: z.number().finite().min(0).max(100) }).strict().optional(),
   })
   .strict();
 

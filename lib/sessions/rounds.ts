@@ -18,7 +18,8 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
-import { ratesFor } from "@/lib/sessions/rates";
+import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
+import { ratesFor, type Rates } from "@/lib/sessions/rates";
 import { canSend } from "@/lib/sessions/send-rules";
 import {
   audit,
@@ -142,17 +143,24 @@ export type SendRoundResult =
         | "request_pending"
         | "too_many_requests"
         | "list_changed"
+        | "price_changed"
         | "already_sent"
         | "bad_lines"
         | "order_conflict";
       badLines?: BadLine[];
       retryAfterSeconds?: number;
+      /** "price_changed": each dish whose price is not the one shown, and whether the tax or service rates are not. */
+      changes?: PriceChange[];
+      ratesChanged?: boolean;
     };
 
+// `rows[].unitPrice` and `rates` are what the guest was shown (audit F06): when any of them is different now the send is
+// refused with "price_changed", and the guest looks again. Left out by a page from before this, they are not checked.
 export async function sendRound(input: {
   cookieToken: string | undefined;
-  rows: Array<{ id: string; version: number }>;
+  rows: Array<{ id: string; version: number; unitPrice?: number | null }>;
   clientRequestId: string;
+  rates?: Rates | null;
 }): Promise<SendRoundResult> {
   if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
   if (input.rows.length === 0) return { ok: false, reason: "nothing_to_send" };
@@ -243,6 +251,9 @@ export async function sendRound(input: {
     if (bad.length > 0) {
       return { ok: false, reason: "bad_lines", badLines: bad.map((b) => ({ rowId: b.rowId, reason: "unavailable" as const })) };
     }
+
+    const moved = await quoteChange(db, { businessId, tableId, rows: chosen, reviewed: input.rows as ReviewedRow[], reviewedRates: input.rates });
+    if (moved) return { ok: false, reason: "price_changed", ...moved };
 
     const quantity = lines.reduce((sum, l) => sum + l.quantity, 0);
     const large =

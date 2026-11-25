@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
+import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
+import type { Rates } from "@/lib/sessions/rates";
 import { audit, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
 
 const BLOCK_HOURS = 24;
@@ -33,11 +35,15 @@ export type SendResult =
         | "too_many_rows"
         | "already_sent"
         | "list_changed"
+        | "price_changed"
         | "bad_lines"
         | "key_reused"
         | "request_withdrawn"
         | "bad_request_id";
       badLines?: BadLine[];
+      /** "price_changed": each dish whose price is not the one shown, and whether the tax or service rates are not. */
+      changes?: PriceChange[];
+      ratesChanged?: boolean;
     };
 
 export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string; size_id: string; quantity: number; note: string | null }>) =>
@@ -52,10 +58,13 @@ export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string;
 
 // The captain's one Send of a new table. Names the exact rows and versions the captain reviewed; takes
 // them in one statement and refuses all of it if any row changed or was already taken.
+// `rows[].unitPrice` and `rates`: what the guest was shown (audit F06); a send whose prices or rates are different now is
+// refused with "price_changed". Left out by a page from before this, they are not checked.
 export async function sendFirstOrder(input: {
   cookieToken: string | undefined;
-  rows: Array<{ id: string; version: number }>;
+  rows: Array<{ id: string; version: number; unitPrice?: number | null }>;
   clientRequestId: string;
+  rates?: Rates | null;
 }): Promise<SendResult> {
   if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
   if (input.rows.length === 0) return { ok: false, reason: "nothing_to_send" };
@@ -115,6 +124,15 @@ export async function sendFirstOrder(input: {
       }
     }
     if (bad.length > 0) return { ok: false, reason: "bad_lines", badLines: bad };
+
+    const moved = await quoteChange(db, {
+      businessId: member.session.businessId,
+      tableId: member.session.tableId,
+      rows: input.rows.map((r) => byId.get(r.id)!),
+      reviewed: input.rows as ReviewedRow[],
+      reviewedRates: input.rates,
+    });
+    if (moved) return { ok: false, reason: "price_changed", ...moved };
 
     const hash = payloadHash(member.session.tableId, input.rows.map((r) => byId.get(r.id)!));
     const submission = await db.query<{ id: string }>(
