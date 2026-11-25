@@ -11,6 +11,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
+import { PRESS_STAMP } from "@/lib/utils/undo-window";
 import {
   readStationCancellations,
   readStationQueue,
@@ -84,7 +85,8 @@ function cleanMoves(moves: unknown): LineMove[] | null {
     if (typeof m?.orderId !== "string" || !UUID.test(m.orderId)) return null;
     if (!Array.isArray(m.lineIds) || m.lineIds.length === 0 || m.lineIds.length > MAX_LINES_PER_MOVE) return null;
     if (!m.lineIds.every((id) => typeof id === "string" && UUID.test(id))) return null;
-    clean.push({ orderId: m.orderId, lineIds: [...new Set(m.lineIds)] });
+    if (m.at !== undefined && !(typeof m.at === "string" && PRESS_STAMP.test(m.at))) return null;
+    clean.push({ orderId: m.orderId, lineIds: [...new Set(m.lineIds)], ...(m.at ? { at: m.at } : {}) });
   }
   return clean;
 }
@@ -121,7 +123,7 @@ export async function undoLines(data: {
   moves: LineMove[];
   undo_of: "preparing" | "ready";
   station?: Station;
-}): Promise<{ success: true } | { success: false; error: string }> {
+}): Promise<{ success: true; skipped: number } | { success: false; error: string }> {
   try {
     const caller = await stationCaller(data.station);
     if ("error" in caller) return { success: false, error: caller.error };
@@ -136,7 +138,7 @@ export async function undoLines(data: {
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(caller.businessId);
-    return { success: true };
+    return { success: true, skipped: undone.skipped };
   } catch (error) {
     console.error("Error undoing:", error);
     return { success: false, error: "Failed to undo" };
@@ -149,7 +151,7 @@ export async function undoLines(data: {
 
 export async function serveTable(data: {
   order_id: string;
-}): Promise<{ success: true; movedLineIds: string[] } | { success: false; error: string }> {
+}): Promise<{ success: true; movedLineIds: string[]; at: string } | { success: false; error: string }> {
   try {
     const check = await requireRole(OWNER_OR_WAITER);
     if (!check.ok) return { success: false, error: check.error };
@@ -160,7 +162,7 @@ export async function serveTable(data: {
     });
     if (!served.ok) return { success: false, error: served.error };
     invalidate(check.businessId);
-    return { success: true, movedLineIds: served.movedLineIds };
+    return { success: true, movedLineIds: served.movedLineIds, at: served.at };
   } catch (error) {
     console.error("Error serving the table:", error);
     return { success: false, error: "Failed to mark the table served" };
@@ -170,15 +172,21 @@ export async function serveTable(data: {
 export async function undoServe(data: {
   order_id: string;
   line_ids: string[];
+  /** The stamp serveTable returned for this press. */
+  at?: string;
 }): Promise<{ success: true } | { success: false; error: string }> {
   try {
     const check = await requireRole(OWNER_OR_WAITER);
     if (!check.ok) return { success: false, error: check.error };
+    if (data.at !== undefined && !(typeof data.at === "string" && PRESS_STAMP.test(data.at))) {
+      return { success: false, error: "That is not a valid request" };
+    }
     const undone = await unserveLines({
       businessId: check.businessId,
       orderId: data.order_id,
       role: check.role as "restaurant-owner" | "waiter",
       lineIds: data.line_ids,
+      at: data.at,
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(check.businessId);

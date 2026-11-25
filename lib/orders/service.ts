@@ -17,6 +17,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
 import type { ItemStatus, Order } from "@/lib/types/order";
+import { ALREADY_MOVED_ON, TOO_LATE_TO_UNDO, UNDO_SERVER_SECONDS } from "@/lib/utils/undo-window";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1218,7 +1219,7 @@ export async function advanceStationTicket(input: {
   to: "preparing" | "ready";
   lineIds?: string[];
   preparationGroupId?: string;
-}): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
+}): Promise<{ ok: true; order: Order; movedLineIds: string[]; at: string } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
   }
@@ -1239,7 +1240,9 @@ export async function advanceStationTicket(input: {
 
       // Start leaves out a line that is still inside its customer's undo time; older lines of the same
       // ticket move on, and the fresh ones are started by the next tap.
-      const { rows } = await client.query<{ id: string }>(
+      // `at` is the exact time this press stamped on its lines (as text, to the microsecond): the Undo of this press
+      // must name it, so it can never undo a later press of the same dish.
+      const { rows } = await client.query<{ id: string; at: string }>(
         `UPDATE public.order_items i
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
@@ -1248,7 +1251,7 @@ export async function advanceStationTicket(input: {
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
             AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
             AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
-          RETURNING i.id`,
+          RETURNING i.id, (CASE WHEN $4 = 'preparing' THEN i.preparing_started_at ELSE i.ready_at END)::text AS at`,
         [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null, input.preparationGroupId ?? randomUUID()],
       );
       if (rows.length === 0) {
@@ -1267,6 +1270,7 @@ export async function advanceStationTicket(input: {
         ok: true as const,
         order: await refreshOrder(client, input.businessId, input.orderId),
         movedLineIds: rows.map((r) => r.id),
+        at: rows[0].at,
       };
     });
   } catch (error) {
@@ -1276,9 +1280,46 @@ export async function advanceStationTicket(input: {
   }
 }
 
+// Which of the lines an Undo names it may still undo (audit F11): lines that are still in the state the press left
+// them in, that carry the stamp of THAT press (when the request names it), and that the press made within the undo
+// window. Anything else is counted, so the answer can say why nothing happened instead of pretending it worked.
+async function classifyUndo(
+  client: PoolClient,
+  input: {
+    businessId: string;
+    orderId: string;
+    lineIds: string[];
+    status: "preparing" | "ready" | "served";
+    stamp: "preparing_started_at" | "ready_at" | "served_at";
+    at: string | null;
+    station?: Station;
+  },
+): Promise<{ eligible: string[]; late: number; movedOn: number }> {
+  const { rows } = await client.query<{ id: string; status: string; fresh: boolean; same: boolean }>(
+    `SELECT i.id, i.status,
+            (i.${input.stamp} IS NOT NULL AND i.${input.stamp} >= now() - make_interval(secs => $5)) AS fresh,
+            ($6::timestamptz IS NULL OR i.${input.stamp} = $6::timestamptz) AS same
+       FROM public.order_items i
+      WHERE i.business_id = $1 AND i.order_id = $2 AND i.id = ANY($3::uuid[])
+        AND ($4::text IS NULL OR i.station = $4)`,
+    [input.businessId, input.orderId, input.lineIds, input.station ?? null, UNDO_SERVER_SECONDS, input.at],
+  );
+  const mine = rows.filter((r) => r.status === input.status && r.same);
+  const eligible = mine.filter((r) => r.fresh).map((r) => r.id);
+  return { eligible, late: mine.length - eligible.length, movedOn: input.lineIds.length - mine.length };
+}
+
+const refusal = (c: { late: number }): ServiceError => ({
+  ok: false,
+  code: "conflict",
+  error: c.late > 0 ? TOO_LATE_TO_UNDO : ALREADY_MOVED_ON,
+});
+
 // The 10-second Undo of a Start or Ready press (plan 9.5 rule 4): exactly the lines that press moved
-// go back one step, and only if they still sit where it put them. A line someone else moved on since
-// is left alone, so an undo never destroys newer work.
+// go back one step. The server enforces what the screen shows (audit F11): only within the undo window (see
+// lib/utils/undo-window.ts), only while the lines still sit where the press put them, and, when the request names
+// the press (`at`, the stamp it returned), only lines that press moved, so an Undo that arrives late can never undo
+// a newer Start or Ready of the same dish. A refused Undo says why; it does not pretend to have worked.
 export async function undoStationTicket(input: {
   businessId: string;
   orderId: string;
@@ -1286,6 +1327,7 @@ export async function undoStationTicket(input: {
   station: Station;
   lineIds: string[];
   undoOf: "preparing" | "ready";
+  at?: string;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1306,6 +1348,17 @@ export async function undoStationTicket(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
+      const checked = await classifyUndo(client, {
+        businessId: input.businessId,
+        orderId: input.orderId,
+        lineIds: input.lineIds,
+        status: input.undoOf,
+        stamp: input.undoOf === "preparing" ? "preparing_started_at" : "ready_at",
+        at: input.at ?? null,
+        station: input.station,
+      });
+      if (checked.eligible.length === 0) return refusal(checked);
+
       await client.query(
         `UPDATE public.order_items
             SET status = $4,
@@ -1314,7 +1367,7 @@ export async function undoStationTicket(input: {
                 ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END
           WHERE business_id = $1 AND order_id = $2 AND station = $3
             AND id = ANY($6::uuid[]) AND status = $5`,
-        [input.businessId, input.orderId, input.station, backTo, input.undoOf, input.lineIds],
+        [input.businessId, input.orderId, input.station, backTo, input.undoOf, checked.eligible],
       );
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
@@ -1454,7 +1507,7 @@ export async function serveReadyLines(input: {
   businessId: string;
   orderId: string;
   role: "restaurant-owner" | "waiter";
-}): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
+}): Promise<{ ok: true; order: Order; movedLineIds: string[]; at: string } | ServiceError> {
   try {
     return await withTransaction(async (client) => {
       const order = await lockOrder(client, input.businessId, input.orderId);
@@ -1469,11 +1522,12 @@ export async function serveReadyLines(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
-      const { rows } = await client.query<{ id: string }>(
+      // `at`: the exact time this press stamped (as text), which its Undo must name (audit F11).
+      const { rows } = await client.query<{ id: string; at: string }>(
         `UPDATE public.order_items
             SET status = 'served', served_at = now()
           WHERE business_id = $1 AND order_id = $2 AND status = 'ready'
-          RETURNING id`,
+          RETURNING id, served_at::text AS at`,
         [input.businessId, input.orderId],
       );
       if (rows.length === 0) {
@@ -1483,6 +1537,7 @@ export async function serveReadyLines(input: {
         ok: true as const,
         order: await refreshOrder(client, input.businessId, input.orderId),
         movedLineIds: rows.map((r) => r.id),
+        at: rows[0].at,
       };
     });
   } catch (error) {
@@ -1492,13 +1547,14 @@ export async function serveReadyLines(input: {
   }
 }
 
-// The 10-second Undo of a Served press: exactly those lines go back to ready, and only if they are
-// still served (nothing else moves a served line, but the guard costs nothing).
+// The 10-second Undo of a Served press: exactly those lines go back to ready. Like the station Undo (audit F11) it is
+// refused after the undo window, and when the request names the press (`at`) it only undoes lines that press served.
 export async function unserveLines(input: {
   businessId: string;
   orderId: string;
   role: "restaurant-owner" | "waiter";
   lineIds: string[];
+  at?: string;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
   try {
@@ -1515,11 +1571,21 @@ export async function unserveLines(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
+      const checked = await classifyUndo(client, {
+        businessId: input.businessId,
+        orderId: input.orderId,
+        lineIds: input.lineIds,
+        status: "served",
+        stamp: "served_at",
+        at: input.at ?? null,
+      });
+      if (checked.eligible.length === 0) return refusal(checked);
+
       await client.query(
         `UPDATE public.order_items
             SET status = 'ready', served_at = NULL
           WHERE business_id = $1 AND order_id = $2 AND id = ANY($3::uuid[]) AND status = 'served'`,
-        [input.businessId, input.orderId, input.lineIds],
+        [input.businessId, input.orderId, checked.eligible],
       );
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });

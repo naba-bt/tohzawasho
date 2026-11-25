@@ -312,7 +312,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       const earlier = await gidOf("T1");
       const result = onlyOk(await startMoves([await dish(t1), await dish(t2)]));
       expect(result).toMatchObject({ skipped: 1 });
-      expect(result.moves).toEqual([{ orderId: t2.id, lineIds: await lineIdsOf(t2.id) }]); // T1 was not moved again
+      expect(result.moves).toEqual([{ orderId: t2.id, lineIds: await lineIdsOf(t2.id), at: expect.any(String) }]); // T1 was not moved again
       expect(await gidOf("T1")).toBe(earlier); // and keeps the press that did start it
       expect(await gidOf("T2")).toBeTruthy();
       expect(await gidOf("T2")).not.toBe(earlier);
@@ -374,6 +374,171 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       await service.resyncStaleOrders(BIZ_A);
       expect((await db.query(`SELECT quantity FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [order.id])).rows.map((r) => r.quantity)).toEqual([1, 5]);
       expect(await gidOf("T1")).toBe(before);
+    });
+  });
+
+  // #117 (F11): the Undo limit is the server's, not only the screen's. A request that arrives late, or one that
+  // belongs to an older press than the dish's current state, is refused and says why.
+  describe("the Undo of a press, enforced by the server (F11)", () => {
+    const start = async (moves: Array<{ orderId: string; lineIds: string[] }>) => {
+      const r = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r;
+    };
+    const ready = async (moves: Array<{ orderId: string; lineIds: string[] }>) => {
+      const r = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "ready", moves });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r;
+    };
+    const undo = (undoOf: "preparing" | "ready", moves: Array<{ orderId: string; lineIds: string[]; at?: string }>) =>
+      lineMoves.undoLineMoves({ ...owner, station: "kitchen", undoOf, moves });
+    const dish = async (order: { id: string }) => ({ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") });
+    // a press made this long ago, as the database sees it (the stamp the Undo must then name is the aged one)
+    const makeOld = async (orderId: string, column: "preparing_started_at" | "ready_at" | "served_at", seconds: number) => {
+      await db.query(`UPDATE public.order_items SET ${column} = ${column} - make_interval(secs => $2) WHERE order_id = $1`, [orderId, seconds]);
+      return (await db.query(`SELECT ${column}::text AS at FROM public.order_items WHERE order_id = $1 LIMIT 1`, [orderId])).rows[0].at as string;
+    };
+
+    it("hands back the stamp of the press with each order's moved lines", async () => {
+      const order = await place([momo(1)], T1);
+      const started = await start([await dish(order)]);
+      expect(started.moves[0].at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+[+-]\d{2}/);
+      expect(started.moves[0].at).toBe((await db.query(`SELECT preparing_started_at::text AS at FROM public.order_items WHERE order_id = $1`, [order.id])).rows[0].at);
+    });
+
+    it("undoes inside the window, with the stamp and without it (a page from before this change)", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      const a = await start([await dish(t1)]);
+      expect(await undo("preparing", a.moves)).toEqual({ ok: true, skipped: 0 });
+      const b = await start([await dish(t2)]);
+      expect(await undo("preparing", b.moves.map(({ orderId, lineIds }) => ({ orderId, lineIds })))).toEqual({ ok: true, skipped: 0 });
+      expect(await statuses()).toEqual(["pending", "pending"]);
+    });
+
+    // The audit's reproduction ("station undo works five minutes after start"), turned round.
+    it("refuses an Undo that arrives after the window, changes nothing, and says it is too late", async () => {
+      const order = await place([momo(2)], T1);
+      const started = await start([await dish(order)]);
+      const at = await makeOld(order.id, "preparing_started_at", 300); // five minutes ago
+      const late = await undo("preparing", [{ ...started.moves[0], at }]);
+      expect(late).toMatchObject({ ok: false, error: "It is too late to undo that." });
+      expect(await undo("preparing", [{ orderId: started.moves[0].orderId, lineIds: started.moves[0].lineIds }])).toMatchObject({ ok: false, error: "It is too late to undo that." }); // with no stamp too
+      expect(await statuses()).toEqual(["preparing"]);
+      expect((await db.query(`SELECT preparation_group_id FROM public.order_items`)).rows[0].preparation_group_id).not.toBeNull(); // still in its press's group
+    });
+
+    it("allows a little time for the request to travel, and no more", async () => {
+      const order = await place([momo(1)], T1);
+      const started = await start([await dish(order)]);
+      const at = await makeOld(order.id, "preparing_started_at", 12); // 10 s on the screen, 5 s of grace
+      expect(await undo("preparing", [{ ...started.moves[0], at }])).toMatchObject({ ok: true });
+      const again = await start([await dish(order)]);
+      const atLate = await makeOld(order.id, "preparing_started_at", 16);
+      expect(await undo("preparing", [{ ...again.moves[0], at: atLate }])).toMatchObject({ ok: false, error: "It is too late to undo that." });
+    });
+
+    it("a late Undo of an earlier Start cannot undo a later Start of the same dish", async () => {
+      const order = await place([momo(1)], T1);
+      const first = await start([await dish(order)]);
+      expect(await undo("preparing", first.moves)).toMatchObject({ ok: true }); // the cook undid it, then started again
+      const second = await start([await dish(order)]);
+      const groupOfSecond = (await db.query(`SELECT preparation_group_id FROM public.order_items`)).rows[0].preparation_group_id;
+      expect(second.moves[0].at).not.toBe(first.moves[0].at);
+      // the first press's Undo is sent again (a double tap, a retry, a request that was slow)
+      expect(await undo("preparing", first.moves)).toMatchObject({ ok: false, error: "Those dishes have already moved on, so there is nothing to undo." });
+      expect(await statuses()).toEqual(["preparing"]);
+      expect((await db.query(`SELECT preparation_group_id FROM public.order_items`)).rows[0].preparation_group_id).toBe(groupOfSecond);
+      // the second press's own Undo still works
+      expect(await undo("preparing", second.moves)).toMatchObject({ ok: true });
+      expect(await statuses()).toEqual(["pending"]);
+    });
+
+    it("the same for Ready: the Undo of an earlier Ready cannot undo a later one", async () => {
+      const order = await place([momo(1)], T1);
+      await start([await dish(order)]);
+      const first = await ready([await dish(order)]);
+      expect(await undo("ready", first.moves)).toMatchObject({ ok: true });
+      const second = await ready([await dish(order)]);
+      expect(await undo("ready", first.moves)).toMatchObject({ ok: false, error: "Those dishes have already moved on, so there is nothing to undo." });
+      expect(await statuses()).toEqual(["ready"]);
+      expect(await undo("ready", second.moves)).toMatchObject({ ok: true });
+      expect(await statuses()).toEqual(["preparing"]);
+    });
+
+    it("refuses an Undo when the dish moved on (served, cancelled) since the press", async () => {
+      const order = await place([momo(1)], T1);
+      await start([await dish(order)]);
+      const readied = await ready([await dish(order)]);
+      await service.serveReadyLines({ businessId: BIZ_A, orderId: order.id, role: "restaurant-owner" });
+      expect(await undo("ready", readied.moves)).toMatchObject({ ok: false, error: "Those dishes have already moved on, so there is nothing to undo." });
+      expect(await statuses()).toEqual(["served"]);
+    });
+
+    it("several orders in one press: the ones that can be undone are, and it says how many could not", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      const started = await start([await dish(t1), await dish(t2)]);
+      await ready([await dish(t2)]); // T2's dish moved on after the press
+      expect(await undo("preparing", started.moves)).toEqual({ ok: true, skipped: 1 });
+      expect(await statuses()).toEqual(["pending", "ready"]);
+      // nothing left to undo at all: said, not pretended
+      expect(await undo("preparing", started.moves)).toMatchObject({ ok: false });
+    });
+
+    it("still refuses another station's dishes and another restaurant's order", async () => {
+      await separateBar();
+      const order = await place([momo(1), beer(1)], T1);
+      const started = await start([{ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") }]);
+      expect(await lineMoves.undoLineMoves({ businessId: BIZ_A, role: "bar", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false });
+      expect(await lineMoves.undoLineMoves({ businessId: BIZ_B, role: "restaurant-owner", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false, code: "not_found" });
+      expect(await statuses()).toEqual(["preparing", "pending"]);
+    });
+
+    describe("the waiter's Serve and its Undo", () => {
+      const serve = async (orderId: string) => {
+        const r = await service.serveReadyLines({ businessId: BIZ_A, orderId, role: "waiter" });
+        if (!r.ok) throw new Error(JSON.stringify(r));
+        return r;
+      };
+      const readyDish = async (order: { id: string }) => {
+        await start([await dish(order)]);
+        await ready([await dish(order)]);
+      };
+      const unserve = (orderId: string, lineIds: string[], at?: string) =>
+        service.unserveLines({ businessId: BIZ_A, orderId, role: "waiter", lineIds, at });
+
+      it("undoes inside the window, with the stamp and without it", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        const served = await serve(order.id);
+        expect(served.at).toMatch(/^\d{4}-\d{2}-\d{2} /);
+        expect(await unserve(order.id, served.movedLineIds, served.at)).toMatchObject({ ok: true });
+        expect(await statuses()).toEqual(["ready"]);
+        const again = await serve(order.id);
+        expect(await unserve(order.id, again.movedLineIds)).toMatchObject({ ok: true });
+      });
+
+      it("refuses after the window", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        const served = await serve(order.id);
+        const at = await makeOld(order.id, "served_at", 300);
+        expect(await unserve(order.id, served.movedLineIds, at)).toMatchObject({ ok: false, error: "It is too late to undo that." });
+        expect(await unserve(order.id, served.movedLineIds)).toMatchObject({ ok: false, error: "It is too late to undo that." });
+        expect(await statuses()).toEqual(["served"]);
+      });
+
+      it("an Undo of an earlier Serve cannot undo a later Serve of the same dish", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        const first = await serve(order.id);
+        expect(await unserve(order.id, first.movedLineIds, first.at)).toMatchObject({ ok: true });
+        const second = await serve(order.id);
+        expect(await unserve(order.id, first.movedLineIds, first.at)).toMatchObject({ ok: false, error: "Those dishes have already moved on, so there is nothing to undo." });
+        expect(await statuses()).toEqual(["served"]);
+        expect(await unserve(order.id, second.movedLineIds, second.at)).toMatchObject({ ok: true });
+      });
     });
   });
 

@@ -17,6 +17,7 @@ import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
 import { advanceLines, getStationQueue, undoLines } from "@/lib/actions/station/actions";
 import { attempt, CANT_REFRESH, isStaleBuild } from "@/lib/client/stale-build";
+import { UNDO_MS } from "@/lib/utils/undo-window";
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { Station, StationCancellation } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
@@ -36,7 +37,7 @@ import {
 } from "@/lib/utils/station-queue";
 
 const REFRESH_MS = 10_000;
-const UNDO_MS = 10_000;
+// The server enforces this window plus a grace period (lib/utils/undo-window.ts): the button is not just hidden.
 
 type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: string };
 
@@ -192,6 +193,7 @@ export default function StationScreen({
       return;
     }
     if (!called.value.success) setError(called.value.error);
+    else if (called.value.skipped > 0) setError(`${called.value.skipped === 1 ? "1 table" : `${called.value.skipped} tables`} could not be undone (too late, or already moved on).`);
     refresh();
   };
 
