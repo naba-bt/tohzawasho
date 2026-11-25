@@ -9,6 +9,9 @@ import {
   resumeHere,
   sendWords,
   shortName,
+  SCOPE_WORDS,
+  itemsThisRound,
+  whoSendsWords,
   takeBackWords,
 } from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
@@ -144,5 +147,21 @@ describe("sending", () => {
   it("says 'waiting for staff' for a line the owner has not accepted yet", () => {
     expect(STATUS_WORDS.waiting).toBe("Waiting for staff");
     expect(STATUS_WORDS.sent).toBe("Sent");
+  });
+});
+
+describe("saying who sends, and what each number is (audit F13)", () => {
+  it("tells a phone that may not send who does, and what happens to its dishes", () => {
+    expect(whoSendsWords("Pema", true)).toBe("Pema sends the first order. Add your dishes and they will go with it.");
+    expect(whoSendsWords("Pema", false)).toBe("Pema sends the orders at this table. Add your dishes and they will go with the next one.");
+    expect(whoSendsWords(null, true)).toMatch(/^The person who started this order sends the first order/);
+    expect(whoSendsWords("  ", false)).toMatch(/^The person who started this order sends the orders at this table/);
+  });
+
+  it("names the scope of the three numbers", () => {
+    expect(SCOPE_WORDS.yours).toBe("Your quantity");
+    expect(SCOPE_WORDS.tableBill).toBe("Table bill so far");
+    expect(itemsThisRound(1)).toBe("1 item this round");
+    expect(itemsThisRound(4)).toBe("4 items this round");
   });
 });

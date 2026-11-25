@@ -18,6 +18,7 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
+import { canSend } from "@/lib/sessions/send-rules";
 import {
   audit,
   closeExpiredSession,
@@ -215,7 +216,7 @@ export async function sendRound(input: {
     if (!(await customerOrderingOn(db, businessId))) return { ok: false, reason: "not_available" }; // the kill switches (7.11)
     if (member.session.status !== "open") return { ok: false, reason: "not_open" };
     const settings = await settingsOf(db, businessId);
-    if (settings.who_can_send === "captain" && member.device.role !== "captain") return { ok: false, reason: "not_captain" };
+    if (!canSend({ status: "open", isCaptain: member.device.role === "captain", whoCanSend: settings.who_can_send })) return { ok: false, reason: "not_captain" };
 
     // limits (7.10): a few sends per device, spaced out, and a ceiling per table
     const recent = await db.query<{ n: number; last_seconds: number | null; oldest_seconds: number | null }>(

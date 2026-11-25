@@ -229,6 +229,8 @@ export interface OrderList {
     sentSubtotal: number | null;
     /** A sent dish's picture and whether it has sizes to tell apart; null when the dish has left the menu. */
     dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
+    /** Whether this phone may press Send now. The server decides (who_can_send, the first order); the screen shows the button from it. */
+    canSend: boolean;
     sending: boolean;
     sendError: string | null;
     /** Some dishes cannot be ordered: how many could be sent and how many are left out. The guest decides. */
