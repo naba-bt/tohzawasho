@@ -99,6 +99,7 @@ Secrets and variables > Actions:
 | Secret | `SSH_KNOWN_HOSTS` | the whole contents of `known_hosts_line`. Pins the server's identity so GitHub cannot be tricked into connecting to an impostor. |
 | Secret | `SSH_HOST` | the server's IP address (or hostname), for example `203.0.113.5`. |
 | Secret | `SSH_USER` | the Linux user GitHub logs in as: `deploy`. |
+| Secret | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | the output of `openssl rand -base64 32` (base64 of 16, 24 or 32 bytes). Keeps every Server Action id the same from one deploy to the next, so staff screens that are open during a deploy keep working. Keep a copy somewhere safe. Changing it later has the same effect as having no key: every open page needs one reload. The deploy refuses to run without it. |
 | Variable | `BUILD` | the on/off switch. `true` = every push to `development` is deployed. Anything else, or not set = deploys are skipped. |
 | Variable (optional) | `SSH_PORT` | only if SSH listens on a port other than 22. |
 | Variable (optional) | `DEPLOY_PATH` | only if the app directory is not `/opt/tohzawasho`. |

@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   // Self-contained server bundle for the Docker image (see Dockerfile).
   output: "standalone",
+  // The release (git SHA) a build belongs to; set by the deploy build, unset locally. With it a page from an older
+  // release is told to reload on its next navigation. The Server Action ids stay the same across releases only
+  // because the build also pins NEXT_SERVER_ACTIONS_ENCRYPTION_KEY (see the Dockerfile).
+  deploymentId: process.env.NEXT_DEPLOYMENT_ID,
   // Loaded from node_modules at run time, not bundled: it is the exact module the tests run, and the standalone
   // output copies it (and what it needs) into the image. Used only by the push sender (lib/push/service.ts).
   serverExternalPackages: ["web-push"],
