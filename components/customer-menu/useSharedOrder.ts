@@ -277,6 +277,7 @@ export function useSharedOrder(
         else if (typeof outcome.undoSeconds === "number") toast(`Sent. You can take it back for ${outcome.undoSeconds} seconds.${left}`, { duration: 5000 });
         else if (firstOrder) toast(`Staff will confirm your table in a moment. Your order is saved.${left}`, { duration: 6000 });
         else toast(`The owner will confirm this order in a moment.${left}`, { duration: 6000 });
+        if (outcome.note) toast(outcome.note, { duration: 7000 });
         return;
       }
       case "choose":

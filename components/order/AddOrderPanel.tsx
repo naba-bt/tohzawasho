@@ -128,6 +128,12 @@ export default function AddOrderPanel({
     onBack();
   };
 
+  // A table that already has an order has nothing unsent to give back. A draft that is still stored here belongs to an
+  // order whose answer was lost and which did go through; it must not come back later for the next party at this table.
+  useEffect(() => {
+    if (existingOrder) clearOrderDraft(browserDraftStorage(), tableId);
+  }, [existingOrder, tableId]);
+
   // Keep the unsent cart of a new order, so a reload does not lose it. Forgotten when it is sent or discarded.
   useEffect(() => {
     if (existingOrder) return;

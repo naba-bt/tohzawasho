@@ -248,6 +248,19 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1);
     });
 
+    // Review of #111: a send that is slow, and a second one made under a new key because the check said "not received".
+    it("the same phone sending the same rows under two keys at the same moment: one is placed, the other is refused, never two rounds", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 2);
+      const rows = await rowsOf(captain.token);
+      const results = await Promise.all([sendRound(captain.token, rows, key()), sendRound(captain.token, rows, key())]);
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      // refused by the row check (the rows were already taken) or by the spacing guard, whichever the timing gives
+      expect(results.find((r) => !r.ok)).toMatchObject({ ok: false, reason: expect.stringMatching(/already_sent|list_changed|too_fast/) });
+      expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1); // one portion pair, once
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.order_submissions WHERE source = 'customer' AND status = 'accepted'`)).rows[0].n).toBe(2); // the first order and this one
+    });
+
     it("a retry with the same key returns the first answer and places nothing twice; other rows under it are refused", async () => {
       const { captain } = await openTable();
       const row = await add(captain.token, TEA, TEA_R, 2);

@@ -5,6 +5,8 @@ import {
   hasUnsettledSend,
   runSend,
   settleEarlierSend,
+  GAVE_UP_WORDS,
+  MAX_FAILED_CHECKS,
   UNSURE_WORDS,
   type SendStorage,
 } from "@/components/customer-menu/sendFlow";
@@ -24,8 +26,11 @@ function pretendServer() {
     committed: 0,
     // what happens to the next send: "ok", "lose" (commits, the answer never arrives), "drop" (never arrives),
     // "gateway" (commits, a 502 comes back), "refuse" (a plain refusal)
-    next: "ok" as "ok" | "lose" | "drop" | "gateway",
+    next: "ok" as "ok" | "lose" | "drop" | "gateway" | "slow",
     down: false,
+    statusDown: false, // only the "what became of my send" check fails (a 502); everything else works
+    late: [] as Array<() => void>, // sends that are still on their way: they reach the server later
+    lateRefused: 0,
     holdSends: false, // large order: sent but held for the owner
     calls: [] as string[],
   };
@@ -39,6 +44,7 @@ function pretendServer() {
     if (s.down) return unreachable();
     if (method === "GET" && path === "/api/table-session") return answer({ basket: { rows: open() } });
     if (method === "GET" && path.startsWith("/api/table-session/send?clientRequestId=")) {
+      if (s.statusDown) return { ok: false, status: 502, reason: "unavailable" } as ApiResult;
       const known = s.submissions.get(decodeURIComponent(path.split("=")[1]));
       if (!known) return answer({ state: "not_received", undoSeconds: null });
       return answer({ state: known.status === "accepted" ? "placed" : known.status === "held" ? "waiting" : "withdrawn", undoSeconds: known.status === "accepted" ? 10 : null });
@@ -48,6 +54,19 @@ function pretendServer() {
       const mode = s.next;
       s.next = "ok";
       if (mode === "drop") return unreachable();
+      if (mode === "slow") {
+        // still in flight: the browser gave up waiting, and the request reaches the server later
+        s.late.push(() => {
+          if (s.submissions.has(clientRequestId) || rows.some((r) => s.consumed.has(r.id) || !s.rows.some((x) => x.id === r.id))) {
+            s.lateRefused++;
+            return;
+          }
+          rows.forEach((r) => s.consumed.add(r.id));
+          s.submissions.set(clientRequestId, { rows: rows.map((r) => r.id), status: "accepted" });
+          s.committed++;
+        });
+        return unreachable();
+      }
       const seen = s.submissions.get(clientRequestId);
       if (seen) return answer({ replayed: true, undoSeconds: 10 });
       if (rows.some((r) => !s.rows.some((x) => x.id === r.id))) return refused("list_changed");
@@ -62,7 +81,10 @@ function pretendServer() {
     }
     throw new Error(`unexpected call ${method} ${path}`);
   };
-  return Object.assign(s, { api, open });
+  const arrive = () => {
+    for (const run of s.late.splice(0)) run();
+  };
+  return Object.assign(s, { api, open, arrive });
 }
 
 function memoryStorage(): SendStorage & { value: string | null } {
@@ -251,7 +273,7 @@ describe("a send whose answer is lost (F05b)", () => {
     await press(seen(row("a")));
     server.down = true;
     expect(await press([])).toEqual({ kind: "error", message: UNSURE_WORDS, unsure: true });
-    expect(storage.value).toBe("key-000001");
+    expect(storage.value).toBe("key-000001~1"); // the key is kept, with the one failed check counted
     server.down = false;
     expect(await press([])).toMatchObject({ kind: "sent", recovered: true });
   });
@@ -273,6 +295,75 @@ describe("a send whose answer is lost (F05b)", () => {
     const outcome = await press(seen(row("a")));
     expect(outcome).toMatchObject({ kind: "sent", recovered: false });
     expect(server.committed).toBe(2);
+  });
+
+  // Review of #111 (note 2): a check that keeps failing must not block every send from this tab.
+  it("lets the guest through once the check of an unanswered send has failed MAX_FAILED_CHECKS times, and says so", async () => {
+    server.rows = [row("a")];
+    server.next = "drop"; // the send never reached the server
+    await press(seen(row("a")));
+    server.statusDown = true;
+    for (let i = 1; i < MAX_FAILED_CHECKS; i++) {
+      expect(await press(seen(row("a")))).toEqual({ kind: "error", message: UNSURE_WORDS, unsure: true });
+      expect(storage.value).toBe(`key-000001~${i}`); // the key stays, with the number of failed checks
+    }
+    const outcome = await press(seen(row("a"))); // this check fails too: stop waiting for it
+    expect(outcome).toMatchObject({ kind: "sent", recovered: false, note: GAVE_UP_WORDS });
+    expect(server.submissions.get("key-000002")?.rows).toEqual(["a"]); // sent under a new key
+    expect(storage.value).toBeNull();
+  });
+
+  it("going on after a check that kept failing never sends dishes twice: if the first send did go through, they are not offered again", async () => {
+    server.rows = [row("a")];
+    server.next = "lose"; // it went through; nobody saw the answer
+    await press(seen(row("a")));
+    server.statusDown = true;
+    for (let i = 1; i < MAX_FAILED_CHECKS; i++) await press(seen(row("a")));
+    const outcome = await press(seen(row("a"))); // the guest still sees the list as it was
+    expect(outcome).toMatchObject({ kind: "changed", removed: 1 }); // the rows are gone from the list on the server: nothing is sent again
+    expect(server.committed).toBe(1);
+    expect(storage.value).toBeNull();
+    // looking at the list again and pressing Send finds nothing left to send
+    expect(await press([])).toMatchObject({ kind: "error", message: expect.stringMatching(/nothing to send/i) });
+    expect(server.committed).toBe(1);
+  });
+
+  it("after giving up on the check, a bare 'nothing to send' is never all the guest hears: the note comes with it", async () => {
+    server.rows = [row("a")];
+    server.next = "lose"; // it went through
+    await press(seen(row("a")));
+    server.statusDown = true;
+    for (let i = 1; i < MAX_FAILED_CHECKS; i++) await press([]);
+    const outcome = await press([]); // the list is empty now, and the check failed for the last time
+    expect(outcome).toMatchObject({ kind: "error", unsure: false });
+    expect(outcome.kind === "error" && outcome.message).toBe(`${GAVE_UP_WORDS} There is nothing to send yet. Please add a dish.`);
+    expect(server.committed).toBe(1);
+  });
+
+  it("a check that fails once and then works is not held against the guest", async () => {
+    server.rows = [row("a")];
+    server.next = "lose";
+    await press(seen(row("a")));
+    server.statusDown = true;
+    await press([]);
+    server.statusDown = false;
+    expect(await press([])).toMatchObject({ kind: "sent", recovered: true, note: null });
+    expect(storage.value).toBeNull();
+  });
+
+  // Review of #111 (note 3): the first send is slow and still on its way when the check says "not received".
+  it("a send that is still on its way when the check says 'not received' cannot become a second round", async () => {
+    server.rows = [row("a")];
+    server.next = "slow";
+    expect(await press(seen(row("a")))).toMatchObject({ kind: "error", unsure: true }); // the browser stopped waiting
+    expect(server.committed).toBe(0); // the server has not seen it yet
+    const second = await press(seen(row("a"))); // the check says not received, so this press sends under a new key
+    expect(second).toMatchObject({ kind: "sent", recovered: false });
+    expect(server.committed).toBe(1);
+    server.arrive(); // the first request now reaches the server
+    expect(server.lateRefused).toBe(1); // its rows were already taken by the second send: refused, nothing placed
+    expect(server.committed).toBe(1);
+    expect([...server.submissions.keys()]).toEqual(["key-000002"]);
   });
 
   it("a plain refusal clears the key (nothing was sent under it) and says why", async () => {
