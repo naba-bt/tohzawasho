@@ -160,21 +160,25 @@ export function useSharedOrder(
     return false;
   };
 
-  const changeQty = (id: string, qty: number) => {
+  // `removeAll`: take the whole row off the list ("Clear"), whatever its quantity is by now. Otherwise the change is a
+  // STEP from what this phone shows (audit F03): "one more" asks the server for one more of what it has now, so two
+  // screens that each press it make two more, instead of the second one setting the total it worked out from an old copy.
+  const changeQty = (id: string, qty: number, removeAll = false) => {
     if (refused()) return;
     const rowsNow = currentRows();
     const row = rowsNow.find((r) => r.id === id);
     if (!row) return;
     const quantity = Math.min(MAX_QTY, Math.floor(qty));
-    if (quantity === row.quantity) return;
+    if (quantity === row.quantity && !removeAll) return;
     showRows(quantity <= 0 ? rowsNow.filter((r) => r.id !== id) : rowsNow.map((r) => (r.id === id ? { ...r, quantity } : r)));
+    const step = Math.max(-MAX_QTY, Math.min(MAX_QTY, quantity - row.quantity));
     void run(async () => {
       const real = realIds.current.get(id) ?? id;
       if (real.startsWith("tmp-")) return; // its own add did not go through
       const result =
-        quantity <= 0
+        removeAll
           ? await callApi(`/api/table-session/basket/${real}`, "DELETE")
-          : await callApi(`/api/table-session/basket/${real}`, "PATCH", { quantity });
+          : await callApi(`/api/table-session/basket/${real}`, "PATCH", { delta: step });
       if (!result.ok && result.reason !== "not_found") tell(result.reason);
     });
   };
@@ -384,7 +388,7 @@ export function useSharedOrder(
 
   const clear = () => {
     if (refused()) return;
-    for (const row of currentRows()) if (row.canEdit) changeQty(row.id, 0);
+    for (const row of currentRows()) if (row.canEdit) changeQty(row.id, 0, true);
   };
 
   const access: SharedOrder["access"] = !snapshot

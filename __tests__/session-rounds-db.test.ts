@@ -362,6 +362,80 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
     });
   });
 
+  // #121 (F03): a quantity changes by a step applied to the row as it is now, so screens that each press "one more"
+  // make as many more, instead of the last one setting the total it worked out from an old copy.
+  describe("changing a quantity by a step (audit F03)", () => {
+    const quantityOf = async (rowId: string) => (await db.query(`SELECT quantity, version FROM public.basket_items WHERE id = $1`, [rowId])).rows[0] as { quantity: number; version: number } | undefined;
+    const step = (token: string, rowId: string, delta: number) => basket.updateBasketRow({ cookieToken: token, rowId, delta });
+
+    it("two screens that each press 'one more' at the same moment make two more, not one", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const row = await add(guestJoin.token, TEA, TEA_R, 1);
+      // the captain's screen and the guest's own screen both show 1 and both press +
+      const results = await Promise.all([step(captain.token, row, 1), step(guestJoin.token, row, 1)]);
+      expect(results.every((r) => r.ok)).toBe(true);
+      expect(await quantityOf(row)).toEqual({ quantity: 3, version: 3 }); // 1 + 1 + 1, one version per change
+    });
+
+    it("the old behaviour, turned round: two absolute 'set it to 2' used to leave 2; two steps leave 3", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 1);
+      // a page from before steps still sends the total, and that still works (and still loses an update, as it always did)
+      await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, quantity: 2 });
+      await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, quantity: 2 });
+      expect((await quantityOf(row))!.quantity).toBe(2);
+      await step(captain.token, row, 1);
+      await step(captain.token, row, 1);
+      expect((await quantityOf(row))!.quantity).toBe(4);
+    });
+
+    it("'one less' from two screens takes two away, and the step that reaches nothing removes the row", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 2);
+      expect(await step(captain.token, row, -1)).toMatchObject({ ok: true, quantity: 1, removed: false });
+      expect(await step(captain.token, row, -1)).toMatchObject({ ok: true, quantity: 0, removed: true });
+      expect(await quantityOf(row)).toBeUndefined();
+      expect(await step(captain.token, row, -1)).toEqual({ ok: false, reason: "not_found" }); // a third screen: already gone
+    });
+
+    it("a step that would take a row over the limit is refused and changes nothing", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 19);
+      expect(await step(captain.token, row, 1)).toMatchObject({ ok: true, quantity: 20 });
+      expect(await step(captain.token, row, 1)).toEqual({ ok: false, reason: "bad_quantity" });
+      expect(await quantityOf(row)).toEqual({ quantity: 20, version: 2 });
+    });
+
+    it("refuses a step that is not a whole number, is zero, is huge, or comes with a total", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 3);
+      for (const delta of [0, 0.5, 21, -21, Number.NaN]) {
+        expect(await step(captain.token, row, delta), String(delta)).toEqual({ ok: false, reason: "bad_quantity" });
+      }
+      expect(await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, delta: 1, quantity: 4 })).toEqual({ ok: false, reason: "bad_quantity" });
+      expect(await quantityOf(row)).toEqual({ quantity: 3, version: 1 });
+    });
+
+    it("keeps the rights: a guest cannot step the captain's row, and nothing changes while the first order waits for the owner", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const captainsRow = await add(captain.token, TEA, TEA_R, 1);
+      expect(await step(guestJoin.token, captainsRow, 1)).toEqual({ ok: false, reason: "not_allowed" });
+      expect((await quantityOf(captainsRow))!.quantity).toBe(1);
+      expect(await step("not-a-cookie", captainsRow, 1)).toEqual({ ok: false, reason: "not_a_member" });
+    });
+
+    it("a step moves the version, so a Send that reviewed the old row is refused", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await rowsOf(captain.token);
+      await step(captain.token, row, 1);
+      expect(await sendRound(captain.token, reviewed)).toEqual({ ok: false, reason: "list_changed" });
+      expect(await sendRound(captain.token, await rowsOf(captain.token))).toMatchObject({ ok: true });
+    });
+  });
+
   // #119 (F13): the phone is told what it may do, by the server, instead of finding out from a refusal.
   describe("what each phone may do, from the server (audit F13)", () => {
     const view = async (token: string) => {
