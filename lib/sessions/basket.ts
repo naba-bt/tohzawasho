@@ -145,6 +145,9 @@ export type BasketRow = {
   // who added it: the number for everyone, the name only because the reader is at the table
   addedBy: { guestNumber: number; nickname: string | null };
   mine: boolean;
+  // whether this phone may change or remove the row: its own, or any as the captain, and not while the list is locked
+  // (audit F13). The server checks the same rule when the change arrives.
+  canEdit: boolean;
   available: boolean;
 };
 
@@ -186,8 +189,9 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
     [member.session.businessId],
   );
   const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
+  const locked = member.session.status === "awaiting_staff";
   return {
-    locked: member.session.status === "awaiting_staff",
+    locked,
     rows: rows.map((r) => ({
       id: r.id,
       version: r.version,
@@ -200,6 +204,7 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       note: r.note,
       addedBy: { guestNumber: r.guest_number, nickname: r.nickname },
       mine: r.device_id === member.device.id,
+      canEdit: !locked && (r.device_id === member.device.id || member.device.role === "captain"),
       available: r.available,
     })),
     subtotal,

@@ -1,0 +1,15 @@
+// Who may press Send at a table (audit F13, issue #119). One rule, used by the server when it refuses a send
+// (lib/sessions/rounds.ts) and by the member view that tells each phone whether to show the button, so the two can
+// never disagree.
+//   draft            the table is not open yet: only the person who started the order sends the first one.
+//   awaiting_staff   the first order is with the owner and the list is locked: nobody sends.
+//   open             later rounds: anyone, or only the captain, as the restaurant chose (who_can_send).
+
+export type WhoCanSend = "anyone" | "captain";
+export type SessionStatus = "draft" | "awaiting_staff" | "open";
+
+export function canSend(input: { status: SessionStatus; isCaptain: boolean; whoCanSend: WhoCanSend }): boolean {
+  if (input.status === "awaiting_staff") return false;
+  if (input.status === "open") return input.isCaptain || input.whoCanSend === "anyone";
+  return input.isCaptain;
+}

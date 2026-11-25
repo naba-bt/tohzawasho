@@ -19,6 +19,8 @@ interface AddControlProps {
   onChoose: () => void;
   onChange: (qty: number) => void;
   className?: string;
+  /** What the number is the quantity of (default "Quantity"): on the table's shared list it is the guest's own, "Your quantity". */
+  quantityLabel?: string;
 }
 
 export default function AddControl({
@@ -29,6 +31,7 @@ export default function AddControl({
   onChoose,
   onChange,
   className,
+  quantityLabel,
 }: AddControlProps) {
   if (needsChoice || qty === 0) {
     return (
@@ -46,7 +49,10 @@ export default function AddControl({
       >
         <Plus className="size-5" strokeWidth={2.25} aria-hidden />
         {qty > 0 && (
-          <span className="absolute -right-1.5 -top-1.5 flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-copper-700 px-1 text-[0.6875rem] font-semibold tabular-nums text-white">
+          <span
+            title={quantityLabel}
+            aria-label={quantityLabel ? `${quantityLabel}: ${qty}` : undefined}
+            className="absolute -right-1.5 -top-1.5 flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full bg-copper-700 px-1 text-[0.6875rem] font-semibold tabular-nums text-white">
             {qty}
           </span>
         )}
@@ -54,7 +60,7 @@ export default function AddControl({
     );
   }
 
-  return <Stepper name={name} qty={qty} onChange={onChange} className={className} />;
+  return <Stepper name={name} qty={qty} onChange={onChange} className={className} label={quantityLabel} />;
 }
 
 export function Stepper({
@@ -64,7 +70,10 @@ export function Stepper({
   className,
   size = "md",
   min = 0,
+  label = "Quantity",
 }: {
+  /** "Quantity" or, on the table's shared list, "Your quantity" (the number is the guest's own lines). */
+  label?: string;
   name: string;
   qty: number;
   onChange: (qty: number) => void;
@@ -83,7 +92,8 @@ export function Stepper({
   return (
     <div
       role="group"
-      aria-label={`Quantity of ${name}`}
+      aria-label={`${label} of ${name}`}
+      title={label}
       className={cn(
         "flex items-center rounded-full bg-white shadow-[0_1px_4px_rgba(4,4,3,0.16)] ring-1 ring-black/[0.06]",
         className,

@@ -21,6 +21,8 @@ export interface DishProps {
   onSelect: (item: MenuItem) => void;
   onAdd: (item: MenuItem) => void;
   onChange: (item: MenuItem, qty: number) => void;
+  /** Passed on to the counter: "Your quantity" on the table's shared list. */
+  quantityLabel?: string;
   prioritizeImage?: boolean;
 }
 
@@ -128,7 +130,7 @@ export function PriceText({ item, available }: { item: MenuItem; available: bool
 }
 
 export function dishControl(
-  { item, qty, canOrder, onSelect, onAdd, onChange }: DishProps,
+  { item, qty, canOrder, onSelect, onAdd, onChange, quantityLabel }: DishProps,
   className?: string,
 ) {
   if (!canOrder || item.isAvailable === false) return null;
@@ -141,6 +143,7 @@ export function dishControl(
       onChoose={() => onSelect(item)}
       onChange={(next) => onChange(item, next)}
       className={className}
+      quantityLabel={quantityLabel}
     />
   );
 }
