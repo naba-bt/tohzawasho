@@ -3,6 +3,7 @@
 // only to the people at the table, from the member record; a row stores no name.
 
 import { pool, withTransaction } from "@/lib/db";
+import { ratesFor, type Rates } from "@/lib/sessions/rates";
 import { resolveMember, audit, type Db } from "@/lib/sessions/service";
 
 export const MAX_ROWS_IN_LIST = 30;
@@ -200,7 +201,9 @@ export type BasketView = {
   locked: boolean;
   rows: BasketRow[];
   subtotal: number;
-  total: number; // with the restaurant's tax and service charge
+  total: number; // with the charges below
+  /** The rates the next send is billed at: the tab's own when the table has one, else the restaurant's now (audit F06). */
+  rates: Rates;
 };
 
 export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate: number) =>
@@ -229,10 +232,9 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       ORDER BY b.created_at, b.id`,
     [member.session.id],
   );
-  const rates = await pool.query<{ gst_rate: number; service_charge_rate: number }>(
-    `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
-    [member.session.businessId],
-  );
+  // The same rates a send uses (not the restaurant's current ones when the table has a running tab), so the total shown
+  // here is the amount the tab grows by.
+  const rates = await ratesFor(pool, member.session.businessId, member.session.tableId);
   const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
   const locked = member.session.status === "awaiting_staff";
   return {
@@ -253,6 +255,7 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       available: r.available,
     })),
     subtotal,
-    total: totalWithCharges(subtotal, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0),
+    total: totalWithCharges(subtotal, rates.gst, rates.service),
+    rates,
   };
 }

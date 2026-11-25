@@ -204,6 +204,11 @@ export interface OrderList {
   lines: PricedLine[];
   count: number;
   total: number;
+  /**
+   * The rates the next send is billed at, from the server: the tab's own when the table has a running tab, else the
+   * restaurant's now (audit F06). Only the table's shared list has them; before that the menu's rates are the guide.
+   */
+  rates?: { gst: number; service: number };
   /** The dish's quantity on this phone's own lines (what its + and - change). */
   qtyByItem: Map<string, number>;
   add: (itemId: string, size: string | null, qty?: number, note?: string | null) => void;

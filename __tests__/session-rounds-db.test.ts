@@ -630,6 +630,53 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
     });
   });
 
+  // #121 (F06): the phone shows the price that will be charged: the tab's own rates when the table has a tab (that is
+  // what a send is billed at), the restaurant's current rates when it has none.
+  describe("the quote the customer sees (audit F06)", () => {
+    const orderTotal = async (orderId: string) => Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [orderId])).rows[0].total);
+
+    it("a running tab is quoted at its own rates, even after the restaurant changed its rates", async () => {
+      const { captain, orderId } = await openTable(); // the tab was opened at 5% GST and 10% service
+      await db.query(`UPDATE public.business_information SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [BIZ_A]);
+      await add(captain.token, TEA, TEA_R, 2); // 2 x 40
+      const view = (await basket.readBasket(captain.token))!;
+      expect(view.rates).toEqual({ gst: 5, service: 10 });
+      expect(view.total).toBe(basket.totalWithCharges(80, 5, 10)); // not 80
+      // and that is what the send bills: the tab grows by the quoted amount
+      const before = await orderTotal(orderId);
+      expect(await sendRound(captain.token, await rowsOf(captain.token))).toMatchObject({ ok: true });
+      expect(Math.round((await orderTotal(orderId) - before) * 100) / 100).toBe(view.total);
+    });
+
+    it("a table with no tab yet is quoted at the restaurant's current rates", async () => {
+      await db.query(`UPDATE public.business_information SET gst_rate = 7, service_charge_rate = 3 WHERE id = $1`, [BIZ_A]);
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, TEA, TEA_R, 1);
+      const view = (await basket.readBasket(started.token))!;
+      expect(view.rates).toEqual({ gst: 7, service: 3 });
+      expect(view.total).toBe(basket.totalWithCharges(40, 7, 3));
+    });
+
+    it("a tab at 0% is quoted at 0%, whatever the restaurant's rates are", async () => {
+      const { captain, orderId } = await openTable();
+      await db.query(`UPDATE public.orders SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [orderId]);
+      await add(captain.token, TEA, TEA_R, 1);
+      const view = (await basket.readBasket(captain.token))!;
+      expect(view.rates).toEqual({ gst: 0, service: 0 });
+      expect(view.total).toBe(40);
+    });
+
+    it("the rule itself: a pending tab's rates win, a paid or written-off one is not a tab any more", async () => {
+      const { orderId } = await openTable();
+      const { ratesFor } = await import("@/lib/sessions/rates");
+      await db.query(`UPDATE public.business_information SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [BIZ_A]);
+      expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 5, service: 10 }); // the pending tab's
+      await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
+      expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 0, service: 0 }); // the restaurant's now
+    });
+  });
+
   describe("limits per device and per table (plan 7.10)", () => {
     it("a second send within 10 seconds is told to wait, and the wait is said", async () => {
       const { captain } = await openTable();

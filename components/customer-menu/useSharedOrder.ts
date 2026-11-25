@@ -486,6 +486,7 @@ export function useSharedOrder(
     lines,
     count,
     total,
+    rates: member ? snapshot?.basket?.rates : undefined,
     qtyByItem,
     add,
     setQty: changeQty,
