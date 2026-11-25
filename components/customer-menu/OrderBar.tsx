@@ -607,6 +607,17 @@ export function OrderSheet({
                 )}
               </>
             )}
+            {/* A send whose answer was lost, and nothing left on the list: the guest can still ask what became of it. */}
+            {shared && !showList && !awaiting && shared.sendUnsettled && (
+              <button
+                type="button"
+                onClick={() => shared.send()}
+                disabled={shared.sending}
+                className="mt-2.5 flex h-12 w-full items-center justify-center rounded-full bg-copper-700 px-6 text-base font-bold text-white transition-colors hover:bg-copper-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+              >
+                {shared.sending ? "Checking..." : "Check my last order"}
+              </button>
+            )}
             {shared && showList && !shared.isCaptain && shared.status !== "open" && (
               <p className="mt-3 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
                 {captain ? shortName(captain) : "The person who started this order"} sends the first order. Add your dishes and they will go with it.

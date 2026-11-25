@@ -22,8 +22,11 @@ export type OrderDraft = { items: DraftItem[]; note: string };
 
 export type DraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-/** A draft older than this is not offered: the menu, the table and the people have moved on. */
-export const DRAFT_MAX_AGE_MS = 2 * 60 * 60 * 1000;
+/**
+ * A draft older than this is not offered. It only has to bridge a reload (an "An update is ready" banner, a dropped
+ * connection), which takes minutes; kept longer it could come back for a different party at the same table.
+ */
+export const DRAFT_MAX_AGE_MS = 30 * 60 * 1000;
 const MAX_ITEMS = 100;
 const MAX_NOTE = 500;
 

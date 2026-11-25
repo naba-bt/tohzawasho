@@ -62,7 +62,7 @@ export type Difference = { added: number; removed: number; changed: number };
 
 export type SendOutcome =
   /** The send is on the table (or waiting for the owner). `recovered`: it was an earlier send whose answer was lost. */
-  | { kind: "sent"; recovered: boolean; replayed: boolean; waiting: boolean; undoSeconds: number | null; leftOut: number }
+  | { kind: "sent"; recovered: boolean; replayed: boolean; waiting: boolean; undoSeconds: number | null; leftOut: number; note: string | null }
   /** Some dishes cannot be ordered: ask before sending the rest. */
   | { kind: "choose"; sendable: number; unavailable: number }
   /** The list is not what the guest reviewed. Nothing was sent. */
@@ -111,17 +111,30 @@ const newKey = (): string =>
     ? crypto.randomUUID()
     : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
 
-function savedKey(storage: SendStorage): string | null {
+// After this many failed checks of an unanswered send, the guest is let through. The server already refuses to take the
+// same rows twice (a row is taken by one send), so going on cannot make a second round of the same dishes; waiting
+// for a check that keeps failing would only block every send from this tab.
+export const MAX_FAILED_CHECKS = 3;
+
+export const GAVE_UP_WORDS =
+  "We could not check your earlier send, so we are going on without it. If it went through it shows under Sent, and the same dishes are not sent twice.";
+
+// What is stored: the key, and after a failed check "~" and how many have failed ("key~2").
+function readSaved(storage: SendStorage): { key: string; failed: number } | null {
   try {
     const value = storage.read();
-    return value && value.length >= 8 && value.length <= 64 ? value : null;
+    if (!value) return null;
+    const [key, count] = value.split("~");
+    if (key.length < 8 || key.length > 64) return null;
+    const failed = Number(count ?? 0);
+    return { key, failed: Number.isInteger(failed) && failed >= 0 ? failed : 0 };
   } catch {
     return null;
   }
 }
 
 /** True while a send was started and its answer is not known. */
-export const hasUnsettledSend = (storage: SendStorage): boolean => savedKey(storage) !== null;
+export const hasUnsettledSend = (storage: SendStorage): boolean => readSaved(storage) !== null;
 
 type StatusAnswer = { state: "placed" | "waiting" | "withdrawn" | "not_received"; undoSeconds: number | null };
 
@@ -132,6 +145,7 @@ const sentOutcome = (over: Partial<Extract<SendOutcome, { kind: "sent" }>>): Sen
   waiting: false,
   undoSeconds: null,
   leftOut: 0,
+  note: null,
   ...over,
 });
 
@@ -141,16 +155,26 @@ const sentOutcome = (over: Partial<Extract<SendOutcome, { kind: "sent" }>>): Sen
  * arrived, or was taken back), and a new send may go. `error` (unsure): the server could not be asked; try later.
  */
 export async function settleEarlierSend(api: Api, storage: SendStorage): Promise<SendOutcome | null> {
-  const key = savedKey(storage);
-  if (!key) {
+  const saved = readSaved(storage);
+  if (!saved) {
     try {
       storage.clear();
     } catch {}
     return null;
   }
+  const { key } = saved;
   const answer = await api(`/api/table-session/send?clientRequestId=${encodeURIComponent(key)}`, "GET");
   if (!answer.ok) {
-    if (unknownAnswer(answer)) return { kind: "error", message: UNSURE_WORDS, unsure: true };
+    if (unknownAnswer(answer)) {
+      const failed = saved.failed + 1;
+      if (failed >= MAX_FAILED_CHECKS) {
+        // The check keeps failing: stop waiting for it (see MAX_FAILED_CHECKS).
+        storage.clear();
+        return { kind: "settled", message: GAVE_UP_WORDS };
+      }
+      storage.write(`${key}~${failed}`);
+      return { kind: "error", message: UNSURE_WORDS, unsure: true };
+    }
     // The browser is no longer at the table (or the key is not one the server accepts): nothing to settle.
     storage.clear();
     return { kind: "settled", message: null };
@@ -179,9 +203,18 @@ export async function runSend(input: {
   // An earlier send comes first: its result is told before anything new goes.
   const earlier = await settleEarlierSend(api, storage);
   if (earlier && earlier.kind !== "settled") return earlier;
-  // A settled one (never arrived, or taken back) lets this press go on; the guest hears about it in a moment.
+  // A settled one (never arrived, taken back, or a check that kept failing) lets this press go on. What it said is told
+  // with the result of this press, whatever that is: after "we could not check your earlier send", a bare "nothing to
+  // send" would be the very message that misled guests before.
   const note = earlier?.kind === "settled" ? earlier.message : null;
+  const outcome = await sendNow(input);
+  if (!note) return outcome;
+  return outcome.kind === "error" || outcome.kind === "changed" ? { ...outcome, message: `${note} ${outcome.message}` } : outcome.kind === "sent" ? { ...outcome, note } : outcome;
+}
 
+// The press itself, once any earlier send is settled.
+async function sendNow(input: { api: Api; storage: SendStorage; reviewed: ReviewedRow[]; skipUnavailable: boolean; makeKey?: () => string }): Promise<SendOutcome> {
+  const { api, storage } = input;
   const got = await api("/api/table-session", "GET");
   if (!got.ok) return { kind: "error", message: sendWords(got.reason), unsure: false };
   const server = ((got.basket as { rows?: ServerRow[] } | undefined)?.rows ?? []) as ServerRow[];
@@ -219,6 +252,5 @@ export async function runSend(input: {
   if (unknownAnswer(result)) return { kind: "error", message: UNSURE_WORDS, unsure: true };
   // A clear refusal: nothing was sent under this key.
   storage.clear();
-  const message = sendWords(result.reason);
-  return { kind: "error", message: note ? `${note} ${message}` : message, unsure: false };
+  return { kind: "error", message: sendWords(result.reason), unsure: false };
 }
