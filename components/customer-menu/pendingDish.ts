@@ -2,6 +2,12 @@
 // then added, so it has to survive a reload or a phone that went to sleep while the owner was answering. Kept in this
 // tab's session storage, per table, for a short while: an old one must not appear on a list later. Pure apart from the
 // storage passed in, so a test can use a plain object.
+//
+// The kept record is only removed once what became of the add is KNOWN (it went through, or the server refused it). While
+// the answer is unknown (the connection dropped, the server failed) it stays, so a reload repeats the same keyed add.
+
+import { outcomeKnown } from "./addFlow";
+import type { ApiResult } from "./tableSessionApi";
 
 export type PendingDish = { itemId: string; size: string | null; qty: number; note: string | null; key: string; at: number };
 
@@ -63,12 +69,28 @@ export function loadPending(store: DishStore | null, tableId: string, now: numbe
   }
 }
 
+/** Removes the kept dish once what became of its add is known, and only if it is that dish (its key). */
+export function settleAfterAdd(store: DishStore | null, tableId: string, key: string, result: ApiResult, now: number): void {
+  if (!outcomeKnown(result)) return;
+  if (loadPending(store, tableId, now)?.key === key) clearPending(store, tableId);
+}
+
+/** What the server says about this phone, as far as a kept dish cares. */
+export type DishAnswer = {
+  view: { state: string; tableId?: string; waiting?: boolean };
+  resume?: { state: string; tableId?: string } | null;
+};
+
 /**
  * What becomes of a kept dish when the server's answer about this phone arrives. At the table: add it. The first answer
- * after the page opened, for a guest who is neither at the table nor waiting to be let in (they were told no, the
- * table closed, or they never asked): forget it, so it cannot turn up on a list later. Any other answer: keep waiting.
+ * after the page opened, for a guest who is neither at the table nor waiting to be let in: forget it, so it cannot turn
+ * up on a list later. Any other answer: keep waiting. "Waiting" is a request to join this table, or a request to resume
+ * this table's closed order (the answer then reads as no table, with a resume offer that is waiting).
  */
-export function dishFate(input: { atTable: boolean; firstAnswer: boolean; waiting: boolean }): "add" | "keep" | "forget" {
-  if (input.atTable) return "add";
-  return input.firstAnswer && !input.waiting ? "forget" : "keep";
+export function dishFate(answer: DishAnswer, tableId: string, firstAnswer: boolean): "add" | "keep" | "forget" {
+  const { view, resume } = answer;
+  if (view.state === "member" && view.tableId === tableId) return "add";
+  const joining = view.state === "visitor" && view.waiting === true;
+  const resuming = !!resume && resume.state === "waiting" && resume.tableId === tableId;
+  return firstAnswer && !joining && !resuming ? "forget" : "keep";
 }

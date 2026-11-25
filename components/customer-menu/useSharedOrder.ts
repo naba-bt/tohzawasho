@@ -22,7 +22,7 @@ import {
   takeBackWords,
 } from "./tableSessionApi";
 import { addDish, newRequestKey } from "./addFlow";
-import { browserDishStore, clearPending, dishFate, loadPending, savePending } from "./pendingDish";
+import { browserDishStore, clearPending, dishFate, loadPending, savePending, settleAfterAdd } from "./pendingDish";
 import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
@@ -92,7 +92,8 @@ export function useSharedOrder(
   const [unsettled, setUnsettled] = useState(() => hasUnsettledSend(storage));
   const pending = useRef<Pending | null>(null);
   // The dish tapped before admission is also kept in this tab's session storage, so a reload while the guest waits for
-  // the owner does not lose it (audit F12). `holdDish(null)` forgets it in both places.
+  // the owner does not lose it (audit F12). `holdDish(null)` forgets it in both places. When it is handed over to be added,
+  // only the copy in memory goes: the stored one stays until the add's outcome is known (settleAfterAdd).
   const holdDish = useCallback(
     (dish: Pending | null) => {
       pending.current = dish;
@@ -110,7 +111,7 @@ export function useSharedOrder(
   // Rows shown before the server gave them an id, and the id it gave.
   const realIds = useRef(new Map<string, string>());
 
-  const addNowRef = useRef<(p: Pending) => void>(() => {});
+  const addNowRef = useRef<(p: Pending, handOff?: boolean) => void>(() => {});
   // The same rows as `overlay`, readable straight away by a second tap that comes before the next render.
   const overlayRef = useRef<{ base: SessionSnapshot | null; rows: BasketRow[] } | null>(null);
 
@@ -135,15 +136,11 @@ export function useSharedOrder(
       }
     }
     if (pending.current) {
-      const fate = dishFate({
-        atTable: isAtTable(after.view, tableId),
-        firstAnswer: before === null,
-        waiting: after.view.state === "visitor" && after.view.waiting,
-      });
+      const fate = dishFate(after, tableId, before === null);
       if (fate === "add") {
         const p = pending.current;
-        holdDish(null);
-        addNowRef.current(p);
+        pending.current = null; // not added twice by the next answer; the stored copy waits for the outcome
+        addNowRef.current(p, true);
       } else if (fate === "forget") holdDish(null);
     }
   });
@@ -226,20 +223,27 @@ export function useSharedOrder(
     return true;
   };
 
-  const addNow = (p: Pending) => {
+  // `handOff`: a dish kept from before the guest was let in. It is always added with its own key (never turned into "one
+  // more" on a line that is already there), so that repeating it after a reload or a lost answer cannot add it twice.
+  const addNow = (p: Pending, handOff = false) => {
     const now = hereNow();
     if (!now || now.view.state !== "member") return;
-    if (now.basket?.locked) return tell("list_locked");
+    // A refusal that does not depend on the connection ends the dish's story; the guest is told, so it is forgotten.
+    const refuse = (reason: string) => {
+      if (handOff) clearPending(browserDishStore(), tableId);
+      tell(reason);
+    };
+    if (now.basket?.locked) return refuse("list_locked");
     const item = itemsById.get(p.itemId);
     const sizeName = p.size ?? item?.sizes[0];
     const sizeId = item && sizeName ? item.sizeIds?.[sizeName.toLowerCase()] : undefined;
-    if (!item || !sizeName || !sizeId) return tell("dish_unavailable");
+    if (!item || !sizeName || !sizeId) return refuse("dish_unavailable");
     const note = cleanNote(p.note);
     const rowsNow = currentRows();
     // The same dish, size and note again is one more on the guest's own line, not a new row.
-    const same = rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note);
+    const same = handOff ? undefined : rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note);
     if (same) return changeQty(same.id, same.quantity + p.qty);
-    if (rowsNow.length >= 30) return tell("list_full");
+    if (rowsNow.length >= 30) return refuse("list_full");
     const quantity = Math.max(1, Math.min(MAX_QTY, Math.floor(p.qty)));
     const tmp = `tmp-${++tmpCount.current}`;
     showRows([
@@ -268,6 +272,7 @@ export function useSharedOrder(
         body: { menuItemId: item.id, sizeId, quantity, note },
         requestKey: p.key,
       });
+      if (handOff) settleAfterAdd(browserDishStore(), tableId, p.key, result, Date.now());
       if (result.ok) realIds.current.set(tmp, String(result.rowId));
       else tell(result.reason);
     });
@@ -279,6 +284,9 @@ export function useSharedOrder(
   const add = useCallback(
     (itemId: string, size: string | null, qty = 1, note: string | null = null) => {
       const p = { itemId, size, qty, note, key: newRequestKey() };
+      // The guest adds this dish again themselves: a kept copy of the same dish, whose answer was never known, is not repeated too.
+      const kept = loadPending(browserDishStore(), tableId, Date.now());
+      if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null)) clearPending(browserDishStore(), tableId);
       const go = (now: SessionSnapshot | null) => {
         if (isAtTable(now?.view, tableId)) return addNowRef.current(p);
         holdDish(p);
