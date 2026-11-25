@@ -16,6 +16,7 @@ import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
 import { advanceLines, getStationQueue, undoLines } from "@/lib/actions/station/actions";
+import { attempt, CANT_REFRESH, isStaleBuild } from "@/lib/client/stale-build";
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { Station, StationCancellation } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
@@ -74,7 +75,15 @@ export default function StationScreen({
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const refresh = useCallback(async () => {
-    const result = await getStationQueue(station);
+    // A page from an older build cannot call the server any more (the banner says so); asking again would only fail again.
+    if (isStaleBuild()) return;
+    const called = await attempt(() => getStationQueue(station));
+    if (!called.ok) {
+      // Not the old-build case: the server could not be reached, so what is shown may be old. Say so; the next poll tries again.
+      if (!called.stale) setError(CANT_REFRESH);
+      return;
+    }
+    const result = called.value;
     if (!result.success) {
       setError(result.error);
       return;
@@ -144,8 +153,18 @@ export default function StationScreen({
   const press = async (ofLines: QueueLine[], to: "preparing" | "ready", label: string) => {
     primeAudioContext();
     setBusy(true);
-    const result = await advanceLines({ moves: movesOf(ofLines), to, station });
+    const called = await attempt(() => advanceLines({ moves: movesOf(ofLines), to, station }));
     setBusy(false);
+    if (!called.ok) {
+      // Old build: the banner says so, and nothing was changed. Otherwise the answer was lost, so the dish may have moved:
+      // look again before anyone taps.
+      if (!called.stale) {
+        setError("We could not confirm that. The screen is checking; look before you tap again.");
+        refresh();
+      }
+      return;
+    }
+    const result = called.value;
     if (!result.success) {
       setError(result.error);
       refresh();
@@ -164,8 +183,15 @@ export default function StationScreen({
     if (!undo) return;
     const current = undo;
     setUndo(null);
-    const result = await undoLines({ moves: current.moves, undo_of: current.undoOf, station });
-    if (!result.success) setError(result.error);
+    const called = await attempt(() => undoLines({ moves: current.moves, undo_of: current.undoOf, station }));
+    if (!called.ok) {
+      if (!called.stale) {
+        setError("We could not confirm that. The screen is checking; look before you tap again.");
+        refresh();
+      }
+      return;
+    }
+    if (!called.value.success) setError(called.value.error);
     refresh();
   };
 

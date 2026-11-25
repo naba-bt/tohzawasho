@@ -24,6 +24,7 @@ import {
   type SessionBoard,
 } from "@/lib/actions/session/actions";
 import { setOrderingPaused } from "@/lib/actions/settings/actions";
+import { attempt, isStaleBuild, noteIfStale } from "@/lib/client/stale-build";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AlarmItem } from "@/lib/utils/alarm";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
@@ -73,9 +74,15 @@ export default function TableRequests({
   const idle = useRef(false);
 
   const refresh = useCallback(async () => {
+    // A page from an older build cannot call the server any more (the banner says so); asking again would only fail again.
+    if (isStaleBuild()) return;
     const mine = ++latest.current;
-    const result = await getSessionBoard();
+    const called = await attempt(() => getSessionBoard());
     if (mine !== latest.current) return;
+    // The server could not be reached: keep what is shown and try again at the next poll (a dropped connection is
+    // told by the ConnectionBanner, an old build by the update banner).
+    if (!called.ok) return;
+    const result = called.value;
     if (!result.success) {
       setError(result.error);
       return;
@@ -145,8 +152,9 @@ export default function TableRequests({
       if (!result.success) toast.error(result.error);
       else if (typeof done === "string") toast.success(done);
       else done();
-    } catch {
-      toast.error("Something went wrong. Try again.");
+    } catch (error) {
+      // An old build is told by the update banner; anything else is told here.
+      if (!noteIfStale(error)) toast.error("Something went wrong. Try again.");
     } finally {
       setBusy(null);
       refresh();
