@@ -10,7 +10,9 @@ import { OrderError } from "@/components/ui/dashboard-error";
 import OrdersSkeleton from "@/components/order/OrdersSkeleton";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
-import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
+import type { getOrderPageBootstrap } from "@/lib/actions/order/actions";
+import { CANT_REFRESH } from "@/lib/client/stale-build";
+import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
@@ -149,20 +151,28 @@ export default function OrderClient({
   );
   const businessId = profileBusinessId ?? tablesBusinessId;
 
-  const fetchData = useCallback(async () => {
-    try {
-      setError(null);
-      const result = await getOrderPageBootstrap();
+  // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
+  const answers = useRef(answerOrder());
 
-      if (result.success) {
-        setTables(result.tables || []);
-      } else {
-        setError(result.error ?? "Failed to fetch order page data");
+  const fetchData = useCallback(async () => {
+    const mine = answers.current.issue();
+    // A plain fetch, not a Server Action: a refresh that hangs must not hold the owner's other taps behind it (#128).
+    const called = await readStaff<Awaited<ReturnType<typeof getOrderPageBootstrap>>>("/api/staff/order-page");
+    if (!called.ok) {
+      if (answers.current.settle(mine, false)) {
+        setIsLoading(false);
+        setError(called.reason === "timeout" ? CANT_REFRESH : "Failed to load data");
       }
-    } catch {
-      setError("Failed to load data");
-    } finally {
-      setIsLoading(false);
+      return;
+    }
+    if (!answers.current.settle(mine, true)) return;
+    setIsLoading(false);
+    const result = called.value;
+    if (result.success) {
+      setError(null);
+      setTables(result.tables || []);
+    } else {
+      setError(result.error ?? "Failed to fetch order page data");
     }
   }, []);
 

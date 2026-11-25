@@ -15,8 +15,9 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
-import { advanceLines, getStationQueue, undoLines } from "@/lib/actions/station/actions";
-import { attempt, CANT_REFRESH, isStaleBuild } from "@/lib/client/stale-build";
+import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
+import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
+import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { UNDO_MS } from "@/lib/utils/undo-window";
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { Station, StationCancellation } from "@/lib/orders/service";
@@ -75,15 +76,19 @@ export default function StationScreen({
   const seenLineIds = useRef<Set<string> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
+  const answers = useRef(answerOrder());
+
   const refresh = useCallback(async () => {
-    // A page from an older build cannot call the server any more (the banner says so); asking again would only fail again.
-    if (isStaleBuild()) return;
-    const called = await attempt(() => getStationQueue(station));
+    const mine = answers.current.issue();
+    // A plain fetch, not a Server Action: a refresh that hangs must not hold the Start and Ready taps behind it (#128).
+    const called = await readStaff<Awaited<ReturnType<typeof getStationQueue>>>(`/api/staff/station-queue?station=${station}`);
     if (!called.ok) {
-      // Not the old-build case: the server could not be reached, so what is shown may be old. Say so; the next poll tries again.
-      if (!called.stale) setError(CANT_REFRESH);
+      // The server could not be reached or did not answer in time, so what is shown may be old. Say so; the next poll tries again.
+      if (answers.current.settle(mine, false)) setError(CANT_REFRESH);
       return;
     }
+    if (!answers.current.settle(mine, true)) return;
     const result = called.value;
     if (!result.success) {
       setError(result.error);
@@ -154,7 +159,7 @@ export default function StationScreen({
   const press = async (ofLines: QueueLine[], to: "preparing" | "ready", label: string) => {
     primeAudioContext();
     setBusy(true);
-    const called = await attempt(() => advanceLines({ moves: movesOf(ofLines), to, station }));
+    const called = await attempt(() => advanceLines({ moves: movesOf(ofLines), to, station }), ACTION_WAIT_MS);
     setBusy(false);
     if (!called.ok) {
       // Old build: the banner says so, and nothing was changed. Otherwise the answer was lost, so the dish may have moved:
@@ -184,7 +189,7 @@ export default function StationScreen({
     if (!undo) return;
     const current = undo;
     setUndo(null);
-    const called = await attempt(() => undoLines({ moves: current.moves, undo_of: current.undoOf, station }));
+    const called = await attempt(() => undoLines({ moves: current.moves, undo_of: current.undoOf, station }), ACTION_WAIT_MS);
     if (!called.ok) {
       if (!called.stale) {
         setError("We could not confirm that. The screen is checking; look before you tap again.");

@@ -16,15 +16,16 @@ import {
   answerLargeOrder,
   answerResume,
   closeTable,
-  getSessionBoard,
   nobodyAtThisTable,
   removeGuest,
   unblockPhones,
   type SessionActionResult,
   type SessionBoard,
+  type getSessionBoard,
 } from "@/lib/actions/session/actions";
 import { setOrderingPaused } from "@/lib/actions/settings/actions";
-import { attempt, isStaleBuild, noteIfStale } from "@/lib/client/stale-build";
+import { CANT_REFRESH, noteIfStale } from "@/lib/client/stale-build";
+import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AlarmItem } from "@/lib/utils/alarm";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
@@ -66,22 +67,24 @@ export default function TableRequests({
   const [writeOff, setWriteOff] = useState<StaffSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const seen = useRef<Set<string> | null>(null);
-  // Only the newest refresh may change the screen: an answer's reload and a stream's reload can overlap, and
+  // Only the newest answer may change the screen: an answer's reload and a stream's reload can overlap, and
   // the older one finishing last would bring back a request that was just answered, and ring for it.
-  const latest = useRef(0);
+  const answers = useRef(answerOrder());
   // Customer ordering is off and nothing is live: there is nothing to poll for until the owner turns it on
   // (the tab appears on the next visit or when the window regains focus).
   const idle = useRef(false);
 
   const refresh = useCallback(async () => {
-    // A page from an older build cannot call the server any more (the banner says so); asking again would only fail again.
-    if (isStaleBuild()) return;
-    const mine = ++latest.current;
-    const called = await attempt(() => getSessionBoard());
-    if (mine !== latest.current) return;
-    // The server could not be reached: keep what is shown and try again at the next poll (a dropped connection is
-    // told by the ConnectionBanner, an old build by the update banner).
-    if (!called.ok) return;
+    const mine = answers.current.issue();
+    // A plain fetch, not a Server Action: a refresh that hangs must not hold the owner's other taps behind it (#128).
+    const called = await readStaff<Awaited<ReturnType<typeof getSessionBoard>>>("/api/staff/session-board");
+    // The server could not be reached: keep what is shown and try again at the next poll. A dropped connection is
+    // told by the ConnectionBanner; a request that never answered is not, so that one is said here.
+    if (!called.ok) {
+      if (called.reason === "timeout" && answers.current.settle(mine, false)) setError(CANT_REFRESH);
+      return;
+    }
+    if (!answers.current.settle(mine, true)) return;
     const result = called.value;
     if (!result.success) {
       setError(result.error);
