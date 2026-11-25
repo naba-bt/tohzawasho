@@ -94,34 +94,6 @@ export const STATUS_WORDS = {
   served: "Served",
 } as const;
 
-/** The list rows a send names: those that can still be ordered. Dishes that sold out stay on the list. */
-export function rowsToSend<T extends { id: string; version: number; available: boolean }>(
-  rows: T[],
-): Array<{ id: string; version: number }> {
-  return rows.filter((r) => r.available).map((r) => ({ id: r.id, version: r.version }));
-}
-
-export type RequestKey = { signature: string; id: string };
-
-const newRequestId = (): string =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-
-/** The key that makes a send safe to repeat: kept while the same rows are sent again (a lost answer, a
- *  retry), new as soon as the rows or their versions differ, so one key never names two different sends. */
-export function nextRequestKey(
-  previous: RequestKey | null,
-  rows: Array<{ id: string; version: number }>,
-  makeId: () => string = newRequestId,
-): RequestKey {
-  const signature = rows
-    .map((r) => `${r.id}:${r.version}`)
-    .sort()
-    .join("|");
-  return previous && previous.signature === signature ? previous : { signature, id: makeId() };
-}
-
 /** Defense in depth: only display membership for the table whose menu is on screen. */
 export function isAtTable<V extends { state: string }>(view: V | null | undefined, tableId: string): boolean {
   const member = view as { state: string; tableId?: string } | null | undefined;

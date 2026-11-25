@@ -11,20 +11,17 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import type { BasketRow, BasketView } from "@/lib/sessions/basket";
+import type { BasketRow } from "@/lib/sessions/basket";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
 import {
   callApi as requestApi,
   explain,
   isAtTable,
-  nextRequestKey,
   resumeHere,
-  rowsToSend,
-  sendWords,
   takeBackWords,
-  type RequestKey,
 } from "./tableSessionApi";
+import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
@@ -84,8 +81,11 @@ export function useSharedOrder(
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const sendingRef = useRef(false);
-  // The key of the send in flight or last tried: the same rows sent again (a lost answer) use the same key.
-  const sendKey = useRef<RequestKey | null>(null);
+  // Some dishes cannot be ordered: the guest is asked whether to send the others.
+  const [sendChoice, setSendChoice] = useState<{ sendable: number; unavailable: number } | null>(null);
+  // The key of a send whose answer was lost is kept here until the server says what became of it.
+  const storage = useMemo(() => browserSendStorage(tableId), [tableId]);
+  const [unsettled, setUnsettled] = useState(() => hasUnsettledSend(storage));
   const pending = useRef<Pending | null>(null);
   const tmpCount = useRef(0);
   // Rows shown before the server gave them an id, and the id it gave.
@@ -144,7 +144,7 @@ export function useSharedOrder(
     overlayRef.current = { base: snapshotRef.current, rows: next };
     setOverlay(overlayRef.current);
     setSendError(null); // a changed list is a new question for Send
-
+    setSendChoice(null);
   };
   const tell = (reason: string | undefined) => toast.error(explain(reason));
 
@@ -256,29 +256,76 @@ export function useSharedOrder(
     [refresh, snapshotRef, tableId],
   );
 
-  // Sends exactly the rows the server holds now, after this phone's own changes have gone through, so the
-  // versions are current. Dishes that cannot be ordered stay on the list; the rest are sent.
-  const send = () => {
+  // What a press of Send did, in words and toasts. `firstOrder`: the table was not open yet, so the owner confirms.
+  const applyOutcome = (outcome: SendOutcome | null, firstOrder: boolean) => {
+    setUnsettled(hasUnsettledSend(storage));
+    if (!outcome) return;
+    switch (outcome.kind) {
+      case "sent": {
+        const left =
+          outcome.leftOut > 0
+            ? ` ${outcome.leftOut} ${outcome.leftOut === 1 ? "dish that cannot" : "dishes that cannot"} be ordered right now stayed on your list.`
+            : "";
+        if (outcome.recovered) {
+          toast(
+            outcome.waiting
+              ? "Your order was saved and is waiting for the owner. The reply was lost on the way."
+              : "Your order was sent. The reply was lost on the way, but it went through.",
+            { duration: 7000 },
+          );
+        } else if (outcome.replayed) toast("That order was already sent.", { duration: 5000 });
+        else if (typeof outcome.undoSeconds === "number") toast(`Sent. You can take it back for ${outcome.undoSeconds} seconds.${left}`, { duration: 5000 });
+        else if (firstOrder) toast(`Staff will confirm your table in a moment. Your order is saved.${left}`, { duration: 6000 });
+        else toast(`The owner will confirm this order in a moment.${left}`, { duration: 6000 });
+        return;
+      }
+      case "choose":
+        return setSendChoice({ sendable: outcome.sendable, unavailable: outcome.unavailable });
+      case "settled":
+        if (outcome.message) toast(outcome.message, { duration: 6000 });
+        return;
+      case "changed":
+      case "error":
+        return setSendError(outcome.message);
+    }
+  };
+  const settleRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    settleRef.current = () => void run(async () => applyOutcome(await settleEarlierSend(callApi, storage), false));
+  });
+  // A send whose answer was lost is settled as soon as this phone is at its table again (a reload, a new
+  // connection): the server is only asked what became of it.
+  const atTable = Boolean(member);
+  useEffect(() => {
+    if (!atTable) return;
+    const settle = () => {
+      if (hasUnsettledSend(storage) && !sendingRef.current) settleRef.current();
+    };
+    settle();
+    window.addEventListener("online", settle);
+    return () => window.removeEventListener("online", settle);
+  }, [atTable, storage]);
+
+  // Sends the list the guest reviewed (see sendFlow.ts). Their own changes go through first, so every row has
+  // the server's id; rows another guest changed or added since they looked are not sent: the difference is said.
+  const send = (options?: { skipUnavailable?: boolean }) => {
     if (sendingRef.current || !hereNow()) return;
     sendingRef.current = true;
     setSending(true);
     setSendError(null);
+    setSendChoice(null);
     // Before the table is open the send is its first order, which the owner confirms.
     const atSend = hereNow()?.view;
     const firstOrder = atSend?.state === "member" && atSend.status !== "open";
+    const seen = currentRows();
     void run(async () => {
       try {
-        const got = await callApi("/api/table-session", "GET");
-        const rows = rowsToSend((got.basket as BasketView | undefined)?.rows ?? []);
-        if (rows.length === 0) return setSendError(sendWords("nothing_to_send"));
-        sendKey.current = nextRequestKey(sendKey.current, rows);
-        const result = await callApi("/api/table-session/send", "POST", { rows, clientRequestId: sendKey.current.id });
-        if (!result.ok) return setSendError(sendWords(result.reason));
-        sendKey.current = null;
-        if (result.replayed) toast("That order was already sent.", { duration: 5000 });
-        else if (typeof result.undoSeconds === "number") toast(`Sent. You can take it back for ${result.undoSeconds} seconds.`, { duration: 5000 });
-        else if (firstOrder) toast("Staff will confirm your table in a moment. Your order is saved.", { duration: 6000 });
-        else toast("The owner will confirm this order in a moment.", { duration: 6000 });
+        const reviewed = seen.flatMap((row) => {
+          const id = realIds.current.get(row.id) ?? row.id;
+          // A dish this phone added that the server never took (its own add was refused, and said so) was never on the list.
+          return id.startsWith("tmp-") ? [] : [{ id, quantity: row.quantity, note: row.note }];
+        });
+        applyOutcome(await runSend({ api: callApi, storage, reviewed, skipUnavailable: options?.skipUnavailable === true }), firstOrder);
       } finally {
         sendingRef.current = false;
         setSending(false);
@@ -448,6 +495,9 @@ export function useSharedOrder(
           },
           sending,
           sendError,
+          sendChoice,
+          dismissSendChoice: () => setSendChoice(null),
+          sendUnsettled: unsettled,
           send,
           undoRound,
           cancelLine,

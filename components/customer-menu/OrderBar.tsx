@@ -559,13 +559,46 @@ export function OrderSheet({
             )}
             {shared && showList && (shared.isCaptain || shared.status === "open") && (
               <>
+                {shared.sendChoice && (
+                  <div role="alert" className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-3 text-sm leading-relaxed text-copper-900">
+                    <p className="font-semibold">
+                      {shared.sendChoice.unavailable === 1 ? "1 dish cannot be ordered right now." : `${shared.sendChoice.unavailable} dishes cannot be ordered right now.`}
+                    </p>
+                    <p className="mt-0.5">
+                      Send the other {shared.sendChoice.sendable === 1 ? "dish" : `${shared.sendChoice.sendable} dishes`}? The ones that cannot be ordered stay on your list.
+                    </p>
+                    <div className="mt-2.5 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => shared.send({ skipUnavailable: true })}
+                        disabled={shared.sending}
+                        className="h-10 flex-1 rounded-full bg-copper-700 px-4 text-sm font-bold text-white transition-colors hover:bg-copper-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+                      >
+                        Send {shared.sendChoice.sendable === 1 ? "the other dish" : `the ${shared.sendChoice.sendable} dishes`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={shared.dismissSendChoice}
+                        className="h-10 rounded-full px-4 text-sm font-semibold text-copper-900 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                      >
+                        Not now
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <button
                   type="button"
-                  onClick={shared.send}
-                  disabled={shared.sending || order.count === 0}
+                  onClick={() => shared.send()}
+                  disabled={shared.sending || (order.count === 0 && !shared.sendUnsettled)}
                   className="mt-2.5 flex h-12 w-full items-center justify-center rounded-full bg-copper-700 px-6 text-base font-bold text-white transition-colors hover:bg-copper-800 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
                 >
-                  {shared.sending ? "Sending..." : shared.status === "open" ? "Send to kitchen" : "Send order"}
+                  {shared.sending
+                    ? "Sending..."
+                    : shared.sendUnsettled && order.count === 0
+                      ? "Check my last order"
+                      : shared.status === "open"
+                        ? "Send to kitchen"
+                        : "Send order"}
                 </button>
                 {shared.status !== "open" && (
                   <p className="mt-2 text-[0.8125rem] leading-relaxed text-stone-600">
