@@ -75,9 +75,10 @@ note what you saw and the time, and do not switch a feature on for real restaura
       On the second phone the question says who started the order ("Pema started this order") and the button says **Ask to join Pema**;
       waiting says "Waiting for Pema to let you in", and a No says "Pema said no".
 - [ ] Take payment on the Tables screen and close the table. The customer's phone goes back to the menu. Paid stays off while a dish is not served, and a payment sent anyway is refused with "N items not served yet".
-- [ ] Send an order from a second table, start one dish on the kitchen phone, then on the owner's Requests tab tap **Reset** on that
-      table and confirm. Within a couple of seconds the Tables screen shows the table as Empty and the kitchen and bar phones no
-      longer show its dishes. It is not in Transactions.
+- [ ] Send an order from a second table, start one dish on the kitchen phone, then on the owner's Requests tab tap **Cancel and write off
+      unpaid bill** on that table. The box shows the bill and says food is already being made; the red button stays off until you
+      type a reason. Confirm. Within a couple of seconds the Tables screen shows the table as Empty, the kitchen phone shows a red
+      "cancelled by the owner" notice for the dish (tap **Got it**), and the dish is gone from its columns. It is not in Transactions.
 
 **When a change touches something specific, also**
 - *Bulk groups:* order the same dish from two tables, a few minutes apart, and leave both unstarted (and one other dish from

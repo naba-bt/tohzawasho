@@ -199,7 +199,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.removeGuest({ sessionId, guestNumber: 1 })).toMatchObject({ success: false });
       cache.tags.length = 0;
       expect(await actions.closeTable({ tableId: T1 })).toMatchObject({ success: false, reason: "not_found" });
-      expect(await actions.closeTable({ tableId: T1, reset: true })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0, expectedOrderId: null, expectedSessionId: null })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
         .toEqual({ success: true, data: { orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [] } });
@@ -354,9 +354,110 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.nobodyAtThisTable({ tableId: T1 })).toMatchObject({ success: false, reason: "no_session" });
 
       expect(await actions.closeTable({ tableId: "nope" })).toMatchObject({ success: false });
-      const reset = await actions.closeTable({ tableId: T1, reset: true });
+      const reset = await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0, expectedOrderId: null, expectedSessionId: null });
       expect(reset).toMatchObject({ success: true });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rows[0].n).toBe(0);
+    });
+
+    // #100 (F15): a reset writes the unpaid bill off, so it needs a reason and the bill the owner was shown: its
+    // amount, the bill itself and its table session.
+    describe("writing a bill off", () => {
+      // what the owner's screen holds when it opens the dialog, and sends back on confirm
+      const shownBill = async () => {
+        const shown = await actions.getSessionBoard();
+        if (!shown.success) throw new Error(shown.error);
+        const live = shown.data.sessions[0];
+        return { total: live.tab.total, orderId: live.tab.orderId, sessionId: live.session_id };
+      };
+      const confirm = (bill: Awaited<ReturnType<typeof shownBill>>, over: Record<string, unknown> = {}) => ({
+        tableId: T1,
+        reset: true,
+        note: "Guests left without paying",
+        expectedTotal: bill.total,
+        expectedOrderId: bill.orderId,
+        expectedSessionId: bill.sessionId,
+        ...over,
+      });
+
+      it("only with a reason and the bill that was shown, and refuses (changing nothing) otherwise", async () => {
+        await openTable();
+        const bill = await shownBill();
+        expect(bill.total).toBeGreaterThan(0);
+        expect(bill.orderId).toBeTruthy();
+        const untouched = async () => {
+          expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "open" }]);
+          expect((await db.query(`SELECT payment_status FROM public.orders`)).rows).toEqual([{ payment_status: "pending" }]);
+          expect((await db.query(`SELECT 1 FROM public.table_session_events WHERE kind = 'table_reset'`)).rowCount).toBe(0);
+        };
+
+        for (const bad of [{ note: undefined }, { note: "" }, { note: "  " }, { note: "ab" }, { note: "x".repeat(201) }]) {
+          expect(await actions.closeTable(confirm(bill, bad))).toMatchObject({ success: false, error: expect.stringMatching(/why/i) });
+        }
+        // anything that does not say which bill: no amount, no bill, no session, or something that is not an id
+        for (const bad of [
+          { expectedTotal: undefined }, { expectedTotal: -1 }, { expectedTotal: Number.NaN }, { expectedTotal: "230" as unknown as number },
+          { expectedOrderId: undefined }, { expectedOrderId: "not-an-id" },
+          { expectedSessionId: undefined }, { expectedSessionId: "not-an-id" },
+        ]) {
+          expect(await actions.closeTable(confirm(bill, bad)), JSON.stringify(bad)).toMatchObject({ success: false, error: expect.stringMatching(/reload/i) });
+        }
+        // the amount is not the one the owner saw: told in plain words, nothing changed
+        expect(await actions.closeTable(confirm(bill, { expectedTotal: bill.total - 50 }))).toMatchObject({
+          success: false,
+          error: expect.stringContaining(`it is now Nu. ${bill.total.toFixed(2)}`),
+        });
+        await untouched();
+
+        // with all of it, the write-off goes through and is recorded under the owner's name (the reason tidied)
+        cache.tags.length = 0;
+        expect(await actions.closeTable(confirm(bill, { note: "  Guests left   without paying " }))).toMatchObject({ success: true });
+        expect(cache.tags.length).toBeGreaterThan(0);
+        const [event] = (await db.query(`SELECT actor_user_id, detail FROM public.table_session_events WHERE kind = 'table_reset'`)).rows;
+        expect(event.actor_user_id).toBe(USER_A);
+        expect(event.detail).toMatchObject({ note: "Guests left without paying", amount: bill.total, orderId: bill.orderId });
+      });
+
+      // Review of #106 (P1): the same payload sent again, after another party took the table with a bill of the
+      // same amount, must not write that bill off.
+      it("a confirmation repeated after another party took the table, at the same total, writes nothing off", async () => {
+        await openTable();
+        const first = await shownBill();
+        expect(await actions.closeTable(confirm(first))).toMatchObject({ success: true });
+
+        // a second party sits at T1 and its bill is the same amount
+        await openTable();
+        const second = await shownBill();
+        expect(second.total).toBe(first.total);
+        expect(second.orderId).not.toBe(first.orderId);
+        expect(second.sessionId).not.toBe(first.sessionId);
+
+        // the first owner tab sends its old confirmation again
+        const again = await actions.closeTable(confirm(first));
+        expect(again).toMatchObject({ success: false, error: expect.stringMatching(/different bill/i) });
+        expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [second.orderId])).rows).toEqual([{ payment_status: "pending" }]);
+        expect((await db.query(`SELECT status FROM public.order_items WHERE order_id = $1`, [second.orderId])).rows.every((r) => r.status !== "cancelled")).toBe(true);
+        expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [second.sessionId])).rows).toEqual([{ status: "open" }]);
+        expect((await db.query(`SELECT 1 FROM public.table_session_events WHERE kind = 'table_reset'`)).rowCount).toBe(1); // only the first
+
+        // the second bill's own confirmation still works
+        expect(await actions.closeTable(confirm(second))).toMatchObject({ success: true });
+      });
+
+      // An awaiting table has no bill yet (null). If the owner accepts the order meanwhile, a bill exists that the
+      // confirmation never saw: refused, not written off.
+      it("a table with no bill yet is confirmed as none, and a bill that appeared since is refused", async () => {
+        const { requestId, card } = await askFirstOrder();
+        const bill = await shownBill();
+        expect(bill.orderId).toBeNull();
+        expect(bill.total).toBe(0);
+        // the owner accepts the first order after the dialog was opened
+        const answered = await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total });
+        if (!answered.success) throw new Error(answered.error);
+        expect(await actions.closeTable(confirm(bill))).toMatchObject({ success: false, error: expect.stringMatching(/different bill/i) });
+        expect((await db.query(`SELECT payment_status FROM public.orders`)).rows).toEqual([{ payment_status: "pending" }]);
+        // looking again, the owner confirms the bill that is there
+        expect(await actions.closeTable(confirm(await shownBill()))).toMatchObject({ success: true });
+      });
     });
 
     it("lists a phone blocked by 'Nobody here', lets it back in without touching anything else, and only for the owner's own table", async () => {

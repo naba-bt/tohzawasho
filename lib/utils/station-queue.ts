@@ -96,8 +96,8 @@ function rowsOf(lines: QueueLine[]): DishRow[] {
 
 const dishKey = (l: QueueLine) => [l.menu_item_id, l.size_id, l.note ?? ""].join("|");
 
-// Dishes started within this long of each other were started in the same press (each table moves in its own
-// transaction, a few milliseconds apart).
+// Only for lines started before preparation-group ids existed (migration 032): dishes started within this long of
+// each other are taken to be one press. Lines with an id never use this.
 const STARTED_TOGETHER_MS = 5_000;
 
 // Buckets of lines that could be one group: 2 or more tables make a bulk group, anything less stays single.
@@ -140,12 +140,28 @@ export function splitBulk(lines: QueueLine[]): { bulk: BulkGroup[]; single: Queu
   return toGroups([...byDish(lines)]);
 }
 
-// Lines being made (Preparing): the same dish, size and note from 2 or more tables that were started in the same
-// press is one group, so one Ready covers exactly what was started together. A press a while later is its own group.
+// Lines being made (Preparing): the same dish, size and note from 2 or more tables that one Start press moved is one
+// group, so one Ready covers exactly what was started together. The press is named by the preparation-group id it
+// stamped on its lines, so another press (another cook, a later arrival) is its own group however close in time.
+// Lines with no id (started before ids existed) are grouped the old way, by start times a few seconds apart, among
+// themselves only.
 export function splitBulkStarted(lines: QueueLine[]): { bulk: BulkGroup[]; single: QueueLine[] } {
   const startedAt = (l: QueueLine) => Date.parse(l.preparing_started_at ?? l.placed_at);
   const buckets: Array<[string, QueueLine[]]> = [];
-  for (const [key, group] of byDish(lines)) {
+
+  const byPress = new Map<string, QueueLine[]>();
+  const unnamed: QueueLine[] = [];
+  for (const line of lines) {
+    if (!line.preparation_group_id) {
+      unnamed.push(line);
+      continue;
+    }
+    const key = `${dishKey(line)}|press:${line.preparation_group_id}`;
+    byPress.set(key, [...(byPress.get(key) ?? []), line]);
+  }
+  buckets.push(...byPress);
+
+  for (const [key, group] of byDish(unnamed)) {
     const ordered = [...group].sort((a, b) => startedAt(a) - startedAt(b) || (a.id < b.id ? -1 : 1));
     let current: QueueLine[] = [];
     const flush = () => {

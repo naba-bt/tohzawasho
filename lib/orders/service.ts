@@ -546,9 +546,14 @@ export async function placeAcceptedCustomerLines(
 // The owner's Reset wipes the table (plan 7.4): every line on the table's open order is cancelled in
 // whatever state it is, a served one too, because the owner is starting over and nothing on it is charged.
 // Runs inside the caller's transaction. Returns the number of lines cancelled.
+//
+// What state each line was in when it was cancelled is kept in its reason, because status and the "when" columns
+// cannot say it afterwards (a dish moved back from Served keeps its served_at): `reason` for a dish not started,
+// `reason_started` for one being made or ready, `reason_served` for one already served, `reason_held` for a large
+// order's dish that never reached the kitchen. The station's cancellation notice reads these.
 export async function cancelTableLines(
   client: PoolClient,
-  input: { businessId: string; tableId: string; reason: string },
+  input: { businessId: string; tableId: string; reason: string; cancelledBy?: string },
 ): Promise<{ ok: true; cancelled: number } | ServiceError> {
   const orders = await client.query<{ id: string }>(
     `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
@@ -561,9 +566,16 @@ export async function cancelTableLines(
     if (conflict) return conflict;
     const result = await client.query(
       `UPDATE public.order_items
-          SET status = 'cancelled', cancelled_at = now(), cancel_reason = $3
+          SET status = 'cancelled', cancelled_at = now(), cancelled_by = $4,
+              cancel_reason = CASE status
+                                WHEN 'preparing' THEN $3 || '_started'
+                                WHEN 'ready'     THEN $3 || '_started'
+                                WHEN 'served'    THEN $3 || '_served'
+                                WHEN 'held'      THEN $3 || '_held'
+                                ELSE $3
+                              END
         WHERE business_id = $1 AND order_id = $2 AND status <> 'cancelled'`,
-      [input.businessId, id, input.reason],
+      [input.businessId, id, input.reason, input.cancelledBy ?? null],
     );
     cancelled += result.rowCount ?? 0;
     await refreshOrder(client, input.businessId, id);
@@ -987,14 +999,16 @@ export async function setLineStatus(input: {
         if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
       }
 
+      // A line the owner moves to Preparing by hand is a press of its own (its own preparation-group id).
       await client.query(
         `UPDATE public.order_items
             SET status = $3,
                 preparing_started_at = CASE WHEN $3 = 'preparing' THEN now() ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $3 = 'preparing' THEN $4::uuid ELSE preparation_group_id END,
                 ready_at = CASE WHEN $3 = 'ready' THEN now() ELSE ready_at END,
                 served_at = CASE WHEN $3 = 'served' THEN now() ELSE served_at END
           WHERE business_id = $1 AND id = $2`,
-        [input.businessId, line.id, input.status],
+        [input.businessId, line.id, input.status, randomUUID()],
       );
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
@@ -1019,8 +1033,11 @@ export type StationTicketLine = {
   note: string | null;
   status: "pending" | "preparing" | "ready";
   placed_at: string;
-  // When Start was pressed for the line: dishes started in the same press are made, and finished, together.
+  // When Start was pressed for the line.
   preparing_started_at: string | null;
+  // Which Start press moved it: lines with the same id were started in the same press, and are made and finished
+  // together. Null for a line started before this existed (the screen then falls back to start times).
+  preparation_group_id: string | null;
   ready_at: string | null;
 };
 
@@ -1075,7 +1092,7 @@ export async function readStationQueue(
     }
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.ready_at,
+            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.preparation_group_id, i.ready_at,
             o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
@@ -1113,10 +1130,61 @@ export async function readStationQueue(
       status: row.status,
       placed_at: isoOf(row.placed_at),
       preparing_started_at: row.preparing_started_at ? isoOf(row.preparing_started_at) : null,
+      preparation_group_id: row.preparation_group_id,
       ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
   }
   return tickets;
+}
+
+// How long a station screen keeps telling the cooks that a table's dishes were cancelled by the owner.
+export const CANCELLATION_NOTICE_MINUTES = 15;
+
+// One table whose dishes the owner cancelled (a write-off), as the station that was making them sees it:
+// the dishes it had not finished, so a cook stops making them instead of finding them gone.
+export type StationCancellation = {
+  order_id: string;
+  table_number: string;
+  cancelled_at: string;
+  lines: Array<{ id: string; item_name: string; size_name: string; quantity: number; started: boolean }>;
+};
+
+// The dishes of this station cancelled by a write-off in the last CANCELLATION_NOTICE_MINUTES, newest table
+// first. What each dish was doing when it was cancelled comes from its cancel reason (see cancelTableLines), not
+// from the status columns, which keep old values: a dish that was not started or was being made or ready is listed
+// (`started` for the last two); one already served, or held back for approval, is left out: nobody is cooking it.
+export async function readStationCancellations(businessId: string, station: Station): Promise<StationCancellation[]> {
+  const { rows } = await pool.query<{
+    id: string;
+    order_id: string;
+    item_name: string;
+    size_name: string;
+    quantity: number;
+    started: boolean;
+    cancelled_at: string | Date;
+    table_number: string;
+  }>(
+    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.cancelled_at,
+            (i.cancel_reason = 'table_reset_started') AS started,
+            coalesce(t.table_number, '?') AS table_number
+       FROM public.order_items i
+       JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+      WHERE i.business_id = $1 AND i.station = $2
+        AND i.status = 'cancelled' AND i.cancel_reason IN ('table_reset', 'table_reset_started')
+        AND i.cancelled_at > now() - make_interval(mins => $3)
+      ORDER BY i.cancelled_at DESC, i.seq`,
+    [businessId, station, CANCELLATION_NOTICE_MINUTES],
+  );
+  const byOrder = new Map<string, StationCancellation>();
+  for (const row of rows) {
+    const entry =
+      byOrder.get(row.order_id) ??
+      { order_id: row.order_id, table_number: row.table_number, cancelled_at: isoOf(row.cancelled_at), lines: [] };
+    entry.lines.push({ id: row.id, item_name: row.item_name, size_name: row.size_name, quantity: row.quantity, started: row.started });
+    byOrder.set(row.order_id, entry);
+  }
+  return [...byOrder.values()];
 }
 
 // A customer's send has an undo time after it was sent (plan 9.2, S48): its lines are "just sent" and
@@ -1138,6 +1206,10 @@ const JUST_SENT = "Just sent. Start is available in a few seconds, while the cus
 // group's lines of this order); omitted, every line of the order at this station in the right state moves.
 // When two devices press the same button, the second finds nothing to move and is told so (rule 9).
 // Returns the moved line ids so the caller can offer Undo for exactly these lines.
+//
+// A Start stamps one preparation-group id on the lines it moves (migration 032). A press that moves several
+// orders passes the same id to each, so they are one group on the Preparing column however long the tables took;
+// without one, this call is a press of its own and makes up a fresh id.
 export async function advanceStationTicket(input: {
   businessId: string;
   orderId: string;
@@ -1145,6 +1217,7 @@ export async function advanceStationTicket(input: {
   station: Station;
   to: "preparing" | "ready";
   lineIds?: string[];
+  preparationGroupId?: string;
 }): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1170,12 +1243,13 @@ export async function advanceStationTicket(input: {
         `UPDATE public.order_items i
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $4 = 'preparing' THEN $7::uuid ELSE preparation_group_id END,
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
             AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
             AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
           RETURNING i.id`,
-        [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null],
+        [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null, input.preparationGroupId ?? randomUUID()],
       );
       if (rows.length === 0) {
         if (input.to === "preparing") {
@@ -1236,6 +1310,7 @@ export async function undoStationTicket(input: {
         `UPDATE public.order_items
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'pending' THEN NULL ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $4 = 'pending' THEN NULL ELSE preparation_group_id END,
                 ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END
           WHERE business_id = $1 AND order_id = $2 AND station = $3
             AND id = ANY($6::uuid[]) AND status = $5`,

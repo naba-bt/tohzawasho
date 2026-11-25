@@ -596,4 +596,83 @@ suite("stations (real database)", () => {
       expect(rows[0].n).toBe(2);
     });
   });
+
+  // #100 (F15): an owner's write-off cancels the table's dishes; the station that was making them is told, instead of
+  // finding them gone. Only that station's dishes, only a write-off, only for a while. What each dish was doing is
+  // read from its cancel reason (set when the write-off ran), not from status columns that keep old values.
+  describe("dishes cancelled by a write-off, as the station sees them", () => {
+    // the real write-off, as the owner's Cancel-and-write-off runs it
+    const writeOff = async (tableId = TABLES[0]) => {
+      const { withTransaction } = await import("@/lib/db");
+      return withTransaction((client) => service.cancelTableLines(client, { businessId: BIZ_A, tableId, reason: "table_reset", cancelledBy: USER_A }));
+    };
+    const setStatus = async (orderId: string, menuItemId: string, sizeId: string, status: string, lineId?: string) => {
+      const r = await service.setLineStatus({ businessId: BIZ_A, orderId, role: "restaurant-owner", lineId, menuItemId, sizeId, status });
+      if (!r.ok) throw new Error(r.error);
+    };
+    const reasons = async (orderId: string) =>
+      (await db.query(`SELECT cancel_reason FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [orderId])).rows.map((r) => r.cancel_reason);
+
+    it("lists the table's dishes for the station that makes them, and says which were already being made", async () => {
+      await separateBar(true);
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 2), line(BEER, BEER_R, "Red Panda", 1)], TABLES[0]);
+      await setStatus(order.id, MOMO, MOMO_R, "preparing");
+      await writeOff();
+      const kitchen = await service.readStationCancellations(BIZ_A, "kitchen");
+      expect(kitchen).toHaveLength(1);
+      expect(kitchen[0]).toMatchObject({ order_id: order.id, table_number: "T1" });
+      expect(kitchen[0].lines).toEqual([expect.objectContaining({ item_name: "Pork Momo", quantity: 2, started: true })]);
+      const bar = await service.readStationCancellations(BIZ_A, "bar");
+      expect(bar[0].lines).toEqual([expect.objectContaining({ item_name: "Red Panda", quantity: 1, started: false })]);
+    });
+
+    // Review of #106 (P2): a dish moved back from Served by the owner keeps its served_at, so the timestamp cannot
+    // say it is served. It was Ready when the write-off ran, so the kitchen must be told.
+    it("tells the kitchen about a dish that was served, then put back to Ready, then written off", async () => {
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 2)], TABLES[0]);
+      await setStatus(order.id, MOMO, MOMO_R, "served");
+      await setStatus(order.id, MOMO, MOMO_R, "ready");
+      expect((await service.readStationQueue(BIZ_A, "kitchen"))[0].lines[0].status).toBe("ready"); // it is on the Ready column
+      // the stale timestamp is really still there: the old check ("served_at IS NULL") would have hidden it
+      expect((await db.query(`SELECT served_at FROM public.order_items WHERE order_id = $1`, [order.id])).rows[0].served_at).not.toBeNull();
+      await writeOff();
+      const notice = await service.readStationCancellations(BIZ_A, "kitchen");
+      expect(notice).toHaveLength(1);
+      expect(notice[0].lines).toEqual([expect.objectContaining({ item_name: "Pork Momo", quantity: 2, started: true })]);
+    });
+
+    it("keeps the state each dish was in when it was cancelled: not started, started, served", async () => {
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 1), line(MOMO, MOMO_R, "Pork Momo", 2), line(MOMO, MOMO_R, "Pork Momo", 3)], TABLES[0]);
+      const idOf = async (quantity: number) => (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND quantity = $2`, [order.id, quantity])).rows[0].id as string;
+      await setStatus(order.id, MOMO, MOMO_R, "preparing", await idOf(2));
+      await setStatus(order.id, MOMO, MOMO_R, "served", await idOf(3));
+      await writeOff();
+      expect(await reasons(order.id)).toEqual(["table_reset", "table_reset_started", "table_reset_served"]);
+      // the served one is not listed; the other two are, and only the one being made says so
+      const lines = (await service.readStationCancellations(BIZ_A, "kitchen"))[0].lines;
+      expect(lines.map((l) => [l.quantity, l.started]).sort()).toEqual([[1, false], [2, true]]);
+    });
+
+    it("leaves out a served dish, a dish cancelled for another reason, an old write-off and another restaurant", async () => {
+      const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 1), line(MOMO, MOMO_R, "Pork Momo", 3)], TABLES[0]);
+      const served = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND quantity = 1`, [order.id])).rows[0].id as string;
+      await setStatus(order.id, MOMO, MOMO_R, "served", served);
+      await writeOff();
+      // the served one is not listed; the 3 portions that were still in play are
+      expect((await service.readStationCancellations(BIZ_A, "kitchen"))[0].lines.map((l) => l.quantity)).toEqual([3]);
+      // not for another restaurant
+      expect(await service.readStationCancellations(BIZ_B, "kitchen")).toEqual([]);
+      // not once the notice window has passed
+      await db.query(`UPDATE public.order_items SET cancelled_at = now() - make_interval(mins => $1)`, [service.CANCELLATION_NOTICE_MINUTES + 1]);
+      expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+      // not a dish the owner cancelled one by one
+      await db.query(`UPDATE public.order_items SET cancelled_at = now(), cancel_reason = 'owner'`);
+      expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+    });
+
+    it("is empty when nothing was written off", async () => {
+      await placed([line(MOMO, MOMO_R, "Pork Momo", 1)], TABLES[0]);
+      expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+    });
+  });
 });
