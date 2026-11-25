@@ -18,6 +18,9 @@ export const newRequestKey = (): string =>
 // A dropped connection, or a server or gateway that failed on the way: the add may or may not have happened.
 const unknownAnswer = (r: ApiResult) => r.status === 0 || r.status >= 500;
 
+/** Whether the server's answer settles what became of an add: anything but a lost connection or a failing server does. */
+export const outcomeKnown = (r: ApiResult): boolean => !unknownAnswer(r);
+
 export const RETRY_AFTER_MS = 1500;
 
 export async function addDish(input: {
