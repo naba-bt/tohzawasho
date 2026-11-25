@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { STAFF_READ_TIMEOUT_MS, answerOrder, readStaff } from "@/lib/client/staff-read";
+import { STAFF_READ_TIMEOUT_MS, answerOrder, nextRefreshState, readStaff, type RefreshState } from "@/lib/client/staff-read";
 import { ACTION_WAIT_MS, attempt, isStaleBuild, resetStaleBuildForTests } from "@/lib/client/stale-build";
 
 // A staff screen's refresh that never answers (audit F14, issue #128) must not hold the screen's taps behind it. Server
@@ -131,5 +131,34 @@ describe("answerOrder (which refresh answers may change the screen)", () => {
     expect(order.settle(a, true)).toBe(true);
     const b = order.issue();
     expect(order.settle(b, true)).toBe(true);
+  });
+});
+
+describe("nextRefreshState (a failed refresh must not replace a page that is showing data)", () => {
+  const fresh: RefreshState = { loaded: false, fatal: null, warning: null };
+  const loaded: RefreshState = { loaded: true, fatal: null, warning: null };
+  const timeout = { ok: false as const, message: "Can't reach the server." };
+
+  it("before any data has loaded, a failure is the page's error", () => {
+    expect(nextRefreshState(fresh, timeout)).toEqual({ loaded: false, fatal: "Can't reach the server.", warning: null });
+  });
+
+  it("once data is on screen, a failure is only a warning, so what staff are typing below it stays mounted", () => {
+    const next = nextRefreshState(loaded, timeout);
+    expect(next.fatal).toBeNull();
+    expect(next.warning).toBe("Can't reach the server.");
+    expect(next.loaded).toBe(true);
+  });
+
+  it("stays a warning through any number of failures, and clears on the next good refresh", () => {
+    let state = loaded;
+    for (let i = 0; i < 3; i++) state = nextRefreshState(state, timeout);
+    expect(state.fatal).toBeNull();
+    expect(nextRefreshState(state, { ok: true })).toEqual({ loaded: true, fatal: null, warning: null });
+  });
+
+  it("a good first load clears the page's error", () => {
+    const failed = nextRefreshState(fresh, timeout);
+    expect(nextRefreshState(failed, { ok: true })).toEqual({ loaded: true, fatal: null, warning: null });
   });
 });

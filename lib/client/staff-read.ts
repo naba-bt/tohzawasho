@@ -61,3 +61,18 @@ export function answerOrder() {
     },
   };
 }
+
+/**
+ * What a refresh that failed means for a page that is already showing data. Only a page that has NEVER loaded may be
+ * replaced by an error: once data is on screen, a refresh that times out or fails is a warning beside it, because
+ * replacing the page would throw away what the staff are in the middle of (a payment's details, an order being edited,
+ * which live in the components below it) for a read that only failed.
+ */
+export type RefreshState = { loaded: boolean; fatal: string | null; warning: string | null };
+
+export const nextRefreshState = (state: RefreshState, outcome: { ok: true } | { ok: false; message: string }): RefreshState =>
+  outcome.ok
+    ? { loaded: true, fatal: null, warning: null }
+    : state.loaded
+      ? { ...state, warning: outcome.message }
+      : { ...state, fatal: outcome.message };

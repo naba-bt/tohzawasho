@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import type { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { CANT_REFRESH } from "@/lib/client/stale-build";
-import { answerOrder, readStaff } from "@/lib/client/staff-read";
+import { answerOrder, nextRefreshState, readStaff, type RefreshState } from "@/lib/client/staff-read";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
@@ -81,7 +81,8 @@ export default function OrderClient({
     initialData?.tables ?? [],
   );
   const [isLoading, setIsLoading] = useState(initialData === null);
-  const [error, setError] = useState<string | null>(null);
+  // A failed refresh replaces the page only before any data has loaded; after that it is a warning beside the data.
+  const [refresh, setRefresh] = useState<RefreshState>({ loaded: initialData !== null, fatal: null, warning: null });
   const [activePanel, setActivePanel] = useState<ActivePanel>(null);
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
@@ -161,7 +162,7 @@ export default function OrderClient({
     if (!called.ok) {
       if (answers.current.settle(mine, false)) {
         setIsLoading(false);
-        setError(called.reason === "timeout" ? CANT_REFRESH : "Failed to load data");
+        setRefresh((state) => nextRefreshState(state, { ok: false, message: called.reason === "timeout" ? CANT_REFRESH : "Failed to load data" }));
       }
       return;
     }
@@ -169,10 +170,10 @@ export default function OrderClient({
     setIsLoading(false);
     const result = called.value;
     if (result.success) {
-      setError(null);
+      setRefresh((state) => nextRefreshState(state, { ok: true }));
       setTables(result.tables || []);
     } else {
-      setError(result.error ?? "Failed to fetch order page data");
+      setRefresh((state) => nextRefreshState(state, { ok: false, message: result.error ?? "Failed to fetch order page data" }));
     }
   }, []);
 
@@ -666,12 +667,20 @@ export default function OrderClient({
   }, [fetchData]);
 
   if (isLoading) return <OrdersSkeleton />;
-  if (error) return <OrderError message={error} onRetry={fetchData} />;
+  if (refresh.fatal) return <OrderError message={refresh.fatal} onRetry={fetchData} />;
 
   return (
     <PageShell>
       <ConnectionBanner />
       <PushToggle />
+      {refresh.warning && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <span>{refresh.warning}</span>
+          <button type="button" onClick={fetchData} className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9">
+            Try again
+          </button>
+        </div>
+      )}
       <PageHeader
         title="Orders"
         description={
