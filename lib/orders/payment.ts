@@ -13,13 +13,14 @@
 
 import { withTransaction } from "@/lib/db";
 import { reconcileOrderForChange } from "@/lib/orders/service";
+import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
 import type { Payment, PaymentMode, PaymentParticipant, SplitStrategy } from "@/lib/types/order";
 
 const MONEY_TOLERANCE = 0.01;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const money = (value: number) => `Nu. ${round2(value).toFixed(2)}`;
 
-export type PaymentFailure = { ok: false; error: string; code?: "not_found" | "not_pending" | "unserved" | "changed" | "busy" | "different" };
+export type PaymentFailure = { ok: false; error: string; code?: "not_found" | "not_pending" | "unserved" | "changed" | "busy" | "different" | "invalid" };
 
 export type RecordedPayment = { ok: true; payment: Payment; alreadyRecorded: boolean };
 
@@ -47,6 +48,9 @@ const samePayment = (existing: Payment, input: PaymentInput, orderTotal: number)
   fingerprint(existing.participants_json) === fingerprint(input.participants);
 
 export async function recordOrderPayment(input: PaymentInput): Promise<RecordedPayment | PaymentFailure> {
+  // What can be checked from the request alone, before the order is touched.
+  const badPayers = payerProblem(input.paymentMode, input.splitStrategy, input.participants);
+  if (badPayers) return { ok: false, code: "invalid", error: badPayers };
   try {
     return await withTransaction(async (client): Promise<RecordedPayment | PaymentFailure> => {
       const refused = await reconcileOrderForChange(client, input.businessId, input.orderId);
@@ -106,6 +110,21 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
           error: `The bill is ${money(orderTotal)} now, not ${money(paidTotal)}. Close this window and check the bill again.`,
         };
       }
+
+      // The split itself: the payers' items and amounts must follow from this bill, as it is now.
+      const { rows: lines } = await client.query<BillableLine>(
+        `SELECT menu_item_id::text, size_id::text, unit_price::float8 AS unit_price, quantity FROM public.order_items
+          WHERE order_id = $1 AND business_id = $2 AND status NOT IN ('held','cancelled')`,
+        [input.orderId, input.businessId],
+      );
+      const badSplit = splitProblem({
+        paymentMode: input.paymentMode,
+        splitStrategy: input.splitStrategy,
+        participants: input.participants,
+        orderTotal,
+        lines,
+      });
+      if (badSplit) return { ok: false, code: "invalid", error: badSplit };
 
       let payment: Payment;
       if (already) {

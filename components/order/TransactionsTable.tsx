@@ -183,8 +183,8 @@ export default function TransactionsTable({
 
   const handleSave = async (paymentId: string, participantId: string) => {
     if (!editState) return;
-    if (!editState.phone_number.trim()) {
-      toast.error("Phone number is required");
+    if (editState.bank_name !== "Cash" && !editState.phone_number.trim()) {
+      toast.error("Phone number is required for non-cash methods");
       return;
     }
     if (editState.bank_name !== "Cash" && !editState.journal_number.trim()) {
