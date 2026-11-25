@@ -7,6 +7,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { elsewhereNotice } from "./elsewhereWords";
 import type { SharedOrder } from "./useSharedOrder";
 
 const MAX_NAME = 20;
@@ -23,6 +24,10 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
   // finds the name they gave already in the box, so asking again takes one tap.
   const [typed, setName] = useState<string | null>(null);
   const name = typed ?? visitor?.nickname ?? "";
+  // A phone that already has an order at another table is told before it gives a name here. Never a block, and it can be
+  // put away (a host may order for two tables).
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
+  const elsewhere = noticeDismissed || (gate !== "name" && gate !== "join") ? null : elsewhereNotice(order.snapshot?.elsewhere);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void order.submitName(name);
@@ -126,6 +131,21 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
                 <X className="size-5" aria-hidden />
               </Dialog.Close>
             </div>
+            {elsewhere && (
+              <div role="note" className="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-stone-800">
+                <p>{elsewhere.text}</p>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  {elsewhere.links.map((link) => (
+                    <a key={link.href} href={link.href} className="font-semibold text-copper-800 underline underline-offset-2">
+                      {link.label}
+                    </a>
+                  ))}
+                  <button type="button" onClick={() => setNoticeDismissed(true)} className="font-semibold text-stone-600 underline underline-offset-2">
+                    Continue here
+                  </button>
+                </div>
+              </div>
+            )}
             {body}
           </form>
         </Dialog.Content>

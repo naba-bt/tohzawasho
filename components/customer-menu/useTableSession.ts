@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { BasketView } from "@/lib/sessions/basket";
+import type { ElsewhereOrder } from "@/lib/sessions/elsewhere";
 import type { ResumeOffer } from "@/lib/sessions/resume";
 import type { MemberView } from "@/lib/sessions/service";
 import type { TableOrderView } from "@/lib/sessions/table-order";
@@ -22,6 +23,8 @@ export type SessionSnapshot = {
   order: TableOrderView | null;
   /** Only for a browser that is at no table: whether its closed table can be continued. */
   resume: ResumeOffer | null;
+  /** Only for a browser that is at no table here: the other tables where this phone already has an order (a notice, never a block). */
+  elsewhere: ElsewhereOrder[];
 };
 
 // A signal can be missed (a phone asleep, a dropped connection), so a member asks again now and then.
@@ -59,6 +62,7 @@ export function useTableSession(
       basket: (result.basket as BasketView | undefined) ?? null,
       order: (result.order as TableOrderView | undefined) ?? null,
       resume: (result.resume as ResumeOffer | undefined) ?? null,
+      elsewhere: (result.elsewhere as ElsewhereOrder[] | undefined) ?? [],
     };
     const before = snapshotRef.current;
     snapshotRef.current = next;
