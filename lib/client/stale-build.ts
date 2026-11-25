@@ -49,15 +49,33 @@ export function noteIfStale(error: unknown): boolean {
 
 export type Attempt<T> = { ok: true; value: T } | { ok: false; stale: boolean; error: unknown };
 
+/** How long a tap's Server Action is waited for (audit F14/#128). */
+export const ACTION_WAIT_MS = 20_000;
+
 /**
  * Runs a Server Action call and turns a thrown error into a result, so a screen never loses its state to it:
  * `stale` means this page is from an older build (already remembered), anything else is a failure to reach the server.
+ *
+ * `withinMs`: stop waiting after that long and answer "not reached" (a Server Action cannot be aborted, so the call may
+ * still finish later; the caller says so and looks again). Without it the call is waited for as long as it takes.
  */
-export async function attempt<T>(call: () => Promise<T>): Promise<Attempt<T>> {
+export async function attempt<T>(call: () => Promise<T>, withinMs?: number): Promise<Attempt<T>> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return { ok: true, value: await call() };
+    const running = call();
+    const value = withinMs === undefined
+      ? await running
+      : await Promise.race([
+          running,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error("The server took too long to answer.")), withinMs);
+          }),
+        ]);
+    return { ok: true, value };
   } catch (error) {
     return { ok: false, stale: noteIfStale(error), error };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
