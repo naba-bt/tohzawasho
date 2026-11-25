@@ -18,7 +18,7 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
-import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
+import { quoteDifference, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
 import { ratesFor, type Rates } from "@/lib/sessions/rates";
 import { canSend } from "@/lib/sessions/send-rules";
 import {
@@ -90,9 +90,11 @@ async function linesFor(
   db: Db,
   businessId: string,
   rows: HeldRow[],
-): Promise<{ lines: Array<NewLine & { addedByDeviceId: string }>; bad: Array<{ rowId: string; name: string }> }> {
+): Promise<{ lines: Array<NewLine & { addedByDeviceId: string }>; bad: Array<{ rowId: string; name: string }>; prices: Map<string, number> }> {
   const lines: Array<NewLine & { addedByDeviceId: string }> = [];
   const bad: Array<{ rowId: string; name: string }> = [];
+  // The unit price each row is billed at, taken from the very lines built here (audit F06: consent is checked against these).
+  const prices = new Map<string, number>();
   for (const row of rows) {
     const dish = await dishNow(db, businessId, row.menu_item_id, row.size_id);
     if (!dish) {
@@ -110,8 +112,9 @@ async function linesFor(
       note: row.note,
       addedByDeviceId: row.device_id,
     });
+    prices.set(row.id, dish.unit_price);
   }
-  return { lines, bad };
+  return { lines, bad, prices };
 }
 
 const subtotalOf = (lines: Array<{ unit_price: number; quantity: number }>) =>
@@ -247,12 +250,16 @@ export async function sendRound(input: {
     if (input.rows.some((r) => byId.get(r.id)!.version !== r.version)) return { ok: false, reason: "list_changed" };
 
     const chosen = input.rows.map((r) => byId.get(r.id)!);
-    const { lines, bad } = await linesFor(db, businessId, chosen);
+    const { lines, bad, prices } = await linesFor(db, businessId, chosen);
     if (bad.length > 0) {
       return { ok: false, reason: "bad_lines", badLines: bad.map((b) => ({ rowId: b.rowId, reason: "unavailable" as const })) };
     }
 
-    const moved = await quoteChange(db, { businessId, tableId, rows: chosen, reviewed: input.rows as ReviewedRow[], reviewedRates: input.rates });
+    // What the guest saw is compared with the prices of the lines that are about to be placed (not a second read of the
+    // menu, which could have moved in between), and with the rates they will be billed at (the restaurant's row is held
+    // until the end of this transaction, so a table with no tab yet is opened at the rates compared here).
+    const ratesNow = input.rates ? await ratesFor(db, businessId, tableId, true) : null;
+    const moved = quoteDifference({ reviewed: input.rows as ReviewedRow[], prices, reviewedRates: input.rates, ratesNow });
     if (moved) return { ok: false, reason: "price_changed", ...moved };
 
     const quantity = lines.reduce((sum, l) => sum + l.quantity, 0);

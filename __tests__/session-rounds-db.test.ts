@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -751,6 +751,43 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(await send(captain.token, reviewed, rates, k)).toMatchObject({ ok: true, replayed: false });
       await priceOf(TEA_R, 99);
       expect(await send(captain.token, reviewed, rates, k)).toMatchObject({ ok: true, replayed: true });
+    });
+
+    // Review of the first version of this change: the check read the menu a second time, so a price that moved between the
+    // two reads could be consented to at one value and billed at another. The send must compare with the lines it bills.
+    it("a menu price that moves back between reading the lines and checking them is not consented to at the old value", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token); // Suja at 40
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 55); // the send reads 55 into the line it is about to bill ...
+      // ... and an independent connection moves the price back to 40 just before the check. The check is whichever query
+      // comes first after the lines were read: the rates (this design) or a second read of the menu price (the old one).
+      const original = pg.Client.prototype.query;
+      let flipped = 0;
+      const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const text = typeof args[0] === "string" ? args[0] : ((args[0] as { text?: string } | undefined)?.text ?? "");
+        if (flipped === 0 && (/FOR SHARE OF bi/.test(text) || /SELECT price::float8 AS price FROM public.menu_item_sizes/.test(text))) {
+          flipped++;
+          return (async () => {
+            await db.query(`UPDATE public.menu_item_sizes SET price = 40 WHERE id = $1`, [TEA_R]);
+            return (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+          })() as never;
+        }
+        return (original as (...a: unknown[]) => unknown).apply(this, args) as never;
+      });
+      let result;
+      try {
+        result = await send(captain.token, reviewed, rates);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(flipped).toBe(1);
+      const billed = (await db.query(`SELECT unit_price::float8 AS p FROM public.order_items WHERE item_name = 'Suja'`)).rows.map((r) => r.p);
+      // refused, or billed at exactly the 40 that was consented to: never billed at 55 under a consent for 40
+      if (result.ok) expect(billed).toEqual([40]);
+      else expect(result).toMatchObject({ reason: "price_changed" });
+      expect(billed).not.toContain(55);
     });
 
     it("the first order is held to it too: a price that changed since the captain looked is refused", async () => {
