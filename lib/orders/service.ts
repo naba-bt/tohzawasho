@@ -999,14 +999,16 @@ export async function setLineStatus(input: {
         if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
       }
 
+      // A line the owner moves to Preparing by hand is a press of its own (its own preparation-group id).
       await client.query(
         `UPDATE public.order_items
             SET status = $3,
                 preparing_started_at = CASE WHEN $3 = 'preparing' THEN now() ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $3 = 'preparing' THEN $4::uuid ELSE preparation_group_id END,
                 ready_at = CASE WHEN $3 = 'ready' THEN now() ELSE ready_at END,
                 served_at = CASE WHEN $3 = 'served' THEN now() ELSE served_at END
           WHERE business_id = $1 AND id = $2`,
-        [input.businessId, line.id, input.status],
+        [input.businessId, line.id, input.status, randomUUID()],
       );
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
@@ -1031,8 +1033,11 @@ export type StationTicketLine = {
   note: string | null;
   status: "pending" | "preparing" | "ready";
   placed_at: string;
-  // When Start was pressed for the line: dishes started in the same press are made, and finished, together.
+  // When Start was pressed for the line.
   preparing_started_at: string | null;
+  // Which Start press moved it: lines with the same id were started in the same press, and are made and finished
+  // together. Null for a line started before this existed (the screen then falls back to start times).
+  preparation_group_id: string | null;
   ready_at: string | null;
 };
 
@@ -1087,7 +1092,7 @@ export async function readStationQueue(
     }
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.ready_at,
+            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.preparation_group_id, i.ready_at,
             o.table_id, o.special_note,
             coalesce(t.table_number, '?') AS table_number
        FROM public.order_items i
@@ -1125,6 +1130,7 @@ export async function readStationQueue(
       status: row.status,
       placed_at: isoOf(row.placed_at),
       preparing_started_at: row.preparing_started_at ? isoOf(row.preparing_started_at) : null,
+      preparation_group_id: row.preparation_group_id,
       ready_at: row.ready_at ? isoOf(row.ready_at) : null,
     });
   }
@@ -1200,6 +1206,10 @@ const JUST_SENT = "Just sent. Start is available in a few seconds, while the cus
 // group's lines of this order); omitted, every line of the order at this station in the right state moves.
 // When two devices press the same button, the second finds nothing to move and is told so (rule 9).
 // Returns the moved line ids so the caller can offer Undo for exactly these lines.
+//
+// A Start stamps one preparation-group id on the lines it moves (migration 032). A press that moves several
+// orders passes the same id to each, so they are one group on the Preparing column however long the tables took;
+// without one, this call is a press of its own and makes up a fresh id.
 export async function advanceStationTicket(input: {
   businessId: string;
   orderId: string;
@@ -1207,6 +1217,7 @@ export async function advanceStationTicket(input: {
   station: Station;
   to: "preparing" | "ready";
   lineIds?: string[];
+  preparationGroupId?: string;
 }): Promise<{ ok: true; order: Order; movedLineIds: string[] } | ServiceError> {
   if (input.role !== "restaurant-owner" && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1232,12 +1243,13 @@ export async function advanceStationTicket(input: {
         `UPDATE public.order_items i
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $4 = 'preparing' THEN $7::uuid ELSE preparation_group_id END,
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
             AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
             AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
           RETURNING i.id`,
-        [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null],
+        [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null, input.preparationGroupId ?? randomUUID()],
       );
       if (rows.length === 0) {
         if (input.to === "preparing") {
@@ -1298,6 +1310,7 @@ export async function undoStationTicket(input: {
         `UPDATE public.order_items
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'pending' THEN NULL ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $4 = 'pending' THEN NULL ELSE preparation_group_id END,
                 ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END
           WHERE business_id = $1 AND order_id = $2 AND station = $3
             AND id = ANY($6::uuid[]) AND status = $5`,
