@@ -18,6 +18,7 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
+import { ratesFor } from "@/lib/sessions/rates";
 import { canSend } from "@/lib/sessions/send-rules";
 import {
   audit,
@@ -114,22 +115,6 @@ async function linesFor(
 
 const subtotalOf = (lines: Array<{ unit_price: number; quantity: number }>) =>
   lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
-
-// The rates a send is billed at. A table that already has a tab keeps the rates that tab was opened with
-// (refreshOrder bills the whole order at its own stored rates, so a change to the restaurant's rates
-// never reprices a tab that is running); a table without one starts at the restaurant's current rates.
-// Run under the order's lock, so the answer is the one the lines are about to be billed with.
-async function ratesFor(db: Db, businessId: string, tableId: string) {
-  const { rows } = await db.query<{ gst_rate: number; service_charge_rate: number }>(
-    `SELECT coalesce(o.gst_rate, bi.gst_rate) AS gst_rate,
-            coalesce(o.service_charge_rate, bi.service_charge_rate) AS service_charge_rate
-       FROM public.business_information bi
-       LEFT JOIN public.orders o ON o.business_id = bi.id AND o.table_id = $2 AND o.payment_status = 'pending'
-      WHERE bi.id = $1`,
-    [businessId, tableId],
-  );
-  return { gst: Number(rows[0]?.gst_rate ?? 0), service: Number(rows[0]?.service_charge_rate ?? 0) };
-}
 
 // ---------------------------------------------------------------------------
 // Send
