@@ -18,6 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { recordPayment } from "@/lib/actions/payment/actions";
+import { attempt } from "@/lib/client/stale-build";
 import {
   BANK_OPTIONS,
   BankName,
@@ -421,7 +422,14 @@ export default function PaymentDialog({
         })),
       };
 
-      const result = await recordPayment(dto);
+      const called = await attempt(() => recordPayment(dto));
+      if (!called.ok) {
+        // The dialog stays open with everything typed in. An old build is told by the update banner (nothing was recorded);
+        // otherwise the answer was lost, and confirming again is safe: the same payment is returned, not taken twice.
+        if (!called.stale) toast.error("We could not confirm the payment. Press Confirm Payment again: it will not be taken twice.");
+        return;
+      }
+      const result = called.value;
       if (result.success) {
         const paymentId = result.payment?.id ?? "";
         toast.success("Payment recorded!");
