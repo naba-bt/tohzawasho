@@ -146,6 +146,12 @@ vi.mock("@/lib/orders/service", async (importOriginal) => {
   };
 });
 
+// Payment is one database transaction (lib/orders/payment.ts, tested in payment-db.test.ts); here it is stubbed so
+// these tests never reach a database.
+vi.mock("@/lib/orders/payment", () => ({
+  recordOrderPayment: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+}));
+
 import { createOrder, switchOrderTable, updateOrder } from "@/lib/actions/order/actions";
 import {
   recordPayment,
@@ -155,6 +161,7 @@ import {
 import { updateTaxSettings } from "@/lib/actions/settings/actions";
 import { uploadMenuItemImage } from "@/lib/actions/menu/actions";
 import * as orderActions from "@/lib/actions/order/actions";
+import { recordOrderPayment } from "@/lib/orders/payment";
 import { FORBIDDEN_MESSAGE } from "@/lib/auth/roles";
 
 const BIZ = "biz-1";
@@ -319,72 +326,41 @@ describe("the removed completePayment", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Payments: only a pending order can be paid
+// Payments: the checks on the order itself (open, served, the amount) are made inside the database transaction
+// (payment-db.test.ts); the action only checks what it can see in the request, and hands the rest over.
 // ---------------------------------------------------------------------------
 
-describe("recordPayment and the state of the order", () => {
-  it("pays a pending order once, then refuses the second try", async () => {
-    const first = await payOnce();
+describe("recordPayment", () => {
+  beforeEach(() => vi.mocked(recordOrderPayment).mockClear());
 
-    expect(first.success).toBe(true);
-    expect(state.tables.orders[0].payment_status).toBe("completed");
-    expect(state.tables.payments).toHaveLength(1);
-
-    const second = await payOnce();
-
-    expect(second.success).toBe(false);
-    expect(second.error).toBe("Payment already completed");
-    expect(state.tables.payments).toHaveLength(1);
+  it("refuses a request that is not a payment before it reaches the order", async () => {
+    const empty = await recordPayment({ order_id: "o1", payment_mode: "pay_all", split_strategy: "none", participants: [] } as unknown as Parameters<typeof recordPayment>[0]);
+    expect(empty).toEqual({ success: false, error: "At least one participant is required" });
+    const noJournal = await recordPayment({
+      order_id: "o1", payment_mode: "pay_all", split_strategy: "none",
+      participants: [{ phone_number: "17000000", bank_name: "mBOB", amount: 100 }],
+    } as unknown as Parameters<typeof recordPayment>[0]);
+    expect(noJournal).toEqual({ success: false, error: "Journal number is required for non-cash payment methods" });
+    expect(recordOrderPayment).not.toHaveBeenCalled();
   });
 
-  it("refuses a written-off order and leaves it written off", async () => {
-    state.tables.orders = [order("written_off")];
-
+  it("hands the cleaned payment to the transaction and passes its answer back", async () => {
+    vi.mocked(recordOrderPayment).mockResolvedValueOnce({ ok: true, alreadyRecorded: false, payment: { id: "pay-1" } as never });
     const result = await payOnce();
-
-    expect(result).toEqual({ success: false, error: "This order is not open for payment" });
-    expect(state.tables.orders[0].payment_status).toBe("written_off");
-    expect(state.tables.payments).toHaveLength(0);
+    expect(result).toEqual({ success: true, payment: { id: "pay-1" } });
+    expect(recordOrderPayment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        businessId: BIZ,
+        orderId: "o1",
+        paymentMode: "pay_all",
+        header: { phone_number: "17000000", journal_number: null, bank_name: "Cash" },
+        participants: [expect.objectContaining({ phone_number: "17000000", bank_name: "Cash", amount: 100 })],
+      }),
+    );
   });
 
-  it("refuses any other state it does not know", async () => {
-    state.tables.orders = [order("something-new")];
-
-    const result = await payOnce();
-
-    expect(result.success).toBe(false);
-    expect(result.error).toBe("This order is not open for payment");
-    expect(state.tables.orders[0].payment_status).toBe("something-new");
-    expect(state.tables.payments).toHaveLength(0);
-  });
-
-  it("does not overwrite an order that stopped being pending while the payment was saved", async () => {
-    // The order is pending when read; just as the payment row is saved it becomes written off.
-    state.onInsert = (table) => {
-      if (table === "payments") state.tables.orders[0].payment_status = "written_off";
-    };
-
-    const result = await payOnce();
-
-    expect(result).toEqual({ success: false, error: "This order is not open for payment" });
-    expect(state.tables.orders[0].payment_status).toBe("written_off");
-    // The payment row that was just saved is taken back, so no payment exists for a written-off tab.
-    expect(state.tables.payments).toHaveLength(0);
-  });
-
-  it("does not mark an order paid when its lines changed while the payment was being recorded", async () => {
-    // The order is pending when read; just as the payment row is saved another device changes its total.
-    state.onInsert = (table) => {
-      if (table === "payments") state.tables.orders[0].total = 150;
-    };
-
-    const result = await payOnce();
-
-    expect(result).toEqual({
-      success: false,
-      error: "The order changed while the payment was being recorded. Please check the bill and try again.",
-    });
-    expect(state.tables.orders[0].payment_status).toBe("pending");
-    expect(state.tables.payments).toHaveLength(0);
+  it("says why the transaction refused, in its own words", async () => {
+    vi.mocked(recordOrderPayment).mockResolvedValueOnce({ ok: false, code: "unserved", error: "2 items not served yet. Serve them first, then take the payment." });
+    expect(await payOnce()).toEqual({ success: false, error: "2 items not served yet. Serve them first, then take the payment." });
   });
 });

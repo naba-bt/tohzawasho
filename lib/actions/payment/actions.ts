@@ -2,6 +2,7 @@
 
 import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { recordOrderPayment } from "@/lib/orders/payment";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import {
@@ -90,7 +91,9 @@ function invalidateOrderTablesCache(businessId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Record payment — marks order as paid AND inserts a payments row atomically
+// Record payment: one transaction under the order's lock (lib/orders/payment.ts). It saves the payment and
+// marks the order paid together, only for an open order whose dishes have all been served and whose bill is the
+// amount this payment was worked out for; a repeat of the same payment returns the one already recorded.
 // ---------------------------------------------------------------------------
 export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
@@ -103,48 +106,6 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     const access = await requireRole(OWNER_ONLY);
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
-
-    const supabase = await createSupabaseServerClient();
-
-    // Validate order belongs to this business and is still pending, and check no
-    // payment exists yet. The two reads are independent, so run them together.
-    const [orderResult, existingPaymentResult] = await Promise.all([
-      supabase
-        .from("orders")
-        .select("id, payment_status, total")
-        .eq("id", dto.order_id)
-        .eq("business_id", businessId)
-        .single(),
-      // Enforce one final payment row per order at app-level.
-      // This complements (and does not replace) the recommended DB unique constraint.
-      supabase
-        .from("payments")
-        .select("id")
-        .eq("business_id", businessId)
-        .eq("order_id", dto.order_id)
-        .limit(1)
-        .maybeSingle(),
-    ]);
-
-    const { data: order, error: fetchError } = orderResult;
-    if (fetchError || !order)
-      return { success: false, error: "Order not found" };
-    if (order.payment_status === "completed")
-      return { success: false, error: "Payment already completed" };
-    // Only an open (pending) order can be paid. Any other state, such as a written-off tab, is
-    // refused rather than quietly turned into "completed".
-    if (order.payment_status !== "pending")
-      return { success: false, error: "This order is not open for payment" };
-
-    const { data: existingPayment, error: existingPaymentError } =
-      existingPaymentResult;
-    if (existingPaymentError) throw existingPaymentError;
-    if (existingPayment) {
-      return {
-        success: false,
-        error: "Payment already recorded for this order",
-      };
-    }
 
     if (!dto.participants?.length) {
       return { success: false, error: "At least one participant is required" };
@@ -192,17 +153,6 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       }
     }
 
-    const participantsTotal = round2(
-      dto.participants.reduce((sum, p) => sum + Number(p.amount || 0), 0),
-    );
-    const orderTotal = round2(Number(order.total || 0));
-    if (Math.abs(participantsTotal - orderTotal) > MONEY_TOLERANCE) {
-      return {
-        success: false,
-        error: "Participant amounts must equal order total",
-      };
-    }
-
     if (
       dto.payment_mode === "split_bill" &&
       dto.split_strategy === "percentage"
@@ -228,78 +178,17 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     }
 
     const participantsJson = sanitizeParticipantArray(dto.participants);
-    const headerSummary = inferHeaderFromParticipants(participantsJson);
 
-    // 1) Insert payment header and embedded participant details
-    const { data: payment, error: insertError } = await supabase
-      .from("payments")
-      .insert({
-        order_id: dto.order_id,
-        business_id: businessId,
-        payment_mode: dto.payment_mode,
-        split_strategy: dto.split_strategy,
-        total_amount: orderTotal,
-        participant_count: participantsJson.length,
-        participants_json: participantsJson,
-        phone_number: headerSummary.phone_number,
-        journal_number: headerSummary.journal_number,
-        bank_name: headerSummary.bank_name,
-      })
-      .select()
-      .single();
-
-    if (insertError) {
-      // Graceful message when DB-level uniqueness is enabled.
-      if ((insertError as { code?: string }).code === "23505") {
-        return {
-          success: false,
-          error: "Payment already recorded for this order",
-        };
-      }
-      throw insertError;
-    }
-
-    // 2) Mark order as paid after payment record is successfully created. The update only
-    // applies to an order that is still pending AND still has the total this payment was worked out
-    // for, so a change made in between (another device adding or removing a line, a state this code
-    // does not know) cannot be overwritten with "completed" or paid at the wrong amount.
-    const { data: paidRows, error: updateError } = await supabase
-      .from("orders")
-      .update({
-        payment_status: "completed",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", dto.order_id)
-      .eq("business_id", businessId)
-      .eq("payment_status", "pending")
-      .eq("total", order.total)
-      .select("id");
-
-    if (updateError || !paidRows || paidRows.length === 0) {
-      // Best-effort compensation to avoid half-written state (payment row exists while order stays pending).
-      await supabase
-        .from("payments")
-        .delete()
-        .eq("id", payment.id)
-        .eq("business_id", businessId);
-      if (updateError) throw updateError;
-
-      // Say which of the two happened: the order is no longer open, or its lines changed.
-      const { data: nowOrder } = await supabase
-        .from("orders")
-        .select("payment_status")
-        .eq("id", dto.order_id)
-        .eq("business_id", businessId)
-        .maybeSingle();
-      if (nowOrder && nowOrder.payment_status === "pending") {
-        return {
-          success: false,
-          error:
-            "The order changed while the payment was being recorded. Please check the bill and try again.",
-        };
-      }
-      return { success: false, error: "This order is not open for payment" };
-    }
+    // The checks that depend on the order itself (open, served, the amount) are made under its lock.
+    const recorded = await recordOrderPayment({
+      businessId,
+      orderId: dto.order_id,
+      paymentMode: dto.payment_mode,
+      splitStrategy: dto.split_strategy,
+      participants: participantsJson,
+      header: inferHeaderFromParticipants(participantsJson),
+    });
+    if (!recorded.ok) return { success: false, error: recorded.error };
 
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/transactions");
@@ -307,7 +196,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     invalidateOrderTablesCache(businessId);
     invalidateAnalyticsCache(businessId);
     notifyAnalyticsUpdate(businessId);
-    return { success: true, payment: payment as Payment };
+    return { success: true, payment: recorded.payment };
   } catch (error) {
     console.error("Error recording payment:", error);
     return {
