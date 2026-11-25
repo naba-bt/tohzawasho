@@ -1,22 +1,27 @@
--- A request key on a dish added to the shared list (audit F04, issue #121). EXPAND step (plan 14.9, D29): one new
--- nullable column and a partial unique index; the previous app version never reads or writes the column, so a deploy
--- in either direction is safe.
+-- A record of each dish-add request (audit F04, issue #121). EXPAND step (plan 14.9, D29): one new table; the previous
+-- app version never reads or writes it, so a deploy in either direction is safe.
 --
--- A phone whose "add" got no answer cannot tell whether the dish was added. Asking again with the same key lets the
--- server say "that one is already on the list" instead of adding it a second time. A row added without a key (a page
--- from before this) is never matched.
+-- A phone whose "add" got no answer cannot tell whether the dish was added, so it asks again with the same key. The
+-- server answers a key it has already handled with the row that request made, instead of adding the dish a second
+-- time. The record is kept apart from the list row ON PURPOSE: if the row is removed meanwhile (the captain, or a
+-- second tab), the retry must not bring the dish back. A request made without a key (a page from before this) is
+-- never recorded.
+--
+-- Rows go with their device (and so with the session) through the cascade.
 --
 -- Safe to run again.
 
 BEGIN;
 
-ALTER TABLE public.basket_items
-  ADD COLUMN IF NOT EXISTS client_request_id text CHECK (client_request_id IS NULL OR length(client_request_id) BETWEEN 8 AND 64);
+CREATE TABLE IF NOT EXISTS public.basket_add_requests (
+  device_id uuid NOT NULL REFERENCES public.table_session_devices(id) ON DELETE CASCADE,
+  client_request_id text NOT NULL CHECK (length(client_request_id) BETWEEN 8 AND 64),
+  row_id uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (device_id, client_request_id)
+);
 
-CREATE UNIQUE INDEX IF NOT EXISTS basket_items_request_key_idx
-  ON public.basket_items (device_id, client_request_id) WHERE client_request_id IS NOT NULL;
-
-COMMENT ON COLUMN public.basket_items.client_request_id IS
-  'Made up by the phone for one press of Add and sent again if the answer was lost; one row per (device, key). Null for rows added without a key.';
+COMMENT ON TABLE public.basket_add_requests IS
+  'One row per keyed press of Add: the list row it made (row_id, which may have been removed since). Lets a repeated request report the original outcome without adding the dish again.';
 
 COMMIT;

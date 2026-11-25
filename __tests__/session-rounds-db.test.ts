@@ -466,10 +466,10 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(await rowsInList()).toBe(before + 2);
     });
 
-    it("the same request twice at the same moment makes one row", async () => {
+    it("the same request six times at the same moment makes one row", async () => {
       const { captain } = await openTable();
       const before = await rowsInList();
-      const both = await Promise.all([addWith(captain.token, "press-0000001"), addWith(captain.token, "press-0000001")]);
+      const both = await Promise.all(Array.from({ length: 6 }, () => addWith(captain.token, "press-0000001")));
       expect(both.every((r) => r.ok)).toBe(true);
       expect(new Set(both.map((r) => (r.ok ? r.rowId : ""))).size).toBe(1);
       expect(await rowsInList()).toBe(before + 1);
@@ -491,6 +491,41 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       while ((await rowsInList()) < basket.MAX_ROWS_IN_LIST) await addWith(captain.token, null);
       expect(await addWith(captain.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
       expect(await addWith(captain.token, "press-0000009")).toEqual({ ok: false, reason: "list_full" }); // a new press is still refused
+    });
+
+    // Review of #125: the record of a key must not depend on the row still being on the list.
+    it("a row removed by another phone stays removed when the lost add is retried", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const before = await rowsInList();
+      const first = await addWith(guestJoin.token, "press-0000001"); // the guest's answer is lost
+      expect(first.ok).toBe(true);
+      expect(await basket.removeBasketRow({ cookieToken: captain.token, rowId: first.ok ? first.rowId : "" })).toMatchObject({ ok: true });
+      expect(await rowsInList()).toBe(before);
+      const retry = await addWith(guestJoin.token, "press-0000001"); // the retry of the same press
+      expect(retry).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
+      expect(await rowsInList()).toBe(before); // the dish did not come back
+      // a new press is a new request and adds as usual
+      expect(await addWith(guestJoin.token, "press-0000002")).toMatchObject({ ok: true, replayed: false });
+      expect(await rowsInList()).toBe(before + 1);
+    });
+
+    it("the guest's own removal, from a second tab, is kept too", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      const first = await addWith(captain.token, "press-0000001");
+      await basket.removeBasketRow({ cookieToken: captain.token, rowId: first.ok ? first.rowId : "" });
+      await addWith(captain.token, "press-0000001");
+      expect(await rowsInList()).toBe(before);
+    });
+
+    it("a dish that was already sent is not added again by a late retry", async () => {
+      const { captain } = await openTable();
+      const first = await addWith(captain.token, "press-0000001");
+      expect(await sendRound(captain.token, await rowsOf(captain.token))).toMatchObject({ ok: true });
+      const lines = async () => (await db.query(`SELECT 1 FROM public.basket_items WHERE consumed_by_submission_id IS NULL`)).rows.length;
+      expect(await addWith(captain.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
+      expect(await lines()).toBe(0);
     });
 
     it("refuses a key that is too short or too long, and adds nothing", async () => {
