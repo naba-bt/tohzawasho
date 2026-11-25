@@ -19,10 +19,15 @@ export type Api = (path: string, method: "GET" | "POST", body?: unknown) => Prom
 /** Where the key of an unanswered send is kept (the browser tab's session storage; a fake in tests). */
 export type SendStorage = { read: () => string | null; write: (value: string) => void; clear: () => void };
 
-/** A row as the guest saw it on screen. */
-export type ReviewedRow = { id: string; quantity: number; note: string | null };
+/** A row as the guest saw it on screen. `unitPrice`: the price shown for one portion (audit F06). */
+export type ReviewedRow = { id: string; quantity: number; note: string | null; unitPrice?: number };
 
-type ServerRow = { id: string; version: number; quantity: number; note: string | null; available: boolean };
+/** The tax and service rates (in percent) the guest was shown. */
+export type Quote = { gst: number; service: number };
+
+type ServerRow = { id: string; version: number; quantity: number; note: string | null; available: boolean; unitPrice?: number };
+
+const cents = (value: number) => Math.round(value * 100);
 
 /** The browser tab's session storage for one table: it survives a reload, and falls back to memory where storage is refused. */
 export function browserSendStorage(tableId: string): SendStorage {
@@ -58,7 +63,8 @@ export function browserSendStorage(tableId: string): SendStorage {
   };
 }
 
-export type Difference = { added: number; removed: number; changed: number };
+/** `repriced` and `ratesChanged` are set only when they happen (audit F06: the guest agrees to the price, not just the dishes). */
+export type Difference = { added: number; removed: number; changed: number; repriced?: number; ratesChanged?: boolean };
 
 export type SendOutcome =
   /** The send is on the table (or waiting for the owner). `recovered`: it was an earlier send whose answer was lost. */
@@ -86,24 +92,39 @@ export function changedWords(d: Difference): string {
     d.added > 0 ? `${plural(d.added, "dish", "dishes")} added` : "",
     d.removed > 0 ? `${d.removed} removed` : "",
     d.changed > 0 ? `${d.changed} changed` : "",
+    d.repriced ? `${plural(d.repriced, "price", "prices")} changed` : "",
+    d.ratesChanged ? "the tax or service charge changed" : "",
   ].filter(Boolean);
   return `The list changed while you were looking${parts.length ? ` (${parts.join(", ")})` : ""}. Please check it and send again.`;
 }
 
 /** What differs between the list the guest reviewed and the server's list now; null when it is the same. */
-export function differenceOf(reviewed: ReviewedRow[], server: Array<{ id: string; quantity: number; note: string | null }>): Difference | null {
+export function differenceOf(
+  reviewed: ReviewedRow[],
+  server: Array<{ id: string; quantity: number; note: string | null; unitPrice?: number }>,
+  rates?: { reviewed?: Quote; now?: Quote },
+): Difference | null {
   const seen = new Map(reviewed.map((r) => [r.id, r]));
   const now = new Map(server.map((r) => [r.id, r]));
   let added = 0;
   let removed = 0;
   let changed = 0;
+  let repriced = 0;
   for (const row of server) {
     const was = seen.get(row.id);
     if (!was) added++;
-    else if (was.quantity !== row.quantity || (was.note ?? null) !== (row.note ?? null)) changed++;
+    else {
+      if (was.quantity !== row.quantity || (was.note ?? null) !== (row.note ?? null)) changed++;
+      // Every price is compared, not just the total: one change can offset another.
+      if (typeof was.unitPrice === "number" && typeof row.unitPrice === "number" && cents(was.unitPrice) !== cents(row.unitPrice)) repriced++;
+    }
   }
   for (const row of reviewed) if (!now.has(row.id)) removed++;
-  return added + removed + changed === 0 ? null : { added, removed, changed };
+  const was = rates?.reviewed;
+  const nowRates = rates?.now;
+  const ratesChanged = !!was && !!nowRates && (cents(was.gst) !== cents(nowRates.gst) || cents(was.service) !== cents(nowRates.service));
+  if (added + removed + changed + repriced === 0 && !ratesChanged) return null;
+  return { added, removed, changed, ...(repriced > 0 ? { repriced } : {}), ...(ratesChanged ? { ratesChanged: true } : {}) };
 }
 
 const newKey = (): string =>
@@ -195,6 +216,8 @@ export async function runSend(input: {
   api: Api;
   storage: SendStorage;
   reviewed: ReviewedRow[];
+  /** The tax and service rates the screen showed. Sent with the list, so a change is refused. */
+  rates?: Quote;
   skipUnavailable: boolean;
   makeKey?: () => string;
 }): Promise<SendOutcome> {
@@ -213,13 +236,14 @@ export async function runSend(input: {
 }
 
 // The press itself, once any earlier send is settled.
-async function sendNow(input: { api: Api; storage: SendStorage; reviewed: ReviewedRow[]; skipUnavailable: boolean; makeKey?: () => string }): Promise<SendOutcome> {
+async function sendNow(input: { api: Api; storage: SendStorage; reviewed: ReviewedRow[]; rates?: Quote; skipUnavailable: boolean; makeKey?: () => string }): Promise<SendOutcome> {
   const { api, storage } = input;
   const got = await api("/api/table-session", "GET");
   if (!got.ok) return { kind: "error", message: sendWords(got.reason), unsure: false };
-  const server = ((got.basket as { rows?: ServerRow[] } | undefined)?.rows ?? []) as ServerRow[];
+  const basketNow = got.basket as { rows?: ServerRow[]; rates?: Quote } | undefined;
+  const server = (basketNow?.rows ?? []) as ServerRow[];
 
-  const difference = differenceOf(input.reviewed, server);
+  const difference = differenceOf(input.reviewed, server, { reviewed: input.rates, now: basketNow?.rates });
   if (difference) return { kind: "changed", ...difference, message: changedWords(difference) };
 
   const available = server.filter((r) => r.available);
@@ -236,8 +260,13 @@ async function sendNow(input: { api: Api; storage: SendStorage; reviewed: Review
   // The key is kept before the request goes, so a send whose answer is lost can be asked about.
   const key = (input.makeKey ?? newKey)();
   storage.write(key);
-  const rows = available.map((r) => ({ id: r.id, version: r.version }));
-  const result = await api("/api/table-session/send", "POST", { rows, clientRequestId: key });
+  // The prices and rates the guest was shown go with the list: the server refuses the send if any of them is different by then.
+  const shown = new Map(input.reviewed.map((r) => [r.id, r.unitPrice]));
+  const rows = available.map((r) => {
+    const unitPrice = shown.get(r.id);
+    return typeof unitPrice === "number" ? { id: r.id, version: r.version, unitPrice } : { id: r.id, version: r.version };
+  });
+  const result = await api("/api/table-session/send", "POST", { rows, clientRequestId: key, ...(input.rates ? { rates: input.rates } : {}) });
   if (result.ok) {
     storage.clear();
     return sentOutcome({

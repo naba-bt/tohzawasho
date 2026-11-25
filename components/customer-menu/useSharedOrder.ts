@@ -364,14 +364,16 @@ export function useSharedOrder(
     const atSend = hereNow()?.view;
     const firstOrder = atSend?.state === "member" && atSend.status !== "open";
     const seen = currentRows();
+    // the tax and service rates on screen with this list (audit F06)
+    const ratesSeen = hereNow()?.basket?.rates;
     void run(async () => {
       try {
         const reviewed = seen.flatMap((row) => {
           const id = realIds.current.get(row.id) ?? row.id;
           // A dish this phone added that the server never took (its own add was refused, and said so) was never on the list.
-          return id.startsWith("tmp-") ? [] : [{ id, quantity: row.quantity, note: row.note }];
+          return id.startsWith("tmp-") ? [] : [{ id, quantity: row.quantity, note: row.note, unitPrice: row.unitPrice }];
         });
-        applyOutcome(await runSend({ api: callApi, storage, reviewed, skipUnavailable: options?.skipUnavailable === true }), firstOrder);
+        applyOutcome(await runSend({ api: callApi, storage, reviewed, rates: ratesSeen, skipUnavailable: options?.skipUnavailable === true }), firstOrder);
       } finally {
         sendingRef.current = false;
         setSending(false);

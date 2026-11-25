@@ -93,6 +93,7 @@ const SEND_WORDS: Record<string, string> = {
   not_open: "The owner has not opened this table yet. Please wait for them to confirm.",
   not_captain: "Only the person who started this order can send it.",
   list_changed: "The list changed while you were looking. Please check it and send again.",
+  price_changed: "A price changed while you were looking. Please check your list and send again.",
   already_sent: "Those dishes were already sent.",
   bad_lines: "Some dishes are not available any more. Please remove them and send again.",
   key_reused: "Something changed with this send. Please check the list and send again.",

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -674,6 +674,133 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 5, service: 10 }); // the pending tab's
       await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
       expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 0, service: 0 }); // the restaurant's now
+    });
+  });
+
+  // #121 (F06, second half): the phone sends the prices and charge rates it showed, and the send is refused when any of
+  // them is different now, so the guest agrees to what is billed. Individual changes can offset each other, so every
+  // price is compared, not just the total.
+  describe("sending only what the guest saw priced (audit F06)", () => {
+    const priceOf = async (id: string, price: number) => db.query(`UPDATE public.menu_item_sizes SET price = $1 WHERE id = $2`, [price, id]);
+    const submissions = async () => Number((await db.query(`SELECT count(*) AS n FROM public.order_submissions`)).rows[0].n);
+    const reviewedRows = async (token: string) => (await basket.readBasket(token))!.rows.map((r) => ({ id: r.id, version: r.version, unitPrice: r.unitPrice }));
+    const ratesOf = async (token: string) => (await basket.readBasket(token))!.rates;
+    const send = (token: string, rows: Array<{ id: string; version: number; unitPrice?: number }>, rates?: { gst: number; service: number }, k = key()) =>
+      rounds.sendRound({ cookieToken: token, rows, clientRequestId: k, rates } as Parameters<typeof rounds.sendRound>[0]);
+
+    it("sends when the prices and the rates are what the guest saw", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 2);
+      expect(await send(captain.token, await reviewedRows(captain.token), await ratesOf(captain.token))).toMatchObject({ ok: true, status: "placed" });
+    });
+
+    it("refuses a dish whose price changed after the guest looked, and sends nothing", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 2);
+      const reviewed = await reviewedRows(captain.token);
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 55); // was 40
+      const before = await submissions();
+      const result = await send(captain.token, reviewed, rates);
+      expect(result).toMatchObject({ ok: false, reason: "price_changed", changes: [{ rowId: row, was: 40, now: 55 }] });
+      expect(await submissions()).toBe(before);
+      expect((await rowsOf(captain.token)).map((r) => r.id)).toEqual([row]); // still on the list, not taken
+      // looking again and sending what is shown now goes through, at the new price
+      expect(await send(captain.token, await reviewedRows(captain.token), await ratesOf(captain.token))).toMatchObject({ ok: true });
+      expect((await db.query(`SELECT unit_price::float8 AS p FROM public.order_items WHERE item_name = 'Suja'`)).rows.map((r) => r.p)).toEqual([55]);
+    });
+
+    it("refuses when one price went up and another went down by the same amount (the total is the same)", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1); // 40
+      await add(captain.token, MOMO, MOMO_R, 1); // 100
+      const reviewed = await reviewedRows(captain.token);
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 50); // +10
+      await priceOf(MOMO_R, 90); // -10: the subtotal is unchanged
+      const result = await send(captain.token, reviewed, rates);
+      expect(result).toMatchObject({ ok: false, reason: "price_changed" });
+      expect((result as { changes: unknown[] }).changes).toHaveLength(2);
+    });
+
+    it("refuses when the tax or service charge is not what the guest saw", async () => {
+      const { captain, orderId } = await openTable(); // the tab is at 5% and 10%
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token);
+      const result = await send(captain.token, reviewed, { gst: 0, service: 0 }); // the phone showed no charges
+      expect(result).toMatchObject({ ok: false, reason: "price_changed", ratesChanged: true });
+      // and the other way round: the tab's rates changed under the guest
+      await db.query(`UPDATE public.orders SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [orderId]);
+      expect(await send(captain.token, reviewed, { gst: 5, service: 10 })).toMatchObject({ ok: false, reason: "price_changed", ratesChanged: true });
+    });
+
+    it("a page from before this (no prices, no rates) still sends, as it always did", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token);
+      await priceOf(TEA_R, 70);
+      expect(await send(captain.token, reviewed.map(({ id, version }) => ({ id, version })))).toMatchObject({ ok: true });
+    });
+
+    it("a retry of a send that went through is answered even though the price moved afterwards", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token);
+      const rates = await ratesOf(captain.token);
+      const k = key();
+      expect(await send(captain.token, reviewed, rates, k)).toMatchObject({ ok: true, replayed: false });
+      await priceOf(TEA_R, 99);
+      expect(await send(captain.token, reviewed, rates, k)).toMatchObject({ ok: true, replayed: true });
+    });
+
+    // Review of the first version of this change: the check read the menu a second time, so a price that moved between the
+    // two reads could be consented to at one value and billed at another. The send must compare with the lines it bills.
+    it("a menu price that moves back between reading the lines and checking them is not consented to at the old value", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token); // Suja at 40
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 55); // the send reads 55 into the line it is about to bill ...
+      // ... and an independent connection moves the price back to 40 just before the check. The check is whichever query
+      // comes first after the lines were read: the rates (this design) or a second read of the menu price (the old one).
+      const original = pg.Client.prototype.query;
+      let flipped = 0;
+      const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const text = typeof args[0] === "string" ? args[0] : ((args[0] as { text?: string } | undefined)?.text ?? "");
+        if (flipped === 0 && (/FOR SHARE OF bi/.test(text) || /SELECT price::float8 AS price FROM public.menu_item_sizes/.test(text))) {
+          flipped++;
+          return (async () => {
+            await db.query(`UPDATE public.menu_item_sizes SET price = 40 WHERE id = $1`, [TEA_R]);
+            return (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+          })() as never;
+        }
+        return (original as (...a: unknown[]) => unknown).apply(this, args) as never;
+      });
+      let result;
+      try {
+        result = await send(captain.token, reviewed, rates);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(flipped).toBe(1);
+      const billed = (await db.query(`SELECT unit_price::float8 AS p FROM public.order_items WHERE item_name = 'Suja'`)).rows.map((r) => r.p);
+      // refused, or billed at exactly the 40 that was consented to: never billed at 55 under a consent for 40
+      if (result.ok) expect(billed).toEqual([40]);
+      else expect(result).toMatchObject({ reason: "price_changed" });
+      expect(billed).not.toContain(55);
+    });
+
+    it("the first order is held to it too: a price that changed since the captain looked is refused", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T2, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(started.token);
+      const rates = await ratesOf(started.token);
+      await priceOf(TEA_R, 45);
+      const refused = await first.sendFirstOrder({ cookieToken: started.token, rows: reviewed, clientRequestId: key(), rates } as Parameters<typeof first.sendFirstOrder>[0]);
+      expect(refused).toMatchObject({ ok: false, reason: "price_changed", changes: [{ was: 40, now: 45 }] });
+      const again = await first.sendFirstOrder({ cookieToken: started.token, rows: await reviewedRows(started.token), clientRequestId: key(), rates: await ratesOf(started.token) } as Parameters<typeof first.sendFirstOrder>[0]);
+      expect(again.ok).toBe(true);
     });
   });
 
