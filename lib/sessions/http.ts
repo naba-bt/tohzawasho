@@ -7,7 +7,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { pool, withTransaction } from "@/lib/db";
 import { resolveTableToken } from "@/lib/actions/table/actions";
-import { deviceByToken, resolveMember } from "@/lib/sessions/service";
+import { deviceByToken, readMovedTable, resolveMember } from "@/lib/sessions/service";
 import { TABLE_COOKIE } from "@/lib/sessions/token";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -46,16 +46,70 @@ export const statusFor = (reason: string): number => {
   return 409;
 };
 
+// The table a request is about: new clients name it (header or query); older open pages do not.
+const scopeOf = (request: NextRequest, expectedTableId?: string) =>
+  expectedTableId ?? request.headers.get("X-Table-Id") ?? request.nextUrl.searchParams.get("tableId");
+
+// A phone's cookie is named for the table it joined (tzs_table_<table id>). When staff move the party's order,
+// the database moves the party's phones to the new table but the cookie keeps its old name, so a phone may hold
+// the right identity under another table's name. A cookie named for another table is therefore also tried, but is
+// accepted only when the device behind it is AT the table asked about: never to join a table, only to follow a
+// party that was moved there. A few at most: a phone holds one per table it visited.
+const OTHER_TABLE_COOKIE = new RegExp(`^${TABLE_COOKIE}_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`, "i");
+const MAX_OTHER_TABLE_COOKIES = 5;
+
+const candidateCookies = (request: NextRequest, scope: string): Array<{ name: string; token: string }> => {
+  const own = `${TABLE_COOKIE}_${scope}`;
+  const others = request.cookies
+    .getAll()
+    .filter((c) => OTHER_TABLE_COOKIE.test(c.name) && c.name.toLowerCase() !== own.toLowerCase())
+    .slice(0, MAX_OTHER_TABLE_COOKIES)
+    .map((c) => c.name);
+  const seen = new Set<string>();
+  const out: Array<{ name: string; token: string }> = [];
+  for (const name of [own, TABLE_COOKIE, ...others]) {
+    const token = request.cookies.get(name)?.value;
+    if (token && !seen.has(token)) {
+      seen.add(token);
+      out.push({ name, token });
+    }
+  }
+  return out;
+};
+
+// The table cookie that belongs to the table asked about, and the name it was found under (a name that is not
+// the table's own means the party was moved here and the cookie should be renamed for this table).
+export async function findTableCookie(request: NextRequest, expectedTableId?: string): Promise<{ token: string; name: string } | undefined> {
+  const scope = scopeOf(request, expectedTableId);
+  if (scope == null) {
+    const legacy = request.cookies.get(TABLE_COOKIE)?.value;
+    return legacy ? { token: legacy, name: TABLE_COOKIE } : undefined;
+  }
+  if (!uuid.safeParse(scope).success) return undefined;
+  for (const candidate of candidateCookies(request, scope)) {
+    const device = await deviceByToken(pool, candidate.token);
+    if (device?.table_id === scope) return candidate;
+  }
+  return undefined;
+}
+
 // New clients select a table explicitly; older open pages retain the legacy cookie.
 // A legacy identity is reused only at its own table, never on a different QR.
 export async function tableCookie(request: NextRequest, expectedTableId?: string): Promise<string | undefined> {
-  const scope = expectedTableId ?? request.headers.get("X-Table-Id") ?? request.nextUrl.searchParams.get("tableId");
-  if (scope == null) return request.cookies.get(TABLE_COOKIE)?.value;
-  if (!uuid.safeParse(scope).success) return undefined;
-  const token = request.cookies.get(`${TABLE_COOKIE}_${scope}`)?.value ?? request.cookies.get(TABLE_COOKIE)?.value;
-  if (!token) return undefined;
-  const device = await deviceByToken(pool, token);
-  return device?.table_id === scope ? token : undefined;
+  return (await findTableCookie(request, expectedTableId))?.token;
+}
+
+// Staff moved this phone's party away from the table whose page is open: where to, and the cookie to carry there.
+// Only for the cookie named for THIS table: its name proves the phone joined here, so a device that is now at
+// another table was moved. The old shared cookie has no table in its name, so a phone at one table scanning
+// another QR is never taken for a moved party. And only while the party's table is live.
+export async function movedTable(request: NextRequest): Promise<{ tableId: string; tableNumber: string; tableToken: string; cookieToken: string } | null> {
+  const scope = scopeOf(request);
+  if (scope == null || !uuid.safeParse(scope).success) return null;
+  const token = request.cookies.get(`${TABLE_COOKIE}_${scope}`)?.value;
+  if (!token) return null;
+  const moved = await readMovedTable(token, scope);
+  return moved ? { ...moved, cookieToken: token } : null;
 }
 
 export function reply(body: unknown, status = 200, setCookie?: string, tableId?: string): NextResponse {

@@ -841,7 +841,34 @@ export type MemberView =
       members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
       // join requests only the captain's own phone sees (names are for the people at the table)
       joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
-    };
+    }
+  // Staff moved this phone's party to another table while it was looking at this one: where it is now, and that
+  // table's own QR token so the page can open it. Only ever said to a phone that really is part of the party.
+  | { state: "moved"; tableNumber: string; tableToken: string };
+
+// Where a phone's party has gone when staff moved its order, seen from the table whose page the phone has open.
+// The cookie is named for the table the phone joined, and a move changes the table of the party's phones in the
+// database, so the phone's cookie no longer matches the table it holds. This answers only for a phone that is an
+// admitted-or-waiting part of a live session, at another table of the SAME restaurant; a closed or expired
+// table, a removed or blocked phone, or anyone else gets nothing.
+export async function readMovedTable(
+  cookieToken: string | undefined,
+  scopeTableId: string,
+): Promise<{ tableId: string; tableNumber: string; tableToken: string } | null> {
+  const device = await deviceByToken(pool, cookieToken);
+  if (!device || !device.session_id || device.blocked || device.role === "removed" || device.table_id === scopeTableId) return null;
+  const { rows } = await pool.query<{ status: SessionRow["status"]; table_id: string; table_number: string; public_token: string; expired: boolean }>(
+    `SELECT s.status, s.table_id, t.table_number, t.public_token, public.table_session_expired(s) AS expired
+       FROM public.table_sessions s
+       JOIN public.restaurant_tables t ON t.id = s.table_id AND t.is_active AND t.archived_at IS NULL
+       JOIN public.restaurant_tables here ON here.id = $2 AND here.business_id = t.business_id
+      WHERE s.id = $1`,
+    [device.session_id, scopeTableId],
+  );
+  const row = rows[0];
+  if (!row || row.status === "closed" || row.expired || row.table_id === scopeTableId) return null;
+  return { tableId: row.table_id, tableNumber: row.table_number, tableToken: row.public_token };
+}
 
 // The reading side of the customer endpoints (plan 7.8): look the cookie up, treat a removed or
 // blocked browser, a closed session and an expired one as nothing.
