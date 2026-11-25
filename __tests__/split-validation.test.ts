@@ -79,9 +79,9 @@ describe("payerProblem: from the request alone", () => {
     reset();
     expect(payerProblem("split_bill", "percentage", [payer({ percentage: 50 }), payer({ percentage: 40 })])).toMatch(/total 100/);
     reset();
-    expect(payerProblem("split_bill", "percentage", [payer({ percentage: 150 }), payer({ percentage: -50 })])).toMatch(/between 0 and 100/);
+    expect(payerProblem("split_bill", "percentage", [payer({ percentage: 150 }), payer({ percentage: -50 })])).toMatch(/above 0 and up to 100/);
     reset();
-    expect(payerProblem("split_bill", "percentage", [payer({ percentage: 100 }), payer({ percentage: null })])).toMatch(/between 0 and 100/);
+    expect(payerProblem("split_bill", "percentage", [payer({ percentage: 100 }), payer({ percentage: null })])).toMatch(/above 0 and up to 100/);
     reset();
     expect(payerProblem("split_bill", "equal", [payer({ percentage: 50 }), payer({ percentage: 50 })])).toMatch(/only used when splitting by percentage/);
   });
@@ -191,18 +191,27 @@ describe("splitProblem: against the bill", () => {
       expect(run("by_item", people)).toMatch(/at least one item/);
     });
 
-    it("leaves the amounts to the bill's total when a dish has two prices on the bill", () => {
+    it("refuses a by-item split of a bill where one dish has two prices, whatever the amounts", () => {
       reset();
+      // one momo at 100, another at 200, one tea at 100: total 400, no charges
+      const TEA = "44444444-1111-0000-0000-000000000003";
+      const TEA_R = "55555555-1111-0000-0000-000000000003";
+      const KEY_TEA = `${TEA}::${TEA_R}`;
       const mixed: BillableLine[] = [
         { menu_item_id: MOMO, size_id: MOMO_R, unit_price: 100, quantity: 1 },
-        { menu_item_id: MOMO, size_id: MOMO_R, unit_price: 120, quantity: 1 },
+        { menu_item_id: MOMO, size_id: MOMO_R, unit_price: 200, quantity: 1 },
+        { menu_item_id: TEA, size_id: TEA_R, unit_price: 100, quantity: 1 },
       ];
-      const people = [
-        payer({ amount: 100, selected_items: [{ selection_id: KEY_MOMO, menu_item_id: MOMO, size_id: MOMO_R, item_name: "Pork Momo", size_name: "Regular", unit_price: 100, quantity: 1, subtotal: 100 }] }),
-        payer({ amount: 120, selected_items: [{ selection_id: `${KEY_MOMO}`, menu_item_id: MOMO, size_id: MOMO_R, item_name: "Pork Momo", size_name: "Regular", unit_price: 100, quantity: 1, subtotal: 100 }] }),
-      ];
-      // two payers sharing one key is a repeat of the same dish; quantity totals are still held to the bill
-      expect(splitProblem({ paymentMode: "split_bill", splitStrategy: "by_item", participants: people, orderTotal: 220, lines: mixed })).toBeNull();
+      const momoItem = { selection_id: KEY_MOMO, menu_item_id: MOMO, size_id: MOMO_R, item_name: "Pork Momo", size_name: "Regular", unit_price: 100, quantity: 2, subtotal: 200 };
+      const teaItem = { selection_id: KEY_TEA, menu_item_id: TEA, size_id: TEA_R, item_name: "Tea", size_name: "Regular", unit_price: 100, quantity: 1, subtotal: 100 };
+      // the reviewer's case: a payer with only the tea is asked for 399 while the total still balances
+      const wrong = [payer({ amount: 1, selected_items: [momoItem] }), payer({ amount: 399, selected_items: [teaItem] })];
+      const right = [payer({ amount: 300, selected_items: [momoItem] }), payer({ amount: 100, selected_items: [teaItem] })];
+      for (const people of [wrong, right]) {
+        expect(splitProblem({ paymentMode: "split_bill", splitStrategy: "by_item", participants: people, orderTotal: 400, lines: mixed })).toMatch(/two different prices, so it cannot be split by item/);
+      }
+      // equal and percentage splits still work on the same bill
+      expect(splitProblem({ paymentMode: "split_bill", splitStrategy: "equal", participants: [payer({ amount: 200 }), payer({ amount: 200 })], orderTotal: 400, lines: mixed })).toBeNull();
     });
   });
 });

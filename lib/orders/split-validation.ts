@@ -57,7 +57,7 @@ export function payerProblem(
 
     if (splitStrategy === "percentage") {
       if (p.percentage === null || p.percentage === undefined || !Number.isFinite(p.percentage) || p.percentage <= 0 || p.percentage > 100) {
-        return "Every payer needs a percentage between 0 and 100";
+        return "Every payer needs a percentage above 0 and up to 100";
       }
     } else if (p.percentage !== null && p.percentage !== undefined) {
       return "Percentages are only used when splitting by percentage";
@@ -107,6 +107,13 @@ export function splitProblem(input: {
     billed.set(key, entry);
   }
 
+  // The same dish at two prices on one bill (the price changed during the tab) cannot be given out by item: the
+  // payers' items name a dish, not a priced line, so who owes what is ambiguous and could not be checked. Refuse it
+  // rather than accept any amounts; an equal or percentage split, or one payment, works on every bill.
+  if ([...billed.values()].some((entry) => entry.prices.size > 1)) {
+    return "This bill has the same dish at two different prices, so it cannot be split by item. Split it equally or by percentage, or take one payment.";
+  }
+
   const assigned = new Map<string, number>();
   const base = participants.map((p) => {
     let subtotal = 0;
@@ -118,12 +125,8 @@ export function splitProblem(input: {
       if (item.selection_id !== key || seen.has(key)) return NaN;
       seen.add(key);
       if (!Number.isInteger(item.quantity) || item.quantity <= 0) return NaN;
-      // A dish whose price changed during the tab has more than one price on the bill; only a single-price dish can
-      // be checked line by line, and the amounts below still have to add up to the bill.
-      if (entry.prices.size === 1) {
-        const price = [...entry.prices][0];
-        if (round2(Number(item.unit_price)) !== price || round2(Number(item.subtotal)) !== round2(item.quantity * price)) return NaN;
-      }
+      const price = [...entry.prices][0];
+      if (round2(Number(item.unit_price)) !== price || round2(Number(item.subtotal)) !== round2(item.quantity * price)) return NaN;
       assigned.set(key, (assigned.get(key) ?? 0) + item.quantity);
       subtotal += item.quantity * Number(item.unit_price);
     }
@@ -139,8 +142,5 @@ export function splitProblem(input: {
   if (participants.some((p) => (p.selected_items?.length ?? 0) === 0)) return "Every payer needs at least one item";
 
   const orderSubtotal = round2(lines.reduce((sum, line) => sum + Number(line.quantity) * Number(line.unit_price), 0));
-  // With mixed prices the client and the server may not agree on a dish's price, so the amount check is skipped
-  // there; the total of the amounts is still held to the bill by the caller.
-  const mixed = [...billed.values()].some((entry) => entry.prices.size > 1);
-  return mixed ? null : expected(distributeByItem(base, orderSubtotal, orderTotal));
+  return expected(distributeByItem(base, orderSubtotal, orderTotal));
 }

@@ -478,6 +478,21 @@ suite("recording a payment (real database)", () => {
       await refusedAndUnchanged(order.id, mismatch, /cannot be split/);
     });
 
+    it("refuses a by-item split of a bill where one dish has two prices, and still takes an equal split", async () => {
+      // the same dish and size twice on one bill, the second at a new price
+      const order = await place([momo(1), { ...momo(1), unit_price: 200 }, suja(1)]);
+      await setAll(order.id, "served");
+      const total = Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [order.id])).rows[0].total);
+      const result = await pay({ id: order.id, total }, split({ total }, "by_item", [
+        { amount: 1, selected_items: [item(KEY_MOMO, "Pork Momo", 2)] },
+        { amount: Math.round((total - 1) * 100) / 100, selected_items: [item(KEY_SUJA, "Suja", 1)] },
+      ]));
+      await refusedAndUnchanged(order.id, result, /two different prices, so it cannot be split by item/);
+      const half = Math.round((total / 2) * 100) / 100;
+      const equal = await pay({ id: order.id, total }, split({ total }, "equal", [{ amount: half }, { amount: Math.round((total - half) * 100) / 100 }]));
+      expect(equal).toMatchObject({ ok: true });
+    });
+
     it("does not need a phone number for cash", async () => {
       const order = await served();
       const result = await pay(order, { participants: [participant(Number(order.total), { phone_number: "" })], header: { phone_number: null, journal_number: null, bank_name: "Cash" } });
