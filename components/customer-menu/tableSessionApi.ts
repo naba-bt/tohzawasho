@@ -4,20 +4,51 @@
 
 export type ApiResult = { ok: boolean; status: number; reason?: string } & Record<string, unknown>;
 
-export async function callApi(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown, tableId?: string): Promise<ApiResult> {
+/** How long a request may wait for its answer. A request with no answer would hold the guest's later changes behind it. */
+export const REQUEST_TIMEOUT_MS = 20_000;
+
+export async function callApi(
+  path: string,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  body?: unknown,
+  tableId?: string,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<ApiResult> {
+  // The answer is waited for only so long (audit F12): a connection that stays open and never answers must not
+  // freeze the screen. The caller is told "timeout", which, like a dropped connection, means nothing was decided:
+  // the request may still have reached the server, and the calls that matter (add, send) are repeated with the same
+  // key, so a repeat cannot do it twice. The wait is raced against the clock, so it ends even if the browser's abort
+  // does not reach a body that is still arriving.
+  const controller = new AbortController();
+  const timedOut: ApiResult = { ok: false, status: 0, reason: "timeout" };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clock = new Promise<ApiResult>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(timedOut);
+    }, timeoutMs);
+  });
+  const request = async (): Promise<ApiResult> => {
+    try {
+      const response = await fetch(path, {
+        method,
+        cache: "no-store",
+        signal: controller.signal,
+        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const ok = response.ok && json.ok !== false;
+      return { ...json, ok, status: response.status, reason: ok ? undefined : String(json.reason ?? "unavailable") };
+    } catch {
+      // Offline or the server could not be reached: nothing was decided. (An abort by the clock is answered by the clock.)
+      return { ok: false, status: 0, reason: "unavailable" };
+    }
+  };
   try {
-    const response = await fetch(path, {
-      method,
-      cache: "no-store",
-      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    const ok = response.ok && json.ok !== false;
-    return { ...json, ok, status: response.status, reason: ok ? undefined : String(json.reason ?? "unavailable") };
-  } catch {
-    // Offline or the server could not be reached: nothing was decided.
-    return { ok: false, status: 0, reason: "unavailable" };
+    return await Promise.race([request(), clock]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -46,6 +77,7 @@ const WORDS: Record<string, string> = {
   already_answered: "That was already answered.",
   busy: "The table is busy. Please try again.",
   unavailable: "We could not reach the server. Please try again.",
+  timeout: "That is taking too long. Please check your connection and try again.",
 };
 
 export const explain = (reason: string | undefined): string =>

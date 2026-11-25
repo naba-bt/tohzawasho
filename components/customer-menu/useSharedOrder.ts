@@ -22,11 +22,14 @@ import {
   takeBackWords,
 } from "./tableSessionApi";
 import { addDish, newRequestKey } from "./addFlow";
+import { browserDishStore, clearPending, dishFate, loadPending, savePending } from "./pendingDish";
 import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
-type Pending = { itemId: string; size: string | null; qty: number; note: string | null };
+// `key` is the add request's key, made when the dish is tapped and kept with it: a repeat of the same add after a
+// reload or a lost answer cannot put the dish on the list twice.
+type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string };
 
 /** The question the screen is asking this guest, or null. */
 export type Gate = "name" | "join" | "waiting" | "declined" | null;
@@ -88,6 +91,21 @@ export function useSharedOrder(
   const storage = useMemo(() => browserSendStorage(tableId), [tableId]);
   const [unsettled, setUnsettled] = useState(() => hasUnsettledSend(storage));
   const pending = useRef<Pending | null>(null);
+  // The dish tapped before admission is also kept in this tab's session storage, so a reload while the guest waits for
+  // the owner does not lose it (audit F12). `holdDish(null)` forgets it in both places.
+  const holdDish = useCallback(
+    (dish: Pending | null) => {
+      pending.current = dish;
+      if (dish) savePending(browserDishStore(), tableId, { ...dish, at: Date.now() });
+      else clearPending(browserDishStore(), tableId);
+    },
+    [tableId],
+  );
+  useEffect(() => {
+    // Restored once per table when the page opens. The first answer from the server then decides what becomes of it.
+    const kept = loadPending(browserDishStore(), tableId, Date.now());
+    if (kept && !pending.current) pending.current = { itemId: kept.itemId, size: kept.size, qty: kept.qty, note: kept.note, key: kept.key };
+  }, [tableId]);
   const tmpCount = useRef(0);
   // Rows shown before the server gave them an id, and the id it gave.
   const realIds = useRef(new Map<string, string>());
@@ -116,10 +134,17 @@ export function useSharedOrder(
         toast("We could not confirm your table. Please ask the owner.", { duration: 8000 });
       }
     }
-    if (isAtTable(after.view, tableId) && pending.current) {
-      const p = pending.current;
-      pending.current = null;
-      addNowRef.current(p);
+    if (pending.current) {
+      const fate = dishFate({
+        atTable: isAtTable(after.view, tableId),
+        firstAnswer: before === null,
+        waiting: after.view.state === "visitor" && after.view.waiting,
+      });
+      if (fate === "add") {
+        const p = pending.current;
+        holdDish(null);
+        addNowRef.current(p);
+      } else if (fate === "forget") holdDish(null);
     }
   });
 
@@ -241,7 +266,7 @@ export function useSharedOrder(
         post: (body) => callApi("/api/table-session/basket", "POST", body),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
         body: { menuItemId: item.id, sizeId, quantity, note },
-        requestKey: newRequestKey(),
+        requestKey: p.key,
       });
       if (result.ok) realIds.current.set(tmp, String(result.rowId));
       else tell(result.reason);
@@ -253,10 +278,10 @@ export function useSharedOrder(
 
   const add = useCallback(
     (itemId: string, size: string | null, qty = 1, note: string | null = null) => {
-      const p = { itemId, size, qty, note };
+      const p = { itemId, size, qty, note, key: newRequestKey() };
       const go = (now: SessionSnapshot | null) => {
         if (isAtTable(now?.view, tableId)) return addNowRef.current(p);
-        pending.current = p;
+        holdDish(p);
         setGateError(null);
         // Someone who asked to join is waiting, or was told no (or got no answer) and may ask again; anyone
         // else is asked for a name.
@@ -265,7 +290,7 @@ export function useSharedOrder(
       if (snapshotRef.current) go(snapshotRef.current);
       else void refresh().then(go); // the first answer has not arrived yet
     },
-    [refresh, snapshotRef, tableId],
+    [refresh, snapshotRef, tableId, holdDish],
   );
 
   // What a press of Send did, in words and toasts. `firstOrder`: the table was not open yet, so the owner confirms.
@@ -455,7 +480,7 @@ export function useSharedOrder(
   const closeGate = () => {
     if (gate === "declined" || access === "declined") setAckDeclined(true);
     // Closing the question forgets the dish that was tapped before it.
-    if (access !== "waiting") pending.current = null;
+    if (access !== "waiting") holdDish(null);
     setGate(null);
     setGateError(null);
   };
