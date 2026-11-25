@@ -29,6 +29,7 @@ const line = (over: Partial<QueueLine>): QueueLine => ({
   note: null,
   status: "pending",
   preparing_started_at: null,
+  preparation_group_id: null,
   placed_at: ago(0),
   ready_at: null,
   ...over,
@@ -168,6 +169,89 @@ describe("the Preparing column", () => {
     const { bulk, tables } = preparingQueue([line({ status: "pending" }), line({ status: "ready", ready_at: ago(MIN) })]);
     expect(bulk).toEqual([]);
     expect(tables).toEqual([]);
+  });
+});
+
+// #104 (F10): a Preparing group is the lines ONE Start press moved, named by the id the press stamped on them, not
+// lines that happen to have been started a few seconds apart.
+describe("the Preparing column, grouped by the press that started the lines", () => {
+  const press = (id: string, at: number, over: Partial<QueueLine>) =>
+    line({ status: "preparing", preparing_started_at: ago(at), preparation_group_id: id, ...over });
+  const dishOf = (g: { lines: QueueLine[] }) => g.lines.map((l) => l.order_id).sort();
+
+  it("keeps separate presses apart even when each came within 5 seconds of the one before (0, 4 and 8 s)", () => {
+    const { bulk, tables } = preparingQueue([
+      press("p1", 8_000, { order_id: "o1", table_number: "T1" }),
+      press("p2", 4_000, { order_id: "o2", table_number: "T2" }),
+      press("p3", 0, { order_id: "o3", table_number: "T3" }),
+    ]);
+    expect(bulk).toEqual([]); // three presses of one table each: nothing was started together
+    expect(tables.map((t) => t.table_number).sort()).toEqual(["T1", "T2", "T3"]);
+  });
+
+  it("keeps two cooks who start the same dish within a second apart", () => {
+    const { bulk } = preparingQueue([
+      press("cook-a", 900, { order_id: "o1", table_number: "T1", quantity: 2 }),
+      press("cook-a", 900, { order_id: "o2", table_number: "T2", quantity: 1 }),
+      press("cook-b", 100, { order_id: "o3", table_number: "T3", quantity: 4 }),
+      press("cook-b", 100, { order_id: "o4", table_number: "T4", quantity: 1 }),
+    ]);
+    expect(bulk.map(dishOf).sort()).toEqual([["o1", "o2"], ["o3", "o4"]]);
+    expect(bulk.map((g) => g.quantity).sort()).toEqual([3, 5]);
+  });
+
+  it("keeps one press together however slowly it moved the tables (each table is its own transaction)", () => {
+    const { bulk } = preparingQueue([
+      press("slow", 90_000, { order_id: "o1", table_number: "T1" }),
+      press("slow", 60_000, { order_id: "o2", table_number: "T2" }),
+      press("slow", 20_000, { order_id: "o3", table_number: "T3" }),
+    ]);
+    expect(bulk).toHaveLength(1);
+    expect(dishOf(bulk[0])).toEqual(["o1", "o2", "o3"]);
+  });
+
+  it("a dish that arrived and was started after the press is not part of it", () => {
+    const { bulk, tables } = preparingQueue([
+      press("first", 30_000, { order_id: "o1", table_number: "T1" }),
+      press("first", 30_000, { order_id: "o2", table_number: "T2" }),
+      press("later", 29_000, { order_id: "o3", table_number: "T3" }),
+    ]);
+    expect(bulk).toHaveLength(1);
+    expect(dishOf(bulk[0])).toEqual(["o1", "o2"]);
+    expect(tables.map((t) => t.table_number)).toEqual(["T3"]);
+  });
+
+  it("a Ready for a group names exactly the lines of that press", () => {
+    const { bulk } = preparingQueue([
+      press("a", 5_000, { order_id: "o1", table_number: "T1" }),
+      press("a", 5_000, { order_id: "o2", table_number: "T2" }),
+      press("b", 4_000, { order_id: "o3", table_number: "T3" }),
+      press("b", 4_000, { order_id: "o4", table_number: "T4" }),
+    ]);
+    const first = bulk.find((g) => dishOf(g).includes("o1"))!;
+    expect(movesOf(first.lines).map((m) => m.orderId)).toEqual(["o1", "o2"]);
+  });
+
+  it("does not merge a press into another press that only shares its dish, nor two dishes of one press", () => {
+    const { bulk } = preparingQueue([
+      press("a", 5_000, { order_id: "o1", table_number: "T1" }),
+      press("a", 5_000, { order_id: "o2", table_number: "T2" }),
+      press("a", 5_000, { order_id: "o1", table_number: "T1", menu_item_id: "ema", item_name: "Ema Datshi" }),
+      press("a", 5_000, { order_id: "o2", table_number: "T2", menu_item_id: "ema", item_name: "Ema Datshi" }),
+    ]);
+    expect(bulk.map((g) => g.first.item_name).sort()).toEqual(["Ema Datshi", "Pork Momo"]);
+  });
+
+  // Lines that were started before the group id existed keep the old grouping until they clear.
+  it("lines started without a group id are still grouped by their start time, and never join a press that has an id", () => {
+    const old = (at: number, over: Partial<QueueLine>) => line({ status: "preparing", preparing_started_at: ago(at), ...over });
+    const { bulk } = preparingQueue([
+      old(30_000, { order_id: "o1", table_number: "T1" }),
+      old(29_990, { order_id: "o2", table_number: "T2" }),
+      press("new", 29_995, { order_id: "o3", table_number: "T3" }),
+      press("new", 29_995, { order_id: "o4", table_number: "T4" }),
+    ]);
+    expect(bulk.map(dishOf).sort()).toEqual([["o1", "o2"], ["o3", "o4"]]);
   });
 });
 

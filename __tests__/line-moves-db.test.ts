@@ -253,6 +253,130 @@ suite("station line moves and batch bookkeeping (real database)", () => {
     });
   });
 
+  // #104 (F10): every Start press stamps one preparation-group id (migration 032) on exactly the lines it moved, so
+  // the Preparing column groups by press and not by how close together the start times are.
+  describe("the preparation-group id a Start press stamps", () => {
+    const groups = async () =>
+      (await db.query<{ table: string; item: string; status: string; gid: string | null }>(
+        `SELECT t.table_number AS "table", i.item_name AS item, i.status, i.preparation_group_id AS gid
+           FROM public.order_items i JOIN public.orders o ON o.id = i.order_id JOIN public.restaurant_tables t ON t.id = o.table_id
+          ORDER BY t.table_number, i.seq`,
+      )).rows;
+    const gidOf = async (table: string, item = "Pork Momo") => (await groups()).find((r) => r.table === table && r.item === item)?.gid ?? null;
+    const startMoves = (moves: Array<{ orderId: string; lineIds: string[] }>) => lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves });
+    const onlyOk = <T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> => {
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r as Extract<T, { ok: true }>;
+    };
+    const dish = async (order: { id: string }, item = "Pork Momo") => ({ orderId: order.id, lineIds: await lineIdsOf(order.id, item) });
+
+    it("puts one id on every line a press moved, across tables, and none on the dishes it did not name", async () => {
+      const t1 = await place([momo(2), beer(1)], T1);
+      const t2 = await place([momo(3)], T2);
+      onlyOk(await startMoves([await dish(t1), await dish(t2)]));
+      const rows = await groups();
+      const one = rows.find((r) => r.table === "T1" && r.item === "Pork Momo")!.gid;
+      expect(one).toMatch(/^[0-9a-f-]{36}$/);
+      expect(rows.find((r) => r.table === "T2")!.gid).toBe(one);
+      expect(rows.find((r) => r.item === "Red Panda")).toMatchObject({ status: "pending", gid: null });
+    });
+
+    it("gives two presses of the same dish different ids, even when they come straight after each other", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      onlyOk(await startMoves([await dish(t1)]));
+      onlyOk(await startMoves([await dish(t2)]));
+      const [a, b] = [await gidOf("T1"), await gidOf("T2")];
+      expect(a).toBeTruthy();
+      expect(b).toBeTruthy();
+      expect(a).not.toBe(b);
+    });
+
+    it("leaves a dish that arrives after the press out of it, and gives it its own id when it is started", async () => {
+      const t1 = await place([momo(1)], T1);
+      onlyOk(await startMoves([await dish(t1)]));
+      const t2 = await place([momo(1)], T2);
+      expect(await groups()).toEqual([
+        { table: "T1", item: "Pork Momo", status: "preparing", gid: expect.any(String) },
+        { table: "T2", item: "Pork Momo", status: "pending", gid: null },
+      ]);
+      onlyOk(await startMoves([await dish(t2)]));
+      expect(await gidOf("T2")).not.toBe(await gidOf("T1"));
+    });
+
+    it("on a partly failed press, stamps only the lines that moved and says how many tables it skipped", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      // someone else started T1 a moment ago, in a press of its own
+      onlyOk(await startMoves([await dish(t1)]));
+      const earlier = await gidOf("T1");
+      const result = onlyOk(await startMoves([await dish(t1), await dish(t2)]));
+      expect(result).toMatchObject({ skipped: 1 });
+      expect(result.moves).toEqual([{ orderId: t2.id, lineIds: await lineIdsOf(t2.id) }]); // T1 was not moved again
+      expect(await gidOf("T1")).toBe(earlier); // and keeps the press that did start it
+      expect(await gidOf("T2")).toBeTruthy();
+      expect(await gidOf("T2")).not.toBe(earlier);
+    });
+
+    it("a Ready for one group leaves the other group Preparing, and keeps the ids", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      const first = onlyOk(await startMoves([await dish(t1)]));
+      onlyOk(await startMoves([await dish(t2)]));
+      const [a, b] = [await gidOf("T1"), await gidOf("T2")];
+      onlyOk(await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "ready", moves: first.moves }));
+      expect(await groups()).toEqual([
+        { table: "T1", item: "Pork Momo", status: "ready", gid: a },
+        { table: "T2", item: "Pork Momo", status: "preparing", gid: b },
+      ]);
+    });
+
+    it("the station queue carries each line's id, and null for a line started before there were ids", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(1)], T2);
+      onlyOk(await startMoves([await dish(t1), await dish(t2)]));
+      await db.query(`UPDATE public.order_items SET preparation_group_id = NULL WHERE order_id = $1`, [t2.id]);
+      const queue = await service.readStationQueue(BIZ_A, "kitchen");
+      const idOf = (orderId: string) => queue.find((t) => t.order_id === orderId)!.lines[0].preparation_group_id;
+      expect(idOf(t1.id)).toBe(await gidOf("T1"));
+      expect(idOf(t2.id)).toBeNull();
+    });
+
+    it("an Undo takes the id away, and starting the line again gives it a new one", async () => {
+      const t1 = await place([momo(1)], T1);
+      const started = onlyOk(await startMoves([await dish(t1)]));
+      const first = await gidOf("T1");
+      onlyOk(await lineMoves.undoLineMoves({ ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves }));
+      expect(await groups()).toEqual([{ table: "T1", item: "Pork Momo", status: "pending", gid: null }]);
+      onlyOk(await startMoves([await dish(t1)]));
+      expect(await gidOf("T1")).toBeTruthy();
+      expect(await gidOf("T1")).not.toBe(first);
+    });
+
+    it("the owner moving one dish by hand, and a whole-ticket Start, are presses of their own too", async () => {
+      const t1 = await place([momo(1)], T1);
+      const t2 = await place([momo(2)], T2);
+      const [line1] = await lineIdsOf(t1.id);
+      const set = await service.setLineStatus({ businessId: BIZ_A, orderId: t1.id, role: "restaurant-owner", lineId: line1, menuItemId: MOMO, sizeId: MOMO_R, status: "preparing" });
+      expect(set.ok).toBe(true);
+      onlyOk(await service.advanceStationTicket({ ...owner, orderId: t2.id, station: "kitchen", to: "preparing" }));
+      const [a, b] = [await gidOf("T1"), await gidOf("T2")];
+      expect(a).toBeTruthy();
+      expect(b).toBeTruthy();
+      expect(a).not.toBe(b);
+    });
+
+    it("survives the order being brought up to date from the previous app version's copy", async () => {
+      const order = await place([momo(1), momo(2, "no onions")], T1);
+      onlyOk(await startMoves([{ orderId: order.id, lineIds: (await lineIdsOf(order.id)).slice(0, 1) }]));
+      const before = await gidOf("T1");
+      await db.query(`UPDATE public.orders SET items = jsonb_set(items, '{1,quantity}', '5') WHERE id = $1`, [order.id]);
+      await service.resyncStaleOrders(BIZ_A);
+      expect((await db.query(`SELECT quantity FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [order.id])).rows.map((r) => r.quantity)).toEqual([1, 5]);
+      expect(await gidOf("T1")).toBe(before);
+    });
+  });
+
   describe("a batch becomes history", () => {
     it("is done when no line is left to make, and not before", async () => {
       const t1 = await place([momo(1)], T1);

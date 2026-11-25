@@ -6,6 +6,7 @@
 //
 // Kitchen and bar move their own station's lines only, the owner either.
 
+import { randomUUID } from "node:crypto";
 import {
   advanceStationTicket,
   undoStationTicket,
@@ -37,6 +38,9 @@ export async function advanceLines(input: {
   const moves: LineMove[] = [];
   let skipped = 0;
   let firstError: ServiceError | null = null;
+  // One press, one preparation-group id: every line this press moves to Preparing carries it, however long the tables
+  // take one after another. A line the press skipped (it moved on meanwhile) is left as it is, with no id from this press.
+  const preparationGroupId = randomUUID();
   for (const { orderId, lineIds } of wanted) {
     const moved = await advanceStationTicket({
       businessId: input.businessId,
@@ -45,6 +49,7 @@ export async function advanceLines(input: {
       station: input.station,
       to: input.to,
       lineIds,
+      preparationGroupId,
     });
     if (moved.ok) moves.push({ orderId, lineIds: moved.movedLineIds });
     else {
