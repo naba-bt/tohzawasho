@@ -15,7 +15,7 @@ import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
 import { MAX_NOTE, MAX_QTY, type OrderList, type PricedLine } from "./useOrderList";
 import { AwaitingStaff, SentRounds } from "./OrderSent";
-import { groupByPerson, personName, shortName } from "./tableSessionApi";
+import { itemsThisRound, SCOPE_WORDS, whoSendsWords, groupByPerson, personName, shortName } from "./tableSessionApi";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
 /** What the guest's list is called: an order only where it can be sent from the phone. */
@@ -50,12 +50,14 @@ export function OrderBar({
   const dishes = sentOnly
     ? order.shared?.status === "awaiting_staff"
       ? "Waiting for staff"
-      : "Sent"
+      : SCOPE_WORDS.tableBill
     : nothingToOrder
       ? "Unavailable, please review"
-      : order.count === 1
-        ? "1 item"
-        : `${order.count} items`;
+      : order.shared
+        ? itemsThisRound(order.count)
+        : order.count === 1
+          ? "1 item"
+          : `${order.count} items`;
   // The same total as the order sheet (taxes included), so the two never disagree.
   const total = sentOnly
     ? (order.shared?.sentTotal ?? 0)
@@ -123,9 +125,11 @@ export function OrderSheet({
   const items =
     order.lines.length > 0 && order.count === 0
       ? "nothing available to order"
-      : order.count === 1
-        ? "1 item"
-        : `${order.count} items`;
+      : order.shared
+        ? itemsThisRound(order.count)
+        : order.count === 1
+          ? "1 item"
+          : `${order.count} items`;
   const shared = order.shared;
   // While the owner confirms the table the list is locked and the screen to show staff takes its place.
   const awaiting = shared?.status === "awaiting_staff";
@@ -529,7 +533,7 @@ export function OrderSheet({
               shared.sentTotal !== null && (
               <div className="flex items-baseline justify-between gap-4">
                 <span className="text-base font-bold text-text">
-                  Sent so far
+                  {SCOPE_WORDS.tableBill}
                   <span className="ml-1.5 text-[0.8125rem] font-medium text-stone-500">incl. taxes</span>
                 </span>
                 <span className="text-2xl font-extrabold tabular-nums tracking-[-0.02em] text-text">
@@ -540,10 +544,10 @@ export function OrderSheet({
             ) : (
               <div className="flex items-baseline justify-between gap-4">
                 <span className="text-base font-bold text-text">
-                  {shared ? "To send" : "Total"}
-                  {hasCharges && (
+                  {shared ? "This round" : "Total"}
+                  {(shared || hasCharges) && (
                     <span className="ml-1.5 text-[0.8125rem] font-medium text-stone-500">
-                      incl. taxes
+                      {shared ? (hasCharges ? "to send, incl. taxes" : "to send") : "incl. taxes"}
                     </span>
                   )}
                 </span>
@@ -557,7 +561,7 @@ export function OrderSheet({
                 Show this list to your server to place the order.
               </p>
             )}
-            {shared && showList && (shared.isCaptain || shared.status === "open") && (
+            {shared && showList && shared.canSend && (
               <>
                 {shared.sendChoice && (
                   <div role="alert" className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-3 text-sm leading-relaxed text-copper-900">
@@ -618,9 +622,9 @@ export function OrderSheet({
                 {shared.sending ? "Checking..." : "Check my last order"}
               </button>
             )}
-            {shared && showList && !shared.isCaptain && shared.status !== "open" && (
+            {shared && showList && !shared.canSend && !awaiting && (
               <p className="mt-3 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
-                {captain ? shortName(captain) : "The person who started this order"} sends the first order. Add your dishes and they will go with it.
+                {whoSendsWords(captain ? shortName(captain) : null, shared.status !== "open")}
               </p>
             )}
             {shared?.sendError && (

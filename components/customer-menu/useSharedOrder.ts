@@ -230,6 +230,7 @@ export function useSharedOrder(
         note,
         addedBy: { guestNumber: now.view.you.guestNumber, nickname: now.view.you.nickname },
         mine: true,
+        canEdit: true,
         available: true,
       },
     ]);
@@ -370,7 +371,7 @@ export function useSharedOrder(
       sizeGone,
       addedBy: row.addedBy,
       mine: row.mine,
-      editable: row.mine || isCaptain,
+      editable: row.canEdit,
     };
   });
   const count = lines.reduce((sum, l) => sum + (l.soldOut ? 0 : l.qty), 0);
@@ -380,7 +381,7 @@ export function useSharedOrder(
 
   const clear = () => {
     if (refused()) return;
-    for (const row of currentRows()) if (row.mine || isCaptain) changeQty(row.id, 0, true);
+    for (const row of currentRows()) if (row.canEdit) changeQty(row.id, 0, true);
   };
 
   const access: SharedOrder["access"] = !snapshot
@@ -498,6 +499,7 @@ export function useSharedOrder(
             const dish = itemsById.get(id);
             return dish ? { image: dish.image, kind: dish.kind === "drink" ? "drink" : "food", sized: dish.sizes.length > 1 } : null;
           },
+          canSend: member.you.canSend,
           sending,
           sendError,
           sendChoice,

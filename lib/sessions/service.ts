@@ -13,6 +13,7 @@
 //     admitted (it learns only that the table has an order).
 
 import type { PoolClient } from "pg";
+import { canSend, type WhoCanSend } from "@/lib/sessions/send-rules";
 import { pool, withTransaction } from "@/lib/db";
 import { cancelTableLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
@@ -863,7 +864,8 @@ export type MemberView =
       status: "draft" | "awaiting_staff" | "open";
       tableId: string;
       tableNumber: string;
-      you: { guestNumber: number; nickname: string | null; isCaptain: boolean };
+      // canSend: whether this phone may press Send now (see lib/sessions/send-rules.ts); the screen shows the button from it
+      you: { guestNumber: number; nickname: string | null; isCaptain: boolean; canSend: boolean };
       members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
       // join requests only the captain's own phone sees (names are for the people at the table)
       joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
@@ -958,6 +960,12 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     [device.session_id],
   );
   const isCaptain = device.role === "captain";
+  const chosen = await pool.query<{ who_can_send: WhoCanSend }>(
+    `SELECT bs.who_can_send FROM public.table_sessions s
+       JOIN public.business_settings bs ON bs.business_id = s.business_id WHERE s.id = $1`,
+    [device.session_id],
+  );
+  const sendsNow = canSend({ status: session.status, isCaptain, whoCanSend: chosen.rows[0]?.who_can_send ?? "anyone" });
   const joinRequests = isCaptain
     ? await pool.query<{ id: string; guest_number: number; nickname: string | null; created_at: string }>(
         `SELECT r.id, d.guest_number, d.nickname, r.created_at
@@ -973,7 +981,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     status: session.status,
     tableId: session.table_id,
     tableNumber: session.table_number,
-    you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain },
+    you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain, canSend: sendsNow },
     members: members.rows.map((m) => ({ guestNumber: m.guest_number, nickname: m.nickname, isCaptain: m.role === "captain" })),
     joinRequests: joinRequests.rows.map((r) => ({
       requestId: r.id,

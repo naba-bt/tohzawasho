@@ -85,6 +85,27 @@ export const sendWords = (reason: string | undefined): string => (reason && SEND
 export const takeBackWords = (reason: string | undefined): string =>
   (reason && TAKE_BACK_WORDS[reason]) || explain(reason);
 
+/**
+ * Said under the list to a phone that may not press Send (audit F13): who does, and what happens to its dishes.
+ * `firstOrder` is the table's first send (the owner then confirms it); after that it is the restaurant's choice.
+ */
+export function whoSendsWords(captainName: string | null, firstOrder: boolean): string {
+  const who = captainName?.trim() || "The person who started this order";
+  return firstOrder
+    ? `${who} sends the first order. Add your dishes and they will go with it.`
+    : `${who} sends the orders at this table. Add your dishes and they will go with the next one.`;
+}
+
+/** What each number on the list is the total of (audit F13): the guest's own, what the next send will send, what the table owes. */
+export const SCOPE_WORDS = {
+  yours: "Your quantity",
+  thisRound: "this round",
+  tableBill: "Table bill so far",
+} as const;
+
+/** "3 items this round": the count of everything on the shared list, which is what Send sends. */
+export const itemsThisRound = (count: number): string => `${count === 1 ? "1 item" : `${count} items`} ${SCOPE_WORDS.thisRound}`;
+
 /** What a sent line is called on the screen (plan 8.1). */
 export const STATUS_WORDS = {
   waiting: "Waiting for staff",

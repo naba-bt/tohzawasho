@@ -436,6 +436,77 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
     });
   });
 
+  // #119 (F13): the phone is told what it may do, by the server, instead of finding out from a refusal.
+  describe("what each phone may do, from the server (audit F13)", () => {
+    const view = async (token: string) => {
+      const v = await sessions.readMemberView(token);
+      if (v.state !== "member") throw new Error(`not a member: ${v.state}`);
+      return v;
+    };
+
+    it("the first order: only the captain may send, and nobody once it is with the owner", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      expect((await view(started.token)).status).toBe("draft");
+      expect((await view(started.token)).you.canSend).toBe(true);
+      await add(started.token, MOMO, MOMO_R, 1);
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      if (!sent.ok) throw new Error(sent.reason);
+      const waiting = await view(started.token);
+      expect(waiting.status).toBe("awaiting_staff");
+      expect(waiting.you.canSend).toBe(false); // the list is locked while the owner decides
+    });
+
+    it("an open table where anyone may send: the captain and a guest both may", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await settings("who_can_send = 'anyone'");
+      expect((await view(captain.token)).you.canSend).toBe(true);
+      expect((await view(guestJoin.token)).you.canSend).toBe(true);
+    });
+
+    it("an open table where only the captain may send: the captain may, a guest may not (and the server refuses the same send)", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await settings("who_can_send = 'captain'");
+      expect((await view(captain.token)).you.canSend).toBe(true);
+      expect((await view(guestJoin.token)).you.canSend).toBe(false);
+      await add(guestJoin.token, TEA, TEA_R, 1);
+      expect(await sendRound(guestJoin.token, await rowsOf(guestJoin.token))).toEqual({ ok: false, reason: "not_captain" });
+      // the view and the refusal are one rule: switching the setting back gives the guest both the button and the send
+      await settings("who_can_send = 'anyone'");
+      expect((await view(guestJoin.token)).you.canSend).toBe(true);
+      expect(await sendRound(guestJoin.token, await rowsOf(guestJoin.token))).toMatchObject({ ok: true });
+    });
+
+    it("a row can be changed by the guest who added it and by the captain, and by nobody while the list is locked", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await add(captain.token, MOMO, MOMO_R, 1);
+      await add(guestJoin.token, TEA, TEA_R, 1);
+      const byName = (rows: Array<{ itemName: string; mine: boolean; canEdit: boolean }>) => Object.fromEntries(rows.map((r) => [r.itemName, r]));
+      const asCaptain = byName((await basket.readBasket(captain.token))!.rows);
+      expect(asCaptain["Pork Momo"]).toMatchObject({ mine: true, canEdit: true });
+      expect(asCaptain["Suja"]).toMatchObject({ mine: false, canEdit: true }); // the captain may change any row
+      const asGuest = byName((await basket.readBasket(guestJoin.token))!.rows);
+      expect(asGuest["Suja"]).toMatchObject({ mine: true, canEdit: true });
+      expect(asGuest["Pork Momo"]).toMatchObject({ mine: false, canEdit: false }); // the captain's row is not the guest's to change
+      // and the server refuses what the flag says (the same rule on both sides)
+      const captainsRow = (await basket.readBasket(captain.token))!.rows.find((r) => r.itemName === "Pork Momo")!;
+      expect(await basket.updateBasketRow({ cookieToken: guestJoin.token, rowId: captainsRow.id, quantity: 5 })).toEqual({ ok: false, reason: "not_allowed" });
+    });
+
+    it("while the first order waits for the owner nothing on the list can be changed", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, MOMO, MOMO_R, 1);
+      await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      const rows = (await basket.readBasket(started.token))!;
+      expect(rows.locked).toBe(true);
+      expect(rows.rows.every((r) => !r.canEdit)).toBe(true);
+    });
+  });
+
   describe("limits per device and per table (plan 7.10)", () => {
     it("a second send within 10 seconds is told to wait, and the wait is said", async () => {
       const { captain } = await openTable();
