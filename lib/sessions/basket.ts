@@ -83,8 +83,8 @@ async function ownRowOrCaptain(db: Db, cookieToken: string | undefined, rowId: s
   const member = await resolveMember(db, cookieToken);
   if (!member) return { ok: false as const, reason: "not_a_member" as const };
   if (member.session.status === "awaiting_staff") return { ok: false as const, reason: "list_locked" as const };
-  const { rows } = await db.query<{ id: string; device_id: string; version: number }>(
-    `SELECT id, device_id, version FROM public.basket_items
+  const { rows } = await db.query<{ id: string; device_id: string; version: number; quantity: number }>(
+    `SELECT id, device_id, version, quantity FROM public.basket_items
       WHERE id = $1 AND session_id = $2 AND consumed_by_submission_id IS NULL FOR UPDATE`,
     [rowId, member.session.id],
   );
@@ -94,30 +94,48 @@ async function ownRowOrCaptain(db: Db, cookieToken: string | undefined, rowId: s
   return { ok: true as const, member, row };
 }
 
+// A quantity is changed by a step (audit F03, issue #121): "one more", "one less". The screen sends the step it saw the
+// guest take, not the total it computed from its own, possibly old, copy of the row, so two screens that each press
+// "one more" make two more. The step is applied here, under the row's lock, to the quantity the row has now. A step
+// that takes the row to nothing removes it. `quantity` (an absolute total) still works for a page from before this.
 export async function updateBasketRow(input: {
   cookieToken: string | undefined;
   rowId: string;
   quantity?: number;
+  delta?: number;
   note?: string | null;
-}): Promise<Result<{ version: number }>> {
+}): Promise<Result<{ version: number; quantity: number; removed: boolean }>> {
   if (input.quantity !== undefined && !validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
+  if (input.delta !== undefined && (!Number.isInteger(input.delta) || input.delta === 0 || Math.abs(input.delta) > MAX_QUANTITY)) {
+    return { ok: false, reason: "bad_quantity" };
+  }
+  if (input.delta !== undefined && input.quantity !== undefined) return { ok: false, reason: "bad_quantity" };
   const note = input.note === undefined ? undefined : cleanNote(input.note);
   if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
 
   return withTransaction(async (db) => {
     const found = await ownRowOrCaptain(db, input.cookieToken, input.rowId);
     if (!found.ok) return { ok: false, reason: found.reason } as const;
+    // The total the step leads to, from the row as it is NOW (the row is locked): the step, not the screen's copy.
+    const next = input.delta !== undefined ? found.row.quantity + input.delta : (input.quantity ?? found.row.quantity);
+    if (next > MAX_QUANTITY) return { ok: false, reason: "bad_quantity" } as const;
+    if (next <= 0) {
+      await db.query(`DELETE FROM public.basket_items WHERE id = $1`, [input.rowId]);
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
+      await audit(db, { businessId: found.member.session.businessId, sessionId: found.member.session.id, deviceId: found.member.device.id, kind: "basket_removed" });
+      return { ok: true, version: found.row.version, quantity: 0, removed: true } as const;
+    }
     // The version moves on every change, so a Send that reviewed the old row is refused (plan 14.3).
     const updated = await db.query<{ version: number }>(
       `UPDATE public.basket_items
-          SET quantity = coalesce($2, quantity),
+          SET quantity = $2,
               note = CASE WHEN $3::boolean THEN $4 ELSE note END,
               version = version + 1, updated_at = now()
         WHERE id = $1 RETURNING version`,
-      [input.rowId, input.quantity ?? null, note !== undefined, note ?? null],
+      [input.rowId, next, note !== undefined, note ?? null],
     );
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
-    return { ok: true, version: updated.rows[0].version } as const;
+    return { ok: true, version: updated.rows[0].version, quantity: next, removed: false } as const;
   });
 }
 
