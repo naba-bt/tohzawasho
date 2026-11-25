@@ -18,7 +18,8 @@ export type BasketError =
   | "list_full"
   | "not_found"
   | "not_allowed"
-  | "row_changed";
+  | "row_changed"
+  | "bad_request_key";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; reason: BasketError };
 
@@ -42,20 +43,39 @@ export async function dishIsOrderable(db: Db, businessId: string, menuItemId: st
   return rows.length > 0;
 }
 
+// `requestKey` (audit F04, issue #121): made up by the phone for one press of Add and sent again if the answer was lost.
+// A key this device has already used is answered with the row that request made, so a repeated request adds the dish
+// once. The record of the key (basket_add_requests) outlives the row: if the row was removed meanwhile (the captain, a
+// second tab), the retry still adds nothing and the dish stays off the list. Without a key (a page from before this)
+// every request adds.
 export async function addToBasket(input: {
   cookieToken: string | undefined;
   menuItemId: string;
   sizeId: string;
   quantity: number;
   note?: string | null;
-}): Promise<Result<{ rowId: string }>> {
+  requestKey?: string | null;
+}): Promise<Result<{ rowId: string; replayed: boolean }>> {
   if (!validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
   const note = cleanNote(input.note);
   if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
+  const requestKey = input.requestKey ?? null;
+  if (requestKey !== null && (requestKey.length < 8 || requestKey.length > 64)) return { ok: false, reason: "bad_request_key" };
 
   return withTransaction(async (db) => {
     const member = await resolveMember(db, input.cookieToken);
     if (!member) return { ok: false, reason: "not_a_member" } as const;
+    // An add this device already made with this key: say so, and add nothing, even if its row is gone by now. Checked
+    // before the other limits, because that request was already answered. Two requests with one key at the same
+    // moment take turns (resolveMember holds the session row), so the second one finds the first one's record; the
+    // primary key is the backstop.
+    if (requestKey !== null) {
+      const known = await db.query<{ row_id: string }>(
+        `SELECT row_id FROM public.basket_add_requests WHERE device_id = $1 AND client_request_id = $2`,
+        [member.device.id, requestKey],
+      );
+      if (known.rows[0]) return { ok: true, rowId: known.rows[0].row_id, replayed: true } as const;
+    }
     // While the first order waits for the owner, nothing is added: the owner is deciding on this content.
     if (member.session.status === "awaiting_staff") return { ok: false, reason: "list_locked" } as const;
     if (!(await dishIsOrderable(db, member.session.businessId, input.menuItemId, input.sizeId))) {
@@ -73,8 +93,15 @@ export async function addToBasket(input: {
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note],
     );
+    if (requestKey !== null) {
+      await db.query(`INSERT INTO public.basket_add_requests (device_id, client_request_id, row_id) VALUES ($1, $2, $3)`, [
+        member.device.id,
+        requestKey,
+        row.rows[0].id,
+      ]);
+    }
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [member.session.id]);
-    return { ok: true, rowId: row.rows[0].id } as const;
+    return { ok: true, rowId: row.rows[0].id, replayed: false } as const;
   });
 }
 
