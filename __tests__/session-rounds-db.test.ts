@@ -584,6 +584,20 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(await rowsInList()).toBe(before + 1);
     });
 
+    // Review of #125, for the removal #124 added: a step down to nothing deletes the row, and the retry must not bring it back.
+    it("a row taken to nothing by a step stays removed when the lost add is retried", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const before = await rowsInList();
+      const first = await addWith(guestJoin.token, "press-0000001"); // the guest's answer is lost
+      const rowId = first.ok ? first.rowId : "";
+      // the captain takes the one portion off with "one less", from another phone
+      expect(await basket.updateBasketRow({ cookieToken: captain.token, rowId, delta: -1 })).toMatchObject({ ok: true, removed: true });
+      expect(await rowsInList()).toBe(before);
+      expect(await addWith(guestJoin.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId });
+      expect(await rowsInList()).toBe(before); // the dish did not come back
+    });
+
     it("the guest's own removal, from a second tab, is kept too", async () => {
       const { captain } = await openTable();
       const before = await rowsInList();
