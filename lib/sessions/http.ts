@@ -77,6 +77,18 @@ const candidateCookies = (request: NextRequest, scope: string): Array<{ name: st
   return out;
 };
 
+// The phone's cookies for tables OTHER than the one asked about (a few at most), for the "you already have an order
+// elsewhere" notice (audit F19). The shared legacy cookie has no table in its name, so it is not one of them.
+export function otherTableCookies(request: NextRequest, scope: string): string[] {
+  const own = `${TABLE_COOKIE}_${scope}`.toLowerCase();
+  const tokens = request.cookies
+    .getAll()
+    .filter((c) => OTHER_TABLE_COOKIE.test(c.name) && c.name.toLowerCase() !== own && c.value)
+    .slice(0, MAX_OTHER_TABLE_COOKIES)
+    .map((c) => c.value);
+  return [...new Set(tokens)];
+}
+
 // The table cookie that belongs to the table asked about, and the name it was found under (a name that is not
 // the table's own means the party was moved here and the cookie should be renamed for this table).
 export async function findTableCookie(request: NextRequest, expectedTableId?: string): Promise<{ token: string; name: string } | undefined> {
