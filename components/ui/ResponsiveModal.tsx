@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -9,6 +9,48 @@ import { cn } from "@/lib/utils";
 /** A phone or tablet: a screen you touch, where focusing a text field opens the on-screen keyboard. */
 export function isTouchScreen() {
   return window.matchMedia("(max-width: 639px), (pointer: coarse)").matches;
+}
+
+// On a phone the on-screen keyboard covers the bottom of the page, and a sheet fixed to the bottom edge would
+// slide under it. This lifts the sheet to sit just above the keyboard and shrinks it to the space left, so the
+// form scrolls inside it and the field being typed in stays in view.
+function KeyboardInset() {
+  const marker = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const phone = window.matchMedia("(max-width: 639px)");
+    if (!vv) return;
+    const update = () => {
+      const el = marker.current?.closest<HTMLElement>('[role="dialog"]');
+      if (!el) return;
+      const keyboard = phone.matches
+        ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop)
+        : 0;
+      if (keyboard > 80) {
+        el.style.bottom = `${keyboard}px`;
+        el.style.maxHeight = `${Math.round(vv.height - 12)}px`;
+        const field = document.activeElement;
+        if (
+          field instanceof HTMLElement &&
+          el.contains(field) &&
+          field !== el
+        ) {
+          field.scrollIntoView({ block: "center" });
+        }
+      } else {
+        el.style.bottom = "";
+        el.style.maxHeight = "";
+      }
+    };
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, []);
+  return <span ref={marker} hidden />;
 }
 
 // A modal that is a centred dialog on a computer and a panel that slides up from the bottom on a phone.
@@ -121,6 +163,7 @@ export function ResponsiveModal({
             className,
           )}
         >
+          <KeyboardInset />
           {/* The grab area: the bar and the title. Dragging it down closes the sheet on a phone. */}
           <div
             onPointerDown={onGrabStart}
