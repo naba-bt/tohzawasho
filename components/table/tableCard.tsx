@@ -184,6 +184,7 @@ export default function TableCard({
           qrCodeDataUrl: result.qrCodeDataUrl,
           menuUrl: result.menuUrl,
           logoUrl: result.logoUrl,
+          style: result.style,
           gstRate: result.gstRate,
           serviceChargeRate: result.serviceChargeRate,
         };

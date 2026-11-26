@@ -18,6 +18,7 @@ import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 import { query } from "@/lib/db";
+import { sanitizeQrCardStyle, type QrCardStyle } from "@/lib/qr-card/style";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
 // or deleting it must show up on the QR link straight away, including a cached 404
@@ -43,6 +44,7 @@ export interface QRCodeTemplateResult {
   menuUrl?: string;
   restaurantName?: string;
   logoUrl?: string;
+  style?: QrCardStyle;
   gstRate?: number;
   serviceChargeRate?: number;
   error?: string;
@@ -377,7 +379,7 @@ export async function generateTableQRCodeWithTemplate(
     // Get restaurant information and business name by following the reference chain
     const { data: businessData, error: businessError } = await supabase
       .from("business_information")
-      .select("user_id, logo_url, gst_rate, service_charge_rate")
+      .select("user_id, logo_url, gst_rate, service_charge_rate, qr_card_style")
       .eq("id", businessId)
       .single();
 
@@ -418,6 +420,7 @@ export async function generateTableQRCodeWithTemplate(
       menuUrl,
       restaurantName: userData.business_name || "Restaurant",
       logoUrl: businessData.logo_url || undefined,
+      style: sanitizeQrCardStyle(businessData.qr_card_style),
       gstRate: businessData.gst_rate ?? 0,
       serviceChargeRate: businessData.service_charge_rate ?? 0,
     };
