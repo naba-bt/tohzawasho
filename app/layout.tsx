@@ -3,6 +3,7 @@ import "./globals.css";
 import { Poppins } from "next/font/google";
 import { Toaster } from "react-hot-toast";
 import { AuthProvider } from "@/components/AuthProvider";
+import { tabIcons } from "@/lib/brand-icons";
 
 const appUrl =
   process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
@@ -19,15 +20,9 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/",
   },
-  // The tab icon follows the browser's theme: the logo with white letters on a dark tab, black letters on a
-  // light one, both with no background. (/favicon.ico, the black-letter one, answers browsers that ask for it
-  // without reading these links.)
-  icons: {
-    icon: [
-      { url: "/favicon-light.png", type: "image/png", sizes: "256x256", media: "(prefers-color-scheme: light)" },
-      { url: "/favicon-dark.png", type: "image/png", sizes: "256x256", media: "(prefers-color-scheme: dark)" },
-    ],
-  },
+  // The tab icon follows the browser's theme (see lib/brand-icons.ts). /favicon.ico, the black-letter one, answers
+  // browsers that ask for it without reading these links.
+  icons: { icon: tabIcons },
   openGraph: {
     type: "website",
     title: "Toh Zawa Sho | Digital QR Menu for Restaurants",
