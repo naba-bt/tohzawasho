@@ -10,9 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ResponsiveModal, isTouchScreen } from "@/components/ui/ResponsiveModal";
 import { createMenuItem, uploadMenuItemImage } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
-import { formatPrice } from "@/components/customer-menu/price";
 import { parsePriceInput } from "@/lib/utils/price-input";
-import VegMark from "@/components/customer-menu/VegMark";
 import { cn } from "@/lib/utils";
 import type { DatabaseMenuItem } from "./availability";
 
@@ -176,17 +174,6 @@ export function QuickAddDish({
     }
   };
 
-  // What the guest card shows while the form is filled in.
-  const shownPrices = (hasSizes ? sizes.map((s) => parsePriceInput(s.price)) : [parsePriceInput(price)]).filter(
-    (n): n is number => n !== null,
-  );
-  const priceLabel =
-    shownPrices.length === 0
-      ? formatPrice(0)
-      : hasSizes && shownPrices.length > 1
-        ? `from ${formatPrice(Math.min(...shownPrices))}`
-        : formatPrice(Math.min(...shownPrices));
-
   return (
     <>
       <Button
@@ -228,30 +215,6 @@ export function QuickAddDish({
         }
       >
           <div className="space-y-5 pt-1">
-            {/* A live picture of the dish as a guest sees it. */}
-            <section aria-label="How guests see this dish" className="rounded-xl border bg-muted/40 p-3">
-              <p className={fieldLabel}>How guests see this dish</p>
-              <div className="mt-2 flex items-center gap-3 rounded-xl border bg-background p-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    {diet !== null && <VegMark isVeg={diet} decorative />}
-                    <p className={cn("truncate font-medium", !name.trim() && "text-muted-foreground")}>
-                      {name.trim() || "New dish"}
-                    </p>
-                  </div>
-                  {description.trim() && (
-                    <p className="mt-0.5 line-clamp-2 text-sm text-muted-foreground">{description.trim()}</p>
-                  )}
-                  <p className="mt-1 text-sm font-semibold tabular-nums">{priceLabel}</p>
-                </div>
-                {photo && (
-                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg">
-                    <Image src={photo.url} alt="" fill sizes="64px" unoptimized className="object-cover" />
-                  </div>
-                )}
-              </div>
-            </section>
-
             <div className="space-y-1.5">
               <label htmlFor={`${uid}-name`} className={fieldLabel}>
                 Dish name
