@@ -27,9 +27,12 @@ function groupOf(tableNumber: string): string {
 
 export default function TablesClient({
   initialTables,
+  canCustomizeQrCard = false,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialTables: RestaurantTable[] | null;
+  /** Only the owner may change how the printed QR card looks. */
+  canCustomizeQrCard?: boolean;
 }) {
   const [tables, setTables] = useState<RestaurantTable[]>(initialTables ?? []);
   const [isLoading, setIsLoading] = useState(initialTables === null);
@@ -162,10 +165,12 @@ export default function TablesClient({
         count={tables.length > 0 ? tables.length : undefined}
         actions={
           <>
-            <Button variant="outline" onClick={() => setShowQrEditor(true)}>
-              <Palette className="h-4 w-4" />
-              Customize QR card
-            </Button>
+            {canCustomizeQrCard ? (
+              <Button variant="outline" onClick={() => setShowQrEditor(true)}>
+                <Palette className="h-4 w-4" />
+                Customize QR card
+              </Button>
+            ) : null}
             {tables.length > 0 ? (
               <Button
                 variant="default"
@@ -282,7 +287,7 @@ export default function TablesClient({
           </ul>
         </details>
       )}
-      <QrCardEditor open={showQrEditor} onOpenChange={setShowQrEditor} />
+      {canCustomizeQrCard ? <QrCardEditor open={showQrEditor} onOpenChange={setShowQrEditor} /> : null}
     </PageShell>
   );
 }

@@ -3,7 +3,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { getCurrentUserBusinessId, getOwnedBusinessId } from "@/lib/auth/business";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import {
   isDefaultStyle,
   sanitizeQrCardStyle,
@@ -16,15 +16,16 @@ export interface QrCardEditorData {
   logoUrl?: string;
 }
 
-/** What the "Customize QR card" editor opens with: the saved look, the restaurant's name and its logo. */
+/** What the "Customize QR card" editor opens with: the saved look, the restaurant's name and its logo. Owner only. */
 export async function getQrCardEditorData(): Promise<{
   success: boolean;
   data?: QrCardEditorData;
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
     const { data: business, error } = await supabase
@@ -64,10 +65,11 @@ export async function saveQrCardStyle(input: unknown): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getOwnedBusinessId();
-    if (!businessId) {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) {
       return { success: false, error: "Only the business owner can change the QR card" };
     }
+    const businessId = access.businessId;
 
     const style = sanitizeQrCardStyle(input);
     const supabase = await createSupabaseServerClient();
