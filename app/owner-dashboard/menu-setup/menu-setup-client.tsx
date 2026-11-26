@@ -781,7 +781,9 @@ export default function MenuSetupClient({
               </nav>
             )}
 
-            <div className="min-w-0 space-y-6 xl:order-1 min-[1440px]:order-2">
+            {/* A flex column with a gap, not space-y: the sold-out notice in here is display:none from 1280px, and
+                space-y would still put its 24px margin above the search row, below the tops of the side panels. */}
+            <div className="flex min-w-0 flex-col gap-6 xl:order-1 min-[1440px]:order-2">
               <SoldOutNotice
                 categories={completeMenuData}
                 togglingId={togglingItemId}
