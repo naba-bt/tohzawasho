@@ -235,7 +235,9 @@ export function MenuPreviewButton({ version }: { version: string }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      // Escape closes the preview, unless something else (the Add dish drawer, a confirmation) is open: then it
+      // is meant for that, not for the preview behind it.
+      if (e.key === "Escape" && !document.querySelector('[role="dialog"]:not(#menu-preview-panel)')) {
         setOpen(false);
         button.current?.focus();
       }

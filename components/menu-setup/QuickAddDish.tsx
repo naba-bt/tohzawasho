@@ -17,11 +17,13 @@ import {
 import { createMenuItem, uploadMenuItemImage } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import { formatPrice } from "@/components/customer-menu/price";
+import { parsePriceInput } from "@/lib/utils/price-input";
 import VegMark from "@/components/customer-menu/VegMark";
 import { cn } from "@/lib/utils";
 import type { DatabaseMenuItem } from "./availability";
 
 const DESCRIPTION_MAX = 240;
+const PRICE_HELP = "Enter the price as a plain number, for example 150 or 1,200. No letters, no minus sign.";
 
 type Diet = boolean | null; // true = vegetarian, false = non-vegetarian, null = not set
 const DIET_OPTIONS: Array<{ value: Diet; label: string }> = [
@@ -50,6 +52,7 @@ export function QuickAddDish({
   const nameRef = useRef<HTMLInputElement | null>(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState<"one" | "more" | null>(null);
+  const [dragging, setDragging] = useState(false); // a file is being dragged over the photo area
 
   const [name, setName] = useState("");
   const [categoryId, setCategoryId] = useState("");
@@ -93,20 +96,41 @@ export function QuickAddDish({
     setPhoto({ file, url: URL.createObjectURL(file) });
   };
 
+  // Every field is checked and the first problem is named beside it. A size row that is half filled is never
+  // dropped quietly: it is reported by its number. A row left completely empty is simply ignored.
   const validate = () => {
     const next: typeof errors = {};
-    if (!name.trim()) next.name = "Enter the dish name.";
+    let focusId: string | null = null;
+    if (!name.trim()) {
+      next.name = "Enter the dish name.";
+      focusId = `${uid}-name`;
+    }
     if (hasSizes) {
-      if (!sizes.some((s) => s.size_name.trim() && s.price.trim() && !isNaN(parseFloat(s.price)))) {
-        next.sizes = "Add at least one size with a name and a price.";
+      let complete = 0;
+      for (let i = 0; i < sizes.length && !next.sizes; i++) {
+        const label = sizes[i].size_name.trim();
+        const cost = sizes[i].price.trim();
+        if (!label && !cost) continue;
+        if (!label) next.sizes = `Size ${i + 1} needs a name.`;
+        else if (!cost) next.sizes = `Size ${i + 1} (${label}) needs a price.`;
+        else if (parsePriceInput(cost) === null) next.sizes = `Size ${i + 1} (${label}): ${PRICE_HELP}`;
+        else {
+          complete += 1;
+          continue;
+        }
+        focusId ??= !label ? `${uid}-size-${i}` : `${uid}-size-${i}-price`;
       }
-    } else if (!price.trim() || isNaN(parseFloat(price)) || parseFloat(price) < 0) {
-      next.price = "Enter a price, for example 150.";
+      if (!next.sizes && complete === 0) {
+        next.sizes = "Add at least one size with a name and a price.";
+        focusId ??= `${uid}-size-0`;
+      }
+    } else if (parsePriceInput(price) === null) {
+      next.price = PRICE_HELP;
+      focusId ??= `${uid}-price`;
     }
     setErrors(next);
-    const first = next.name ? `${uid}-name` : next.price ? `${uid}-price` : next.sizes ? `${uid}-size-0` : null;
-    if (first) document.getElementById(first)?.focus();
-    return !first;
+    if (focusId) document.getElementById(focusId)?.focus();
+    return !focusId;
   };
 
   const save = async (another: boolean) => {
@@ -119,11 +143,12 @@ export function QuickAddDish({
         if (uploaded.success && uploaded.url) image_url = uploaded.url;
         else toast.error("The photo did not upload. The dish is saved with the standard photo.");
       }
+      // validate() has already made sure every filled row is a clean name and price.
       const sizesData = hasSizes
         ? sizes
-            .filter((s) => s.size_name.trim() && s.price.trim() && !isNaN(parseFloat(s.price)))
-            .map((s) => ({ size_name: s.size_name.trim(), price: parseFloat(s.price) }))
-        : [{ size_name: "Regular", price: parseFloat(price) }];
+            .filter((s) => s.size_name.trim() && s.price.trim())
+            .map((s) => ({ size_name: s.size_name.trim(), price: parsePriceInput(s.price) as number }))
+        : [{ size_name: "Regular", price: parsePriceInput(price) as number }];
 
       const result = await createMenuItem({
         category_id: categoryId,
@@ -157,9 +182,9 @@ export function QuickAddDish({
   };
 
   // What the guest card shows while the form is filled in.
-  const shownPrices = hasSizes
-    ? sizes.map((s) => parseFloat(s.price)).filter((n) => !isNaN(n))
-    : [parseFloat(price)].filter((n) => !isNaN(n));
+  const shownPrices = (hasSizes ? sizes.map((s) => parsePriceInput(s.price)) : [parsePriceInput(price)]).filter(
+    (n): n is number => n !== null,
+  );
   const priceLabel =
     shownPrices.length === 0
       ? formatPrice(0)
@@ -300,6 +325,7 @@ export function QuickAddDish({
                         className={control}
                       />
                       <Input
+                        id={`${uid}-size-${i}-price`}
                         value={s.price}
                         onChange={(e) => setSizes(sizes.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
                         inputMode="decimal"
@@ -346,15 +372,14 @@ export function QuickAddDish({
 
             <fieldset className="space-y-1.5">
               <legend className={fieldLabel}>Dietary</legend>
-              <div role="radiogroup" aria-label="Dietary" className="flex flex-wrap gap-2">
+              <div role="group" aria-label="Dietary" className="flex flex-wrap gap-2">
                 {DIET_OPTIONS.map((o) => {
                   const active = diet === o.value;
                   return (
                     <button
                       key={o.label}
                       type="button"
-                      role="radio"
-                      aria-checked={active}
+                      aria-pressed={active}
                       onClick={() => setDiet(o.value)}
                       className={cn(
                         "h-11 rounded-md border px-3.5 text-sm font-medium transition-colors md:h-9",
@@ -372,7 +397,22 @@ export function QuickAddDish({
               <p className={fieldLabel}>Photo</p>
               <label
                 htmlFor={`${uid}-photo`}
-                className="relative flex h-40 cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border border-dashed bg-muted/40 text-sm text-muted-foreground transition-colors hover:bg-muted"
+                // Dropping a file here is handled: without these two the browser would open the picture and
+                // leave the page, losing everything typed into the form.
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragging(false);
+                  pickPhoto(e.dataTransfer.files?.[0]);
+                }}
+                className={cn(
+                  "relative flex h-40 cursor-pointer flex-col items-center justify-center gap-2 overflow-hidden rounded-xl border border-dashed text-sm text-muted-foreground transition-colors hover:bg-muted",
+                  dragging ? "border-primary bg-primary/10" : "bg-muted/40",
+                )}
               >
                 {photo ? (
                   <Image src={photo.url} alt="Chosen photo" fill sizes="400px" unoptimized className="object-cover" />

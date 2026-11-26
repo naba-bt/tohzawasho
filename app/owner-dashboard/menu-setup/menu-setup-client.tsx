@@ -403,6 +403,7 @@ export default function MenuSetupClient({
     setCategorySearch("");
     // Show every category again (a picked one would hide the new card); the form is brought into view only if it is off screen.
     setCategoryFilter(null);
+    setStatusFilter("all"); // a Live or Hidden filter would hide a category that has no dishes yet
     setFormRevealId(newCategory.id);
   };
 
@@ -425,6 +426,8 @@ export default function MenuSetupClient({
       }>;
     },
   ) => {
+    // A new dish is live, so a Hidden filter would not show it: go back to All so it is there to see.
+    if (statusFilter === "hidden") setStatusFilter("all");
     // Update completeMenuData by adding the new item to the correct category
     setCompleteMenuData((prevData) =>
       prevData.map((category) =>
@@ -511,6 +514,7 @@ export default function MenuSetupClient({
     );
     // Make sure it is not hidden by a picked category and let it slide in where it landed. The page does not move.
     setCategoryFilter(null);
+    setStatusFilter("all");
     setRowRevealId(newCategory.id);
     setEnteringId(newCategory.id);
     window.setTimeout(() => setEnteringId((current) => (current === newCategory.id ? null : current)), 1900);
@@ -654,12 +658,14 @@ export default function MenuSetupClient({
     0,
   );
   // Changes whenever the saved menu does, so the preview frame reloads to show it.
-  const previewVersion = (() => {
-    const text = JSON.stringify([completeMenuData, namedCategories.map((c) => [c.id, c.title, c.kind])]);
+  // Hashing the whole menu is not free, so it is only redone when the menu or the categories change (not on
+  // every keystroke in the search box).
+  const previewVersion = React.useMemo(() => {
+    const text = JSON.stringify([completeMenuData, manualCategories.filter((c) => c.title).map((c) => [c.id, c.title, c.kind])]);
     let hash = 5381;
     for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0;
     return String(hash);
-  })();
+  }, [completeMenuData, manualCategories]);
   const menuSummary =
     dishTotal === 0
       ? "Your categories and dishes"

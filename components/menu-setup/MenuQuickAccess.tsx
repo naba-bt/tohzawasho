@@ -296,7 +296,7 @@ export function StatusFilter({
   ];
   return (
     <div
-      role="radiogroup"
+      role="group"
       aria-label="Show dishes"
       className="inline-flex h-11 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-10"
     >
@@ -306,8 +306,7 @@ export function StatusFilter({
           <button
             key={o.value}
             type="button"
-            role="radio"
-            aria-checked={active}
+            aria-pressed={active}
             onClick={() => onChange(o.value)}
             className={cn(
               "flex h-full items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

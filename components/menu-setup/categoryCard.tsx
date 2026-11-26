@@ -51,6 +51,7 @@ import {
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import type { MenuCategoryKind } from "@/lib/types/menu-management";
 import { formatPriceRange, formatSizePrice } from "@/lib/utils/menu-price";
+import { parsePriceInput } from "@/lib/utils/price-input";
 import { setItemAvailability, setItemHidden, type DatabaseMenuItem } from "./availability";
 import { AvailabilityButton } from "./MenuQuickAccess";
 
@@ -232,14 +233,23 @@ function MenuItemForm({
     if (!name.trim()) next.name = "Enter the dish name.";
 
     if (hasMultipleSizes) {
-      const validSizes = sizes.filter(
-        (size) => size.size_name.trim() && size.price.trim(),
-      );
-      if (validSizes.length === 0) {
+      // A half-filled option is reported by its number, never dropped quietly; a fully empty one is ignored.
+      let complete = 0;
+      for (let i = 0; i < sizes.length && !next.sizes; i++) {
+        const label = sizes[i].size_name.trim();
+        const cost = sizes[i].price.trim();
+        if (!label && !cost) continue;
+        if (!label) next.sizes = `Option ${i + 1} needs a name.`;
+        else if (!cost) next.sizes = `Option ${i + 1} (${label}) needs a price.`;
+        else if (parsePriceInput(cost) === null) {
+          next.sizes = `Option ${i + 1} (${label}): enter the price as a plain number, for example 150. No letters, no minus sign.`;
+        } else complete += 1;
+      }
+      if (!next.sizes && complete === 0) {
         next.sizes = "Add at least one option with a name and a price.";
       }
-    } else if (!singlePrice.trim() || isNaN(parseFloat(singlePrice))) {
-      next.price = "Enter a price, for example 150.";
+    } else if (parsePriceInput(singlePrice) === null) {
+      next.price = "Enter the price as a plain number, for example 150 or 1,200. No letters, no minus sign.";
     }
 
     setErrors(next);
@@ -284,12 +294,12 @@ function MenuItemForm({
             .filter((size) => size.size_name.trim() && size.price.trim())
             .map((size) => ({
               size_name: size.size_name.trim(),
-              price: parseFloat(size.price),
+              price: parsePriceInput(size.price) as number,
             }))
         : [
             {
               size_name: "Regular",
-              price: parseFloat(singlePrice),
+              price: parsePriceInput(singlePrice) as number,
             },
           ];
 

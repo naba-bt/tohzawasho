@@ -55,7 +55,7 @@ vi.mock("@/lib/supabase/server", () => {
   return { createSupabaseServerClient: async () => client(), supabaseAdmin: client() };
 });
 
-import { createMenuCategory, updateMenuCategory } from "@/lib/actions/menu/actions";
+import { createMenuCategory, createMenuItem, updateMenuCategory, updateMenuItem } from "@/lib/actions/menu/actions";
 
 beforeEach(() => {
   state.inserts = [];
@@ -109,6 +109,53 @@ describe("createMenuCategory order", () => {
     state.highestOrder = 13;
     await createMenuCategory({ name: "Specials", display_order: 2 });
     expect(state.inserts[0].display_order).toBe(2);
+  });
+});
+
+describe("createMenuItem order and prices", () => {
+  const dish = (sizes: Array<{ size_name: string; price: number }>) => ({
+    category_id: "cat-1",
+    name: "Ema Datshi",
+    has_multiple_sizes: sizes.length > 1,
+    sizes,
+  });
+
+  it("puts a new dish after the others in its category on the guest menu", async () => {
+    state.highestOrder = 6;
+    await createMenuItem(dish([{ size_name: "Regular", price: 150 }]));
+    expect(state.inserts[0].display_order).toBe(7);
+  });
+
+  it("starts at the beginning in an empty category, and keeps an order that is given", async () => {
+    state.highestOrder = undefined;
+    await createMenuItem(dish([{ size_name: "Regular", price: 150 }]));
+    await createMenuItem({ ...dish([{ size_name: "Regular", price: 150 }]), display_order: 3 });
+    // (The sizes are inserted too, as one array each; only the dish rows carry a category.)
+    expect(state.inserts.filter((row) => row.category_id).map((row) => row.display_order)).toEqual([0, 3]);
+  });
+
+  it("refuses a negative, missing or absurd size price and saves nothing", async () => {
+    for (const price of [-50, NaN, Infinity, 1_000_001]) {
+      const result = await createMenuItem(dish([{ size_name: "Regular", price }]));
+      expect(result.success, String(price)).toBe(false);
+    }
+    // One bad size among good ones refuses the whole dish.
+    const mixed = await createMenuItem(dish([{ size_name: "Small", price: 100 }, { size_name: "Large", price: -5 }]));
+    expect(mixed.success).toBe(false);
+    expect(state.inserts).toHaveLength(0);
+  });
+
+  it("accepts a free dish and a normal price", async () => {
+    expect((await createMenuItem(dish([{ size_name: "Regular", price: 0 }]))).success).toBe(true);
+    expect((await createMenuItem(dish([{ size_name: "Regular", price: 1200.5 }]))).success).toBe(true);
+  });
+});
+
+describe("updateMenuItem prices", () => {
+  it("refuses a bad size price and changes nothing", async () => {
+    const result = await updateMenuItem("item-1", { sizes: [{ size_name: "Regular", price: -1 }] });
+    expect(result.success).toBe(false);
+    expect(state.updates).toHaveLength(0);
   });
 });
 
