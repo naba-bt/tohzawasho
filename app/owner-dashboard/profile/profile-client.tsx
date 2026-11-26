@@ -1,6 +1,8 @@
 "use client";
 
+import { ImageIcon } from "lucide-react";
 import AccountInfo from "./_components/accountInfo";
+import { SettingsGroup, SettingsSection } from "../settings/settings-ui";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -167,35 +169,38 @@ export default function ProfileClient({
         description="Your restaurant's logo, photos, opening hours and contact details. Guests see these on your menu."
       />
 
-      {/* One layout for every width: stacked on a phone, side by side on a wide screen */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <div className="lg:sticky lg:top-8 lg:h-fit">
-          {/* Extra bottom padding leaves room for the business name under the logo */}
-          <div className="pb-24">
-            {loading ? (
-              <div aria-busy="true" className="space-y-4">
-                <span className="sr-only">Loading photos</span>
-                <Skeleton className="h-48 w-full rounded-xl" />
-                <Skeleton className="-mt-12 ml-6 h-24 w-24 rounded-full border-4 border-background" />
-              </div>
-            ) : (
-              <ImageUploader
-                coverPhoto={formData.coverPhoto}
-                logo={formData.logo}
-                existingCoverUrl={existingImages.coverPhotoUrl}
-                existingLogoUrl={existingImages.logoUrl}
-                onCoverPhotoChange={handleCoverPhotoChange}
-                onLogoChange={handleLogoChange}
-                uploading={uploadingImages}
-                businessName={businessName}
-              />
-            )}
-          </div>
-        </div>
+      <div className="space-y-10">
+        <SettingsGroup label="Photos" index={0}>
+          <SettingsSection
+            icon={ImageIcon}
+            title="Logo and cover"
+            description="The cover photo and logo guests see at the top of your menu. A new photo is saved as soon as you choose it."
+          >
+            {/* Extra bottom padding leaves room for the business name under the logo */}
+            <div className="pb-24">
+              {loading ? (
+                <div aria-busy="true" className="space-y-4">
+                  <span className="sr-only">Loading photos</span>
+                  <Skeleton className="h-48 w-full rounded-xl" />
+                  <Skeleton className="-mt-12 ml-6 h-24 w-24 rounded-full border-4 border-background" />
+                </div>
+              ) : (
+                <ImageUploader
+                  coverPhoto={formData.coverPhoto}
+                  logo={formData.logo}
+                  existingCoverUrl={existingImages.coverPhotoUrl}
+                  existingLogoUrl={existingImages.logoUrl}
+                  onCoverPhotoChange={handleCoverPhotoChange}
+                  onLogoChange={handleLogoChange}
+                  uploading={uploadingImages}
+                  businessName={businessName}
+                />
+              )}
+            </div>
+          </SettingsSection>
+        </SettingsGroup>
 
-        <div>
-          <AccountInfo initialData={initialProfile} />
-        </div>
+        <AccountInfo initialData={initialProfile} />
       </div>
     </PageShell>
   );

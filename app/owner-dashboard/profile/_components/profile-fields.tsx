@@ -180,7 +180,7 @@ export function OpeningHoursField({
 }) {
   return (
     <fieldset>
-      <legend className="mb-2 block text-sm font-medium text-text">Opening hours</legend>
+      <legend className="mb-2 block text-sm font-medium text-text">Daily hours</legend>
       <div className="grid grid-cols-2 gap-4">
         <SelectBox
           label="Opens"
