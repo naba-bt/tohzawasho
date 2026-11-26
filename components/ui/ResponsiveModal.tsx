@@ -20,6 +20,7 @@ function KeyboardInset() {
     const vv = window.visualViewport;
     const phone = window.matchMedia("(max-width: 639px)");
     if (!vv) return;
+    let lastKeyboard = 0;
     const update = () => {
       const el = marker.current?.closest<HTMLElement>('[role="dialog"]');
       if (!el) return;
@@ -29,8 +30,11 @@ function KeyboardInset() {
       if (keyboard > 80) {
         el.style.bottom = `${keyboard}px`;
         el.style.maxHeight = `${Math.round(vv.height - 12)}px`;
+        // Bring the focused field into view only when the keyboard has really opened or changed height, not on
+        // every scroll event (iOS fires them all through a momentum scroll).
         const field = document.activeElement;
         if (
+          Math.abs(keyboard - lastKeyboard) > 30 &&
           field instanceof HTMLElement &&
           el.contains(field) &&
           field !== el
@@ -41,6 +45,7 @@ function KeyboardInset() {
         el.style.bottom = "";
         el.style.maxHeight = "";
       }
+      lastKeyboard = keyboard;
     };
     update();
     vv.addEventListener("resize", update);
@@ -78,6 +83,20 @@ export function ResponsiveModal({
   locked?: boolean;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef(open);
+  const closeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  // A drag-close still waiting to finish when the modal goes away must not fire afterwards.
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+
+  // While something is saving the modal cannot be closed any way at all: Escape, a tap outside, the X and
+  // a drag are all ignored here, so a caller cannot forget to guard one of them.
+  const requestOpenChange = (next: boolean) => {
+    if (locked && !next) return;
+    onOpenChange(next);
+  };
   const drag = useRef<{
     startY: number;
     startT: number;
@@ -121,10 +140,20 @@ export function ResponsiveModal({
     if (d.dy > 120 || (d.dy > 40 && speed > 0.5)) {
       el.style.transition = reduced ? "none" : "transform 200ms ease-out";
       el.style.transform = "translateY(100%)";
-      window.setTimeout(
+      closeTimer.current = window.setTimeout(
         () => {
           el.style.animation = "none"; // already off screen: skip the normal slide-out
-          onOpenChange(false);
+          requestOpenChange(false);
+          // The owner of the modal may refuse to close it (a "discard this?" question, say). Then it is still
+          // open a moment later, and the sheet must come back instead of staying off the screen.
+          window.requestAnimationFrame(() =>
+            window.requestAnimationFrame(() => {
+              if (!openRef.current || !el.isConnected) return;
+              el.style.animation = "";
+              el.style.transition = reduced ? "none" : "transform 200ms ease-out";
+              el.style.transform = "";
+            }),
+          );
         },
         reduced ? 0 : 190,
       );
@@ -135,7 +164,7 @@ export function ResponsiveModal({
   };
 
   return (
-    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+    <DialogPrimitive.Root open={open} onOpenChange={requestOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content

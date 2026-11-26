@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/shadcn-button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ResponsiveModal, isTouchScreen } from "@/components/ui/ResponsiveModal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { createMenuItem, uploadMenuItemImage } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import { parsePriceInput } from "@/lib/utils/price-input";
@@ -29,7 +30,7 @@ const control =
   "h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-10 md:text-sm";
 
 // The quick way to add a dish from anywhere on the Menu page: a modal with the basics, a live picture of
-// the dish as guests will see it, and "Save and add another" for adding several in a row. It is a modal on a
+// "Save and add another" for adding several in a row. It is a modal on a
 // computer and a panel that slides up from the bottom on a phone.
 export function QuickAddDish({
   categories,
@@ -59,6 +60,8 @@ export function QuickAddDish({
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
   const [errors, setErrors] = useState<{ name?: string; price?: string; sizes?: string }>({});
 
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+
   const resetDish = () => {
     if (photo) URL.revokeObjectURL(photo.url);
     setName("");
@@ -77,6 +80,23 @@ export function QuickAddDish({
       categories.some((c) => c.id === defaultCategoryId) ? (defaultCategoryId as string) : (categories[0]?.id ?? ""),
     );
     setOpen(true);
+  };
+
+  // Anything typed or chosen that would be lost if the modal closed now.
+  const hasContent =
+    name.trim() !== "" ||
+    price.trim() !== "" ||
+    description.trim() !== "" ||
+    diet !== null ||
+    photo !== null ||
+    (hasSizes && sizes.some((s) => s.size_name.trim() !== "" || s.price.trim() !== ""));
+
+  // Every way of closing (X, Cancel, Escape, a tap outside, a drag down) comes here. A form with something in it
+  // asks first, so a stray tap cannot throw a half-filled dish away.
+  const requestClose = () => {
+    if (saving) return;
+    if (hasContent) setConfirmDiscard(true);
+    else setOpen(false);
   };
 
   const pickPhoto = (file: File | undefined) => {
@@ -188,7 +208,7 @@ export function QuickAddDish({
 
       <ResponsiveModal
         open={open}
-        onOpenChange={(next) => !saving && setOpen(next)}
+        onOpenChange={(next) => (next ? setOpen(true) : requestClose())}
         locked={!!saving}
         title="Add a dish"
         description="The basics are enough. It shows in its category as soon as you save."
@@ -197,7 +217,7 @@ export function QuickAddDish({
             <Button
               type="button"
               variant="ghost"
-              onClick={() => setOpen(false)}
+              onClick={requestClose}
               disabled={!!saving}
               className="max-sm:order-last max-sm:col-span-2"
             >
@@ -432,6 +452,19 @@ export function QuickAddDish({
           </div>
 
       </ResponsiveModal>
+      <ConfirmDialog
+        open={confirmDiscard}
+        title="Discard this dish?"
+        description="What you have typed will be lost."
+        confirmLabel="Discard"
+        cancelLabel="Keep editing"
+        destructive
+        onConfirm={() => {
+          setConfirmDiscard(false);
+          setOpen(false);
+        }}
+        onCancel={() => setConfirmDiscard(false)}
+      />
     </>
   );
 }
