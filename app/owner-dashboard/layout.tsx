@@ -1,5 +1,6 @@
 // Replace the entire app/owner-dashboard/layout.tsx file
 import React from "react";
+import { tabIcons } from "@/lib/brand-icons";
 import type { Metadata, Viewport } from "next";
 import { AppSidebar } from "@/components/owner-nav/app-sidebar";
 import { Breadcrumbs } from "@/components/breadcrumbs";
@@ -18,7 +19,7 @@ export const metadata: Metadata = {
   manifest: "/staff/manifest.json",
   // iPhones ignore most of the manifest: they use these to name the app and to open it without browser bars.
   appleWebApp: { capable: true, title: "TZS Staff", statusBarStyle: "default" },
-  icons: { apple: "/staff/apple-touch-icon.png" },
+  icons: { icon: tabIcons, apple: "/staff/apple-touch-icon.png" },
   robots: {
     index: false,
     follow: false,
