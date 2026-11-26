@@ -144,6 +144,9 @@ export function SoldOutNotice({
 }) {
   const [open, setOpen] = useState(false);
   const soldOut = soldOutEntries(categories);
+  // The last dish came back in stock while the sheet was open: close it, so it cannot pop open by itself the
+  // next time a dish is marked sold out. (Set during render, before the early return, as React allows.)
+  if (soldOut.length === 0 && open) setOpen(false);
   if (soldOut.length === 0) return null;
 
   return (
