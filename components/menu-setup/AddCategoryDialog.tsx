@@ -195,11 +195,10 @@ export function AddCategoryDialog({
                   <CategoryKindIcon
                     kind={option.value}
                     label={false}
-                    className={
-                      active
-                        ? "bg-primary/20"
-                        : "bg-muted text-muted-foreground"
-                    }
+                    className={cn(
+                      "h-6 w-6 bg-transparent",
+                      !active && "text-muted-foreground",
+                    )}
                   />
                   {option.label}
                 </button>

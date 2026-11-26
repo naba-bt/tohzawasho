@@ -905,7 +905,7 @@ export default function CategoryCard({
                   onClick={() => setEditedKind(option.value)}
                   disabled={isCreatingCategory}
                 >
-                  <CategoryKindIcon kind={option.value} label={false} className="mr-1.5 h-6 w-6 rounded-md" />
+                  <CategoryKindIcon kind={option.value} label={false} className="mr-1.5 h-5 w-5 bg-transparent" />
                   {option.label}
                 </Button>
               ))}
