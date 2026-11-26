@@ -9,7 +9,8 @@ import {
   Edit,
   ChevronDown,
   ChevronUp,
-  GripVertical,
+  UtensilsCrossed,
+  Wine,
   Plus,
   Trash2,
   X,
@@ -912,7 +913,19 @@ export default function CategoryCard({
       <Card className="border bg-background shadow-sm hover:shadow-md transition-shadow">
         <CardHeader className="p-4">
           <div className="flex items-center justify-between gap-2">
-            <GripVertical className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            {/* Food or Drinks, shown as an icon. (The old six-dot grip looked draggable; categories can't be reordered.) */}
+            <span
+              role="img"
+              aria-label={kind === "drink" ? "Drinks" : "Food"}
+              title={kind === "drink" ? "Drinks" : "Food"}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary-ink"
+            >
+              {kind === "drink" ? (
+                <Wine className="h-[18px] w-[18px]" aria-hidden="true" />
+              ) : (
+                <UtensilsCrossed className="h-[18px] w-[18px]" aria-hidden="true" />
+              )}
+            </span>
             {/* The whole title area opens and closes the category; it is one real button. */}
             <button
               type="button"
@@ -927,11 +940,6 @@ export default function CategoryCard({
                   <span className="break-words text-base font-medium">
                     {displayTitle}
                   </span>
-                  {kind === "drink" && (
-                    <Badge variant="outline" className="text-xs">
-                      Drinks
-                    </Badge>
-                  )}
                 </div>
                 {!isOpen && existingItems.length > 0 && (
                   <p className="truncate text-sm text-muted-foreground">
