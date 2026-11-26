@@ -19,6 +19,15 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/",
   },
+  // The tab icon follows the browser's theme: the logo with white letters on a dark tab, black letters on a
+  // light one, both with no background. (/favicon.ico, the black-letter one, answers browsers that ask for it
+  // without reading these links.)
+  icons: {
+    icon: [
+      { url: "/favicon-light.png", type: "image/png", sizes: "256x256", media: "(prefers-color-scheme: light)" },
+      { url: "/favicon-dark.png", type: "image/png", sizes: "256x256", media: "(prefers-color-scheme: dark)" },
+    ],
+  },
   openGraph: {
     type: "website",
     title: "Toh Zawa Sho | Digital QR Menu for Restaurants",
