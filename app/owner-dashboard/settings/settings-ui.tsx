@@ -82,7 +82,7 @@ export function SaveState({ dirty, saved = "All changes saved" }: { dirty: boole
     <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
       <span
         aria-hidden
-        className={cn("size-2 rounded-full transition-colors", dirty ? "bg-amber-500" : "bg-emerald-500/80")}
+        className={cn("size-2 rounded-full transition-colors", dirty ? "bg-amber-400" : "bg-emerald-500/80")}
       />
       {dirty ? "Unsaved changes" : saved}
     </p>
