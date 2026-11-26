@@ -202,6 +202,7 @@ export function QuickAddDish({
       <ResponsiveModal
         open={open}
         onOpenChange={(next) => !saving && setOpen(next)}
+        locked={!!saving}
         title="Add a dish"
         description="The basics are enough. It shows in its category as soon as you save."
         footer={

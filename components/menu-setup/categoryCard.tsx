@@ -9,8 +9,6 @@ import {
   Edit,
   ChevronDown,
   ChevronUp,
-  UtensilsCrossed,
-  Wine,
   Plus,
   Trash2,
   X,
@@ -21,6 +19,7 @@ import {
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "../ui/shadcn-button";
+import { CategoryKindIcon } from "./CategoryKindIcon";
 import { Input } from "../ui/input";
 import { Card, CardContent, CardHeader } from "../ui/card";
 import {
@@ -906,6 +905,7 @@ export default function CategoryCard({
                   onClick={() => setEditedKind(option.value)}
                   disabled={isCreatingCategory}
                 >
+                  <CategoryKindIcon kind={option.value} label={false} className="mr-1.5 h-6 w-6 rounded-md" />
                   {option.label}
                 </Button>
               ))}
@@ -967,18 +967,7 @@ export default function CategoryCard({
         >
           <div className="flex items-center justify-between gap-2">
             {/* Food or Drinks, shown as an icon. (The old six-dot grip looked draggable; categories can't be reordered.) */}
-            <span
-              role="img"
-              aria-label={kind === "drink" ? "Drinks" : "Food"}
-              title={kind === "drink" ? "Drinks" : "Food"}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary-ink"
-            >
-              {kind === "drink" ? (
-                <Wine className="h-[18px] w-[18px]" aria-hidden="true" />
-              ) : (
-                <UtensilsCrossed className="h-[18px] w-[18px]" aria-hidden="true" />
-              )}
-            </span>
+            <CategoryKindIcon kind={kind} />
             {/* The whole title area opens and closes the category; it is one real button. */}
             <button
               type="button"

@@ -1,7 +1,9 @@
 "use client";
 
-import { FolderPlus, Loader2, PackageCheck, PackageX } from "lucide-react";
+import { useState } from "react";
+import { ChevronRight, FolderPlus, Loader2, PackageCheck, PackageX } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { formatPriceRange } from "@/lib/utils/menu-price";
 import { cn } from "@/lib/utils";
 import type { DatabaseMenuItem } from "./availability";
@@ -52,7 +54,47 @@ export function AvailabilityButton({
   );
 }
 
-// Dishes sold out right now, in the page's right column, each one tap from coming back.
+type SoldOutEntry = { item: DatabaseMenuItem; category: MenuCategoryData };
+
+function soldOutEntries(categories: MenuCategoryData[]): SoldOutEntry[] {
+  return categories.flatMap((c) =>
+    c.items.filter((i) => !i.is_available && !i.is_hidden).map((item) => ({ item, category: c })),
+  );
+}
+
+function SoldOutList({
+  entries,
+  togglingId,
+  onToggle,
+}: {
+  entries: SoldOutEntry[];
+  togglingId: string | null;
+  onToggle: (categoryId: string, item: DatabaseMenuItem) => void;
+}) {
+  return (
+    <ul className="divide-y">
+      {entries.map(({ item, category }) => (
+        <li key={item.id} className="flex items-center justify-between gap-3 py-2">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium">{item.name}</p>
+            <p className="truncate text-sm text-muted-foreground">{category.name}</p>
+          </div>
+          <AvailabilityButton
+            item={item}
+            busy={togglingId === item.id}
+            onToggle={() => onToggle(category.id, item)}
+            className="px-2.5 text-[13px]"
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const SOLD_OUT_HELP = "Customers cannot order these. Tap Back in stock when a dish is ready again.";
+
+// Dishes sold out right now, in the page's right column on a wide screen, each one tap from coming back.
+// On a phone or tablet the column is not shown: SoldOutNotice takes its place.
 export function SoldOutToday({
   categories,
   togglingId,
@@ -62,14 +104,10 @@ export function SoldOutToday({
   togglingId: string | null;
   onToggle: (categoryId: string, item: DatabaseMenuItem) => void;
 }) {
-  const soldOut = categories.flatMap((c) =>
-    c.items.filter((i) => !i.is_available && !i.is_hidden).map((item) => ({ item, category: c })),
-  );
-  // With nothing sold out the box shows only in the wide layout, where it keeps the right column in
-  // place. On a phone it would just push the menu down.
+  const soldOut = soldOutEntries(categories);
   if (soldOut.length === 0) {
     return (
-      <section aria-labelledby="sold-out-today" className="hidden rounded-lg border border-dashed p-4 xl:block">
+      <section aria-labelledby="sold-out-today" className="rounded-lg border border-dashed p-4">
         <h2 id="sold-out-today" className="text-base font-semibold">
           Sold out
         </h2>
@@ -85,24 +123,59 @@ export function SoldOutToday({
       <h2 id="sold-out-today" className="text-base font-semibold">
         Sold out ({soldOut.length})
       </h2>
-      <p className="text-sm text-muted-foreground">Customers cannot order these. Tap Back in stock when a dish is ready again.</p>
-      <ul className="mt-3 divide-y">
-        {soldOut.map(({ item, category }) => (
-          <li key={item.id} className="flex items-center justify-between gap-3 py-2">
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium">{item.name}</p>
-              <p className="truncate text-sm text-muted-foreground">{category.name}</p>
-            </div>
-            <AvailabilityButton
-              item={item}
-              busy={togglingId === item.id}
-              onToggle={() => onToggle(category.id, item)}
-              className="px-2.5 text-[13px]"
-            />
-          </li>
-        ))}
-      </ul>
+      <p className="text-sm text-muted-foreground">{SOLD_OUT_HELP}</p>
+      <div className="mt-3">
+        <SoldOutList entries={soldOut} togglingId={togglingId} onToggle={onToggle} />
+      </div>
     </section>
+  );
+}
+
+// The phone and tablet version: one slim line, like a notification, that opens the list in a sheet. With
+// nothing sold out it is not there at all, so it never pushes the menu down.
+export function SoldOutNotice({
+  categories,
+  togglingId,
+  onToggle,
+}: {
+  categories: MenuCategoryData[];
+  togglingId: string | null;
+  onToggle: (categoryId: string, item: DatabaseMenuItem) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const soldOut = soldOutEntries(categories);
+  if (soldOut.length === 0) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
+      >
+        <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary-ink">
+          <PackageX className="h-4 w-4" />
+        </span>
+        <span className="min-w-0 flex-1 text-sm">
+          <span className="font-semibold tabular-nums">{soldOut.length}</span>{" "}
+          {soldOut.length === 1 ? "dish is" : "dishes are"} sold out
+        </span>
+        <span className="flex shrink-0 items-center gap-0.5 text-sm font-medium text-primary-ink">
+          View
+          <ChevronRight className="h-4 w-4" aria-hidden="true" />
+        </span>
+      </button>
+      <ResponsiveModal
+        open={open}
+        onOpenChange={setOpen}
+        title={`Sold out (${soldOut.length})`}
+        description={SOLD_OUT_HELP}
+        className="sm:max-w-md"
+      >
+        <SoldOutList entries={soldOut} togglingId={togglingId} onToggle={onToggle} />
+      </ResponsiveModal>
+    </>
   );
 }
 

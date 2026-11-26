@@ -40,6 +40,7 @@ import {
   CategoryChips,
   CategoryList,
   ItemSearchResults,
+  SoldOutNotice,
   SoldOutToday,
   StatusFilter,
   type StatusFilterValue,
@@ -754,7 +755,7 @@ export default function MenuSetupClient({
                 : "grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] xl:items-start"
             }
           >
-            <aside className="xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto min-[1440px]:order-3">
+            <aside className="hidden xl:sticky xl:top-4 xl:order-2 xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto min-[1440px]:order-3">
               <div className="space-y-6">
                 <SoldOutToday
                   categories={completeMenuData}
@@ -781,6 +782,12 @@ export default function MenuSetupClient({
             )}
 
             <div className="min-w-0 space-y-6 xl:order-1 min-[1440px]:order-2">
+              <SoldOutNotice
+                categories={completeMenuData}
+                togglingId={togglingItemId}
+                onToggle={handleQuickToggleAvailability}
+              />
+
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative min-w-[12rem] flex-1">
                   <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />

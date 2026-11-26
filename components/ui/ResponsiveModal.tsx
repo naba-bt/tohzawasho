@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useRef } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ export function ResponsiveModal({
   children,
   footer,
   className,
+  locked = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -25,12 +27,72 @@ export function ResponsiveModal({
   footer?: React.ReactNode;
   /** Width on larger screens, for example "sm:max-w-md". */
   className?: string;
+  /** True while something is saving: the sheet cannot be dragged shut. */
+  locked?: boolean;
 }) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    startY: number;
+    startT: number;
+    dy: number;
+    lastY: number;
+    lastT: number;
+  } | null>(null);
+
+  // On a phone the top of the sheet (the grab bar and the title) can be dragged down to close it. A short
+  // drag springs back; a long or quick one slides the sheet off the screen.
+  const isPhone = () => window.matchMedia("(max-width: 639px)").matches;
+  const onGrabStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (locked || !isPhone() || e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = {
+      startY: e.clientY,
+      startT: e.timeStamp,
+      dy: 0,
+      lastY: e.clientY,
+      lastT: e.timeStamp,
+    };
+    if (contentRef.current) contentRef.current.style.transition = "none";
+  };
+  const onGrabMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || !contentRef.current) return;
+    d.dy = Math.max(0, e.clientY - d.startY);
+    d.lastY = e.clientY;
+    d.lastT = e.timeStamp;
+    contentRef.current.style.transform = `translateY(${d.dy}px)`;
+  };
+  const onGrabEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    const el = contentRef.current;
+    drag.current = null;
+    if (!d || !el) return;
+    const speed = (e.clientY - d.startY) / Math.max(1, e.timeStamp - d.startT); // px per ms over the whole drag
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    if (d.dy > 120 || (d.dy > 40 && speed > 0.5)) {
+      el.style.transition = reduced ? "none" : "transform 200ms ease-out";
+      el.style.transform = "translateY(100%)";
+      window.setTimeout(
+        () => {
+          el.style.animation = "none"; // already off screen: skip the normal slide-out
+          onOpenChange(false);
+        },
+        reduced ? 0 : 190,
+      );
+    } else {
+      el.style.transition = reduced ? "none" : "transform 200ms ease-out";
+      el.style.transform = "";
+    }
+  };
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
+          ref={contentRef}
           className={cn(
             "fixed z-50 flex flex-col bg-background shadow-xl outline-none",
             // Phone: a panel on the bottom edge, as tall as its content up to most of the screen.
@@ -43,23 +105,34 @@ export function ResponsiveModal({
             className,
           )}
         >
+          {/* The grab area: the bar and the title. Dragging it down closes the sheet on a phone. */}
           <div
-            aria-hidden="true"
-            className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30 sm:hidden"
-          />
-          <div className="shrink-0 px-5 pb-3 pr-14 pt-4 sm:px-6 sm:pt-6">
-            <DialogPrimitive.Title className="text-xl font-semibold leading-tight tracking-tight">
-              {title}
-            </DialogPrimitive.Title>
-            {description ? (
-              <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">
-                {description}
-              </DialogPrimitive.Description>
-            ) : (
-              <DialogPrimitive.Description className="sr-only">
+            onPointerDown={onGrabStart}
+            onPointerMove={onGrabMove}
+            onPointerUp={onGrabEnd}
+            onPointerCancel={onGrabEnd}
+            className="shrink-0 max-sm:touch-none"
+          >
+            <div
+              aria-hidden="true"
+              className="flex justify-center pb-1 pt-2.5 sm:hidden"
+            >
+              <div className="h-1 w-10 rounded-full bg-muted-foreground/30" />
+            </div>
+            <div className="px-5 pb-3 pr-14 pt-2 sm:px-6 sm:pt-6">
+              <DialogPrimitive.Title className="text-xl font-semibold leading-tight tracking-tight">
                 {title}
-              </DialogPrimitive.Description>
-            )}
+              </DialogPrimitive.Title>
+              {description ? (
+                <DialogPrimitive.Description className="mt-1 text-sm text-muted-foreground">
+                  {description}
+                </DialogPrimitive.Description>
+              ) : (
+                <DialogPrimitive.Description className="sr-only">
+                  {title}
+                </DialogPrimitive.Description>
+              )}
+            </div>
           </div>
           <DialogPrimitive.Close className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:right-3 sm:top-3">
             <X className="h-4 w-4" aria-hidden="true" />

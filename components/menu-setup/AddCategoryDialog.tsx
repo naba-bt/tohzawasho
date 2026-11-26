@@ -9,6 +9,7 @@ import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { createMenuCategory } from "@/lib/actions/menu/actions";
 import type { MenuCategoryKind } from "@/lib/types/menu-management";
 import { cn } from "@/lib/utils";
+import { CategoryKindIcon } from "./CategoryKindIcon";
 
 const CATEGORY_KIND_OPTIONS: Array<{ value: MenuCategoryKind; label: string }> =
   [
@@ -90,6 +91,7 @@ export function AddCategoryDialog({
     <ResponsiveModal
       open={open}
       onOpenChange={close}
+      locked={saving}
       title="Add a category"
       description="Categories group your dishes on the menu, like Starters or Hot drinks."
       className="sm:max-w-md"
@@ -184,12 +186,21 @@ export function AddCategoryDialog({
                   disabled={saving}
                   onClick={() => setKind(option.value)}
                   className={cn(
-                    "h-11 flex-1 rounded-md border px-3.5 text-sm font-medium transition-colors md:h-10",
+                    "flex h-14 flex-1 items-center justify-center gap-2.5 rounded-xl border px-3 text-sm font-medium transition-colors",
                     active
                       ? "border-primary bg-primary/10 text-primary-ink"
                       : "bg-background hover:bg-muted",
                   )}
                 >
+                  <CategoryKindIcon
+                    kind={option.value}
+                    label={false}
+                    className={
+                      active
+                        ? "bg-primary/20"
+                        : "bg-muted text-muted-foreground"
+                    }
+                  />
                   {option.label}
                 </button>
               );
