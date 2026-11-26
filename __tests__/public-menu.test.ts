@@ -114,12 +114,14 @@ function seed() {
       { id: "cat-hidden", business_id: BUSINESS, name: "Hidden", description: null, display_order: 2, is_active: false },
     ],
     menu_items: [
-      { id: "item-1", category_id: "cat-1", name: "Black Tea", description: "Tea", image_url: null, is_available: true, is_vegetarian: true, display_order: 1 },
-      { id: "item-2", category_id: "cat-1", name: "Milk Tea", description: "Tea", image_url: null, is_available: false, is_vegetarian: true, display_order: 2 },
+      { id: "item-1", category_id: "cat-1", name: "Black Tea", description: "Tea", image_url: null, is_available: true, is_hidden: false, is_vegetarian: true, display_order: 1 },
+      { id: "item-2", category_id: "cat-1", name: "Milk Tea", description: "Tea", image_url: null, is_available: false, is_hidden: false, is_vegetarian: true, display_order: 2 },
+      { id: "item-3", category_id: "cat-1", name: "Winter Soup", description: "Seasonal", image_url: null, is_available: true, is_hidden: true, is_vegetarian: true, display_order: 3 },
     ],
     menu_item_sizes: [
       { id: "size-1", item_id: "item-1", size_name: "Regular", price: 50, display_order: 1 },
       { id: "size-2", item_id: "item-2", size_name: "Regular", price: 55, display_order: 1 },
+      { id: "size-3", item_id: "item-3", size_name: "Regular", price: 80, display_order: 1 },
     ],
   };
 }
@@ -150,6 +152,12 @@ describe("getPublicMenuData", () => {
     ]);
     // Unavailable items are still listed so the page can mark them unavailable.
     expect(categories[0].items[1].is_available).toBe(false);
+  });
+
+  it("leaves a hidden dish off the guest menu (a sold-out one stays, marked)", async () => {
+    const items = (await getPublicMenuData(BUSINESS, TABLE)).data?.menu.categories[0].items ?? [];
+    expect(items.map((i) => i.name)).toEqual(["Black Tea", "Milk Tea"]);
+    expect(items.map((i) => i.name)).not.toContain("Winter Soup");
   });
 
   it("tags the dishes the database counts as most ordered", async () => {

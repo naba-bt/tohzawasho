@@ -12,7 +12,7 @@ import {
   CATEGORY_TEMPLATES,
   type CategoryTemplate,
 } from "@/lib/data/menu-templates";
-import { Plus, Search } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import * as React from "react";
 import {
   completeMenuSetup,
@@ -32,7 +32,17 @@ import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import toast from "react-hot-toast";
 import { setItemAvailability, type DatabaseMenuItem } from "@/components/menu-setup/availability";
-import { ItemSearchResults, SoldOutToday } from "@/components/menu-setup/MenuQuickAccess";
+import { MenuPreviewButton } from "@/components/menu-setup/MenuPreview";
+import { QuickAddDish } from "@/components/menu-setup/QuickAddDish";
+import { byName } from "@/lib/utils/menu-sort";
+import {
+  CategoryChips,
+  CategoryList,
+  ItemSearchResults,
+  SoldOutToday,
+  StatusFilter,
+  type StatusFilterValue,
+} from "@/components/menu-setup/MenuQuickAccess";
 
 // Consistent interface definition matching all components
 interface SelectedCategory {
@@ -103,7 +113,31 @@ export default function MenuSetupClient({
   // Narrows the category list on the manage screen and lists matching dishes from every category;
   // blank shows everything.
   const [categorySearch, setCategorySearch] = React.useState("");
-  // The dish whose sold-out switch is saving, from the Sold out today list or the search results.
+  // The one category picked in the chip row; null shows them all.
+  const [categoryFilter, setCategoryFilter] = React.useState<string | null>(null);
+  // All dishes, only the live ones, or only the hidden ones.
+  const [statusFilter, setStatusFilter] = React.useState<StatusFilterValue>("all");
+  // A category that was just added slides in (the card in the middle and its row in the list on the left).
+  // The page stays where it was: the only scrolling is to bring the new-category form into view if it is
+  // off screen (the add button in the Categories panel stays in reach while the page is scrolled), and to
+  // keep the new row visible inside the Categories list.
+  const [formRevealId, setFormRevealId] = React.useState<string | null>(null);
+  const [rowRevealId, setRowRevealId] = React.useState<string | null>(null);
+  const [enteringId, setEnteringId] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!formRevealId) return;
+    const el = document.getElementById(`category-${formRevealId}`);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top >= 0 && r.bottom <= window.innerHeight) return; // already in view: leave the page alone
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [formRevealId]);
+  React.useEffect(() => {
+    if (!rowRevealId) return;
+    document.getElementById(`category-row-${rowRevealId}`)?.scrollIntoView({ block: "nearest" });
+  }, [rowRevealId]);
+  // The dish whose sold-out switch is saving, from the Sold out list or the search results.
   const [togglingItemId, setTogglingItemId] = React.useState<string | null>(null);
 
   // State for complete menu data (categories with items)
@@ -117,6 +151,7 @@ export default function MenuSetupClient({
         description?: string;
         image_url?: string;
         is_available: boolean;
+        is_hidden?: boolean;
         is_vegetarian: boolean | null; // Fix: Allow null to match database type
         has_multiple_sizes: boolean;
         sizes?: Array<{
@@ -366,6 +401,9 @@ export default function MenuSetupClient({
     // The add button sits at the top, so the new card goes to the top too, where the owner is looking.
     setManualCategories((prev) => [newCategory, ...prev]);
     setCategorySearch("");
+    // Show every category again (a picked one would hide the new card); the form is brought into view only if it is off screen.
+    setCategoryFilter(null);
+    setFormRevealId(newCategory.id);
   };
 
   // Handler for menu item operations
@@ -377,6 +415,7 @@ export default function MenuSetupClient({
       description?: string;
       image_url?: string;
       is_available: boolean;
+      is_hidden?: boolean;
       is_vegetarian: boolean | null;
       has_multiple_sizes: boolean;
       sizes?: Array<{
@@ -407,6 +446,7 @@ export default function MenuSetupClient({
       description?: string;
       image_url?: string;
       is_available: boolean;
+      is_hidden?: boolean;
       is_vegetarian: boolean | null;
       has_multiple_sizes: boolean;
       sizes?: Array<{
@@ -450,20 +490,30 @@ export default function MenuSetupClient({
     tempId: string,
     newCategory: { id: string; name: string; kind: MenuCategoryKind },
   ) => {
-    // Replace the temporary category with the real database category
+    // Replace the temporary category with the real database category, then put it where it belongs in the
+    // alphabetical list (a reload would put it there anyway). Cards still being filled in stay at the top.
     setManualCategories((categories) =>
-      categories.map((category) =>
-        category.id === tempId
-          ? {
-              id: newCategory.id, // Use real database ID
-              title: newCategory.name, // Use real database name
-              kind: newCategory.kind,
-              isOpen: false,
-              isEditing: false,
-            }
-          : category,
-      ),
+      categories
+        .map((category) =>
+          category.id === tempId
+            ? {
+                id: newCategory.id, // Use real database ID
+                title: newCategory.name, // Use real database name
+                kind: newCategory.kind,
+                isOpen: false,
+                isEditing: false,
+              }
+            : category,
+        )
+        .sort((a, b) =>
+          !a.title && b.title ? -1 : a.title && !b.title ? 1 : byName({ name: a.title }, { name: b.title }),
+        ),
     );
+    // Make sure it is not hidden by a picked category and let it slide in where it landed. The page does not move.
+    setCategoryFilter(null);
+    setRowRevealId(newCategory.id);
+    setEnteringId(newCategory.id);
+    window.setTimeout(() => setEnteringId((current) => (current === newCategory.id ? null : current)), 1900);
 
     // Add the new category to completeMenuData with empty items array
     setCompleteMenuData((prevData) => [
@@ -534,7 +584,7 @@ export default function MenuSetupClient({
     item: DatabaseMenuItem,
   ) => {
     setTogglingItemId(item.id);
-    const updated = await setItemAvailability(item);
+    const updated = await setItemAvailability(item, (dish) => handleMenuItemUpdate(categoryId, dish));
     if (updated) handleMenuItemUpdate(categoryId, updated);
     setTogglingItemId(null);
   };
@@ -555,16 +605,73 @@ export default function MenuSetupClient({
 
   // A card that is still being filled in (no name yet) stays visible whatever is typed in the search box.
   const searchText = categorySearch.trim().toLowerCase();
+  // A picked category that was since deleted stops filtering.
+  const activeFilterId = manualCategories.some((c) => c.id === categoryFilter) ? categoryFilter : null;
+  // The All / Live / Hidden filter next to the search box: Live is what guests can see, Hidden is what is kept
+  // on the menu but not shown. It narrows the dishes everywhere on the page (the lists, the counts and the
+  // search), and a category with nothing left to show steps out of the way.
+  const matchesStatus = (item: { is_hidden?: boolean }) =>
+    statusFilter === "all" || (statusFilter === "hidden" ? !!item.is_hidden : !item.is_hidden);
+  const shownMenuData =
+    statusFilter === "all"
+      ? completeMenuData
+      : completeMenuData.map((c) => ({ ...c, items: c.items.filter(matchesStatus) }));
+  const statusCounts = {
+    all: completeMenuData.reduce((sum, c) => sum + c.items.length, 0),
+    hidden: completeMenuData.reduce((sum, c) => sum + c.items.filter((i) => i.is_hidden).length, 0),
+    live: 0,
+  };
+  statusCounts.live = statusCounts.all - statusCounts.hidden;
+  const hasShownDishes = (categoryId: string) =>
+    (shownMenuData.find((c) => c.id === categoryId)?.items.length ?? 0) > 0;
+  const filteredCategories = (activeFilterId
+    ? manualCategories.filter((category) => category.id === activeFilterId || !category.title)
+    : manualCategories
+  ).filter((category) => statusFilter === "all" || !category.title || hasShownDishes(category.id));
+  // The search box is global: it looks through every dish and every category, whichever category is picked
+  // in the list. (The All / Live / Hidden filter still narrows what it can find.)
   const visibleCategories = searchText
-    ? manualCategories.filter(
+    ? filteredCategories.filter(
         (category) =>
           !category.title || category.title.toLowerCase().includes(searchText),
       )
-    : manualCategories;
+    : filteredCategories;
+
+  const namedCategories = manualCategories.filter((c) => c.title);
+  const pickCategory = (id: string | null) => {
+    setCategoryFilter(id);
+    // Opening the picked category saves a tap.
+    if (id) handleCategoryOpenChange(id, true);
+  };
+  const dishCounts: Record<string, number> = {};
+  for (const category of shownMenuData) dishCounts[category.id] = category.items.length;
+  // With a filter on, the category list shows only the categories that still have dishes to show.
+  const navCategories =
+    statusFilter === "all" ? namedCategories : namedCategories.filter((c) => (dishCounts[c.id] ?? 0) > 0);
+  const dishTotal = statusCounts.all;
+  const soldOutTotal = completeMenuData.reduce(
+    (sum, c) => sum + c.items.filter((i) => !i.is_available && !i.is_hidden).length,
+    0,
+  );
+  // Changes whenever the saved menu does, so the preview frame reloads to show it.
+  const previewVersion = (() => {
+    const text = JSON.stringify([completeMenuData, namedCategories.map((c) => [c.id, c.title, c.kind])]);
+    let hash = 5381;
+    for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0;
+    return String(hash);
+  })();
+  const menuSummary =
+    dishTotal === 0
+      ? "Your categories and dishes"
+      : `${dishTotal} ${dishTotal === 1 ? "dish" : "dishes"} in ${namedCategories.length} ${
+          namedCategories.length === 1 ? "category" : "categories"
+        }${soldOutTotal > 0 ? `, ${soldOutTotal} sold out` : ""}${
+          statusCounts.hidden > 0 ? `, ${statusCounts.hidden} hidden` : ""
+        }`;
 
   const hasDishMatch =
     !!searchText &&
-    completeMenuData.some((category) =>
+    shownMenuData.some((category) =>
       category.items.some((item) => item.name.toLowerCase().includes(searchText)),
     );
 
@@ -614,101 +721,190 @@ export default function MenuSetupClient({
           }}
           onCancel={() => setShowQuickSetupConfirm(false)}
         />
-        <PageShell>
+        <PageShell wide>
           <PageHeader
             title="Menu"
-            description="Your categories and dishes"
+            description={menuSummary}
             actions={
-              /* Only show template button if menu is NOT already setup */
-              !isMenuAlreadySetup ? (
-                <Button onClick={startQuickSetup} variant="outline">
-                  <Plus className="h-4 w-4 mr-2" />
-                  Quick setup
+              <>
+                {/* The page's main "make something" action sits with the other page actions, at every width. */}
+                <Button
+                  variant="outline"
+                  onClick={handleAddManualCategory}
+                  className="h-11 gap-1.5 border-primary font-medium text-primary-ink md:h-10"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  Add category
                 </Button>
-              ) : undefined
+                <QuickAddDish
+                  categories={namedCategories}
+                  defaultCategoryId={activeFilterId}
+                  onAdded={(categoryId, item) => {
+                    handleMenuItemAdd(categoryId, item);
+                    // Open the category the dish went into, so it is there to see.
+                    handleCategoryOpenChange(categoryId, true);
+                  }}
+                />
+                <MenuPreviewButton version={previewVersion} />
+                {/* Only show template button if menu is NOT already setup */}
+                {!isMenuAlreadySetup && (
+                  <Button onClick={startQuickSetup} variant="outline">
+                    <Plus className="h-4 w-4 mr-2" />
+                    Quick setup
+                  </Button>
+                )}
+              </>
             }
           />
 
-          <SoldOutToday
-            categories={completeMenuData}
-            togglingId={togglingItemId}
-            onToggle={handleQuickToggleAvailability}
-          />
-
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                type="search"
-                value={categorySearch}
-                onChange={(e) => setCategorySearch(e.target.value)}
-                placeholder="Search the menu"
-                aria-label="Search dishes and categories"
-                className="h-11 pl-9 text-base md:h-9 md:text-sm"
-              />
-            </div>
-            <Button
-              variant="outline"
-              className="shrink-0 border-primary text-primary-ink"
-              onClick={handleAddManualCategory}
-            >
-              <Plus className="h-4 w-4 mr-1" />
-              Add category
-            </Button>
-          </div>
-
-          <ItemSearchResults
-            categories={completeMenuData}
-            query={categorySearch}
-            togglingId={togglingItemId}
-            onToggle={handleQuickToggleAvailability}
-          />
-
-          <div className="space-y-4">
-            {manualCategories.length === 0 && !searchText && (
-              <div className="rounded-lg border border-dashed px-4 py-10 text-center">
-                <p className="text-sm text-muted-foreground">
-                  No categories yet. Add a category, then add dishes to it.
-                </p>
-                <Button className="mt-3" onClick={handleAddManualCategory}>
-                  <Plus className="h-4 w-4 mr-1" />
-                  Add category
-                </Button>
-              </div>
-            )}
-            {visibleCategories.length === 0 && searchText && !hasDishMatch && (
-              <p className="py-8 text-center text-sm text-muted-foreground">
-                No dishes or categories match &ldquo;{categorySearch.trim()}&rdquo;.
-              </p>
-            )}
-            {visibleCategories.map((category) => {
-              // Find the corresponding menu data for this category
-              const menuData = completeMenuData.find(
-                (menuCat) => menuCat.id === category.id,
-              );
-              const existingItems = menuData?.items || [];
-
-              return (
-                <CategoryCard
-                  key={category.id}
-                  id={category.id}
-                  title={category.title}
-                  kind={category.kind}
-                  isOpen={category.isOpen}
-                  isEditing={category.isEditing}
-                  existingItems={existingItems}
-                  onOpenChange={(isOpen) =>
-                    handleCategoryOpenChange(category.id, isOpen)
-                  }
-                  onDelete={() => handleDeleteCategory(category.id)}
-                  onSave={handleSaveCategory}
-                  onCategoryCreate={handleCategoryCreate}
-                  onMenuItemAdd={handleMenuItemAdd}
-                  onMenuItemUpdate={handleMenuItemUpdate}
-                  onMenuItemDelete={handleMenuItemDelete}
+          {/* 1440px and up: categories on the left, dishes in the middle, sold out on the right.
+              1280px to 1439px: dishes on the left, sold out on the right, categories as chips.
+              Narrower: sold out on top, then the dishes. */}
+          <div
+            className={
+              namedCategories.length >= 4
+                ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] xl:items-start min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
+                : "grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] xl:items-start"
+            }
+          >
+            <aside className="xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto min-[1440px]:order-3">
+              <div className="space-y-6">
+                <SoldOutToday
+                  categories={completeMenuData}
+                  togglingId={togglingItemId}
+                  onToggle={handleQuickToggleAvailability}
                 />
-              );
-            })}
+              </div>
+            </aside>
+
+            {namedCategories.length >= 4 && (
+              <nav
+                aria-label="Categories"
+                className="hidden min-[1440px]:sticky min-[1440px]:top-4 min-[1440px]:order-1 min-[1440px]:block min-[1440px]:max-h-[calc(100vh-6rem)] min-[1440px]:overflow-y-auto"
+              >
+                <CategoryList
+                  categories={navCategories}
+                  counts={dishCounts}
+                  selectedId={activeFilterId}
+                  onSelect={pickCategory}
+                  onAdd={handleAddManualCategory}
+                  enteringId={enteringId}
+                />
+              </nav>
+            )}
+
+            <div className="min-w-0 space-y-6 xl:order-1 min-[1440px]:order-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-[12rem] flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    type="search"
+                    value={categorySearch}
+                    onChange={(e) => setCategorySearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape" && categorySearch) {
+                        e.preventDefault();
+                        setCategorySearch("");
+                      }
+                    }}
+                    placeholder="Search dishes and categories"
+                    aria-label="Search dishes and categories"
+                    className="h-11 rounded-lg bg-background pl-10 pr-11 text-base shadow-sm md:h-10 md:text-sm [&::-webkit-search-cancel-button]:appearance-none"
+                  />
+                  {categorySearch && (
+                    <button
+                      type="button"
+                      onClick={() => setCategorySearch("")}
+                      aria-label="Clear search"
+                      className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                <StatusFilter value={statusFilter} onChange={setStatusFilter} counts={statusCounts} />
+              </div>
+
+              {namedCategories.length >= 4 && (
+                <CategoryChips
+                  categories={navCategories}
+                  counts={dishCounts}
+                  selectedId={activeFilterId}
+                  onSelect={pickCategory}
+                />
+              )}
+
+              <ItemSearchResults
+                categories={shownMenuData}
+                query={categorySearch}
+                togglingId={togglingItemId}
+                onToggle={handleQuickToggleAvailability}
+              />
+
+              <div className="space-y-4">
+                {manualCategories.length === 0 && !searchText && (
+                  <div className="rounded-lg border border-dashed px-4 py-10 text-center">
+                    <p className="text-sm text-muted-foreground">
+                      No categories yet. Add a category, then add dishes to it.
+                    </p>
+                    <Button className="mt-3" onClick={handleAddManualCategory}>
+                      <Plus className="h-4 w-4 mr-1" />
+                      Add category
+                    </Button>
+                  </div>
+                )}
+                {statusFilter !== "all" && !searchText && manualCategories.length > 0 && visibleCategories.every((c) => !c.title) && (
+                  <div className="rounded-lg border border-dashed px-4 py-10 text-center">
+                    <p className="text-sm text-muted-foreground">
+                      {statusFilter === "hidden"
+                        ? "No hidden dishes. Use the eye button on a dish to hide it from guests."
+                        : "No live dishes yet."}
+                    </p>
+                    <Button className="mt-3" variant="outline" onClick={() => setStatusFilter("all")}>
+                      Show all dishes
+                    </Button>
+                  </div>
+                )}
+                {searchText && !hasDishMatch && visibleCategories.length === 0 && (
+                  <p className="py-8 text-center text-sm text-muted-foreground">
+                    No dishes or categories match &ldquo;{categorySearch.trim()}&rdquo;.
+                  </p>
+                )}
+                {visibleCategories.map((category) => {
+                  // Find the corresponding menu data for this category
+                  const menuData = shownMenuData.find(
+                    (menuCat) => menuCat.id === category.id,
+                  );
+                  const existingItems = menuData?.items || [];
+
+                  return (
+                    <div
+                      key={category.id}
+                      id={`category-${category.id}`}
+                      className={`scroll-mt-24 ${enteringId === category.id ? "category-enter" : ""}`}
+                    >
+                      <CategoryCard
+                        id={category.id}
+                        title={category.title}
+                        kind={category.kind}
+                        isOpen={category.isOpen}
+                        isEditing={category.isEditing}
+                        existingItems={existingItems}
+                        onOpenChange={(isOpen) =>
+                          handleCategoryOpenChange(category.id, isOpen)
+                        }
+                        onDelete={() => handleDeleteCategory(category.id)}
+                        onSave={handleSaveCategory}
+                        onCategoryCreate={handleCategoryCreate}
+                        onMenuItemAdd={handleMenuItemAdd}
+                        onMenuItemUpdate={handleMenuItemUpdate}
+                        onMenuItemDelete={handleMenuItemDelete}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         </PageShell>
       </>

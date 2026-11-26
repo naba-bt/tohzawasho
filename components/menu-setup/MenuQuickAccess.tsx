@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, EyeOff, Loader2 } from "lucide-react";
+import { FolderPlus, Loader2, PackageCheck, PackageX } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { formatPriceRange } from "@/lib/utils/menu-price";
 import { cn } from "@/lib/utils";
@@ -17,7 +17,7 @@ export function itemPrice(item: DatabaseMenuItem): string {
   return prices.length > 0 ? formatPriceRange(prices) : "No price set";
 }
 
-// One tap: mark a dish sold out, or bring it back. The name says which dish, because the same
+// One tap: mark a dish sold out, or back in stock. The name says which dish, because the same
 // button is repeated down a list.
 export function AvailabilityButton({
   item,
@@ -37,22 +37,22 @@ export function AvailabilityButton({
       size="sm"
       onClick={onToggle}
       disabled={busy}
-      aria-label={item.is_available ? `Mark ${item.name} sold out` : `Restore ${item.name}`}
+      aria-label={item.is_available ? `Mark ${item.name} sold out` : `Mark ${item.name} back in stock`}
       className={cn("h-11 shrink-0 gap-1.5 md:h-9", className)}
     >
       {busy ? (
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
       ) : item.is_available ? (
-        <EyeOff className="h-4 w-4" aria-hidden="true" />
+        <PackageX className="h-4 w-4" aria-hidden="true" />
       ) : (
-        <Eye className="h-4 w-4" aria-hidden="true" />
+        <PackageCheck className="h-4 w-4" aria-hidden="true" />
       )}
-      {item.is_available ? "Sold out" : "Restore"}
+      {item.is_available ? "Sold out" : "Back in stock"}
     </Button>
   );
 }
 
-// Dishes sold out right now, at the top of the page, each one tap from coming back.
+// Dishes sold out right now, in the page's right column, each one tap from coming back.
 export function SoldOutToday({
   categories,
   togglingId,
@@ -63,16 +63,29 @@ export function SoldOutToday({
   onToggle: (categoryId: string, item: DatabaseMenuItem) => void;
 }) {
   const soldOut = categories.flatMap((c) =>
-    c.items.filter((i) => !i.is_available).map((item) => ({ item, category: c })),
+    c.items.filter((i) => !i.is_available && !i.is_hidden).map((item) => ({ item, category: c })),
   );
-  if (soldOut.length === 0) return null;
+  // With nothing sold out the box shows only in the wide layout, where it keeps the right column in
+  // place. On a phone it would just push the menu down.
+  if (soldOut.length === 0) {
+    return (
+      <section aria-labelledby="sold-out-today" className="hidden rounded-lg border border-dashed p-4 xl:block">
+        <h2 id="sold-out-today" className="text-base font-semibold">
+          Sold out
+        </h2>
+        <p className="text-sm text-muted-foreground">
+          Nothing is sold out. A dish you mark sold out shows here, one tap from coming back.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section aria-labelledby="sold-out-today" className="rounded-lg border border-primary/40 bg-primary/5 p-4">
       <h2 id="sold-out-today" className="text-base font-semibold">
-        Sold out today ({soldOut.length})
+        Sold out ({soldOut.length})
       </h2>
-      <p className="text-sm text-muted-foreground">Customers cannot order these. Tap Restore when they are back.</p>
+      <p className="text-sm text-muted-foreground">Customers cannot order these. Tap Back in stock when a dish is ready again.</p>
       <ul className="mt-3 divide-y">
         {soldOut.map(({ item, category }) => (
           <li key={item.id} className="flex items-center justify-between gap-3 py-2">
@@ -84,7 +97,120 @@ export function SoldOutToday({
               item={item}
               busy={togglingId === item.id}
               onToggle={() => onToggle(category.id, item)}
+              className="px-2.5 text-[13px]"
             />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+// A row of category names with their dish counts. Pick one to show only that category; pick All to
+// see them all again. It scrolls sideways on a phone and wraps on a wide screen.
+export function CategoryChips({
+  categories,
+  counts,
+  selectedId,
+  onSelect,
+}: {
+  categories: Array<{ id: string; title: string }>;
+  counts: Record<string, number>;
+  selectedId: string | null;
+  onSelect: (categoryId: string | null) => void;
+}) {
+  const total = categories.reduce((sum, c) => sum + (counts[c.id] ?? 0), 0);
+  const chip = (active: boolean) =>
+    cn(
+      "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors md:h-9",
+      active ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted",
+    );
+
+  return (
+    <div
+      role="group"
+      aria-label="Show one category"
+      className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible min-[1440px]:hidden"
+    >
+      <button type="button" aria-pressed={selectedId === null} onClick={() => onSelect(null)} className={chip(selectedId === null)}>
+        All <span className="tabular-nums opacity-70">{total}</span>
+      </button>
+      {categories.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          aria-pressed={selectedId === c.id}
+          onClick={() => onSelect(selectedId === c.id ? null : c.id)}
+          className={chip(selectedId === c.id)}
+        >
+          {c.title} <span className="tabular-nums opacity-70">{counts[c.id] ?? 0}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The same choice as the chips, as a list for the left column of a wide screen.
+export function CategoryList({
+  categories,
+  counts,
+  selectedId,
+  onSelect,
+  onAdd,
+  enteringId,
+}: {
+  categories: Array<{ id: string; title: string }>;
+  counts: Record<string, number>;
+  selectedId: string | null;
+  onSelect: (categoryId: string | null) => void;
+  /** Adds a category: the dashed button under the heading. */
+  onAdd?: () => void;
+  /** A category that was just added: its row slides in. */
+  enteringId?: string | null;
+}) {
+  const total = categories.reduce((sum, c) => sum + (counts[c.id] ?? 0), 0);
+  const row = (active: boolean) =>
+    cn(
+      "flex h-9 w-full items-center justify-between gap-3 rounded-md px-3 text-left text-sm transition-colors",
+      active ? "bg-primary/10 font-semibold text-primary-ink" : "hover:bg-muted",
+    );
+
+  return (
+    <section aria-labelledby="category-list" className="rounded-lg border p-2">
+      <div className="flex items-center justify-between gap-2 pb-1 pl-3 pt-1">
+        <h2 id="category-list" className="text-base font-semibold">
+          Categories
+        </h2>
+        {onAdd && (
+          <button
+            type="button"
+            onClick={onAdd}
+            aria-label="Add category"
+            title="Add category"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-primary-ink transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <FolderPlus className="h-[18px] w-[18px]" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+      <ul>
+        <li>
+          <button type="button" aria-pressed={selectedId === null} onClick={() => onSelect(null)} className={row(selectedId === null)}>
+            <span>All dishes</span>
+            <span className="tabular-nums text-muted-foreground">{total}</span>
+          </button>
+        </li>
+        {categories.map((c) => (
+          <li key={c.id} id={`category-row-${c.id}`} className={enteringId === c.id ? "category-enter category-enter-row" : undefined}>
+            <button
+              type="button"
+              aria-pressed={selectedId === c.id}
+              onClick={() => onSelect(selectedId === c.id ? null : c.id)}
+              className={row(selectedId === c.id)}
+            >
+              <span className="truncate">{c.title}</span>
+              <span className="tabular-nums text-muted-foreground">{counts[c.id] ?? 0}</span>
+            </button>
           </li>
         ))}
       </ul>
@@ -122,6 +248,11 @@ export function ItemSearchResults({
             <div className="min-w-0">
               <p className="text-sm font-medium">
                 {item.name}
+                {item.is_hidden && (
+                  <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">
+                    Hidden
+                  </span>
+                )}
                 {!item.is_available && (
                   <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-700">
                     Sold out
@@ -141,5 +272,53 @@ export function ItemSearchResults({
         ))}
       </ul>
     </section>
+  );
+}
+
+export type StatusFilterValue = "all" | "live" | "hidden";
+
+// All, Live (what guests can see) and Hidden (kept on the menu, not shown to guests), with how many dishes
+// each holds. It sits beside the search box and narrows the whole list: the dishes, the category counts and the
+// search results.
+export function StatusFilter({
+  value,
+  onChange,
+  counts,
+}: {
+  value: StatusFilterValue;
+  onChange: (value: StatusFilterValue) => void;
+  counts: Record<StatusFilterValue, number>;
+}) {
+  const options: Array<{ value: StatusFilterValue; label: string }> = [
+    { value: "all", label: "All" },
+    { value: "live", label: "Live" },
+    { value: "hidden", label: "Hidden" },
+  ];
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Show dishes"
+      className="inline-flex h-11 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-10"
+    >
+      {options.map((o) => {
+        const active = value === o.value;
+        return (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "flex h-full items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {o.label}
+            <span className="tabular-nums text-xs opacity-70">{counts[o.value]}</span>
+          </button>
+        );
+      })}
+    </div>
   );
 }

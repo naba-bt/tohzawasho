@@ -16,6 +16,8 @@ import {
   X,
   Upload,
   Loader2,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "../ui/shadcn-button";
@@ -49,7 +51,7 @@ import {
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import type { MenuCategoryKind } from "@/lib/types/menu-management";
 import { formatPriceRange, formatSizePrice } from "@/lib/utils/menu-price";
-import { setItemAvailability, type DatabaseMenuItem } from "./availability";
+import { setItemAvailability, setItemHidden, type DatabaseMenuItem } from "./availability";
 import { AvailabilityButton } from "./MenuQuickAccess";
 
 const CATEGORY_KIND_OPTIONS: Array<{ value: MenuCategoryKind; label: string }> =
@@ -156,7 +158,7 @@ function MenuItemForm({
       setTimeout(() => {
         formRef.current?.scrollIntoView({
           behavior: "smooth",
-          block: "nearest",
+          block: "start",
         });
       }, 100);
     }
@@ -313,7 +315,7 @@ function MenuItemForm({
   if (!isOpen) return null;
 
   return (
-    <Card ref={formRef} className="border-2 border-primary/50 bg-background">
+    <Card ref={formRef} className="scroll-mt-24 border-2 border-primary/50 bg-background">
       <CardContent className="p-4 space-y-4">
         <div className="flex items-center justify-between">
           <h4 className="font-medium">
@@ -604,6 +606,24 @@ export default function CategoryCard({
   const [editedTitle, setEditedTitle] = useState(title);
   const [editedKind, setEditedKind] = useState<MenuCategoryKind>(kind);
   const [showNewItemForm, setShowNewItemForm] = useState(false);
+  const newItemRef = React.useRef<HTMLDivElement>(null);
+  // Opens the new dish form, which sits at the top of the list under the pinned header, and brings its top
+  // into view from wherever the owner is in a long list (the button at the bottom, say).
+  const openNewItemForm = () => {
+    setShowNewItemForm(true);
+    window.setTimeout(() => {
+      const el = newItemRef.current;
+      if (!el) return;
+      const PINNED_HEADER = 96;
+      const top = el.getBoundingClientRect().top;
+      if (top >= PINNED_HEADER && top < window.innerHeight * 0.6) return; // already well in view
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({
+        top: Math.max(0, top + window.scrollY - PINNED_HEADER),
+        behavior: reduced ? "auto" : "smooth",
+      });
+    }, 150);
+  };
   const [editingItem, setEditingItem] = useState<DatabaseMenuItem | null>(null);
 
   // Loading states for menu item operations
@@ -713,9 +733,16 @@ export default function CategoryCard({
     }
   };
 
+  const handleToggleHidden = async (item: DatabaseMenuItem) => {
+    setIsTogglingAvailability(item.id);
+    const updated = await setItemHidden(item, (dish) => onMenuItemUpdate?.(id, dish));
+    if (updated) onMenuItemUpdate?.(id, updated);
+    setIsTogglingAvailability(null);
+  };
+
   const handleToggleAvailability = async (item: DatabaseMenuItem) => {
     setIsTogglingAvailability(item.id);
-    const updated = await setItemAvailability(item);
+    const updated = await setItemAvailability(item, (dish) => onMenuItemUpdate?.(id, dish));
     if (updated) onMenuItemUpdate?.(id, updated);
     setIsTogglingAvailability(null);
   };
@@ -908,10 +935,26 @@ export default function CategoryCard({
     );
   }
 
+  // Adding is off while something else in this category is being edited, saved or deleted.
+  const addDishDisabled =
+    showNewItemForm ||
+    !!editingItem ||
+    isCreatingItem ||
+    isUpdatingItem ||
+    !!isDeletingItem ||
+    !!isTogglingAvailability;
+
   return (
     <>
       <Card className="border bg-background shadow-sm hover:shadow-md transition-shadow">
-        <CardHeader className="p-4">
+        {/* An open category keeps its header, and the Add dish button in it, pinned while its dishes scroll. */}
+        <CardHeader
+          className={
+            isOpen
+              ? "sticky top-0 z-10 rounded-t-xl border-b bg-background p-4"
+              : "p-4"
+          }
+        >
           <div className="flex items-center justify-between gap-2">
             {/* Food or Drinks, shown as an icon. (The old six-dot grip looked draggable; categories can't be reordered.) */}
             <span
@@ -957,14 +1000,22 @@ export default function CategoryCard({
                   {itemCount} {itemCount === 1 ? "item" : "items"}
                 </Badge>
               )}
-              {isOpen ? (
-                <ChevronUp className="h-5 w-5 shrink-0" aria-hidden="true" />
-              ) : (
-                <ChevronDown className="h-5 w-5 shrink-0" aria-hidden="true" />
-              )}
             </button>
 
-            <div className="flex items-center gap-1">
+            {/* The actions sit together on the right: add a dish, more, and the open/close arrow last. */}
+            <div className="flex shrink-0 items-center gap-1">
+              {isOpen && (
+                <Button
+                  size="sm"
+                  className="h-11 gap-1.5 px-3 md:h-9"
+                  onClick={openNewItemForm}
+                  disabled={addDishDisabled}
+                  aria-label={`Add dish to ${displayTitle}`}
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Add dish</span>
+                </Button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -996,16 +1047,39 @@ export default function CategoryCard({
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
+              {/* The title button already opens and closes the category for keyboards and screen readers; this arrow is the same switch for the pointer. */}
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-hidden="true"
+                onClick={toggleOpen}
+                className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              >
+                {isOpen ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+              </button>
             </div>
           </div>
         </CardHeader>
 
         {isOpen && (
-          <CardContent id={panelId} className="px-4 pb-4 space-y-3">
+          <CardContent id={panelId} className="space-y-3 px-4 pb-4 pt-4">
+            {/* New Item Form: at the top, under the pinned header, so a long list never hides it. It scrolls itself into view. */}
+            {showNewItemForm && (
+              <div ref={newItemRef}>
+                <MenuItemForm
+                  isOpen={showNewItemForm}
+                  onToggle={setShowNewItemForm}
+                  onDelete={() => setShowNewItemForm(false)}
+                  onSave={handleSaveNewItem}
+                  isLoading={isCreatingItem}
+                />
+              </div>
+            )}
+
             {/* Existing Items */}
             {existingItems.map((item) => (
               <React.Fragment key={item.id}>
-                <Card className="border">
+                <Card className={`border ${item.is_hidden ? "bg-muted/40" : ""}`}>
                   <CardContent className="p-3">
                     <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
                       {/* Item Image */}
@@ -1026,6 +1100,11 @@ export default function CategoryCard({
                           <h4 className="text-sm font-medium truncate">
                             {item.name}
                           </h4>
+                          {item.is_hidden && (
+                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs font-semibold text-muted-foreground">
+                              Hidden
+                            </span>
+                          )}
                           {!item.is_available && (
                             <span className="text-xs font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700 shrink-0">
                               Sold out
@@ -1038,7 +1117,7 @@ export default function CategoryCard({
                           </p>
                         )}
                         <div
-                          className={`text-sm font-medium ${item.is_available ? "text-primary-ink" : "text-muted-foreground"}`}
+                          className={`text-sm font-medium tabular-nums ${item.is_available ? "text-primary-ink" : "text-muted-foreground"}`}
                         >
                           {formatItemPrice(item)}
                         </div>
@@ -1092,6 +1171,20 @@ export default function CategoryCard({
                           onToggle={() => handleToggleAvailability(item)}
                           className={isDeletingItem === item.id ? "pointer-events-none opacity-50" : undefined}
                         />
+                        {/* Hide from guests, or show again. Different from sold out: a hidden dish is not on the guest menu at all. */}
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => handleToggleHidden(item)}
+                          aria-label={item.is_hidden ? `Show ${item.name} to guests` : `Hide ${item.name} from guests`}
+                          title={item.is_hidden ? "Show to guests" : "Hide from guests"}
+                          disabled={
+                            isDeletingItem === item.id ||
+                            isTogglingAvailability === item.id
+                          }
+                        >
+                          {item.is_hidden ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"
@@ -1140,31 +1233,13 @@ export default function CategoryCard({
               </React.Fragment>
             ))}
 
-            {/* New Item Form */}
-            {showNewItemForm && (
-              <MenuItemForm
-                isOpen={showNewItemForm}
-                onToggle={setShowNewItemForm}
-                onDelete={() => setShowNewItemForm(false)}
-                onSave={handleSaveNewItem}
-                isLoading={isCreatingItem}
-              />
-            )}
-
-            {/* Add dish button (the empty state below has its own) */}
+            {/* Add dish button at the end of the list, as well as the one in the header (the empty state below has its own) */}
             {existingItems.length > 0 || showNewItemForm || editingItem ? (
             <Button
               variant="outline"
-              className="w-full border-dashed border-primary text-primary-ink hover:bg-primary/5"
-              onClick={() => setShowNewItemForm(true)}
-              disabled={
-                showNewItemForm ||
-                !!editingItem ||
-                isCreatingItem ||
-                isUpdatingItem ||
-                !!isDeletingItem ||
-                !!isTogglingAvailability
-              }
+              className="h-11 w-full border-dashed border-primary text-primary-ink hover:bg-primary/5 md:h-9"
+              onClick={openNewItemForm}
+              disabled={addDishDisabled}
             >
               <Plus className="h-4 w-4 mr-2" />
               Add dish to {title}
@@ -1179,7 +1254,7 @@ export default function CategoryCard({
                 </p>
                 <Button
                   className="mt-3"
-                  onClick={() => setShowNewItemForm(true)}
+                  onClick={openNewItemForm}
                 >
                   <Plus className="h-4 w-4 mr-2" />
                   Add dish

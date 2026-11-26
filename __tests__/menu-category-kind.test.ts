@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({
   inserts: [] as Array<Record<string, unknown>>,
   updates: [] as Array<Record<string, unknown>>,
+  highestOrder: undefined as number | undefined, // the highest display_order the business has now
 }));
 
 vi.mock("next/cache", () => ({
@@ -33,6 +34,8 @@ vi.mock("@/lib/supabase/server", () => {
       const query = {
         select: () => query,
         eq: () => query,
+        order: () => query,
+        limit: () => query,
         insert: (row: Record<string, unknown>) => {
           state.inserts.push(row);
           written = row;
@@ -44,7 +47,7 @@ vi.mock("@/lib/supabase/server", () => {
           return query;
         },
         single: async () => ({ data: { id: "cat-1", ...written }, error: null }),
-        maybeSingle: async () => ({ data: { id: "cat-1" }, error: null }),
+        maybeSingle: async () => ({ data: { id: "cat-1", display_order: state.highestOrder }, error: null }),
       };
       return query;
     },
@@ -57,6 +60,7 @@ import { createMenuCategory, updateMenuCategory } from "@/lib/actions/menu/actio
 beforeEach(() => {
   state.inserts = [];
   state.updates = [];
+  state.highestOrder = undefined;
 });
 
 describe("createMenuCategory kind", () => {
@@ -85,6 +89,26 @@ describe("createMenuCategory kind", () => {
     });
     expect(result).toEqual({ success: false, error: "Invalid category kind" });
     expect(state.inserts).toHaveLength(0);
+  });
+});
+
+describe("createMenuCategory order", () => {
+  it("puts a new category after the others on the customer menu", async () => {
+    state.highestOrder = 13;
+    await createMenuCategory({ name: "Zest" });
+    expect(state.inserts[0].display_order).toBe(14);
+  });
+
+  it("starts at the beginning when the restaurant has no category yet", async () => {
+    state.highestOrder = undefined;
+    await createMenuCategory({ name: "Starters" });
+    expect(state.inserts[0].display_order).toBe(0);
+  });
+
+  it("keeps an order that is given", async () => {
+    state.highestOrder = 13;
+    await createMenuCategory({ name: "Specials", display_order: 2 });
+    expect(state.inserts[0].display_order).toBe(2);
   });
 });
 

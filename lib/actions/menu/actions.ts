@@ -200,13 +200,27 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
 
     const supabase = await createSupabaseServerClient();
 
+    // A new category goes after the others on the customer menu, not in front of them: without an order of
+    // its own it takes the next one up (the owner's list is alphabetical, so this only shows to guests).
+    let displayOrder = data.display_order;
+    if (displayOrder === undefined) {
+      const { data: last } = await supabase
+        .from("menu_categories")
+        .select("display_order")
+        .eq("business_id", businessId)
+        .order("display_order", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      displayOrder = (last?.display_order ?? -1) + 1;
+    }
+
     const { data: category, error } = await supabase
       .from("menu_categories")
       .insert({
         business_id: businessId,
         name: data.name,
         description: data.description,
-        display_order: data.display_order || 0,
+        display_order: displayOrder,
         template_id: data.template_id,
         kind: data.kind ?? defaultCategoryKind(data.template_id),
       })
@@ -547,6 +561,7 @@ export async function updateMenuItem(
         description: data.description,
         image_url: data.image_url,
         is_available: data.is_available,
+        is_hidden: data.is_hidden,
         is_vegetarian: data.is_vegetarian,
         display_order: data.display_order,
         has_multiple_sizes: data.has_multiple_sizes,

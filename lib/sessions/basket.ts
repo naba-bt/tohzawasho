@@ -30,7 +30,7 @@ const cleanNote = (note: string | null | undefined) => {
   return trimmed === "" ? null : trimmed;
 };
 
-// A dish can be put on the list when it is this restaurant's, available, in an active category, and
+// A dish can be put on the list when it is this restaurant's, available, not hidden, in an active category, and
 // the size belongs to it.
 export async function dishIsOrderable(db: Db, businessId: string, menuItemId: string, sizeId: string): Promise<boolean> {
   const { rows } = await db.query(
@@ -38,7 +38,7 @@ export async function dishIsOrderable(db: Db, businessId: string, menuItemId: st
        JOIN public.menu_categories mc ON mc.id = mi.category_id
        JOIN public.menu_item_sizes sz ON sz.item_id = mi.id
       WHERE mi.id = $1 AND sz.id = $2 AND mc.business_id = $3
-        AND coalesce(mi.is_available, true) AND coalesce(mc.is_active, true)`,
+        AND coalesce(mi.is_available, true) AND NOT coalesce(mi.is_hidden, false) AND coalesce(mc.is_active, true)`,
     [menuItemId, sizeId, businessId],
   );
   return rows.length > 0;
@@ -222,7 +222,7 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
     `SELECT b.id, b.version, b.menu_item_id, b.size_id, coalesce(mi.name, '?') AS item_name,
             coalesce(sz.size_name, '?') AS size_name, coalesce(sz.price, 0) AS unit_price, b.quantity, b.note,
             d.guest_number, d.nickname, b.device_id,
-            (mi.id IS NOT NULL AND sz.id IS NOT NULL AND coalesce(mi.is_available, true) AND coalesce(mc.is_active, true)) AS available
+            (mi.id IS NOT NULL AND sz.id IS NOT NULL AND coalesce(mi.is_available, true) AND NOT coalesce(mi.is_hidden, false) AND coalesce(mc.is_active, true)) AS available
        FROM public.basket_items b
        JOIN public.table_session_devices d ON d.id = b.device_id
        LEFT JOIN public.menu_items mi ON mi.id = b.menu_item_id
