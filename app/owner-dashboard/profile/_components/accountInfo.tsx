@@ -279,7 +279,7 @@ export default function AccountInfo({
             title="About"
             description="What kind of place you run, and a few words for guests."
           >
-            <div className="space-y-5">
+            <div className="max-w-2xl space-y-5">
               <SelectBox
                 label="Business type"
                 value={formData.businessType}
@@ -302,7 +302,7 @@ export default function AccountInfo({
             title="Contact"
             description="How guests and our team can reach you, and where to find you."
           >
-            <div className="space-y-5">
+            <div className="max-w-2xl space-y-5">
               <div className="grid gap-5 sm:grid-cols-2">
                 <TextField
                   type="email"
@@ -336,7 +336,7 @@ export default function AccountInfo({
             title="Opening hours"
             description="The days you are open and your opening and closing times. Guests see these on your menu."
           >
-            <div className="space-y-5">
+            <div className="max-w-2xl space-y-5">
               <OpeningDaysField
                 selected={formData.openingDays}
                 onToggle={handleDaySelection}
