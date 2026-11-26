@@ -34,6 +34,7 @@ import toast from "react-hot-toast";
 import { setItemAvailability, type DatabaseMenuItem } from "@/components/menu-setup/availability";
 import { MenuPreviewButton } from "@/components/menu-setup/MenuPreview";
 import { QuickAddDish } from "@/components/menu-setup/QuickAddDish";
+import { AddCategoryDialog } from "@/components/menu-setup/AddCategoryDialog";
 import { byName } from "@/lib/utils/menu-sort";
 import {
   CategoryChips,
@@ -117,22 +118,12 @@ export default function MenuSetupClient({
   const [categoryFilter, setCategoryFilter] = React.useState<string | null>(null);
   // All dishes, only the live ones, or only the hidden ones.
   const [statusFilter, setStatusFilter] = React.useState<StatusFilterValue>("all");
-  // A category that was just added slides in (the card in the middle and its row in the list on the left).
-  // The page stays where it was: the only scrolling is to bring the new-category form into view if it is
-  // off screen (the add button in the Categories panel stays in reach while the page is scrolled), and to
-  // keep the new row visible inside the Categories list.
-  const [formRevealId, setFormRevealId] = React.useState<string | null>(null);
+  // A category is added in a modal. Once saved it slides in (the card in the middle and its row in the list
+  // on the left). The page stays where it was: the only scrolling keeps the new row visible inside the
+  // Categories list.
+  const [addCategoryOpen, setAddCategoryOpen] = React.useState(false);
   const [rowRevealId, setRowRevealId] = React.useState<string | null>(null);
   const [enteringId, setEnteringId] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    if (!formRevealId) return;
-    const el = document.getElementById(`category-${formRevealId}`);
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    if (r.top >= 0 && r.bottom <= window.innerHeight) return; // already in view: leave the page alone
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    el.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
-  }, [formRevealId]);
   React.useEffect(() => {
     if (!rowRevealId) return;
     document.getElementById(`category-row-${rowRevealId}`)?.scrollIntoView({ block: "nearest" });
@@ -388,24 +379,8 @@ export default function MenuSetupClient({
     }
   };
 
-  const handleAddManualCategory = () => {
-    // console.log("➕ Adding manual category");
-    const newCategory = {
-      id: `temp-category-${Date.now()}`, // Use temp- prefix for local categories
-      title: "",
-      kind: "food" as MenuCategoryKind,
-      isOpen: true,
-      isEditing: true,
-    };
-    // console.log("🆕 New category object:", newCategory);
-    // The add button sits at the top, so the new card goes to the top too, where the owner is looking.
-    setManualCategories((prev) => [newCategory, ...prev]);
-    setCategorySearch("");
-    // Show every category again (a picked one would hide the new card); the form is brought into view only if it is off screen.
-    setCategoryFilter(null);
-    setStatusFilter("all"); // a Live or Hidden filter would hide a category that has no dishes yet
-    setFormRevealId(newCategory.id);
-  };
+  // Opening the modal creates nothing, so pressing Add category twice cannot leave empty categories behind.
+  const handleAddManualCategory = () => setAddCategoryOpen(true);
 
   // Handler for menu item operations
   const handleMenuItemAdd = (
@@ -495,20 +470,18 @@ export default function MenuSetupClient({
   ) => {
     // Replace the temporary category with the real database category, then put it where it belongs in the
     // alphabetical list (a reload would put it there anyway). Cards still being filled in stay at the top.
+    const created = {
+      id: newCategory.id, // Use real database ID
+      title: newCategory.name, // Use real database name
+      kind: newCategory.kind,
+      isOpen: false,
+      isEditing: false,
+    };
     setManualCategories((categories) =>
-      categories
-        .map((category) =>
-          category.id === tempId
-            ? {
-                id: newCategory.id, // Use real database ID
-                title: newCategory.name, // Use real database name
-                kind: newCategory.kind,
-                isOpen: false,
-                isEditing: false,
-              }
-            : category,
-        )
-        .sort((a, b) =>
+      (categories.some((category) => category.id === tempId)
+        ? categories.map((category) => (category.id === tempId ? created : category))
+        : [...categories, created]
+      ).sort((a, b) =>
           !a.title && b.title ? -1 : a.title && !b.title ? 1 : byName({ name: a.title }, { name: b.title }),
         ),
     );
@@ -715,6 +688,14 @@ export default function MenuSetupClient({
           destructive
           onConfirm={handleConfirmDeleteCategory}
           onCancel={() => setPendingDeleteCategoryId(null)}
+        />
+        <AddCategoryDialog
+          open={addCategoryOpen}
+          onOpenChange={setAddCategoryOpen}
+          onCreated={(category) => {
+            setCategorySearch("");
+            handleCategoryCreate("", category);
+          }}
         />
         <ConfirmDialog
           open={showQuickSetupConfirm}

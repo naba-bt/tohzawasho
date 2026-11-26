@@ -7,13 +7,7 @@ import toast from "react-hot-toast";
 import { Button } from "@/components/ui/shadcn-button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { createMenuItem, uploadMenuItemImage } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import { formatPrice } from "@/components/customer-menu/price";
@@ -36,8 +30,9 @@ const fieldLabel = "text-xs font-semibold uppercase tracking-wide text-muted-for
 const control =
   "h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-10 md:text-sm";
 
-// The quick way to add a dish from anywhere on the Menu page: a drawer with the basics, a live picture of
-// the dish as guests will see it, and "Save and add another" for adding several in a row.
+// The quick way to add a dish from anywhere on the Menu page: a modal with the basics, a live picture of
+// the dish as guests will see it, and "Save and add another" for adding several in a row. It is a modal on a
+// computer and a panel that slides up from the bottom on a phone.
 export function QuickAddDish({
   categories,
   defaultCategoryId,
@@ -204,14 +199,34 @@ export function QuickAddDish({
         Add dish
       </Button>
 
-      <Sheet open={open} onOpenChange={(next) => !saving && setOpen(next)}>
-        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
-          <SheetHeader className="px-6 pb-3 pt-6 pr-12">
-            <SheetTitle className="text-xl">Add a dish</SheetTitle>
-            <SheetDescription>The basics are enough. It shows in its category as soon as you save.</SheetDescription>
-          </SheetHeader>
-
-          <div className="flex-1 space-y-5 overflow-y-auto px-6 pb-6 pt-2">
+      <ResponsiveModal
+        open={open}
+        onOpenChange={(next) => !saving && setOpen(next)}
+        title="Add a dish"
+        description="The basics are enough. It shows in its category as soon as you save."
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => setOpen(false)}
+              disabled={!!saving}
+              className="max-sm:order-last max-sm:col-span-2"
+            >
+              Cancel
+            </Button>
+            <Button type="button" variant="outline" onClick={() => save(true)} disabled={!!saving}>
+              {saving === "more" && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+              Save and add another
+            </Button>
+            <Button type="button" onClick={() => save(false)} disabled={!!saving}>
+              {saving === "one" && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
+              Save dish
+            </Button>
+          </>
+        }
+      >
+          <div className="space-y-5 pt-1">
             {/* A live picture of the dish as a guest sees it. */}
             <section aria-label="How guests see this dish" className="rounded-xl border bg-muted/40 p-3">
               <p className={fieldLabel}>How guests see this dish</p>
@@ -452,21 +467,7 @@ export function QuickAddDish({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-background px-6 py-4">
-            <Button type="button" variant="ghost" onClick={() => setOpen(false)} disabled={!!saving}>
-              Cancel
-            </Button>
-            <Button type="button" variant="outline" onClick={() => save(true)} disabled={!!saving}>
-              {saving === "more" && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
-              Save and add another
-            </Button>
-            <Button type="button" onClick={() => save(false)} disabled={!!saving}>
-              {saving === "one" && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
-              Save dish
-            </Button>
-          </div>
-        </SheetContent>
-      </Sheet>
+      </ResponsiveModal>
     </>
   );
 }
