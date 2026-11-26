@@ -8,11 +8,12 @@ import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
-import { Plus, Search, X, QrCode } from "lucide-react";
+import { Palette, Plus, Search, X, QrCode } from "lucide-react";
 import { TablesError } from "@/components/ui/dashboard-error";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { TablesSkeleton } from "@/components/table/tables-skeleton";
+import { QrCardEditor } from "@/components/qr-card/qr-card-editor";
 
 // Search only helps once the list is long enough to need it.
 const SEARCH_FROM = 9;
@@ -34,6 +35,7 @@ export default function TablesClient({
   const [isLoading, setIsLoading] = useState(initialTables === null);
   const [error, setError] = useState<string | null>(null);
   const [showNewTable, setShowNewTable] = useState(false);
+  const [showQrEditor, setShowQrEditor] = useState(false);
   const [query, setQuery] = useState("");
   const newTableRef = useRef<HTMLDivElement>(null);
   // table id -> the pending bill total (occupied) or null (free). Empty until it has loaded, and left
@@ -159,16 +161,22 @@ export default function TablesClient({
         description="Add tables, then print a QR card for each one so guests can open your menu from their seat."
         count={tables.length > 0 ? tables.length : undefined}
         actions={
-          tables.length > 0 ? (
-            <Button
-              variant="default"
-              onClick={handleAddTable}
-              disabled={showNewTable}
-            >
-              <Plus className="h-4 w-4" />
-              Add table
+          <>
+            <Button variant="outline" onClick={() => setShowQrEditor(true)}>
+              <Palette className="h-4 w-4" />
+              Customize QR card
             </Button>
-          ) : undefined
+            {tables.length > 0 ? (
+              <Button
+                variant="default"
+                onClick={handleAddTable}
+                disabled={showNewTable}
+              >
+                <Plus className="h-4 w-4" />
+                Add table
+              </Button>
+            ) : null}
+          </>
         }
       />
 
@@ -274,6 +282,7 @@ export default function TablesClient({
           </ul>
         </details>
       )}
+      <QrCardEditor open={showQrEditor} onOpenChange={setShowQrEditor} />
     </PageShell>
   );
 }
