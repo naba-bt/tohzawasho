@@ -80,12 +80,13 @@ export function ColorField({
   const [hsv, setHsv] = useState<Hsv>(() => hexToHsv(value));
   const [text, setText] = useState(value);
 
-  // Follow changes made from outside (a theme, a reset) without losing the hue while dragging.
+  // Follow changes made from outside (a theme, a reset) without losing the hue while dragging. What is being
+  // typed in the hex field is left alone while it already means the current colour.
   useEffect(() => {
     if (hsvToHex(hsv) !== value) {
       setHsv(hexToHsv(value));
     }
-    setText(value);
+    setText((typed) => (normalizeHex(typed.trim()) === value ? typed : value));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
@@ -94,6 +95,19 @@ export function ColorField({
     const hex = hsvToHex(next);
     setText(hex);
     onChange(hex);
+  };
+
+  // Short codes such as #123 are only expanded when the person finishes (leaves the field or presses Enter);
+  // a colour is applied while typing only once all six digits are there.
+  const commitText = () => {
+    const hex = normalizeHex(text.trim());
+    if (hex) {
+      setHsv(hexToHsv(hex));
+      setText(hex);
+      onChange(hex);
+    } else {
+      setText(value);
+    }
   };
 
   const sv = useDrag((x, y) => apply({ ...hsv, s: x, v: 1 - y }));
@@ -190,16 +204,25 @@ export function ColorField({
               value={text}
               onChange={(e) => {
                 setText(e.target.value);
-                const hex = normalizeHex(e.target.value);
-                if (hex) {
-                  setHsv(hexToHsv(hex));
-                  onChange(hex);
+                const typed = e.target.value.trim();
+                if (/^#?[0-9a-fA-F]{6}$/.test(typed)) {
+                  const hex = normalizeHex(typed);
+                  if (hex) {
+                    setHsv(hexToHsv(hex));
+                    onChange(hex);
+                  }
                 }
               }}
-              onBlur={() => setText(value)}
+              onBlur={commitText}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitText();
+                }
+              }}
               spellCheck={false}
               autoComplete="off"
-              maxLength={7}
+              maxLength={9}
               className="h-11 w-full rounded-md border bg-background px-3 font-mono text-sm uppercase focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9"
             />
           </label>

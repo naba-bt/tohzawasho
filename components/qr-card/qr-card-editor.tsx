@@ -195,15 +195,22 @@ export function QrCardEditor({
 
   const save = async () => {
     setSaving(true);
-    const result = await saveQrCardStyle(draft);
-    setSaving(false);
-    if (result.success && result.style) {
-      setSaved(result.style);
-      setDraft(result.style);
-      toast.success("QR card saved. New cards you print will use it.");
-      onOpenChange(false);
-    } else {
-      toast.error(result.error ?? "Could not save the QR card.");
+    try {
+      const result = await saveQrCardStyle(draft);
+      if (result.success && result.style) {
+        setSaved(result.style);
+        setDraft(result.style);
+        toast.success("QR card saved. New cards you print will use it.");
+        onOpenChange(false);
+      } else {
+        toast.error(result.error ?? "Could not save the QR card.");
+      }
+    } catch {
+      // The request itself failed (for example the connection dropped). The draft stays as it is so the
+      // owner can try again, and the buttons are released below.
+      toast.error("Could not reach the server, so the QR card was not saved. Check your connection and try again.");
+    } finally {
+      setSaving(false);
     }
   };
 
