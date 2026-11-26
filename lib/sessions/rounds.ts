@@ -18,6 +18,9 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
+import { quoteDifference, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
+import { ratesFor, type Rates } from "@/lib/sessions/rates";
+import { canSend } from "@/lib/sessions/send-rules";
 import {
   audit,
   closeExpiredSession,
@@ -87,9 +90,11 @@ async function linesFor(
   db: Db,
   businessId: string,
   rows: HeldRow[],
-): Promise<{ lines: Array<NewLine & { addedByDeviceId: string }>; bad: Array<{ rowId: string; name: string }> }> {
+): Promise<{ lines: Array<NewLine & { addedByDeviceId: string }>; bad: Array<{ rowId: string; name: string }>; prices: Map<string, number> }> {
   const lines: Array<NewLine & { addedByDeviceId: string }> = [];
   const bad: Array<{ rowId: string; name: string }> = [];
+  // The unit price each row is billed at, taken from the very lines built here (audit F06: consent is checked against these).
+  const prices = new Map<string, number>();
   for (const row of rows) {
     const dish = await dishNow(db, businessId, row.menu_item_id, row.size_id);
     if (!dish) {
@@ -107,28 +112,13 @@ async function linesFor(
       note: row.note,
       addedByDeviceId: row.device_id,
     });
+    prices.set(row.id, dish.unit_price);
   }
-  return { lines, bad };
+  return { lines, bad, prices };
 }
 
 const subtotalOf = (lines: Array<{ unit_price: number; quantity: number }>) =>
   lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
-
-// The rates a send is billed at. A table that already has a tab keeps the rates that tab was opened with
-// (refreshOrder bills the whole order at its own stored rates, so a change to the restaurant's rates
-// never reprices a tab that is running); a table without one starts at the restaurant's current rates.
-// Run under the order's lock, so the answer is the one the lines are about to be billed with.
-async function ratesFor(db: Db, businessId: string, tableId: string) {
-  const { rows } = await db.query<{ gst_rate: number; service_charge_rate: number }>(
-    `SELECT coalesce(o.gst_rate, bi.gst_rate) AS gst_rate,
-            coalesce(o.service_charge_rate, bi.service_charge_rate) AS service_charge_rate
-       FROM public.business_information bi
-       LEFT JOIN public.orders o ON o.business_id = bi.id AND o.table_id = $2 AND o.payment_status = 'pending'
-      WHERE bi.id = $1`,
-    [businessId, tableId],
-  );
-  return { gst: Number(rows[0]?.gst_rate ?? 0), service: Number(rows[0]?.service_charge_rate ?? 0) };
-}
 
 // ---------------------------------------------------------------------------
 // Send
@@ -156,17 +146,24 @@ export type SendRoundResult =
         | "request_pending"
         | "too_many_requests"
         | "list_changed"
+        | "price_changed"
         | "already_sent"
         | "bad_lines"
         | "order_conflict";
       badLines?: BadLine[];
       retryAfterSeconds?: number;
+      /** "price_changed": each dish whose price is not the one shown, and whether the tax or service rates are not. */
+      changes?: PriceChange[];
+      ratesChanged?: boolean;
     };
 
+// `rows[].unitPrice` and `rates` are what the guest was shown (audit F06): when any of them is different now the send is
+// refused with "price_changed", and the guest looks again. Left out by a page from before this, they are not checked.
 export async function sendRound(input: {
   cookieToken: string | undefined;
-  rows: Array<{ id: string; version: number }>;
+  rows: Array<{ id: string; version: number; unitPrice?: number | null }>;
   clientRequestId: string;
+  rates?: Rates | null;
 }): Promise<SendRoundResult> {
   if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
   if (input.rows.length === 0) return { ok: false, reason: "nothing_to_send" };
@@ -215,7 +212,7 @@ export async function sendRound(input: {
     if (!(await customerOrderingOn(db, businessId))) return { ok: false, reason: "not_available" }; // the kill switches (7.11)
     if (member.session.status !== "open") return { ok: false, reason: "not_open" };
     const settings = await settingsOf(db, businessId);
-    if (settings.who_can_send === "captain" && member.device.role !== "captain") return { ok: false, reason: "not_captain" };
+    if (!canSend({ status: "open", isCaptain: member.device.role === "captain", whoCanSend: settings.who_can_send })) return { ok: false, reason: "not_captain" };
 
     // limits (7.10): a few sends per device, spaced out, and a ceiling per table
     const recent = await db.query<{ n: number; last_seconds: number | null; oldest_seconds: number | null }>(
@@ -253,10 +250,17 @@ export async function sendRound(input: {
     if (input.rows.some((r) => byId.get(r.id)!.version !== r.version)) return { ok: false, reason: "list_changed" };
 
     const chosen = input.rows.map((r) => byId.get(r.id)!);
-    const { lines, bad } = await linesFor(db, businessId, chosen);
+    const { lines, bad, prices } = await linesFor(db, businessId, chosen);
     if (bad.length > 0) {
       return { ok: false, reason: "bad_lines", badLines: bad.map((b) => ({ rowId: b.rowId, reason: "unavailable" as const })) };
     }
+
+    // What the guest saw is compared with the prices of the lines that are about to be placed (not a second read of the
+    // menu, which could have moved in between), and with the rates they will be billed at (the restaurant's row is held
+    // until the end of this transaction, so a table with no tab yet is opened at the rates compared here).
+    const ratesNow = input.rates ? await ratesFor(db, businessId, tableId, true) : null;
+    const moved = quoteDifference({ reviewed: input.rows as ReviewedRow[], prices, reviewedRates: input.rates, ratesNow });
+    if (moved) return { ok: false, reason: "price_changed", ...moved };
 
     const quantity = lines.reduce((sum, l) => sum + l.quantity, 0);
     const large =
@@ -307,6 +311,43 @@ export async function sendRound(input: {
     await audit(db, { businessId, sessionId: member.session.id, deviceId: member.device.id, kind: "round_sent" });
     return { ok: true, status: "placed", submissionId, orderId: placed.order.id, undoSeconds: settings.undo_seconds, replayed: false };
   });
+}
+
+// ---------------------------------------------------------------------------
+// What became of a send (audit F05b)
+// ---------------------------------------------------------------------------
+
+export type SendStatusResult =
+  | {
+      ok: true;
+      // placed: the lines are on the table's order. waiting: held for the owner (the first order, or a large
+      // one). withdrawn: undone, declined or run out, its rows are back on the list. not_received: the
+      // server never saw this key, so nothing was sent (and nothing will be taken for it later but a new send).
+      state: "placed" | "waiting" | "withdrawn" | "not_received";
+      submissionId: string | null;
+      undoSeconds: number | null;
+    }
+  | { ok: false; reason: "bad_request_id" | "not_a_member" };
+
+// A phone that sent and never got the answer (a dropped connection, a gateway timeout) asks this before it
+// does anything else, with the key it sent under. It only reads: the key is per device, so one phone cannot
+// ask about another's send, and nothing is placed by asking. It answers for the first order and for later rounds.
+export async function readSendStatus(input: { cookieToken: string | undefined; clientRequestId: string }): Promise<SendStatusResult> {
+  if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
+  const member = await withTransaction((db) => resolveMember(db, input.cookieToken));
+  if (!member) return { ok: false, reason: "not_a_member" };
+  const { rows } = await pool.query<{ id: string; status: string; order_id: string | null }>(
+    `SELECT id, status, order_id FROM public.order_submissions WHERE actor_device_id = $1 AND client_request_id = $2`,
+    [member.device.id, input.clientRequestId],
+  );
+  const found = rows[0];
+  if (!found) return { ok: true, state: "not_received", submissionId: null, undoSeconds: null };
+  if (found.status === "accepted") {
+    const settings = await settingsOf(pool, member.session.businessId);
+    return { ok: true, state: "placed", submissionId: found.id, undoSeconds: settings.undo_seconds };
+  }
+  if (found.status === "held") return { ok: true, state: "waiting", submissionId: found.id, undoSeconds: null };
+  return { ok: true, state: "withdrawn", submissionId: found.id, undoSeconds: null };
 }
 
 // ---------------------------------------------------------------------------

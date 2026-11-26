@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -248,6 +248,19 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1);
     });
 
+    // Review of #111: a send that is slow, and a second one made under a new key because the check said "not received".
+    it("the same phone sending the same rows under two keys at the same moment: one is placed, the other is refused, never two rounds", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 2);
+      const rows = await rowsOf(captain.token);
+      const results = await Promise.all([sendRound(captain.token, rows, key()), sendRound(captain.token, rows, key())]);
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      // refused by the row check (the rows were already taken) or by the spacing guard, whichever the timing gives
+      expect(results.find((r) => !r.ok)).toMatchObject({ ok: false, reason: expect.stringMatching(/already_sent|list_changed|too_fast/) });
+      expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1); // one portion pair, once
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.order_submissions WHERE source = 'customer' AND status = 'accepted'`)).rows[0].n).toBe(2); // the first order and this one
+    });
+
     it("a retry with the same key returns the first answer and places nothing twice; other rows under it are refused", async () => {
       const { captain } = await openTable();
       const row = await add(captain.token, TEA, TEA_R, 2);
@@ -261,6 +274,533 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       await age();
       const other = await add(captain.token, MOMO, MOMO_R, 1);
       expect(await sendRound(captain.token, [{ id: other, version: 1 }], sameKey)).toEqual({ ok: false, reason: "key_reused" });
+    });
+  });
+
+  // #103 (F05b): a phone that sent and never saw the answer asks what became of its key before it does anything
+  // else. The answer is read-only and per device.
+  describe("what became of a send (audit F05b)", () => {
+    const status = (token: string | undefined, clientRequestId: string) => rounds.readSendStatus({ cookieToken: token, clientRequestId });
+    const submissionCount = async () => (await db.query(`SELECT count(*)::int AS n FROM public.order_submissions`)).rows[0].n as number;
+
+    it("says 'placed' for a send whose answer was lost, and the original rows and key still replay it after another dish was added", async () => {
+      // The audit's reproduction, turned round: the basket is empty after the send, so the client cannot rebuild the
+      // send from it; it keeps its key and asks.
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R);
+      const reviewed = await rowsOf(captain.token);
+      const keyA = key();
+      const first = await sendRound(captain.token, reviewed, keyA); // commits; imagine the answer is lost
+      expect(first).toMatchObject({ ok: true, status: "placed" });
+      expect(await rowsOf(captain.token)).toEqual([]);
+
+      expect(await status(captain.token, keyA)).toMatchObject({ ok: true, state: "placed", submissionId: (first as { submissionId: string }).submissionId, undoSeconds: expect.any(Number) });
+
+      // another dish is added and the 10 second guard passes; the original send is still the original send
+      await add(captain.token, TEA, TEA_R);
+      await age(11);
+      expect(await status(captain.token, keyA)).toMatchObject({ ok: true, state: "placed" });
+      expect(await sendRound(captain.token, reviewed, keyA)).toMatchObject({ ok: true, replayed: true, submissionId: (first as { submissionId: string }).submissionId });
+      expect((await liveLines()).filter((l) => l.item_name === "Suja")).toHaveLength(1); // placed once, the new dish is not in it
+    });
+
+    it("says 'waiting' for the first order and a large order held for the owner, then 'placed' once the owner accepts", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, MOMO, MOMO_R, 2);
+      const firstKey = key();
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: firstKey });
+      if (!sent.ok) throw new Error(sent.reason);
+      expect(await status(started.token, firstKey)).toMatchObject({ ok: true, state: "waiting", undoSeconds: null });
+      const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId);
+      await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
+      expect(await status(started.token, firstKey)).toMatchObject({ ok: true, state: "placed" });
+      await age();
+
+      for (let i = 0; i < 16; i++) await add(started.token, TEA, TEA_R, 1); // over the line limit: held
+      const bigKey = key();
+      expect(await sendAll(started.token, bigKey)).toMatchObject({ ok: true, status: "waiting" });
+      expect(await status(started.token, bigKey)).toMatchObject({ ok: true, state: "waiting" });
+    });
+
+    it("says 'withdrawn' for a send that was taken back, whose rows are on the list again", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R);
+      const keyA = key();
+      const sent = (await sendAll(captain.token, keyA)) as { submissionId: string };
+      await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId });
+      expect(await status(captain.token, keyA)).toMatchObject({ ok: true, state: "withdrawn" });
+      expect(await rowsOf(captain.token)).toHaveLength(1);
+    });
+
+    it("says 'not_received' for a key the server never saw, and only the sending phone's own keys count", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await add(captain.token, TEA, TEA_R);
+      const keyA = key();
+      await sendAll(captain.token, keyA);
+      expect(await status(captain.token, key())).toMatchObject({ ok: true, state: "not_received", submissionId: null });
+      // a guest's phone cannot learn anything about the captain's send
+      expect(await status(guestJoin.token, keyA)).toMatchObject({ ok: true, state: "not_received" });
+    });
+
+    it("answers only a phone at the table, and only a key the server accepts", async () => {
+      const { captain } = await openTable();
+      expect(await status(undefined, key())).toEqual({ ok: false, reason: "not_a_member" });
+      expect(await status("not-a-real-cookie", key())).toEqual({ ok: false, reason: "not_a_member" });
+      expect(await status(captain.token, "short")).toEqual({ ok: false, reason: "bad_request_id" });
+      expect(await status(captain.token, "x".repeat(65))).toEqual({ ok: false, reason: "bad_request_id" });
+    });
+
+    it("only reads: asking places nothing, takes nothing and counts for no limit", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R);
+      const before = { subs: await submissionCount(), lines: (await lines()).length, rows: (await rowsOf(captain.token)).length };
+      for (let i = 0; i < 12; i++) await status(captain.token, key());
+      expect({ subs: await submissionCount(), lines: (await lines()).length, rows: (await rowsOf(captain.token)).length }).toEqual(before);
+      expect(await sendAll(captain.token)).toMatchObject({ ok: true }); // the send limits were not touched
+    });
+  });
+
+  // #121 (F03): a quantity changes by a step applied to the row as it is now, so screens that each press "one more"
+  // make as many more, instead of the last one setting the total it worked out from an old copy.
+  describe("changing a quantity by a step (audit F03)", () => {
+    const quantityOf = async (rowId: string) => (await db.query(`SELECT quantity, version FROM public.basket_items WHERE id = $1`, [rowId])).rows[0] as { quantity: number; version: number } | undefined;
+    const step = (token: string, rowId: string, delta: number) => basket.updateBasketRow({ cookieToken: token, rowId, delta });
+
+    it("two screens that each press 'one more' at the same moment make two more, not one", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const row = await add(guestJoin.token, TEA, TEA_R, 1);
+      // the captain's screen and the guest's own screen both show 1 and both press +
+      const results = await Promise.all([step(captain.token, row, 1), step(guestJoin.token, row, 1)]);
+      expect(results.every((r) => r.ok)).toBe(true);
+      expect(await quantityOf(row)).toEqual({ quantity: 3, version: 3 }); // 1 + 1 + 1, one version per change
+    });
+
+    it("the old behaviour, turned round: two absolute 'set it to 2' used to leave 2; two steps leave 3", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 1);
+      // a page from before steps still sends the total, and that still works (and still loses an update, as it always did)
+      await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, quantity: 2 });
+      await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, quantity: 2 });
+      expect((await quantityOf(row))!.quantity).toBe(2);
+      await step(captain.token, row, 1);
+      await step(captain.token, row, 1);
+      expect((await quantityOf(row))!.quantity).toBe(4);
+    });
+
+    it("'one less' from two screens takes two away, and the step that reaches nothing removes the row", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 2);
+      expect(await step(captain.token, row, -1)).toMatchObject({ ok: true, quantity: 1, removed: false });
+      expect(await step(captain.token, row, -1)).toMatchObject({ ok: true, quantity: 0, removed: true });
+      expect(await quantityOf(row)).toBeUndefined();
+      expect(await step(captain.token, row, -1)).toEqual({ ok: false, reason: "not_found" }); // a third screen: already gone
+    });
+
+    it("a step that would take a row over the limit is refused and changes nothing", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 19);
+      expect(await step(captain.token, row, 1)).toMatchObject({ ok: true, quantity: 20 });
+      expect(await step(captain.token, row, 1)).toEqual({ ok: false, reason: "bad_quantity" });
+      expect(await quantityOf(row)).toEqual({ quantity: 20, version: 2 });
+    });
+
+    it("refuses a step that is not a whole number, is zero, is huge, or comes with a total", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 3);
+      for (const delta of [0, 0.5, 21, -21, Number.NaN]) {
+        expect(await step(captain.token, row, delta), String(delta)).toEqual({ ok: false, reason: "bad_quantity" });
+      }
+      expect(await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, delta: 1, quantity: 4 })).toEqual({ ok: false, reason: "bad_quantity" });
+      expect(await quantityOf(row)).toEqual({ quantity: 3, version: 1 });
+    });
+
+    it("keeps the rights: a guest cannot step the captain's row, and nothing changes while the first order waits for the owner", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const captainsRow = await add(captain.token, TEA, TEA_R, 1);
+      expect(await step(guestJoin.token, captainsRow, 1)).toEqual({ ok: false, reason: "not_allowed" });
+      expect((await quantityOf(captainsRow))!.quantity).toBe(1);
+      expect(await step("not-a-cookie", captainsRow, 1)).toEqual({ ok: false, reason: "not_a_member" });
+    });
+
+    it("a step moves the version, so a Send that reviewed the old row is refused", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await rowsOf(captain.token);
+      await step(captain.token, row, 1);
+      expect(await sendRound(captain.token, reviewed)).toEqual({ ok: false, reason: "list_changed" });
+      expect(await sendRound(captain.token, await rowsOf(captain.token))).toMatchObject({ ok: true });
+    });
+  });
+
+  // #119 (F13): the phone is told what it may do, by the server, instead of finding out from a refusal.
+  describe("what each phone may do, from the server (audit F13)", () => {
+    const view = async (token: string) => {
+      const v = await sessions.readMemberView(token);
+      if (v.state !== "member") throw new Error(`not a member: ${v.state}`);
+      return v;
+    };
+
+    it("the first order: only the captain may send, and nobody once it is with the owner", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      expect((await view(started.token)).status).toBe("draft");
+      expect((await view(started.token)).you.canSend).toBe(true);
+      await add(started.token, MOMO, MOMO_R, 1);
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      if (!sent.ok) throw new Error(sent.reason);
+      const waiting = await view(started.token);
+      expect(waiting.status).toBe("awaiting_staff");
+      expect(waiting.you.canSend).toBe(false); // the list is locked while the owner decides
+    });
+
+    it("an open table where anyone may send: the captain and a guest both may", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await settings("who_can_send = 'anyone'");
+      expect((await view(captain.token)).you.canSend).toBe(true);
+      expect((await view(guestJoin.token)).you.canSend).toBe(true);
+    });
+
+    it("an open table where only the captain may send: the captain may, a guest may not (and the server refuses the same send)", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await settings("who_can_send = 'captain'");
+      expect((await view(captain.token)).you.canSend).toBe(true);
+      expect((await view(guestJoin.token)).you.canSend).toBe(false);
+      await add(guestJoin.token, TEA, TEA_R, 1);
+      expect(await sendRound(guestJoin.token, await rowsOf(guestJoin.token))).toEqual({ ok: false, reason: "not_captain" });
+      // the view and the refusal are one rule: switching the setting back gives the guest both the button and the send
+      await settings("who_can_send = 'anyone'");
+      expect((await view(guestJoin.token)).you.canSend).toBe(true);
+      expect(await sendRound(guestJoin.token, await rowsOf(guestJoin.token))).toMatchObject({ ok: true });
+    });
+
+    it("a row can be changed by the guest who added it and by the captain, and by nobody while the list is locked", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      await add(captain.token, MOMO, MOMO_R, 1);
+      await add(guestJoin.token, TEA, TEA_R, 1);
+      const byName = (rows: Array<{ itemName: string; mine: boolean; canEdit: boolean }>) => Object.fromEntries(rows.map((r) => [r.itemName, r]));
+      const asCaptain = byName((await basket.readBasket(captain.token))!.rows);
+      expect(asCaptain["Pork Momo"]).toMatchObject({ mine: true, canEdit: true });
+      expect(asCaptain["Suja"]).toMatchObject({ mine: false, canEdit: true }); // the captain may change any row
+      const asGuest = byName((await basket.readBasket(guestJoin.token))!.rows);
+      expect(asGuest["Suja"]).toMatchObject({ mine: true, canEdit: true });
+      expect(asGuest["Pork Momo"]).toMatchObject({ mine: false, canEdit: false }); // the captain's row is not the guest's to change
+      // and the server refuses what the flag says (the same rule on both sides)
+      const captainsRow = (await basket.readBasket(captain.token))!.rows.find((r) => r.itemName === "Pork Momo")!;
+      expect(await basket.updateBasketRow({ cookieToken: guestJoin.token, rowId: captainsRow.id, quantity: 5 })).toEqual({ ok: false, reason: "not_allowed" });
+    });
+
+    it("while the first order waits for the owner nothing on the list can be changed", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, MOMO, MOMO_R, 1);
+      await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      const rows = (await basket.readBasket(started.token))!;
+      expect(rows.locked).toBe(true);
+      expect(rows.rows.every((r) => !r.canEdit)).toBe(true);
+    });
+  });
+
+  // #121 (F04): a phone whose "add" got no answer asks again with the same key, and the dish is on the list once.
+  describe("adding a dish with a request key (audit F04)", () => {
+    const rowsInList = async () => (await db.query(`SELECT quantity FROM public.basket_items WHERE consumed_by_submission_id IS NULL`)).rows.length;
+    const addWith = (token: string, requestKey: string | null | undefined, over: { menuItemId?: string; sizeId?: string; quantity?: number } = {}) =>
+      basket.addToBasket({ cookieToken: token, menuItemId: over.menuItemId ?? TEA, sizeId: over.sizeId ?? TEA_R, quantity: over.quantity ?? 1, requestKey });
+
+    it("the same key again adds nothing and names the row it made", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      const first = await addWith(captain.token, "press-0000001");
+      const again = await addWith(captain.token, "press-0000001"); // the answer was lost, the phone asks again
+      expect(first).toMatchObject({ ok: true, replayed: false });
+      expect(again).toMatchObject({ ok: true, replayed: true });
+      expect(again.ok && first.ok && again.rowId).toBe(first.ok && first.rowId);
+      expect(await rowsInList()).toBe(before + 1);
+    });
+
+    it("two presses (two keys) are two portions, as before", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      await addWith(captain.token, "press-0000001");
+      await addWith(captain.token, "press-0000002");
+      expect(await rowsInList()).toBe(before + 2);
+    });
+
+    it("requests without a key (a page from before this) all add", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      await addWith(captain.token, undefined);
+      await addWith(captain.token, null);
+      expect(await rowsInList()).toBe(before + 2);
+    });
+
+    it("the same request six times at the same moment makes one row", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      const both = await Promise.all(Array.from({ length: 6 }, () => addWith(captain.token, "press-0000001")));
+      expect(both.every((r) => r.ok)).toBe(true);
+      expect(new Set(both.map((r) => (r.ok ? r.rowId : ""))).size).toBe(1);
+      expect(await rowsInList()).toBe(before + 1);
+    });
+
+    it("a key belongs to the device: another guest with the same key adds their own", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const before = await rowsInList();
+      await addWith(captain.token, "press-0000001");
+      const theirs = await addWith(guestJoin.token, "press-0000001");
+      expect(theirs).toMatchObject({ ok: true, replayed: false });
+      expect(await rowsInList()).toBe(before + 2);
+    });
+
+    it("a repeated request is answered even when the list has filled up since", async () => {
+      const { captain } = await openTable();
+      const first = await addWith(captain.token, "press-0000001");
+      while ((await rowsInList()) < basket.MAX_ROWS_IN_LIST) await addWith(captain.token, null);
+      expect(await addWith(captain.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
+      expect(await addWith(captain.token, "press-0000009")).toEqual({ ok: false, reason: "list_full" }); // a new press is still refused
+    });
+
+    // Review of #125: the record of a key must not depend on the row still being on the list.
+    it("a row removed by another phone stays removed when the lost add is retried", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const before = await rowsInList();
+      const first = await addWith(guestJoin.token, "press-0000001"); // the guest's answer is lost
+      expect(first.ok).toBe(true);
+      expect(await basket.removeBasketRow({ cookieToken: captain.token, rowId: first.ok ? first.rowId : "" })).toMatchObject({ ok: true });
+      expect(await rowsInList()).toBe(before);
+      const retry = await addWith(guestJoin.token, "press-0000001"); // the retry of the same press
+      expect(retry).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
+      expect(await rowsInList()).toBe(before); // the dish did not come back
+      // a new press is a new request and adds as usual
+      expect(await addWith(guestJoin.token, "press-0000002")).toMatchObject({ ok: true, replayed: false });
+      expect(await rowsInList()).toBe(before + 1);
+    });
+
+    // Review of #125, for the removal #124 added: a step down to nothing deletes the row, and the retry must not bring it back.
+    it("a row taken to nothing by a step stays removed when the lost add is retried", async () => {
+      const { captain } = await openTable();
+      const guestJoin = await guest(captain.token);
+      const before = await rowsInList();
+      const first = await addWith(guestJoin.token, "press-0000001"); // the guest's answer is lost
+      const rowId = first.ok ? first.rowId : "";
+      // the captain takes the one portion off with "one less", from another phone
+      expect(await basket.updateBasketRow({ cookieToken: captain.token, rowId, delta: -1 })).toMatchObject({ ok: true, removed: true });
+      expect(await rowsInList()).toBe(before);
+      expect(await addWith(guestJoin.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId });
+      expect(await rowsInList()).toBe(before); // the dish did not come back
+    });
+
+    it("the guest's own removal, from a second tab, is kept too", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      const first = await addWith(captain.token, "press-0000001");
+      await basket.removeBasketRow({ cookieToken: captain.token, rowId: first.ok ? first.rowId : "" });
+      await addWith(captain.token, "press-0000001");
+      expect(await rowsInList()).toBe(before);
+    });
+
+    it("a dish that was already sent is not added again by a late retry", async () => {
+      const { captain } = await openTable();
+      const first = await addWith(captain.token, "press-0000001");
+      expect(await sendRound(captain.token, await rowsOf(captain.token))).toMatchObject({ ok: true });
+      const lines = async () => (await db.query(`SELECT 1 FROM public.basket_items WHERE consumed_by_submission_id IS NULL`)).rows.length;
+      expect(await addWith(captain.token, "press-0000001")).toMatchObject({ ok: true, replayed: true, rowId: first.ok ? first.rowId : "" });
+      expect(await lines()).toBe(0);
+    });
+
+    it("refuses a key that is too short or too long, and adds nothing", async () => {
+      const { captain } = await openTable();
+      const before = await rowsInList();
+      for (const k of ["short", "x".repeat(65)]) expect(await addWith(captain.token, k), k).toEqual({ ok: false, reason: "bad_request_key" });
+      expect(await rowsInList()).toBe(before);
+    });
+
+    it("a key does not get past the other checks: not a member, an unavailable dish", async () => {
+      const { captain } = await openTable();
+      expect(await addWith("not-a-cookie", "press-0000001")).toEqual({ ok: false, reason: "not_a_member" });
+      expect(await addWith(captain.token, "press-0000002", { menuItemId: OTHER, sizeId: OTHER_R })).toEqual({ ok: false, reason: "dish_unavailable" });
+    });
+  });
+
+  // #121 (F06): the phone shows the price that will be charged: the tab's own rates when the table has a tab (that is
+  // what a send is billed at), the restaurant's current rates when it has none.
+  describe("the quote the customer sees (audit F06)", () => {
+    const orderTotal = async (orderId: string) => Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [orderId])).rows[0].total);
+
+    it("a running tab is quoted at its own rates, even after the restaurant changed its rates", async () => {
+      const { captain, orderId } = await openTable(); // the tab was opened at 5% GST and 10% service
+      await db.query(`UPDATE public.business_information SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [BIZ_A]);
+      await add(captain.token, TEA, TEA_R, 2); // 2 x 40
+      const view = (await basket.readBasket(captain.token))!;
+      expect(view.rates).toEqual({ gst: 5, service: 10 });
+      expect(view.total).toBe(basket.totalWithCharges(80, 5, 10)); // not 80
+      // and that is what the send bills: the tab grows by the quoted amount
+      const before = await orderTotal(orderId);
+      expect(await sendRound(captain.token, await rowsOf(captain.token))).toMatchObject({ ok: true });
+      expect(Math.round((await orderTotal(orderId) - before) * 100) / 100).toBe(view.total);
+    });
+
+    it("a table with no tab yet is quoted at the restaurant's current rates", async () => {
+      await db.query(`UPDATE public.business_information SET gst_rate = 7, service_charge_rate = 3 WHERE id = $1`, [BIZ_A]);
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, TEA, TEA_R, 1);
+      const view = (await basket.readBasket(started.token))!;
+      expect(view.rates).toEqual({ gst: 7, service: 3 });
+      expect(view.total).toBe(basket.totalWithCharges(40, 7, 3));
+    });
+
+    it("a tab at 0% is quoted at 0%, whatever the restaurant's rates are", async () => {
+      const { captain, orderId } = await openTable();
+      await db.query(`UPDATE public.orders SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [orderId]);
+      await add(captain.token, TEA, TEA_R, 1);
+      const view = (await basket.readBasket(captain.token))!;
+      expect(view.rates).toEqual({ gst: 0, service: 0 });
+      expect(view.total).toBe(40);
+    });
+
+    it("the rule itself: a pending tab's rates win, a paid or written-off one is not a tab any more", async () => {
+      const { orderId } = await openTable();
+      const { ratesFor } = await import("@/lib/sessions/rates");
+      await db.query(`UPDATE public.business_information SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [BIZ_A]);
+      expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 5, service: 10 }); // the pending tab's
+      await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
+      expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 0, service: 0 }); // the restaurant's now
+    });
+  });
+
+  // #121 (F06, second half): the phone sends the prices and charge rates it showed, and the send is refused when any of
+  // them is different now, so the guest agrees to what is billed. Individual changes can offset each other, so every
+  // price is compared, not just the total.
+  describe("sending only what the guest saw priced (audit F06)", () => {
+    const priceOf = async (id: string, price: number) => db.query(`UPDATE public.menu_item_sizes SET price = $1 WHERE id = $2`, [price, id]);
+    const submissions = async () => Number((await db.query(`SELECT count(*) AS n FROM public.order_submissions`)).rows[0].n);
+    const reviewedRows = async (token: string) => (await basket.readBasket(token))!.rows.map((r) => ({ id: r.id, version: r.version, unitPrice: r.unitPrice }));
+    const ratesOf = async (token: string) => (await basket.readBasket(token))!.rates;
+    const send = (token: string, rows: Array<{ id: string; version: number; unitPrice?: number }>, rates?: { gst: number; service: number }, k = key()) =>
+      rounds.sendRound({ cookieToken: token, rows, clientRequestId: k, rates } as Parameters<typeof rounds.sendRound>[0]);
+
+    it("sends when the prices and the rates are what the guest saw", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 2);
+      expect(await send(captain.token, await reviewedRows(captain.token), await ratesOf(captain.token))).toMatchObject({ ok: true, status: "placed" });
+    });
+
+    it("refuses a dish whose price changed after the guest looked, and sends nothing", async () => {
+      const { captain } = await openTable();
+      const row = await add(captain.token, TEA, TEA_R, 2);
+      const reviewed = await reviewedRows(captain.token);
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 55); // was 40
+      const before = await submissions();
+      const result = await send(captain.token, reviewed, rates);
+      expect(result).toMatchObject({ ok: false, reason: "price_changed", changes: [{ rowId: row, was: 40, now: 55 }] });
+      expect(await submissions()).toBe(before);
+      expect((await rowsOf(captain.token)).map((r) => r.id)).toEqual([row]); // still on the list, not taken
+      // looking again and sending what is shown now goes through, at the new price
+      expect(await send(captain.token, await reviewedRows(captain.token), await ratesOf(captain.token))).toMatchObject({ ok: true });
+      expect((await db.query(`SELECT unit_price::float8 AS p FROM public.order_items WHERE item_name = 'Suja'`)).rows.map((r) => r.p)).toEqual([55]);
+    });
+
+    it("refuses when one price went up and another went down by the same amount (the total is the same)", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1); // 40
+      await add(captain.token, MOMO, MOMO_R, 1); // 100
+      const reviewed = await reviewedRows(captain.token);
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 50); // +10
+      await priceOf(MOMO_R, 90); // -10: the subtotal is unchanged
+      const result = await send(captain.token, reviewed, rates);
+      expect(result).toMatchObject({ ok: false, reason: "price_changed" });
+      expect((result as { changes: unknown[] }).changes).toHaveLength(2);
+    });
+
+    it("refuses when the tax or service charge is not what the guest saw", async () => {
+      const { captain, orderId } = await openTable(); // the tab is at 5% and 10%
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token);
+      const result = await send(captain.token, reviewed, { gst: 0, service: 0 }); // the phone showed no charges
+      expect(result).toMatchObject({ ok: false, reason: "price_changed", ratesChanged: true });
+      // and the other way round: the tab's rates changed under the guest
+      await db.query(`UPDATE public.orders SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [orderId]);
+      expect(await send(captain.token, reviewed, { gst: 5, service: 10 })).toMatchObject({ ok: false, reason: "price_changed", ratesChanged: true });
+    });
+
+    it("a page from before this (no prices, no rates) still sends, as it always did", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token);
+      await priceOf(TEA_R, 70);
+      expect(await send(captain.token, reviewed.map(({ id, version }) => ({ id, version })))).toMatchObject({ ok: true });
+    });
+
+    it("a retry of a send that went through is answered even though the price moved afterwards", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token);
+      const rates = await ratesOf(captain.token);
+      const k = key();
+      expect(await send(captain.token, reviewed, rates, k)).toMatchObject({ ok: true, replayed: false });
+      await priceOf(TEA_R, 99);
+      expect(await send(captain.token, reviewed, rates, k)).toMatchObject({ ok: true, replayed: true });
+    });
+
+    // Review of the first version of this change: the check read the menu a second time, so a price that moved between the
+    // two reads could be consented to at one value and billed at another. The send must compare with the lines it bills.
+    it("a menu price that moves back between reading the lines and checking them is not consented to at the old value", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(captain.token); // Suja at 40
+      const rates = await ratesOf(captain.token);
+      await priceOf(TEA_R, 55); // the send reads 55 into the line it is about to bill ...
+      // ... and an independent connection moves the price back to 40 just before the check. The check is whichever query
+      // comes first after the lines were read: the rates (this design) or a second read of the menu price (the old one).
+      const original = pg.Client.prototype.query;
+      let flipped = 0;
+      const spy = vi.spyOn(pg.Client.prototype, "query").mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+        const text = typeof args[0] === "string" ? args[0] : ((args[0] as { text?: string } | undefined)?.text ?? "");
+        if (flipped === 0 && (/FOR SHARE OF bi/.test(text) || /SELECT price::float8 AS price FROM public.menu_item_sizes/.test(text))) {
+          flipped++;
+          return (async () => {
+            await db.query(`UPDATE public.menu_item_sizes SET price = 40 WHERE id = $1`, [TEA_R]);
+            return (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+          })() as never;
+        }
+        return (original as (...a: unknown[]) => unknown).apply(this, args) as never;
+      });
+      let result;
+      try {
+        result = await send(captain.token, reviewed, rates);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(flipped).toBe(1);
+      const billed = (await db.query(`SELECT unit_price::float8 AS p FROM public.order_items WHERE item_name = 'Suja'`)).rows.map((r) => r.p);
+      // refused, or billed at exactly the 40 that was consented to: never billed at 55 under a consent for 40
+      if (result.ok) expect(billed).toEqual([40]);
+      else expect(result).toMatchObject({ reason: "price_changed" });
+      expect(billed).not.toContain(55);
+    });
+
+    it("the first order is held to it too: a price that changed since the captain looked is refused", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T2, nickname: "Pema" });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, TEA, TEA_R, 1);
+      const reviewed = await reviewedRows(started.token);
+      const rates = await ratesOf(started.token);
+      await priceOf(TEA_R, 45);
+      const refused = await first.sendFirstOrder({ cookieToken: started.token, rows: reviewed, clientRequestId: key(), rates } as Parameters<typeof first.sendFirstOrder>[0]);
+      expect(refused).toMatchObject({ ok: false, reason: "price_changed", changes: [{ was: 40, now: 45 }] });
+      const again = await first.sendFirstOrder({ cookieToken: started.token, rows: await reviewedRows(started.token), clientRequestId: key(), rates: await ratesOf(started.token) } as Parameters<typeof first.sendFirstOrder>[0]);
+      expect(again.ok).toBe(true);
     });
   });
 

@@ -4,20 +4,51 @@
 
 export type ApiResult = { ok: boolean; status: number; reason?: string } & Record<string, unknown>;
 
-export async function callApi(path: string, method: "GET" | "POST" | "PATCH" | "DELETE", body?: unknown, tableId?: string): Promise<ApiResult> {
+/** How long a request may wait for its answer. A request with no answer would hold the guest's later changes behind it. */
+export const REQUEST_TIMEOUT_MS = 20_000;
+
+export async function callApi(
+  path: string,
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  body?: unknown,
+  tableId?: string,
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
+): Promise<ApiResult> {
+  // The answer is waited for only so long (audit F12): a connection that stays open and never answers must not
+  // freeze the screen. The caller is told "timeout", which, like a dropped connection, means nothing was decided:
+  // the request may still have reached the server, and the calls that matter (add, send) are repeated with the same
+  // key, so a repeat cannot do it twice. The wait is raced against the clock, so it ends even if the browser's abort
+  // does not reach a body that is still arriving.
+  const controller = new AbortController();
+  const timedOut: ApiResult = { ok: false, status: 0, reason: "timeout" };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clock = new Promise<ApiResult>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(timedOut);
+    }, timeoutMs);
+  });
+  const request = async (): Promise<ApiResult> => {
+    try {
+      const response = await fetch(path, {
+        method,
+        cache: "no-store",
+        signal: controller.signal,
+        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      const ok = response.ok && json.ok !== false;
+      return { ...json, ok, status: response.status, reason: ok ? undefined : String(json.reason ?? "unavailable") };
+    } catch {
+      // Offline or the server could not be reached: nothing was decided. (An abort by the clock is answered by the clock.)
+      return { ok: false, status: 0, reason: "unavailable" };
+    }
+  };
   try {
-    const response = await fetch(path, {
-      method,
-      cache: "no-store",
-      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-    const ok = response.ok && json.ok !== false;
-    return { ...json, ok, status: response.status, reason: ok ? undefined : String(json.reason ?? "unavailable") };
-  } catch {
-    // Offline or the server could not be reached: nothing was decided.
-    return { ok: false, status: 0, reason: "unavailable" };
+    return await Promise.race([request(), clock]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -46,6 +77,7 @@ const WORDS: Record<string, string> = {
   already_answered: "That was already answered.",
   busy: "The table is busy. Please try again.",
   unavailable: "We could not reach the server. Please try again.",
+  timeout: "That is taking too long. Please check your connection and try again.",
 };
 
 export const explain = (reason: string | undefined): string =>
@@ -61,6 +93,7 @@ const SEND_WORDS: Record<string, string> = {
   not_open: "The owner has not opened this table yet. Please wait for them to confirm.",
   not_captain: "Only the person who started this order can send it.",
   list_changed: "The list changed while you were looking. Please check it and send again.",
+  price_changed: "A price changed while you were looking. Please check your list and send again.",
   already_sent: "Those dishes were already sent.",
   bad_lines: "Some dishes are not available any more. Please remove them and send again.",
   key_reused: "Something changed with this send. Please check the list and send again.",
@@ -85,6 +118,27 @@ export const sendWords = (reason: string | undefined): string => (reason && SEND
 export const takeBackWords = (reason: string | undefined): string =>
   (reason && TAKE_BACK_WORDS[reason]) || explain(reason);
 
+/**
+ * Said under the list to a phone that may not press Send (audit F13): who does, and what happens to its dishes.
+ * `firstOrder` is the table's first send (the owner then confirms it); after that it is the restaurant's choice.
+ */
+export function whoSendsWords(captainName: string | null, firstOrder: boolean): string {
+  const who = captainName?.trim() || "The person who started this order";
+  return firstOrder
+    ? `${who} sends the first order. Add your dishes and they will go with it.`
+    : `${who} sends the orders at this table. Add your dishes and they will go with the next one.`;
+}
+
+/** What each number on the list is the total of (audit F13): the guest's own, what the next send will send, what the table owes. */
+export const SCOPE_WORDS = {
+  yours: "Your quantity",
+  thisRound: "this round",
+  tableBill: "Table bill so far",
+} as const;
+
+/** "3 items this round": the count of everything on the shared list, which is what Send sends. */
+export const itemsThisRound = (count: number): string => `${count === 1 ? "1 item" : `${count} items`} ${SCOPE_WORDS.thisRound}`;
+
 /** What a sent line is called on the screen (plan 8.1). */
 export const STATUS_WORDS = {
   waiting: "Waiting for staff",
@@ -93,34 +147,6 @@ export const STATUS_WORDS = {
   ready: "Ready",
   served: "Served",
 } as const;
-
-/** The list rows a send names: those that can still be ordered. Dishes that sold out stay on the list. */
-export function rowsToSend<T extends { id: string; version: number; available: boolean }>(
-  rows: T[],
-): Array<{ id: string; version: number }> {
-  return rows.filter((r) => r.available).map((r) => ({ id: r.id, version: r.version }));
-}
-
-export type RequestKey = { signature: string; id: string };
-
-const newRequestId = (): string =>
-  typeof crypto !== "undefined" && "randomUUID" in crypto
-    ? crypto.randomUUID()
-    : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-
-/** The key that makes a send safe to repeat: kept while the same rows are sent again (a lost answer, a
- *  retry), new as soon as the rows or their versions differ, so one key never names two different sends. */
-export function nextRequestKey(
-  previous: RequestKey | null,
-  rows: Array<{ id: string; version: number }>,
-  makeId: () => string = newRequestId,
-): RequestKey {
-  const signature = rows
-    .map((r) => `${r.id}:${r.version}`)
-    .sort()
-    .join("|");
-  return previous && previous.signature === signature ? previous : { signature, id: makeId() };
-}
 
 /** Defense in depth: only display membership for the table whose menu is on screen. */
 export function isAtTable<V extends { state: string }>(view: V | null | undefined, tableId: string): boolean {

@@ -3,6 +3,7 @@
 // only to the people at the table, from the member record; a row stores no name.
 
 import { pool, withTransaction } from "@/lib/db";
+import { ratesFor, type Rates } from "@/lib/sessions/rates";
 import { resolveMember, audit, type Db } from "@/lib/sessions/service";
 
 export const MAX_ROWS_IN_LIST = 30;
@@ -18,7 +19,8 @@ export type BasketError =
   | "list_full"
   | "not_found"
   | "not_allowed"
-  | "row_changed";
+  | "row_changed"
+  | "bad_request_key";
 
 type Result<T = object> = ({ ok: true } & T) | { ok: false; reason: BasketError };
 
@@ -42,20 +44,39 @@ export async function dishIsOrderable(db: Db, businessId: string, menuItemId: st
   return rows.length > 0;
 }
 
+// `requestKey` (audit F04, issue #121): made up by the phone for one press of Add and sent again if the answer was lost.
+// A key this device has already used is answered with the row that request made, so a repeated request adds the dish
+// once. The record of the key (basket_add_requests) outlives the row: if the row was removed meanwhile (the captain, a
+// second tab), the retry still adds nothing and the dish stays off the list. Without a key (a page from before this)
+// every request adds.
 export async function addToBasket(input: {
   cookieToken: string | undefined;
   menuItemId: string;
   sizeId: string;
   quantity: number;
   note?: string | null;
-}): Promise<Result<{ rowId: string }>> {
+  requestKey?: string | null;
+}): Promise<Result<{ rowId: string; replayed: boolean }>> {
   if (!validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
   const note = cleanNote(input.note);
   if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
+  const requestKey = input.requestKey ?? null;
+  if (requestKey !== null && (requestKey.length < 8 || requestKey.length > 64)) return { ok: false, reason: "bad_request_key" };
 
   return withTransaction(async (db) => {
     const member = await resolveMember(db, input.cookieToken);
     if (!member) return { ok: false, reason: "not_a_member" } as const;
+    // An add this device already made with this key: say so, and add nothing, even if its row is gone by now. Checked
+    // before the other limits, because that request was already answered. Two requests with one key at the same
+    // moment take turns (resolveMember holds the session row), so the second one finds the first one's record; the
+    // primary key is the backstop.
+    if (requestKey !== null) {
+      const known = await db.query<{ row_id: string }>(
+        `SELECT row_id FROM public.basket_add_requests WHERE device_id = $1 AND client_request_id = $2`,
+        [member.device.id, requestKey],
+      );
+      if (known.rows[0]) return { ok: true, rowId: known.rows[0].row_id, replayed: true } as const;
+    }
     // While the first order waits for the owner, nothing is added: the owner is deciding on this content.
     if (member.session.status === "awaiting_staff") return { ok: false, reason: "list_locked" } as const;
     if (!(await dishIsOrderable(db, member.session.businessId, input.menuItemId, input.sizeId))) {
@@ -73,8 +94,15 @@ export async function addToBasket(input: {
        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
       [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note],
     );
+    if (requestKey !== null) {
+      await db.query(`INSERT INTO public.basket_add_requests (device_id, client_request_id, row_id) VALUES ($1, $2, $3)`, [
+        member.device.id,
+        requestKey,
+        row.rows[0].id,
+      ]);
+    }
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [member.session.id]);
-    return { ok: true, rowId: row.rows[0].id } as const;
+    return { ok: true, rowId: row.rows[0].id, replayed: false } as const;
   });
 }
 
@@ -83,8 +111,8 @@ async function ownRowOrCaptain(db: Db, cookieToken: string | undefined, rowId: s
   const member = await resolveMember(db, cookieToken);
   if (!member) return { ok: false as const, reason: "not_a_member" as const };
   if (member.session.status === "awaiting_staff") return { ok: false as const, reason: "list_locked" as const };
-  const { rows } = await db.query<{ id: string; device_id: string; version: number }>(
-    `SELECT id, device_id, version FROM public.basket_items
+  const { rows } = await db.query<{ id: string; device_id: string; version: number; quantity: number }>(
+    `SELECT id, device_id, version, quantity FROM public.basket_items
       WHERE id = $1 AND session_id = $2 AND consumed_by_submission_id IS NULL FOR UPDATE`,
     [rowId, member.session.id],
   );
@@ -94,30 +122,48 @@ async function ownRowOrCaptain(db: Db, cookieToken: string | undefined, rowId: s
   return { ok: true as const, member, row };
 }
 
+// A quantity is changed by a step (audit F03, issue #121): "one more", "one less". The screen sends the step it saw the
+// guest take, not the total it computed from its own, possibly old, copy of the row, so two screens that each press
+// "one more" make two more. The step is applied here, under the row's lock, to the quantity the row has now. A step
+// that takes the row to nothing removes it. `quantity` (an absolute total) still works for a page from before this.
 export async function updateBasketRow(input: {
   cookieToken: string | undefined;
   rowId: string;
   quantity?: number;
+  delta?: number;
   note?: string | null;
-}): Promise<Result<{ version: number }>> {
+}): Promise<Result<{ version: number; quantity: number; removed: boolean }>> {
   if (input.quantity !== undefined && !validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
+  if (input.delta !== undefined && (!Number.isInteger(input.delta) || input.delta === 0 || Math.abs(input.delta) > MAX_QUANTITY)) {
+    return { ok: false, reason: "bad_quantity" };
+  }
+  if (input.delta !== undefined && input.quantity !== undefined) return { ok: false, reason: "bad_quantity" };
   const note = input.note === undefined ? undefined : cleanNote(input.note);
   if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
 
   return withTransaction(async (db) => {
     const found = await ownRowOrCaptain(db, input.cookieToken, input.rowId);
     if (!found.ok) return { ok: false, reason: found.reason } as const;
+    // The total the step leads to, from the row as it is NOW (the row is locked): the step, not the screen's copy.
+    const next = input.delta !== undefined ? found.row.quantity + input.delta : (input.quantity ?? found.row.quantity);
+    if (next > MAX_QUANTITY) return { ok: false, reason: "bad_quantity" } as const;
+    if (next <= 0) {
+      await db.query(`DELETE FROM public.basket_items WHERE id = $1`, [input.rowId]);
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
+      await audit(db, { businessId: found.member.session.businessId, sessionId: found.member.session.id, deviceId: found.member.device.id, kind: "basket_removed" });
+      return { ok: true, version: found.row.version, quantity: 0, removed: true } as const;
+    }
     // The version moves on every change, so a Send that reviewed the old row is refused (plan 14.3).
     const updated = await db.query<{ version: number }>(
       `UPDATE public.basket_items
-          SET quantity = coalesce($2, quantity),
+          SET quantity = $2,
               note = CASE WHEN $3::boolean THEN $4 ELSE note END,
               version = version + 1, updated_at = now()
         WHERE id = $1 RETURNING version`,
-      [input.rowId, input.quantity ?? null, note !== undefined, note ?? null],
+      [input.rowId, next, note !== undefined, note ?? null],
     );
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
-    return { ok: true, version: updated.rows[0].version } as const;
+    return { ok: true, version: updated.rows[0].version, quantity: next, removed: false } as const;
   });
 }
 
@@ -145,6 +191,9 @@ export type BasketRow = {
   // who added it: the number for everyone, the name only because the reader is at the table
   addedBy: { guestNumber: number; nickname: string | null };
   mine: boolean;
+  // whether this phone may change or remove the row: its own, or any as the captain, and not while the list is locked
+  // (audit F13). The server checks the same rule when the change arrives.
+  canEdit: boolean;
   available: boolean;
 };
 
@@ -152,7 +201,9 @@ export type BasketView = {
   locked: boolean;
   rows: BasketRow[];
   subtotal: number;
-  total: number; // with the restaurant's tax and service charge
+  total: number; // with the charges below
+  /** The rates the next send is billed at: the tab's own when the table has one, else the restaurant's now (audit F06). */
+  rates: Rates;
 };
 
 export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate: number) =>
@@ -181,13 +232,13 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       ORDER BY b.created_at, b.id`,
     [member.session.id],
   );
-  const rates = await pool.query<{ gst_rate: number; service_charge_rate: number }>(
-    `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
-    [member.session.businessId],
-  );
+  // The same rates a send uses (not the restaurant's current ones when the table has a running tab), so the total shown
+  // here is the amount the tab grows by.
+  const rates = await ratesFor(pool, member.session.businessId, member.session.tableId);
   const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
+  const locked = member.session.status === "awaiting_staff";
   return {
-    locked: member.session.status === "awaiting_staff",
+    locked,
     rows: rows.map((r) => ({
       id: r.id,
       version: r.version,
@@ -200,9 +251,11 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       note: r.note,
       addedBy: { guestNumber: r.guest_number, nickname: r.nickname },
       mine: r.device_id === member.device.id,
+      canEdit: !locked && (r.device_id === member.device.id || member.device.role === "captain"),
       available: r.available,
     })),
     subtotal,
-    total: totalWithCharges(subtotal, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0),
+    total: totalWithCharges(subtotal, rates.gst, rates.service),
+    rates,
   };
 }

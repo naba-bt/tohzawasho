@@ -34,12 +34,14 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: ${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
         run: |
           missing=""
           [ -n "$SSH_HOST" ] || missing="$missing SSH_HOST"
           [ -n "$SSH_USER" ] || missing="$missing SSH_USER"
           [ -n "$SSH_PRIVATE_KEY" ] || missing="$missing SSH_PRIVATE_KEY"
           [ -n "$SSH_KNOWN_HOSTS" ] || missing="$missing SSH_KNOWN_HOSTS"
+          [ -n "$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY" ] || missing="$missing NEXT_SERVER_ACTIONS_ENCRYPTION_KEY"
           if [ -n "$missing" ]; then
             echo "::error::Missing repository secrets:$missing"
             exit 1
@@ -129,6 +131,8 @@ jobs:
           build-args: |
             NEXT_PUBLIC_APP_URL=${{ steps.urls.outputs.app_url }}
             NEXT_PUBLIC_STORAGE_BASE_URL=${{ steps.urls.outputs.storage_url }}
+            NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+            NEXT_DEPLOYMENT_ID=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

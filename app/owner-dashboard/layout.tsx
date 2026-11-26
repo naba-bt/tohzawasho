@@ -3,6 +3,7 @@ import React from "react";
 import type { Metadata, Viewport } from "next";
 import { AppSidebar } from "@/components/owner-nav/app-sidebar";
 import { Breadcrumbs } from "@/components/breadcrumbs";
+import UpdateNotice from "@/components/staff/UpdateNotice";
 import { Separator } from "@/components/ui/separator";
 import {
   SidebarInset,
@@ -37,6 +38,7 @@ export const dynamic = "force-dynamic";
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
+      <UpdateNotice />
       <AppSidebar className="bg-background" />
       <SidebarInset>
         <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12">

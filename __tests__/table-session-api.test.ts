@@ -5,12 +5,13 @@ import {
   groupByPerson,
   isAtTable,
   lineToStep,
-  nextRequestKey,
   personName,
   resumeHere,
-  rowsToSend,
   sendWords,
   shortName,
+  SCOPE_WORDS,
+  itemsThisRound,
+  whoSendsWords,
   takeBackWords,
 } from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
@@ -131,44 +132,6 @@ describe("resumeHere", () => {
 });
 
 describe("sending", () => {
-  it("names only the rows that can still be ordered, with the versions the guest reviewed", () => {
-    const rows = [
-      { id: "a", version: 3, available: true },
-      { id: "b", version: 1, available: false },
-      { id: "c", version: 7, available: true },
-    ];
-    expect(rowsToSend(rows)).toEqual([
-      { id: "a", version: 3 },
-      { id: "c", version: 7 },
-    ]);
-    expect(rowsToSend([{ id: "b", version: 1, available: false }])).toEqual([]);
-  });
-
-  it("keeps the request key while the same rows are sent again, so a retry is safe", () => {
-    const rows = [
-      { id: "a", version: 3 },
-      { id: "c", version: 7 },
-    ];
-    let n = 0;
-    const make = () => `key-${++n}`;
-    const first = nextRequestKey(null, rows, make);
-    const again = nextRequestKey(first, [...rows].reverse(), make); // the same rows in another order
-    expect(again).toBe(first);
-    expect(n).toBe(1);
-  });
-
-  it("makes a new key as soon as a row, or its version, differs: one key never names two sends", () => {
-    const first = nextRequestKey(null, [{ id: "a", version: 3 }], () => "one");
-    expect(nextRequestKey(first, [{ id: "a", version: 4 }], () => "two").id).toBe("two");
-    expect(nextRequestKey(first, [{ id: "a", version: 3 }, { id: "b", version: 1 }], () => "three").id).toBe("three");
-  });
-
-  it("gives a key the server accepts (8 to 64 characters)", () => {
-    const { id } = nextRequestKey(null, [{ id: "a", version: 1 }]);
-    expect(id.length).toBeGreaterThanOrEqual(8);
-    expect(id.length).toBeLessThanOrEqual(64);
-  });
-
   it("has plain words for what a send, an undo or a cancel can be refused with", () => {
     const sendReasons = [
       "nothing_to_send", "already_waiting", "table_open", "not_open", "not_captain", "list_changed", "already_sent",
@@ -184,5 +147,21 @@ describe("sending", () => {
   it("says 'waiting for staff' for a line the owner has not accepted yet", () => {
     expect(STATUS_WORDS.waiting).toBe("Waiting for staff");
     expect(STATUS_WORDS.sent).toBe("Sent");
+  });
+});
+
+describe("saying who sends, and what each number is (audit F13)", () => {
+  it("tells a phone that may not send who does, and what happens to its dishes", () => {
+    expect(whoSendsWords("Pema", true)).toBe("Pema sends the first order. Add your dishes and they will go with it.");
+    expect(whoSendsWords("Pema", false)).toBe("Pema sends the orders at this table. Add your dishes and they will go with the next one.");
+    expect(whoSendsWords(null, true)).toMatch(/^The person who started this order sends the first order/);
+    expect(whoSendsWords("  ", false)).toMatch(/^The person who started this order sends the orders at this table/);
+  });
+
+  it("names the scope of the three numbers", () => {
+    expect(SCOPE_WORDS.yours).toBe("Your quantity");
+    expect(SCOPE_WORDS.tableBill).toBe("Table bill so far");
+    expect(itemsThisRound(1)).toBe("1 item this round");
+    expect(itemsThisRound(4)).toBe("4 items this round");
   });
 });

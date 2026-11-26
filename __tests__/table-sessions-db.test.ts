@@ -186,7 +186,7 @@ suite("table sessions (real database)", () => {
 
       const view = await svc.readMemberView(captain.token);
       if (view.state !== "member") throw new Error("captain should be a member");
-      expect(view.you).toEqual({ guestNumber: 1, nickname: "Pema", isCaptain: true });
+      expect(view.you).toEqual({ guestNumber: 1, nickname: "Pema", isCaptain: true, canSend: true }); // the captain may send the first order
       expect(view.members).toEqual([{ guestNumber: 1, nickname: "Pema", isCaptain: true }]);
       expect(view.joinRequests.map((r) => [r.guestNumber, r.nickname])).toEqual([[2, "Dorji"], [3, "Karma"]]);
     });

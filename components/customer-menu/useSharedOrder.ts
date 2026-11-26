@@ -11,24 +11,25 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import type { BasketRow, BasketView } from "@/lib/sessions/basket";
+import type { BasketRow } from "@/lib/sessions/basket";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
 import {
   callApi as requestApi,
   explain,
   isAtTable,
-  nextRequestKey,
   resumeHere,
-  rowsToSend,
-  sendWords,
   takeBackWords,
-  type RequestKey,
 } from "./tableSessionApi";
+import { addDish, newRequestKey } from "./addFlow";
+import { browserDishStore, clearPending, dishFate, loadPending, savePending, settleAfterAdd } from "./pendingDish";
+import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
-type Pending = { itemId: string; size: string | null; qty: number; note: string | null };
+// `key` is the add request's key, made when the dish is tapped and kept with it: a repeat of the same add after a
+// reload or a lost answer cannot put the dish on the list twice.
+type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string };
 
 /** The question the screen is asking this guest, or null. */
 export type Gate = "name" | "join" | "waiting" | "declined" | null;
@@ -84,14 +85,33 @@ export function useSharedOrder(
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const sendingRef = useRef(false);
-  // The key of the send in flight or last tried: the same rows sent again (a lost answer) use the same key.
-  const sendKey = useRef<RequestKey | null>(null);
+  // Some dishes cannot be ordered: the guest is asked whether to send the others.
+  const [sendChoice, setSendChoice] = useState<{ sendable: number; unavailable: number } | null>(null);
+  // The key of a send whose answer was lost is kept here until the server says what became of it.
+  const storage = useMemo(() => browserSendStorage(tableId), [tableId]);
+  const [unsettled, setUnsettled] = useState(() => hasUnsettledSend(storage));
   const pending = useRef<Pending | null>(null);
+  // The dish tapped before admission is also kept in this tab's session storage, so a reload while the guest waits for
+  // the owner does not lose it (audit F12). `holdDish(null)` forgets it in both places. When it is handed over to be added,
+  // only the copy in memory goes: the stored one stays until the add's outcome is known (settleAfterAdd).
+  const holdDish = useCallback(
+    (dish: Pending | null) => {
+      pending.current = dish;
+      if (dish) savePending(browserDishStore(), tableId, { ...dish, at: Date.now() });
+      else clearPending(browserDishStore(), tableId);
+    },
+    [tableId],
+  );
+  useEffect(() => {
+    // Restored once per table when the page opens. The first answer from the server then decides what becomes of it.
+    const kept = loadPending(browserDishStore(), tableId, Date.now());
+    if (kept && !pending.current) pending.current = { itemId: kept.itemId, size: kept.size, qty: kept.qty, note: kept.note, key: kept.key };
+  }, [tableId]);
   const tmpCount = useRef(0);
   // Rows shown before the server gave them an id, and the id it gave.
   const realIds = useRef(new Map<string, string>());
 
-  const addNowRef = useRef<(p: Pending) => void>(() => {});
+  const addNowRef = useRef<(p: Pending, handOff?: boolean) => void>(() => {});
   // The same rows as `overlay`, readable straight away by a second tap that comes before the next render.
   const overlayRef = useRef<{ base: SessionSnapshot | null; rows: BasketRow[] } | null>(null);
 
@@ -115,10 +135,13 @@ export function useSharedOrder(
         toast("We could not confirm your table. Please ask the owner.", { duration: 8000 });
       }
     }
-    if (isAtTable(after.view, tableId) && pending.current) {
-      const p = pending.current;
-      pending.current = null;
-      addNowRef.current(p);
+    if (pending.current) {
+      const fate = dishFate(after, tableId, before === null);
+      if (fate === "add") {
+        const p = pending.current;
+        pending.current = null; // not added twice by the next answer; the stored copy waits for the outcome
+        addNowRef.current(p, true);
+      } else if (fate === "forget") holdDish(null);
     }
   });
 
@@ -144,7 +167,7 @@ export function useSharedOrder(
     overlayRef.current = { base: snapshotRef.current, rows: next };
     setOverlay(overlayRef.current);
     setSendError(null); // a changed list is a new question for Send
-
+    setSendChoice(null);
   };
   const tell = (reason: string | undefined) => toast.error(explain(reason));
 
@@ -159,21 +182,25 @@ export function useSharedOrder(
     return false;
   };
 
-  const changeQty = (id: string, qty: number) => {
+  // `removeAll`: take the whole row off the list ("Clear"), whatever its quantity is by now. Otherwise the change is a
+  // STEP from what this phone shows (audit F03): "one more" asks the server for one more of what it has now, so two
+  // screens that each press it make two more, instead of the second one setting the total it worked out from an old copy.
+  const changeQty = (id: string, qty: number, removeAll = false) => {
     if (refused()) return;
     const rowsNow = currentRows();
     const row = rowsNow.find((r) => r.id === id);
     if (!row) return;
     const quantity = Math.min(MAX_QTY, Math.floor(qty));
-    if (quantity === row.quantity) return;
+    if (quantity === row.quantity && !removeAll) return;
     showRows(quantity <= 0 ? rowsNow.filter((r) => r.id !== id) : rowsNow.map((r) => (r.id === id ? { ...r, quantity } : r)));
+    const step = Math.max(-MAX_QTY, Math.min(MAX_QTY, quantity - row.quantity));
     void run(async () => {
       const real = realIds.current.get(id) ?? id;
       if (real.startsWith("tmp-")) return; // its own add did not go through
       const result =
-        quantity <= 0
+        removeAll
           ? await callApi(`/api/table-session/basket/${real}`, "DELETE")
-          : await callApi(`/api/table-session/basket/${real}`, "PATCH", { quantity });
+          : await callApi(`/api/table-session/basket/${real}`, "PATCH", { delta: step });
       if (!result.ok && result.reason !== "not_found") tell(result.reason);
     });
   };
@@ -196,20 +223,27 @@ export function useSharedOrder(
     return true;
   };
 
-  const addNow = (p: Pending) => {
+  // `handOff`: a dish kept from before the guest was let in. It is always added with its own key (never turned into "one
+  // more" on a line that is already there), so that repeating it after a reload or a lost answer cannot add it twice.
+  const addNow = (p: Pending, handOff = false) => {
     const now = hereNow();
     if (!now || now.view.state !== "member") return;
-    if (now.basket?.locked) return tell("list_locked");
+    // A refusal that does not depend on the connection ends the dish's story; the guest is told, so it is forgotten.
+    const refuse = (reason: string) => {
+      if (handOff) clearPending(browserDishStore(), tableId);
+      tell(reason);
+    };
+    if (now.basket?.locked) return refuse("list_locked");
     const item = itemsById.get(p.itemId);
     const sizeName = p.size ?? item?.sizes[0];
     const sizeId = item && sizeName ? item.sizeIds?.[sizeName.toLowerCase()] : undefined;
-    if (!item || !sizeName || !sizeId) return tell("dish_unavailable");
+    if (!item || !sizeName || !sizeId) return refuse("dish_unavailable");
     const note = cleanNote(p.note);
     const rowsNow = currentRows();
     // The same dish, size and note again is one more on the guest's own line, not a new row.
-    const same = rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note);
+    const same = handOff ? undefined : rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note);
     if (same) return changeQty(same.id, same.quantity + p.qty);
-    if (rowsNow.length >= 30) return tell("list_full");
+    if (rowsNow.length >= 30) return refuse("list_full");
     const quantity = Math.max(1, Math.min(MAX_QTY, Math.floor(p.qty)));
     const tmp = `tmp-${++tmpCount.current}`;
     showRows([
@@ -226,11 +260,19 @@ export function useSharedOrder(
         note,
         addedBy: { guestNumber: now.view.you.guestNumber, nickname: now.view.you.nickname },
         mine: true,
+        canEdit: true,
         available: true,
       },
     ]);
     void run(async () => {
-      const result = await callApi("/api/table-session/basket", "POST", { menuItemId: item.id, sizeId, quantity, note });
+      // One key for this press: if the answer is lost, the same request is sent again and cannot add the dish twice.
+      const result = await addDish({
+        post: (body) => callApi("/api/table-session/basket", "POST", body),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+        body: { menuItemId: item.id, sizeId, quantity, note },
+        requestKey: p.key,
+      });
+      if (handOff) settleAfterAdd(browserDishStore(), tableId, p.key, result, Date.now());
       if (result.ok) realIds.current.set(tmp, String(result.rowId));
       else tell(result.reason);
     });
@@ -241,10 +283,13 @@ export function useSharedOrder(
 
   const add = useCallback(
     (itemId: string, size: string | null, qty = 1, note: string | null = null) => {
-      const p = { itemId, size, qty, note };
+      const p = { itemId, size, qty, note, key: newRequestKey() };
+      // The guest adds this dish again themselves: a kept copy of the same dish, whose answer was never known, is not repeated too.
+      const kept = loadPending(browserDishStore(), tableId, Date.now());
+      if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null)) clearPending(browserDishStore(), tableId);
       const go = (now: SessionSnapshot | null) => {
         if (isAtTable(now?.view, tableId)) return addNowRef.current(p);
-        pending.current = p;
+        holdDish(p);
         setGateError(null);
         // Someone who asked to join is waiting, or was told no (or got no answer) and may ask again; anyone
         // else is asked for a name.
@@ -253,32 +298,82 @@ export function useSharedOrder(
       if (snapshotRef.current) go(snapshotRef.current);
       else void refresh().then(go); // the first answer has not arrived yet
     },
-    [refresh, snapshotRef, tableId],
+    [refresh, snapshotRef, tableId, holdDish],
   );
 
-  // Sends exactly the rows the server holds now, after this phone's own changes have gone through, so the
-  // versions are current. Dishes that cannot be ordered stay on the list; the rest are sent.
-  const send = () => {
+  // What a press of Send did, in words and toasts. `firstOrder`: the table was not open yet, so the owner confirms.
+  const applyOutcome = (outcome: SendOutcome | null, firstOrder: boolean) => {
+    setUnsettled(hasUnsettledSend(storage));
+    if (!outcome) return;
+    switch (outcome.kind) {
+      case "sent": {
+        const left =
+          outcome.leftOut > 0
+            ? ` ${outcome.leftOut} ${outcome.leftOut === 1 ? "dish that cannot" : "dishes that cannot"} be ordered right now stayed on your list.`
+            : "";
+        if (outcome.recovered) {
+          toast(
+            outcome.waiting
+              ? "Your order was saved and is waiting for the owner. The reply was lost on the way."
+              : "Your order was sent. The reply was lost on the way, but it went through.",
+            { duration: 7000 },
+          );
+        } else if (outcome.replayed) toast("That order was already sent.", { duration: 5000 });
+        else if (typeof outcome.undoSeconds === "number") toast(`Sent. You can take it back for ${outcome.undoSeconds} seconds.${left}`, { duration: 5000 });
+        else if (firstOrder) toast(`Staff will confirm your table in a moment. Your order is saved.${left}`, { duration: 6000 });
+        else toast(`The owner will confirm this order in a moment.${left}`, { duration: 6000 });
+        if (outcome.note) toast(outcome.note, { duration: 7000 });
+        return;
+      }
+      case "choose":
+        return setSendChoice({ sendable: outcome.sendable, unavailable: outcome.unavailable });
+      case "settled":
+        if (outcome.message) toast(outcome.message, { duration: 6000 });
+        return;
+      case "changed":
+      case "error":
+        return setSendError(outcome.message);
+    }
+  };
+  const settleRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    settleRef.current = () => void run(async () => applyOutcome(await settleEarlierSend(callApi, storage), false));
+  });
+  // A send whose answer was lost is settled as soon as this phone is at its table again (a reload, a new
+  // connection): the server is only asked what became of it.
+  const atTable = Boolean(member);
+  useEffect(() => {
+    if (!atTable) return;
+    const settle = () => {
+      if (hasUnsettledSend(storage) && !sendingRef.current) settleRef.current();
+    };
+    settle();
+    window.addEventListener("online", settle);
+    return () => window.removeEventListener("online", settle);
+  }, [atTable, storage]);
+
+  // Sends the list the guest reviewed (see sendFlow.ts). Their own changes go through first, so every row has
+  // the server's id; rows another guest changed or added since they looked are not sent: the difference is said.
+  const send = (options?: { skipUnavailable?: boolean }) => {
     if (sendingRef.current || !hereNow()) return;
     sendingRef.current = true;
     setSending(true);
     setSendError(null);
+    setSendChoice(null);
     // Before the table is open the send is its first order, which the owner confirms.
     const atSend = hereNow()?.view;
     const firstOrder = atSend?.state === "member" && atSend.status !== "open";
+    const seen = currentRows();
+    // the tax and service rates on screen with this list (audit F06)
+    const ratesSeen = hereNow()?.basket?.rates;
     void run(async () => {
       try {
-        const got = await callApi("/api/table-session", "GET");
-        const rows = rowsToSend((got.basket as BasketView | undefined)?.rows ?? []);
-        if (rows.length === 0) return setSendError(sendWords("nothing_to_send"));
-        sendKey.current = nextRequestKey(sendKey.current, rows);
-        const result = await callApi("/api/table-session/send", "POST", { rows, clientRequestId: sendKey.current.id });
-        if (!result.ok) return setSendError(sendWords(result.reason));
-        sendKey.current = null;
-        if (result.replayed) toast("That order was already sent.", { duration: 5000 });
-        else if (typeof result.undoSeconds === "number") toast(`Sent. You can take it back for ${result.undoSeconds} seconds.`, { duration: 5000 });
-        else if (firstOrder) toast("Staff will confirm your table in a moment. Your order is saved.", { duration: 6000 });
-        else toast("The owner will confirm this order in a moment.", { duration: 6000 });
+        const reviewed = seen.flatMap((row) => {
+          const id = realIds.current.get(row.id) ?? row.id;
+          // A dish this phone added that the server never took (its own add was refused, and said so) was never on the list.
+          return id.startsWith("tmp-") ? [] : [{ id, quantity: row.quantity, note: row.note, unitPrice: row.unitPrice }];
+        });
+        applyOutcome(await runSend({ api: callApi, storage, reviewed, rates: ratesSeen, skipUnavailable: options?.skipUnavailable === true }), firstOrder);
       } finally {
         sendingRef.current = false;
         setSending(false);
@@ -318,7 +413,7 @@ export function useSharedOrder(
       sizeGone,
       addedBy: row.addedBy,
       mine: row.mine,
-      editable: row.mine || isCaptain,
+      editable: row.canEdit,
     };
   });
   const count = lines.reduce((sum, l) => sum + (l.soldOut ? 0 : l.qty), 0);
@@ -328,7 +423,7 @@ export function useSharedOrder(
 
   const clear = () => {
     if (refused()) return;
-    for (const row of currentRows()) if (row.mine || isCaptain) changeQty(row.id, 0);
+    for (const row of currentRows()) if (row.canEdit) changeQty(row.id, 0, true);
   };
 
   const access: SharedOrder["access"] = !snapshot
@@ -395,7 +490,7 @@ export function useSharedOrder(
   const closeGate = () => {
     if (gate === "declined" || access === "declined") setAckDeclined(true);
     // Closing the question forgets the dish that was tapped before it.
-    if (access !== "waiting") pending.current = null;
+    if (access !== "waiting") holdDish(null);
     setGate(null);
     setGateError(null);
   };
@@ -426,6 +521,7 @@ export function useSharedOrder(
     lines,
     count,
     total,
+    rates: member ? snapshot?.basket?.rates : undefined,
     qtyByItem,
     add,
     setQty: changeQty,
@@ -446,8 +542,12 @@ export function useSharedOrder(
             const dish = itemsById.get(id);
             return dish ? { image: dish.image, kind: dish.kind === "drink" ? "drink" : "food", sized: dish.sizes.length > 1 } : null;
           },
+          canSend: member.you.canSend,
           sending,
           sendError,
+          sendChoice,
+          dismissSendChoice: () => setSendChoice(null),
+          sendUnsettled: unsettled,
           send,
           undoRound,
           cancelLine,

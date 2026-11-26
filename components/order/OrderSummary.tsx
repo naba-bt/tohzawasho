@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
 import { DISH_ROW_ORDER, statusCounts } from "@/lib/utils/table-status";
 import { useRouter } from "next/navigation";
+import { attempt } from "@/lib/client/stale-build";
+import { UNDO_MS } from "@/lib/utils/undo-window";
 import toast from "react-hot-toast";
 
 interface OrderSummaryProps {
@@ -76,8 +78,14 @@ export default function OrderSummary({
   const canServeAll = (isOwner || role === "waiter") && readyCount > 0;
   const serveAllReady = async () => {
     setServing(true);
-    const result = await serveTable({ order_id: order.id });
+    const called = await attempt(() => serveTable({ order_id: order.id }));
     setServing(false);
+    // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
+    if (!called.ok) {
+      if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
+      return;
+    }
+    const result = called.value;
     if (!result.success) {
       toast.error(result.error);
       return;
@@ -96,7 +104,7 @@ export default function OrderSummary({
           <button
             onClick={async () => {
               toast.dismiss(t.id);
-              const undone = await undoServe({ order_id: order.id, line_ids: result.movedLineIds });
+              const undone = await undoServe({ order_id: order.id, line_ids: result.movedLineIds, at: result.at });
               if (!undone.success) toast.error(undone.error);
             }}
             className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
@@ -105,7 +113,7 @@ export default function OrderSummary({
           </button>
         </div>
       ),
-      { duration: 10_000 },
+      { duration: UNDO_MS },
     );
   };
 

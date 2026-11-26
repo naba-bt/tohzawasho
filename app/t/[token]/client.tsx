@@ -18,6 +18,7 @@ import DishLine from "@/components/customer-menu/DishLine";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
 import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
+import { SCOPE_WORDS } from "@/components/customer-menu/tableSessionApi";
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
@@ -431,6 +432,8 @@ export default function CustomerMenuClient({
   const dishProps = (item: MenuItem) => ({
     item,
     qty: order.qtyByItem.get(item.id) ?? 0,
+    // On the table's shared list the counter is the guest's own quantity, not the table's (audit F13).
+    quantityLabel: order.shared ? SCOPE_WORDS.yours : undefined,
     canOrder: orderingEnabled,
     onSelect: openItem,
     onAdd: addOne,
@@ -850,16 +853,16 @@ export default function CustomerMenuClient({
           <OrderBar
             order={order}
             orderingEnabled={orderingEnabled}
-            gstRate={menuData.restaurant.gst_rate}
-            serviceChargeRate={menuData.restaurant.service_charge_rate}
+            gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
+            serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
             onOpen={() => setOrderOpen(true)}
           />
           <OrderSheet
             order={order}
             tableNumber={tableNumber}
             orderingEnabled={orderingEnabled}
-            gstRate={menuData.restaurant.gst_rate}
-            serviceChargeRate={menuData.restaurant.service_charge_rate}
+            gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
+            serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
             open={orderOpen}
             onOpenChange={setOrderOpen}
           />

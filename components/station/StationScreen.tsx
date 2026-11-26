@@ -15,9 +15,12 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import PushToggle from "@/components/staff/PushToggle";
-import { advanceLines, getStationQueue, undoLines } from "@/lib/actions/station/actions";
+import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
+import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
+import { answerOrder, readStaff } from "@/lib/client/staff-read";
+import { UNDO_MS } from "@/lib/utils/undo-window";
 import type { LineMove } from "@/lib/orders/line-moves";
-import type { Station } from "@/lib/orders/service";
+import type { Station, StationCancellation } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import {
   ageText,
@@ -35,7 +38,7 @@ import {
 } from "@/lib/utils/station-queue";
 
 const REFRESH_MS = 10_000;
-const UNDO_MS = 10_000;
+// The server enforces this window plus a grace period (lib/utils/undo-window.ts): the button is not just hidden.
 
 type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: string };
 
@@ -44,6 +47,9 @@ type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: stri
 const waitingIds = (lines: QueueLine[]) => lines.filter((l) => l.status === "pending").map((l) => l.id);
 // A station has only orders; the other kinds are the owner's (the alarm needs a sound for each).
 const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+
+// A table's cancelled dishes are one notice; the time keeps a later cancellation of the same table a new one.
+const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;
 
 const tablesText = (group: BulkGroup) => group.tables.map((t) => `${tableLabel(t.table_number)} ×${t.quantity}`).join(", ");
 
@@ -57,6 +63,10 @@ export default function StationScreen({
   businessId: string | null;
 }) {
   const [lines, setLines] = useState<QueueLine[]>([]);
+  // Tables whose dishes the owner cancelled (a write-off) in the last few minutes, until a cook taps "Got it".
+  const [cancelled, setCancelled] = useState<StationCancellation[]>([]);
+  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const seenCancelled = useRef<Set<string> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -66,8 +76,20 @@ export default function StationScreen({
   const seenLineIds = useRef<Set<string> | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
+  const answers = useRef(answerOrder());
+
   const refresh = useCallback(async () => {
-    const result = await getStationQueue(station);
+    const mine = answers.current.issue();
+    // A plain fetch, not a Server Action: a refresh that hangs must not hold the Start and Ready taps behind it (#128).
+    const called = await readStaff<Awaited<ReturnType<typeof getStationQueue>>>(`/api/staff/station-queue?station=${station}`);
+    if (!called.ok) {
+      // The server could not be reached or did not answer in time, so what is shown may be old. Say so; the next poll tries again.
+      if (answers.current.settle(mine, false)) setError(CANT_REFRESH);
+      return;
+    }
+    if (!answers.current.settle(mine, true)) return;
+    const result = called.value;
     if (!result.success) {
       setError(result.error);
       return;
@@ -81,6 +103,11 @@ export default function StationScreen({
       if (fresh) playNewOrderSound();
     }
     seenLineIds.current = new Set(next.map((l) => l.id));
+    setCancelled(result.cancelled);
+    // a cancellation that arrives while the screen is open rings once; one already there at the first load does not
+    const keys = new Set(result.cancelled.map(noticeKey));
+    if (seenCancelled.current !== null && [...keys].some((k) => !seenCancelled.current!.has(k))) playRequestSound();
+    seenCancelled.current = keys;
   }, [station]);
 
   // New dishes ring again every 60 seconds until someone taps them (plan 9.5 rule 5). The screen stays awake
@@ -132,8 +159,18 @@ export default function StationScreen({
   const press = async (ofLines: QueueLine[], to: "preparing" | "ready", label: string) => {
     primeAudioContext();
     setBusy(true);
-    const result = await advanceLines({ moves: movesOf(ofLines), to, station });
+    const called = await attempt(() => advanceLines({ moves: movesOf(ofLines), to, station }), ACTION_WAIT_MS);
     setBusy(false);
+    if (!called.ok) {
+      // Old build: the banner says so, and nothing was changed. Otherwise the answer was lost, so the dish may have moved:
+      // look again before anyone taps.
+      if (!called.stale) {
+        setError("We could not confirm that. The screen is checking; look before you tap again.");
+        refresh();
+      }
+      return;
+    }
+    const result = called.value;
     if (!result.success) {
       setError(result.error);
       refresh();
@@ -152,8 +189,16 @@ export default function StationScreen({
     if (!undo) return;
     const current = undo;
     setUndo(null);
-    const result = await undoLines({ moves: current.moves, undo_of: current.undoOf, station });
-    if (!result.success) setError(result.error);
+    const called = await attempt(() => undoLines({ moves: current.moves, undo_of: current.undoOf, station }), ACTION_WAIT_MS);
+    if (!called.ok) {
+      if (!called.stale) {
+        setError("We could not confirm that. The screen is checking; look before you tap again.");
+        refresh();
+      }
+      return;
+    }
+    if (!called.value.success) setError(called.value.error);
+    else if (called.value.skipped > 0) setError(`${called.value.skipped === 1 ? "1 table" : `${called.value.skipped} tables`} could not be undone (too late, or already moved on).`);
     refresh();
   };
 
@@ -307,6 +352,30 @@ export default function StationScreen({
           </button>
         </div>
       )}
+
+      {cancelled
+        .filter((c) => !dismissed.has(noticeKey(c)))
+        .map((c) => (
+          <div key={noticeKey(c)} role="alert" className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-red-900">
+            <div>
+              <p className="font-semibold">{tableLabel(c.table_number)} was cancelled by the owner. Stop making:</p>
+              <ul className="mt-1 text-sm">
+                {c.lines.map((l) => (
+                  <li key={l.id}>
+                    {l.quantity} × {dishName(l)}
+                    {l.started && <span className="ml-1 font-semibold">(was already being made)</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <button
+              onClick={() => setDismissed((prev) => new Set(prev).add(noticeKey(c)))}
+              className="h-12 shrink-0 rounded-lg bg-red-600 px-5 font-semibold text-white active:bg-red-700"
+            >
+              Got it
+            </button>
+          </div>
+        ))}
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible">
         {columns.map((col) => (

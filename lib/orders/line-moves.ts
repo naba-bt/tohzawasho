@@ -6,6 +6,7 @@
 //
 // Kitchen and bar move their own station's lines only, the owner either.
 
+import { randomUUID } from "node:crypto";
 import {
   advanceStationTicket,
   undoStationTicket,
@@ -19,7 +20,8 @@ type Role = "restaurant-owner" | StationRole;
 const wrongStation = (role: Role, station: Station) => role !== "restaurant-owner" && role !== station;
 
 // The lines of one order a press moved (or is asked to move).
-export type LineMove = { orderId: string; lineIds: string[] };
+// `at` is the stamp the press put on that order's lines; the Undo of the press sends it back (audit F11).
+export type LineMove = { orderId: string; lineIds: string[]; at?: string };
 
 // Start (pending to preparing) or Ready (preparing to ready) for the named lines. Fails only when nothing at
 // all could move; a press that moved some and skipped others reports how many orders it skipped.
@@ -37,6 +39,9 @@ export async function advanceLines(input: {
   const moves: LineMove[] = [];
   let skipped = 0;
   let firstError: ServiceError | null = null;
+  // One press, one preparation-group id: every line this press moves to Preparing carries it, however long the tables
+  // take one after another. A line the press skipped (it moved on meanwhile) is left as it is, with no id from this press.
+  const preparationGroupId = randomUUID();
   for (const { orderId, lineIds } of wanted) {
     const moved = await advanceStationTicket({
       businessId: input.businessId,
@@ -45,8 +50,9 @@ export async function advanceLines(input: {
       station: input.station,
       to: input.to,
       lineIds,
+      preparationGroupId,
     });
-    if (moved.ok) moves.push({ orderId, lineIds: moved.movedLineIds });
+    if (moved.ok) moves.push({ orderId, lineIds: moved.movedLineIds, at: moved.at });
     else {
       skipped += 1;
       firstError ??= moved;
@@ -56,27 +62,38 @@ export async function advanceLines(input: {
   return { ok: true, moves, skipped };
 }
 
-// The Undo of a press: each order's lines go back one step, only if they still sit where the press put them
-// (the same rule as every station undo, so newer work is never destroyed).
+// The Undo of a press: each order's lines go back one step, only within the undo window, only for the press named
+// by `at`, and only while they still sit where the press put them (audit F11), so a late Undo never destroys newer
+// work. If it could not undo anything it says why; if it undid some orders and not others it says how many it skipped.
 export async function undoLineMoves(input: {
   businessId: string;
   role: Role;
   station: Station;
   undoOf: "preparing" | "ready";
   moves: LineMove[];
-}): Promise<{ ok: true } | ServiceError> {
+}): Promise<{ ok: true; skipped: number } | ServiceError> {
   if (wrongStation(input.role, input.station)) return { ok: false, error: `These lines belong to the ${input.station}` };
   if (input.moves.length === 0) return { ok: false, error: "Nothing to undo" };
+  let undone = 0;
+  let skipped = 0;
+  let firstError: ServiceError | null = null;
   for (const move of input.moves) {
-    const undone = await undoStationTicket({
+    const result = await undoStationTicket({
       businessId: input.businessId,
       orderId: move.orderId,
       role: input.role,
       station: input.station,
       lineIds: move.lineIds,
       undoOf: input.undoOf,
+      at: move.at,
     });
-    if (!undone.ok && undone.code !== "not_pending") return undone;
+    if (result.ok) undone += 1;
+    else if (result.code === "not_pending") skipped += 1; // the table was paid meanwhile: nothing left to undo there
+    else {
+      skipped += 1;
+      firstError ??= result;
+    }
   }
-  return { ok: true };
+  if (undone === 0 && firstError) return firstError;
+  return { ok: true, skipped };
 }

@@ -204,6 +204,11 @@ export interface OrderList {
   lines: PricedLine[];
   count: number;
   total: number;
+  /**
+   * The rates the next send is billed at, from the server: the tab's own when the table has a running tab, else the
+   * restaurant's now (audit F06). Only the table's shared list has them; before that the menu's rates are the guide.
+   */
+  rates?: { gst: number; service: number };
   /** The dish's quantity on this phone's own lines (what its + and - change). */
   qtyByItem: Map<string, number>;
   add: (itemId: string, size: string | null, qty?: number, note?: string | null) => void;
@@ -229,9 +234,16 @@ export interface OrderList {
     sentSubtotal: number | null;
     /** A sent dish's picture and whether it has sizes to tell apart; null when the dish has left the menu. */
     dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
+    /** Whether this phone may press Send now. The server decides (who_can_send, the first order); the screen shows the button from it. */
+    canSend: boolean;
     sending: boolean;
     sendError: string | null;
-    send: () => void;
+    /** Some dishes cannot be ordered: how many could be sent and how many are left out. The guest decides. */
+    sendChoice: { sendable: number; unavailable: number } | null;
+    dismissSendChoice: () => void;
+    /** A send was made and its answer was lost: pressing Send asks the server what became of it first. */
+    sendUnsettled: boolean;
+    send: (options?: { skipUnavailable?: boolean }) => void;
     undoRound: (roundId: string) => Promise<void>;
     cancelLine: (lineId: string) => Promise<void>;
   };

@@ -10,6 +10,8 @@ import OrderItemRow, { CartItem } from "./OrderItemRow";
 import SizePickerModal from "./SizePickerModal";
 import { Order, MenuSearchResult } from "@/lib/types/order";
 import { createOrder, updateOrder } from "@/lib/actions/order/actions";
+import { attempt } from "@/lib/client/stale-build";
+import { browserDraftStorage, clearOrderDraft, loadOrderDraft, saveOrderDraft, type DraftItem } from "@/lib/client/order-draft";
 import toast from "react-hot-toast";
 
 interface AddOrderPanelProps {
@@ -73,6 +75,9 @@ export default function AddOrderPanel({
   onOrderFailed,
   canEditMenu = false,
 }: AddOrderPanelProps) {
+  // A new order that was started and not sent (the page was reloaded, for instance by the "An update is ready"
+  // banner) is given back. An edit always starts again from the order as the server has it.
+  const [restored] = useState(() => (existingOrder ? null : loadOrderDraft(browserDraftStorage(), tableId)));
   // Initialise cart from existing order in edit mode (including status)
   const [cartItems, setCartItems] = useState<CartItem[]>(
     existingOrder
@@ -88,10 +93,10 @@ export default function AddOrderPanel({
           quantity: i.quantity,
           status: i.status,
         }))
-      : [],
+      : (restored?.items ?? []),
   );
   const [specialNote, setSpecialNote] = useState(
-    existingOrder?.special_note ?? "",
+    existingOrder?.special_note ?? restored?.note ?? "",
   );
   const [sizePickerItem, setSizePickerItem] = useState<MenuSearchResult | null>(
     null,
@@ -122,6 +127,28 @@ export default function AddOrderPanel({
     }
     onBack();
   };
+
+  // A table that already has an order has nothing unsent to give back. A draft that is still stored here belongs to an
+  // order whose answer was lost and which did go through; it must not come back later for the next party at this table.
+  useEffect(() => {
+    if (existingOrder) clearOrderDraft(browserDraftStorage(), tableId);
+  }, [existingOrder, tableId]);
+
+  // Keep the unsent cart of a new order, so a reload does not lose it. Forgotten when it is sent or discarded.
+  useEffect(() => {
+    if (existingOrder) return;
+    saveOrderDraft(browserDraftStorage(), tableId, {
+      items: cartItems.filter((i) => i.status === "pending") as DraftItem[],
+      note: specialNote,
+    });
+  }, [cartItems, specialNote, existingOrder, tableId]);
+  const toldRestored = useRef(false);
+  useEffect(() => {
+    if (restored && !toldRestored.current) {
+      toldRestored.current = true;
+      toast(`Your unsent order for Table ${tableNumber} is back.`, { duration: 5000 });
+    }
+  }, [restored, tableNumber]);
 
   // How many of each dish are in the order, for the badge on its tile
   const quantities = useMemo(() => {
@@ -246,26 +273,27 @@ export default function AddOrderPanel({
     startTransition(async () => {
       const items = buildRequestItems(cartItems);
 
-      let result;
-      if (existingOrder) {
-        result = await updateOrder(existingOrder.id, {
-          items,
-          special_note: specialNote,
-        });
-      } else {
-        // The realtime INSERT can arrive before this request resolves, so flag it first
-        onOrderSubmitting?.(tableId);
-        requestIdRef.current ??= crypto.randomUUID();
-        result = await createOrder({
-          table_id: tableId,
-          items,
-          special_note: specialNote,
-          client_request_id: requestIdRef.current,
-        });
+      // The realtime INSERT can arrive before a new order's request resolves, so flag it first
+      if (!existingOrder) onOrderSubmitting?.(tableId);
+      requestIdRef.current ??= crypto.randomUUID();
+      const requestId = requestIdRef.current;
+      const called = await attempt(() =>
+        existingOrder
+          ? updateOrder(existingOrder.id, { items, special_note: specialNote })
+          : createOrder({ table_id: tableId, items, special_note: specialNote, client_request_id: requestId }),
+      );
+      if (!called.ok) {
+        // The cart stays as it is (and saved). An old build is told by the update banner; otherwise the answer was
+        // lost, and pressing the button again is safe: the same key returns the first order instead of a second one.
+        if (!existingOrder) onOrderFailed?.();
+        if (!called.stale) toast.error("We could not confirm that. Press the button again: it will not be done twice.");
+        return;
       }
+      const result = called.value;
 
       if (result.success) {
         requestIdRef.current = null;
+        if (!existingOrder) clearOrderDraft(browserDraftStorage(), tableId);
         toast.success(existingOrder ? "Order updated!" : "Order placed!");
         if (existingOrder && onOrderUpdated) {
           onOrderUpdated(tableId, existingOrder.id);
@@ -437,6 +465,7 @@ export default function AddOrderPanel({
         onCancel={() => setConfirmDiscard(false)}
         onConfirm={() => {
           setConfirmDiscard(false);
+          if (!existingOrder) clearOrderDraft(browserDraftStorage(), tableId);
           onBack();
         }}
       />

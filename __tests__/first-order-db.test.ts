@@ -194,9 +194,9 @@ suite("shared list and first order (real database)", () => {
       expect(await basket.updateBasketRow({ cookieToken: karma.token, rowId: dorjiRow, quantity: 5 })).toEqual({ ok: false, reason: "not_allowed" });
       expect(await basket.removeBasketRow({ cookieToken: karma.token, rowId: dorjiRow })).toEqual({ ok: false, reason: "not_allowed" });
       const changed = await basket.updateBasketRow({ cookieToken: dorji.token, rowId: dorjiRow, quantity: 3, note: "no onions" });
-      expect(changed).toEqual({ ok: true, version: before + 1 });
+      expect(changed).toEqual({ ok: true, version: before + 1, quantity: 3, removed: false });
       const byCaptain = await basket.updateBasketRow({ cookieToken: captain.token, rowId: dorjiRow, quantity: 4 });
-      expect(byCaptain).toEqual({ ok: true, version: before + 2 });
+      expect(byCaptain).toEqual({ ok: true, version: before + 2, quantity: 4, removed: false });
       const row = (await basket.readBasket(captain.token))!.rows[0];
       expect([row.quantity, row.note]).toEqual([4, "no onions"]);
       expect(await basket.removeBasketRow({ cookieToken: captain.token, rowId: dorjiRow })).toEqual({ ok: true });

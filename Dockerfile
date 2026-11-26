@@ -16,13 +16,25 @@ ARG NEXT_PUBLIC_APP_URL
 ARG NEXT_PUBLIC_STORAGE_BASE_URL
 ENV NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL \
     NEXT_PUBLIC_STORAGE_BASE_URL=$NEXT_PUBLIC_STORAGE_BASE_URL
+# Next gives every Server Action an id derived from a random per-build key, so without a pinned key every
+# deploy changes every id and every staff page that is open during the deploy breaks (audit F01, issue #98).
+# NEXT_SERVER_ACTIONS_ENCRYPTION_KEY is a repository secret (base64 of 16, 24 or 32 bytes); left empty, as
+# in a local `docker build`, Next falls back to a random key. Next also embeds the key in the build output,
+# so treat the image as sensitive. NEXT_DEPLOYMENT_ID is the git SHA: it names the release (next.config.ts,
+# instrumentation.ts).
+ARG NEXT_SERVER_ACTIONS_ENCRYPTION_KEY
+ARG NEXT_DEPLOYMENT_ID
+ENV NEXT_SERVER_ACTIONS_ENCRYPTION_KEY=$NEXT_SERVER_ACTIONS_ENCRYPTION_KEY \
+    NEXT_DEPLOYMENT_ID=$NEXT_DEPLOYMENT_ID
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
 FROM node:24-slim AS runner
 WORKDIR /app
+ARG NEXT_DEPLOYMENT_ID
 ENV NODE_ENV=production \
+    NEXT_DEPLOYMENT_ID=$NEXT_DEPLOYMENT_ID \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \

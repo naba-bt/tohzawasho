@@ -9,26 +9,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import WriteOffDialog from "./WriteOffDialog";
 import {
   answerFirstOrder,
   answerJoin,
   answerLargeOrder,
   answerResume,
   closeTable,
-  getSessionBoard,
   nobodyAtThisTable,
   removeGuest,
   unblockPhones,
   type SessionActionResult,
   type SessionBoard,
+  type getSessionBoard,
 } from "@/lib/actions/session/actions";
 import { setOrderingPaused } from "@/lib/actions/settings/actions";
+import { CANT_REFRESH, noteIfStale } from "@/lib/client/stale-build";
+import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AlarmItem } from "@/lib/utils/alarm";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import { formatElapsed } from "@/lib/utils/ticket-age";
+import { money } from "@/lib/utils/write-off";
+import type { StaffSession } from "@/lib/sessions/service";
 import { blockedLeftText, endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
@@ -37,9 +42,6 @@ const REFRESH_MS = 15_000;
 const UNDO_TOAST_MS = 8_000;
 
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
-
-const money = (n: number) => `Nu. ${n.toFixed(2)}`;
-
 
 export type RequestsState = { count: number; visible: boolean };
 
@@ -61,19 +63,29 @@ export default function TableRequests({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
+  // The table whose bill the owner is about to cancel and write off (the dialog shows the amount and asks why)
+  const [writeOff, setWriteOff] = useState<StaffSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const seen = useRef<Set<string> | null>(null);
-  // Only the newest refresh may change the screen: an answer's reload and a stream's reload can overlap, and
+  // Only the newest answer may change the screen: an answer's reload and a stream's reload can overlap, and
   // the older one finishing last would bring back a request that was just answered, and ring for it.
-  const latest = useRef(0);
+  const answers = useRef(answerOrder());
   // Customer ordering is off and nothing is live: there is nothing to poll for until the owner turns it on
   // (the tab appears on the next visit or when the window regains focus).
   const idle = useRef(false);
 
   const refresh = useCallback(async () => {
-    const mine = ++latest.current;
-    const result = await getSessionBoard();
-    if (mine !== latest.current) return;
+    const mine = answers.current.issue();
+    // A plain fetch, not a Server Action: a refresh that hangs must not hold the owner's other taps behind it (#128).
+    const called = await readStaff<Awaited<ReturnType<typeof getSessionBoard>>>("/api/staff/session-board");
+    // The server could not be reached: keep what is shown and try again at the next poll. A dropped connection is
+    // told by the ConnectionBanner; a request that never answered is not, so that one is said here.
+    if (!called.ok) {
+      if (called.reason === "timeout" && answers.current.settle(mine, false)) setError(CANT_REFRESH);
+      return;
+    }
+    if (!answers.current.settle(mine, true)) return;
+    const result = called.value;
     if (!result.success) {
       setError(result.error);
       return;
@@ -143,8 +155,9 @@ export default function TableRequests({
       if (!result.success) toast.error(result.error);
       else if (typeof done === "string") toast.success(done);
       else done();
-    } catch {
-      toast.error("Something went wrong. Try again.");
+    } catch (error) {
+      // An old build is told by the update banner; anything else is told here.
+      if (!noteIfStale(error)) toast.error("Something went wrong. Try again.");
     } finally {
       setBusy(null);
       refresh();
@@ -439,18 +452,8 @@ export default function TableRequests({
                 >
                   Close
                 </Secondary>
-                <Secondary
-                  disabled={busy === s.session_id}
-                  onClick={() =>
-                    setConfirm({
-                      title: `Reset Table ${s.table_number}?`,
-                      description: "Removes every order on this table (the kitchen, the bar and the Tables screen clear at once, and nothing is charged), closes the table, lets blocked phones back and ends any party's right to continue the old tab. Use it when the table is handed to someone new.",
-                      label: "Reset the table",
-                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id, reset: true }), `Table ${s.table_number} reset`),
-                    })
-                  }
-                >
-                  Reset
+                <Secondary disabled={busy === s.session_id} onClick={() => setWriteOff(s)}>
+                  Cancel and write off unpaid bill
                 </Secondary>
               </div>
             </article>
@@ -488,6 +491,25 @@ export default function TableRequests({
             ))}
           </div>
         </section>
+      )}
+
+      {writeOff && (
+        <WriteOffDialog
+          tableNumber={writeOff.table_number}
+          tab={writeOff.tab}
+          onCancel={() => setWriteOff(null)}
+          onConfirm={(note) => {
+            const s = writeOff;
+            setWriteOff(null);
+            // What is sent is the bill the dialog showed: its amount, the bill itself and its table session. The
+            // server refuses if any is different by now, so a late or repeated tap cannot hit another party's bill.
+            void answer(
+              s.session_id,
+              () => closeTable({ tableId: s.table_id, reset: true, note, expectedTotal: s.tab.total, expectedOrderId: s.tab.orderId, expectedSessionId: s.session_id }),
+              `Table ${s.table_number}: bill written off`,
+            );
+          }}
+        />
       )}
 
       <ConfirmDialog

@@ -13,9 +13,11 @@
 //     admitted (it learns only that the table has an order).
 
 import type { PoolClient } from "pg";
+import { canSend, type WhoCanSend } from "@/lib/sessions/send-rules";
 import { pool, withTransaction } from "@/lib/db";
 import { cancelTableLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
+import type { TabLines } from "@/lib/utils/write-off";
 
 export type CloseReason =
   | "paid"
@@ -291,18 +293,43 @@ export async function lockSessionOrderFirst(
 // called an empty tab after the order has been locked and reconciled: an order the previous app
 // version created, or changed after its rows were made, still has dishes in its JSON that no line row
 // shows yet, and clearing it would lose the bill.
-export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string): Promise<void> {
+export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string, userId?: string | null): Promise<void> {
   const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
   if (!reconciled) return;
   await db.query(
     `UPDATE public.orders o
         SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty',
+            written_off_by = coalesce($3::uuid, o.written_off_by),
             items = '[]'::jsonb, subtotal = 0, total = 0, updated_at = now()
       WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'
         AND NOT EXISTS (SELECT 1 FROM public.order_items i WHERE i.order_id = o.id AND i.status <> 'cancelled')
         AND public.order_lines_fingerprint_json(o.items) = public.order_lines_fingerprint_rows(o.id)`,
-    [businessId, tableId],
+    [businessId, tableId, userId ?? null],
   );
+}
+
+// What an open tab at a table holds right now: its total, and its dishes by where they are (in portions). The
+// owner's write-off dialog shows it, and the write-off records it, because the wipe itself leaves the order at
+// Nu. 0 with nothing on it. Held lines (a large order still waiting for approval) are not charged and not counted.
+const TAB_AT_STAKE_SQL = `
+  SELECT coalesce(max(o.total), 0)::float8 AS total,
+         min(o.id::text) AS order_id,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'pending'), 0)::int AS waiting,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'preparing'), 0)::int AS preparing,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'ready'), 0)::int AS ready,
+         coalesce(sum(i.quantity) FILTER (WHERE i.status = 'served'), 0)::int AS served
+    FROM public.orders o
+    LEFT JOIN public.order_items i ON i.order_id = o.id AND i.business_id = o.business_id
+   WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'`;
+
+// `orderId` is the open bill itself (null when the table has none yet): a write-off is confirmed for THAT bill, so a
+// later party's bill with the same total can never be written off by an old confirmation.
+export type TabAtStake = { total: number; orderId: string | null } & TabLines;
+
+export async function readTabAtStake(db: Db, businessId: string, tableId: string): Promise<TabAtStake> {
+  const { rows } = await db.query<TabLines & { total: number; order_id: string | null }>(TAB_AT_STAKE_SQL, [businessId, tableId]);
+  const r = rows[0];
+  return { total: Number(r?.total ?? 0), orderId: r?.order_id ?? null, waiting: r?.waiting ?? 0, preparing: r?.preparing ?? 0, ready: r?.ready ?? 0, served: r?.served ?? 0 };
 }
 
 // Close a session whose time has run out, for the reason the database gives (draft_ended, idle or
@@ -837,11 +864,39 @@ export type MemberView =
       status: "draft" | "awaiting_staff" | "open";
       tableId: string;
       tableNumber: string;
-      you: { guestNumber: number; nickname: string | null; isCaptain: boolean };
+      // canSend: whether this phone may press Send now (see lib/sessions/send-rules.ts); the screen shows the button from it
+      you: { guestNumber: number; nickname: string | null; isCaptain: boolean; canSend: boolean };
       members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
       // join requests only the captain's own phone sees (names are for the people at the table)
       joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
-    };
+    }
+  // Staff moved this phone's party to another table while it was looking at this one: where it is now, and that
+  // table's own QR token so the page can open it. Only ever said to a phone that really is part of the party.
+  | { state: "moved"; tableNumber: string; tableToken: string };
+
+// Where a phone's party has gone when staff moved its order, seen from the table whose page the phone has open.
+// The cookie is named for the table the phone joined, and a move changes the table of the party's phones in the
+// database, so the phone's cookie no longer matches the table it holds. This answers only for a phone that is an
+// admitted-or-waiting part of a live session, at another table of the SAME restaurant; a closed or expired
+// table, a removed or blocked phone, or anyone else gets nothing.
+export async function readMovedTable(
+  cookieToken: string | undefined,
+  scopeTableId: string,
+): Promise<{ tableId: string; tableNumber: string; tableToken: string } | null> {
+  const device = await deviceByToken(pool, cookieToken);
+  if (!device || !device.session_id || device.blocked || device.role === "removed" || device.table_id === scopeTableId) return null;
+  const { rows } = await pool.query<{ status: SessionRow["status"]; table_id: string; table_number: string; public_token: string; expired: boolean }>(
+    `SELECT s.status, s.table_id, t.table_number, t.public_token, public.table_session_expired(s) AS expired
+       FROM public.table_sessions s
+       JOIN public.restaurant_tables t ON t.id = s.table_id AND t.is_active AND t.archived_at IS NULL
+       JOIN public.restaurant_tables here ON here.id = $2 AND here.business_id = t.business_id
+      WHERE s.id = $1`,
+    [device.session_id, scopeTableId],
+  );
+  const row = rows[0];
+  if (!row || row.status === "closed" || row.expired || row.table_id === scopeTableId) return null;
+  return { tableId: row.table_id, tableNumber: row.table_number, tableToken: row.public_token };
+}
 
 // The reading side of the customer endpoints (plan 7.8): look the cookie up, treat a removed or
 // blocked browser, a closed session and an expired one as nothing.
@@ -905,6 +960,12 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     [device.session_id],
   );
   const isCaptain = device.role === "captain";
+  const chosen = await pool.query<{ who_can_send: WhoCanSend }>(
+    `SELECT bs.who_can_send FROM public.table_sessions s
+       JOIN public.business_settings bs ON bs.business_id = s.business_id WHERE s.id = $1`,
+    [device.session_id],
+  );
+  const sendsNow = canSend({ status: session.status, isCaptain, whoCanSend: chosen.rows[0]?.who_can_send ?? "anyone" });
   const joinRequests = isCaptain
     ? await pool.query<{ id: string; guest_number: number; nickname: string | null; created_at: string }>(
         `SELECT r.id, d.guest_number, d.nickname, r.created_at
@@ -920,7 +981,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     status: session.status,
     tableId: session.table_id,
     tableNumber: session.table_number,
-    you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain },
+    you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain, canSend: sendsNow },
     members: members.rows.map((m) => ({ guestNumber: m.guest_number, nickname: m.nickname, isCaptain: m.role === "captain" })),
     joinRequests: joinRequests.rows.map((r) => ({
       requestId: r.id,
@@ -974,12 +1035,14 @@ export type StaffSession = {
   captain_guest_number: number | null;
   // "Nobody at this table?" is offered for two minutes after the first order was accepted
   can_check_nobody: boolean;
+  // What is on the table's open bill: the owner's write-off dialog shows it, so nothing is thrown away unseen
+  tab: TabAtStake;
 };
 
 // Live sessions for the owner's tables screen. A draft is not shown to staff (nothing in it is theirs
 // to see yet), so only awaiting and open sessions appear, and only as guest numbers.
 export async function readStaffSessions(businessId: string): Promise<StaffSession[]> {
-  const { rows } = await pool.query<StaffSession>(
+  const { rows } = await pool.query<Omit<StaffSession, "tab">>(
     `SELECT s.id AS session_id, s.table_id, coalesce(t.table_number, '?') AS table_number, s.status,
             coalesce((SELECT array_agg(d.guest_number ORDER BY d.guest_number)
                         FROM public.table_session_devices d
@@ -992,7 +1055,8 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
       ORDER BY t.table_number`,
     [businessId, NOBODY_THERE_MINUTES],
   );
-  return rows;
+  // a table has one open bill, so this is one small read per live table
+  return Promise.all(rows.map(async (row) => ({ ...row, tab: await readTabAtStake(pool, businessId, row.table_id) })));
 }
 
 export type BlockedTable = {
@@ -1043,19 +1107,52 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
 // the kitchen's and bar's queues and the Tables tab empty at once, and the tab is written off at Nu. 0.
 // A plain close leaves the blocked browsers and the bill as they are. `busy` is a reset that changed
 // nothing because the tab could not be brought up to date just now.
+//
+// A reset throws a bill away, so it records what was thrown away and why: `note` is the owner's reason, and the
+// audit row "table_reset" keeps it with the amount and the dishes on the bill (the order itself ends at Nu. 0).
+// What the owner confirmed is bound to the exact bill they were shown: `expectedOrderId` and `expectedSessionId`
+// are that bill and that table session (null for "none yet"), `expectedTotal` its amount. If any differs by now
+// (a new round came in, or a different party's bill took its place) nothing is changed and `changed` says what
+// the bill is (and whether it is another bill: `replaced`), so the owner looks again.
 export async function closeTableSession(input: {
   businessId: string;
   tableId: string;
   userId: string;
   reason: "owner_closed" | "owner_reset";
-}): Promise<{ closed: boolean; busy?: boolean }> {
+  note?: string;
+  expectedTotal?: number;
+  expectedOrderId?: string | null;
+  expectedSessionId?: string | null;
+}): Promise<{ closed: boolean; busy?: boolean; changed?: { total: number; replaced: boolean } }> {
   return withTransaction(async (db) => {
     const session = await liveSession(db, input.tableId, true);
     const reset = input.reason === "owner_reset";
     if (reset) {
       // the table's orders are already locked by liveSession (order before session)
-      const wiped = await cancelTableLines(db, { businessId: input.businessId, tableId: input.tableId, reason: "table_reset" });
+      const tab = await readTabAtStake(db, input.businessId, input.tableId);
+      const sessionNow = session && session.business_id === input.businessId ? session.id : null;
+      // The owner confirmed THIS bill and THIS table session. Checked here, under the locks: a confirmation that
+      // arrives late (a second tab, a repeated tap) must not write off the next party's bill, even at the same total.
+      const replaced =
+        (input.expectedOrderId !== undefined && tab.orderId !== input.expectedOrderId) ||
+        (input.expectedSessionId !== undefined && sessionNow !== input.expectedSessionId);
+      if (replaced || (input.expectedTotal !== undefined && Math.abs(tab.total - input.expectedTotal) > 0.005)) {
+        return { closed: false, changed: { total: tab.total, replaced } };
+      }
+      const wiped = await cancelTableLines(db, {
+        businessId: input.businessId,
+        tableId: input.tableId,
+        reason: "table_reset",
+        cancelledBy: input.userId,
+      });
       if (!wiped.ok) return { closed: false, busy: true };
+      await audit(db, {
+        businessId: input.businessId,
+        sessionId: sessionNow,
+        userId: input.userId,
+        kind: "table_reset",
+        detail: { tableId: input.tableId, orderId: tab.orderId, note: input.note ?? null, amount: tab.total, dishes: { waiting: tab.waiting, preparing: tab.preparing, ready: tab.ready, served: tab.served } },
+      });
     }
     let closed = false;
     if (session && session.business_id === input.businessId) {
@@ -1065,7 +1162,7 @@ export async function closeTableSession(input: {
     }
     if (reset) {
       // the wipe left the tab empty, so it is written off whether or not a session was live to close
-      await writeOffEmptyTab(db, input.businessId, input.tableId);
+      await writeOffEmptyTab(db, input.businessId, input.tableId, input.userId);
       // "Intended to revoke access: no recovery" (7.4): also for the idle-closed sessions that came before
       // this one, and for any request to resume them, whether or not there was a live session just now
       await db.query(
