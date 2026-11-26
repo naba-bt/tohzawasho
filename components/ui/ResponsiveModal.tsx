@@ -6,6 +6,11 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+/** A phone or tablet: a screen you touch, where focusing a text field opens the on-screen keyboard. */
+export function isTouchScreen() {
+  return window.matchMedia("(max-width: 639px), (pointer: coarse)").matches;
+}
+
 // A modal that is a centred dialog on a computer and a panel that slides up from the bottom on a phone.
 // It is the same Radix dialog as the rest of the app (focus is trapped, Escape and a tap outside close it),
 // with its own layout so the two shapes do not fight over the shared Dialog's centring classes.
@@ -93,6 +98,17 @@ export function ResponsiveModal({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           ref={contentRef}
+          // On a computer the field marked data-autofocus is ready to type in. On a touch screen nothing is
+          // focused, so the keyboard stays down and the whole form can be seen; a tap on a field opens it.
+          onOpenAutoFocus={(e) => {
+            e.preventDefault();
+            const el = contentRef.current;
+            if (!el) return;
+            const field = isTouchScreen()
+              ? null
+              : el.querySelector<HTMLElement>("[data-autofocus]");
+            (field ?? el).focus({ preventScroll: true });
+          }}
           className={cn(
             "fixed z-50 flex flex-col bg-background shadow-xl outline-none",
             // Phone: a panel on the bottom edge, as tall as its content up to most of the screen.

@@ -7,7 +7,7 @@ import toast from "react-hot-toast";
 import { Button } from "@/components/ui/shadcn-button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
+import { ResponsiveModal, isTouchScreen } from "@/components/ui/ResponsiveModal";
 import { createMenuItem, uploadMenuItemImage } from "@/lib/actions/menu/actions";
 import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression";
 import { formatPrice } from "@/components/customer-menu/price";
@@ -164,7 +164,7 @@ export function QuickAddDish({
       toast.success(`${result.item.name} added${categoryName ? ` to ${categoryName}` : ""}`);
       if (another) {
         resetDish();
-        nameRef.current?.focus();
+        if (!isTouchScreen()) nameRef.current?.focus(); // on a phone this would open the keyboard
       } else {
         setOpen(false);
       }
@@ -266,7 +266,7 @@ export function QuickAddDish({
                 aria-invalid={!!errors.name}
                 aria-describedby={errors.name ? `${uid}-name-error` : undefined}
                 className={cn(control, errors.name && "border-red-500")}
-                autoFocus
+                data-autofocus
               />
               {errors.name && (
                 <p id={`${uid}-name-error`} className="text-sm text-red-600">

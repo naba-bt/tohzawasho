@@ -144,7 +144,7 @@ export function AddCategoryDialog({
             }}
             placeholder="Starters"
             maxLength={60}
-            autoFocus
+            data-autofocus
             disabled={saving}
             aria-invalid={!!error}
             aria-describedby={error ? `${uid}-error` : undefined}
