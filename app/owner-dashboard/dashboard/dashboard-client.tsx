@@ -286,24 +286,26 @@ export default function DashboardClient({
             periodLabel={periodName(loaded.period, loaded.range)}
           />
 
-          <Card>
-            <CardHeader className="pb-0">
-              <CardTitle className="text-base sm:text-lg">{revenueChartTitle(loaded.period)}</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {hasRevenue ? (
-                <RevenueChart points={points} period={loaded.period} />
-              ) : (
-                <p className="py-6 text-sm text-muted-foreground">
-                  {isToday
-                    ? "No payments yet today. Revenue appears here as tables pay."
-                    : "No payments in this period."}
-                </p>
-              )}
-            </CardContent>
-          </Card>
+          {/* From 1280px the revenue chart takes two thirds of the first row with Best sellers beside it, and the
+              other three cards share the row below. Narrower, it is the same one-then-two-columns layout as before. */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <Card className="md:col-span-2 xl:col-span-2">
+              <CardHeader className="pb-0">
+                <CardTitle className="text-base sm:text-lg">{revenueChartTitle(loaded.period)}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {hasRevenue ? (
+                  <RevenueChart points={points} period={loaded.period} />
+                ) : (
+                  <p className="py-6 text-sm text-muted-foreground">
+                    {isToday
+                      ? "No payments yet today. Revenue appears here as tables pay."
+                      : "No payments in this period."}
+                  </p>
+                )}
+              </CardContent>
+            </Card>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <BestSellersCard dishes={loaded.menuItems.best_sellers} isToday={isToday} />
             <BusiestHoursCard hours={loaded.peakHours} isToday={isToday} />
             <LowPerformersCard dishes={loaded.menuItems.worst_sellers} isToday={isToday} />

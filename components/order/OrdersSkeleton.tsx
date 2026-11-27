@@ -11,7 +11,7 @@ export default function OrdersSkeleton() {
           <Skeleton className="h-8 w-32" />
           <Skeleton className="h-4 w-48" />
         </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 min-[1700px]:grid-cols-4 min-[2000px]:grid-cols-5">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="space-y-3 rounded-xl border p-4">
               <div className="flex items-center justify-between gap-3">

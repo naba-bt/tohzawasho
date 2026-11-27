@@ -709,7 +709,7 @@ export default function MenuSetupClient({
           }}
           onCancel={() => setShowQuickSetupConfirm(false)}
         />
-        <PageShell wide>
+        <PageShell>
           <PageHeader
             title="Menu"
             description={menuSummary}
