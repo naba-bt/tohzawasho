@@ -9,7 +9,8 @@ function Empty({ children }: { children: string }) {
 }
 
 // A ranked row: position, dish, quantity sold and what it earned.
-function RankedList({ dishes }: { dishes: MenuItemAnalytics[] }) {
+function RankedList({ dishes, tone = "best" }: { dishes: MenuItemAnalytics[]; tone?: "best" | "low" }) {
+  const most = Math.max(...dishes.map((d) => d.total_quantity_sold), 1);
   return (
     <ol className="divide-y">
       {dishes.map((dish, index) => (
@@ -18,6 +19,13 @@ function RankedList({ dishes }: { dishes: MenuItemAnalytics[] }) {
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{dish.item_name}</p>
             <p className="text-sm text-muted-foreground">{formatCurrency(dish.total_revenue)}</p>
+            {/* How this dish compares with the top one on the list */}
+            <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+              <div
+                className={tone === "best" ? "h-full rounded-full bg-primary" : "h-full rounded-full bg-primary/40"}
+                style={{ width: `${Math.max(4, (dish.total_quantity_sold / most) * 100)}%` }}
+              />
+            </div>
           </div>
           <p className="shrink-0 text-sm font-medium tabular-nums">{dish.total_quantity_sold} sold</p>
         </li>
@@ -69,7 +77,7 @@ export function LowPerformersCard({ dishes, isToday }: { dishes: MenuItemAnalyti
       </CardHeader>
       <CardContent className="space-y-4">
         {sold.length > 0 ? (
-          <RankedList dishes={sold} />
+          <RankedList dishes={sold} tone="low" />
         ) : (
           <Empty>
             {unsold.length > 0

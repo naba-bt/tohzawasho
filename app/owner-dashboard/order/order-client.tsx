@@ -2,6 +2,8 @@
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
+import ReadyToServe from "@/components/order/ReadyToServe";
+import TableFilters, { matchesFilter, type TableFilter } from "@/components/order/TableFilters";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -87,6 +89,9 @@ export default function OrderClient({
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
   const [view, setView] = useState<"tables" | "requests">("tables");
+  // The table whose panel is open on a wide screen (opened by its card or from the Ready to serve list).
+  const [openTableId, setOpenTableId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<TableFilter>("all");
   useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
@@ -95,15 +100,6 @@ export default function OrderClient({
   useEffect(() => {
     if (!requests.visible && view === "requests") setView("tables");
   }, [requests.visible, view]);
-  // Per-table unread count — incremented on new events, cleared when the user opens the table
-  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
-  // Per-table notification history — populated alongside the top banner so
-  // missed notifications are still readable when the user opens the table later.
-  const [tableNotifications, setTableNotifications] = useState<
-    Record<string, OrderNotification[]>
-  >({});
-  const MAX_TABLE_NOTIFICATIONS = 30;
-
   // Ref to suppress self-notifications: when THIS device edits an order, the
   // realtime UPDATE fires back to us too. We skip add/cancel detection for that
   // one event so the editor doesn't get a badge for their own action.
@@ -130,20 +126,13 @@ export default function OrderClient({
     tablesRef.current = tables;
   }, [tables]);
 
-  // Writes to the per-table notification history and plays the sound immediately.
+  // Plays the sound for an event. What needs doing is read from the tables themselves (the Ready to serve list), so
+  // no per-table history is kept.
   const pushNotification = useCallback((notif: OrderNotification) => {
-    if (notif.tableId) {
-      setTableNotifications((prev) => ({
-        ...prev,
-        [notif.tableId!]: [...(prev[notif.tableId!] ?? []), notif].slice(
-          -MAX_TABLE_NOTIFICATIONS,
-        ),
-      }));
-    }
     if (notif.sound === "new-order") playNewOrderSound();
     else if (notif.sound === "item-ready") playItemReadySound();
     else if (notif.sound === "payment") playPaymentSound();
-  }, [MAX_TABLE_NOTIFICATIONS]);
+  }, []);
 
   // businessId: prefer profile value (available immediately) over tables[0]
   const tablesBusinessId = useMemo(
@@ -151,6 +140,9 @@ export default function OrderClient({
     [tables],
   );
   const businessId = profileBusinessId ?? tablesBusinessId;
+  // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
+  const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
+  const showAside = role === "restaurant-owner" || role === "waiter";
 
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
@@ -228,13 +220,6 @@ export default function OrderClient({
       const table = tablesRef.current.find((t) => t.id === newOrder.table_id);
       const tableNum = table?.table_number ?? "?";
 
-      // Clear stale notifications from any previous order at this table first.
-      setTableNotifications((prev) => {
-        const { [newOrder.table_id]: _removed, ...rest } = prev;
-        void _removed; // Intentionally unused
-        return rest;
-      });
-
       // An order placed from this device: the user already knows, so no badge or sound.
       const selfCreate = suppressInsertRef.current;
       const isSelfCreate =
@@ -252,10 +237,6 @@ export default function OrderClient({
           sound: "new-order" as const,
           tableId: newOrder.table_id,
         });
-        setUnreadCounts((prev) => ({
-          ...prev,
-          [newOrder.table_id]: (prev[newOrder.table_id] ?? 0) + 1,
-        }));
       }
 
       setTables((prev) =>
@@ -314,10 +295,6 @@ export default function OrderClient({
           sound: "new-order" as const,
           tableId: updatedOrder.table_id,
         });
-        setUnreadCounts((prev) => ({
-          ...prev,
-          [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-        }));
       }
 
       if (
@@ -326,12 +303,6 @@ export default function OrderClient({
         existingOrder &&
         updatedOrder.payment_status === "pending"
       ) {
-        const bumpUnread = () =>
-          setUnreadCounts((prev) => ({
-            ...prev,
-            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-          }));
-
         const toKey = (menuItemId: string, sizeId: string) =>
           `${menuItemId}::${sizeId}`;
 
@@ -418,7 +389,6 @@ export default function OrderClient({
             sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
-          bumpUnread();
         }
 
         if (reorderedItems.length > 0) {
@@ -433,7 +403,6 @@ export default function OrderClient({
             sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
-          bumpUnread();
         }
 
         if (quantityChanges.length > 0) {
@@ -447,7 +416,6 @@ export default function OrderClient({
             variant: "info" as const,
             tableId: updatedOrder.table_id,
           });
-          bumpUnread();
         }
 
         if (cancelledItems.length > 0) {
@@ -461,7 +429,6 @@ export default function OrderClient({
             variant: "warning" as const,
             tableId: updatedOrder.table_id,
           });
-          bumpUnread();
         }
       }
       // Kitchen fallback: if this UPDATE is the first time kitchen is seeing
@@ -479,10 +446,6 @@ export default function OrderClient({
           sound: "new-order" as const,
           tableId: updatedOrder.table_id,
         });
-        setUnreadCounts((prev) => ({
-          ...prev,
-          [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-        }));
       }
 
       // Detect: any individual item that just became ready
@@ -524,10 +487,6 @@ export default function OrderClient({
             sound: "item-ready" as const,
             tableId: updatedOrder.table_id,
           });
-          setUnreadCounts((prev) => ({
-            ...prev,
-            [updatedOrder.table_id]: (prev[updatedOrder.table_id] ?? 0) + 1,
-          }));
         }
       }
 
@@ -580,38 +539,6 @@ export default function OrderClient({
     onInsert: handleOrderInsert,
     onUpdate: handleOrderUpdate,
   });
-
-  const handleTableOpen = useCallback((tableId: string) => {
-    setUnreadCounts((prev) => {
-      if (!prev[tableId]) return prev;
-      const next = { ...prev };
-      delete next[tableId];
-      return next;
-    });
-  }, []);
-
-  const dismissTableNotification = useCallback(
-    (tableId: string, notifId: string) => {
-      setTableNotifications((prev) => {
-        const list = (prev[tableId] ?? []).filter((n) => n.id !== notifId);
-        if (list.length === 0) {
-          const { [tableId]: _removed, ...rest } = prev;
-          void _removed; // Intentionally unused
-          return rest;
-        }
-        return { ...prev, [tableId]: list };
-      });
-    },
-    [],
-  );
-
-  const clearTableNotifications = useCallback((tableId: string) => {
-    setTableNotifications((prev) => {
-      const { [tableId]: _removed, ...rest } = prev;
-      void _removed; // Intentionally unused
-      return rest;
-    });
-  }, []);
 
   // ── Manual data fetching ──────────────────────────────────────────────────
 
@@ -692,44 +619,19 @@ export default function OrderClient({
         }
         actions={
           role === "restaurant-owner" && !activePanel && requests.visible ? (
-          <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
-            {(
-              [
-                ["tables", "Tables"],
-                ...(requests.visible ? ([["requests", "Requests"]] as const) : []),
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                onClick={() => setView(key)}
-                aria-pressed={view === key}
-                className={`min-h-11 shrink-0 rounded-md px-3 py-1.5 md:min-h-9 ${
-                  view === key ? "bg-primary-strong text-white" : "text-muted-foreground"
-                }`}
-              >
-                {label}
-                {key === "requests" && requests.count > 0 && (
-                  <span
-                    aria-label={`${requests.count} waiting`}
-                    className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white"
-                  >
-                    {requests.count}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+            // What needs an answer is always in the side column. This is the rest of phone ordering: the pause
+            // switch, the tables that are ordering and the blocked phones.
+            <button
+              type="button"
+              onClick={() => setView(view === "tables" ? "requests" : "tables")}
+              aria-pressed={view === "requests"}
+              className="min-h-11 rounded-lg border px-3 py-1.5 text-sm font-medium md:min-h-9 aria-pressed:bg-primary-strong aria-pressed:text-white"
+            >
+              {view === "requests" ? "Back to tables" : "Phone ordering"}
+            </button>
           ) : undefined
         }
       />
-
-      {role === "restaurant-owner" && (
-        <TableRequests
-          businessId={businessId}
-          active={!activePanel && view === "requests"}
-          onState={setRequests}
-        />
-      )}
 
       {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
         <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
@@ -737,81 +639,123 @@ export default function OrderClient({
         </p>
       )}
 
-      {/* Content */}
+      {/* From 1280px the requests and the dishes ready to serve stay in a column beside the tables, where they
+          cannot be missed. Below that the requests stack above the tables; the table cards already say what is
+          ready. */}
       <div
-        className={`${activePanel ? "max-w-5xl" : ""} ${
-          role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
-        }`}
+        className={
+          !activePanel && view === "tables" && showAside
+            ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem] xl:items-start"
+            : undefined
+        }
       >
-        {activePanel && !isStationRole(role) ? (
-          <AddOrderPanel
-            tableId={activePanel.tableId}
-            tableNumber={activePanel.tableNumber}
-            existingOrder={activePanel.existingOrder}
-            canEditMenu={role === "restaurant-owner"}
-            onBack={() => setActivePanel(null)}
-            onOrderPlaced={handleOrderPlaced}
-            onOrderSubmitting={handleOrderSubmitting}
-            onOrderFailed={handleOrderFailed}
-            onOrderUpdated={(tableId, orderId) =>
-              handleOrderEdited(tableId, orderId)
-            }
-          />
-        ) : (
-          <>
-            {/* Mobile: accordion list */}
-            <div className="md:hidden max-w-2xl">
-              <TableAccordionList
-                tables={tables}
-                role={role}
-                unreadCounts={unreadCounts}
-                tableNotifications={tableNotifications}
-                onTableOpen={handleTableOpen}
-                onDismissTableNotification={dismissTableNotification}
-                onClearTableNotifications={clearTableNotifications}
-                onAddOrder={(tableId, tableNumber) =>
-                  setActivePanel({ mode: "add", tableId, tableNumber })
-                }
-                onEditOrder={(tableId, tableNumber, order) =>
-                  setActivePanel({
-                    mode: "add",
-                    tableId,
-                    tableNumber,
-                    existingOrder: order,
-                  })
-                }
-                onTablePaid={handleTablePaid}
-                onTableSwitched={handleTableSwitched}
-              />
+        <aside
+          className={
+            !activePanel && view === "tables" && showAside
+              ? "space-y-4 xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+              : undefined
+          }
+        >
+          {role === "restaurant-owner" && (
+            <TableRequests
+              businessId={businessId}
+              active={!activePanel}
+              column={view === "tables"}
+              onState={setRequests}
+            />
+          )}
+          {!activePanel && view === "tables" && (role === "restaurant-owner" || role === "waiter") && (
+            <div className="hidden xl:block">
+              <ReadyToServe tables={tables} onOpenTable={setOpenTableId} />
             </div>
+          )}
+        </aside>
 
-            {/* Desktop: kanban grid */}
-            <div className="hidden md:block">
-              <TableGridView
-                tables={tables}
-                role={role}
-                unreadCounts={unreadCounts}
-                tableNotifications={tableNotifications}
-                onTableOpen={handleTableOpen}
-                onDismissTableNotification={dismissTableNotification}
-                onClearTableNotifications={clearTableNotifications}
-                onAddOrder={(tableId, tableNumber) =>
-                  setActivePanel({ mode: "add", tableId, tableNumber })
-                }
-                onEditOrder={(tableId, tableNumber, order) =>
-                  setActivePanel({
-                    mode: "add",
-                    tableId,
-                    tableNumber,
-                    existingOrder: order,
-                  })
-                }
-                onTablePaid={handleTablePaid}
-                onTableSwitched={handleTableSwitched}
-              />
-            </div>
-          </>
-        )}
+        {/* Content */}
+        <div
+          className={`min-w-0 xl:order-1 ${activePanel ? "max-w-5xl" : ""} ${
+            role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
+          }`}
+        >
+          {activePanel && !isStationRole(role) ? (
+            <AddOrderPanel
+              tableId={activePanel.tableId}
+              tableNumber={activePanel.tableNumber}
+              existingOrder={activePanel.existingOrder}
+              canEditMenu={role === "restaurant-owner"}
+              onBack={() => setActivePanel(null)}
+              onOrderPlaced={handleOrderPlaced}
+              onOrderSubmitting={handleOrderSubmitting}
+              onOrderFailed={handleOrderFailed}
+              onOrderUpdated={(tableId, orderId) =>
+                handleOrderEdited(tableId, orderId)
+              }
+            />
+          ) : (
+            <>
+              {tables.length > 0 && (
+                <div className="mb-3">
+                  <TableFilters tables={tables} value={filter} onChange={setFilter} />
+                </div>
+              )}
+              {tables.length > 0 && shownTables.length === 0 && (
+                <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+                  No tables match this filter.
+                </p>
+              )}
+              {(tables.length === 0 || shownTables.length > 0) && (
+              <>
+              {/* Mobile: accordion list */}
+              <div className="md:hidden max-w-2xl">
+                <TableAccordionList
+                  tables={shownTables}
+                  allTables={tables}
+                  role={role}
+                  onAddOrder={(tableId, tableNumber) =>
+                    setActivePanel({ mode: "add", tableId, tableNumber })
+                  }
+                  onEditOrder={(tableId, tableNumber, order) =>
+                    setActivePanel({
+                      mode: "add",
+                      tableId,
+                      tableNumber,
+                      existingOrder: order,
+                    })
+                  }
+                  onTablePaid={handleTablePaid}
+                  onTableSwitched={handleTableSwitched}
+                />
+              </div>
+
+              {/* Desktop: a grid of cards; a card opens its table in a panel */}
+              <div className="hidden md:block">
+                <TableGridView
+                  tables={shownTables}
+                  allTables={tables}
+                  role={role}
+                  openTableId={openTableId}
+                  grouped={filter === "all"}
+                  onOpenTableChange={setOpenTableId}
+                  onAddOrder={(tableId, tableNumber) =>
+                    setActivePanel({ mode: "add", tableId, tableNumber })
+                  }
+                  onEditOrder={(tableId, tableNumber, order) =>
+                    setActivePanel({
+                      mode: "add",
+                      tableId,
+                      tableNumber,
+                      existingOrder: order,
+                    })
+                  }
+                  onTablePaid={handleTablePaid}
+                  onTableSwitched={handleTableSwitched}
+                />
+              </div>
+              </>
+              )}
+            </>
+          )}
+        </div>
       </div>
     </PageShell>
   );
