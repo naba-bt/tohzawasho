@@ -67,6 +67,23 @@ async function loadLogo(url: string): Promise<HTMLImageElement | null> {
   return viaApp ?? loadImage(url, true);
 }
 
+// The colour at the logo's corner, to fill the round badge behind it. White when the corner is see-through
+// or cannot be read (a picture from another site that blocks reading its pixels).
+function edgeColour(img: HTMLImageElement): string {
+  try {
+    const c = document.createElement("canvas");
+    c.width = 1;
+    c.height = 1;
+    const g = c.getContext("2d");
+    if (!g) return "#FFFFFF";
+    g.drawImage(img, 0, 0, 1, 1, 0, 0, 1, 1);
+    const [r, gr, b, a] = g.getImageData(0, 0, 1, 1).data;
+    return a < 200 ? "#FFFFFF" : `rgb(${r}, ${gr}, ${b})`;
+  } catch {
+    return "#FFFFFF";
+  }
+}
+
 function setSpacing(ctx: CanvasRenderingContext2D, px: number) {
   // Not in every browser; the card still reads fine without it.
   if ("letterSpacing" in ctx) (ctx as { letterSpacing: string }).letterSpacing = `${px}px`;
@@ -519,21 +536,33 @@ export async function generateQRCodeTemplate(
   ctx.drawImage(qr, bounds.x, bounds.y, bounds.size, bounds.size, qrX, qrY, QR, QR);
   ctx.imageSmoothingEnabled = true;
 
-  // The restaurant's logo in the middle, when it has one, on a plain white round badge (120 across, as in
-  // the design) that sets it apart from the code: the code is made with high error correction, so it still
-  // scans with its middle covered.
+  // The restaurant's logo in the middle, when it has one, in a round badge (120 across, as in the design)
+  // that sets it apart from the code: the code is made with high error correction, so it still scans with
+  // its middle covered. The logo is cropped to a circle inside a white ring, whatever shape the file is
+  // (a wide or square logo would otherwise show as a rectangle with corners poking out of the badge).
   if (logo) {
     const r = 60;
+    const ring = 6;
     const qy = qrY + QR / 2;
     ctx.fillStyle = "#FFFFFF";
     ctx.beginPath();
     ctx.arc(CX, qy, r, 0, Math.PI * 2);
     ctx.fill();
-    const box = 86;
-    const k = Math.min(box / logo.naturalWidth, box / logo.naturalHeight);
+    const inner = r - ring;
+    // The whole logo is shown (a wide name must not be cut off), centred, and the circle is filled with the
+    // logo's own background colour so no white bands show above and below it. Anything outside the circle
+    // (the corners of a wide or square file) is clipped away.
+    const k = Math.min((inner * 2 * 0.96) / logo.naturalWidth, (inner * 2 * 0.96) / logo.naturalHeight);
     const w = logo.naturalWidth * k;
     const h = logo.naturalHeight * k;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(CX, qy, inner, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = edgeColour(logo);
+    ctx.fillRect(CX - inner, qy - inner, inner * 2, inner * 2);
     ctx.drawImage(logo, CX - w / 2, qy - h / 2, w, h);
+    ctx.restore();
   }
 
   // --- How to use: heading, then three steps in 233 wide columns 40 apart ---
