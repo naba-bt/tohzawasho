@@ -109,7 +109,7 @@ export function QuickAddDish({
     setPhoto({ file, url: URL.createObjectURL(file) });
   };
 
-  // Every field is checked and the first problem is named beside it. A size row that is half filled is never
+  // Every field is checked and the first problem is named beside it. An option row that is half filled is never
   // dropped quietly: it is reported by its number. A row left completely empty is simply ignored.
   const validate = () => {
     const next: typeof errors = {};
@@ -124,9 +124,9 @@ export function QuickAddDish({
         const label = sizes[i].size_name.trim();
         const cost = sizes[i].price.trim();
         if (!label && !cost) continue;
-        if (!label) next.sizes = `Size ${i + 1} needs a name.`;
-        else if (!cost) next.sizes = `Size ${i + 1} (${label}) needs a price.`;
-        else if (parsePriceInput(cost) === null) next.sizes = `Size ${i + 1} (${label}): ${PRICE_HELP}`;
+        if (!label) next.sizes = `Option ${i + 1} needs a name.`;
+        else if (!cost) next.sizes = `Option ${i + 1} (${label}) needs a price.`;
+        else if (parsePriceInput(cost) === null) next.sizes = `Option ${i + 1} (${label}): ${PRICE_HELP}`;
         else {
           complete += 1;
           continue;
@@ -134,7 +134,7 @@ export function QuickAddDish({
         focusId ??= !label ? `${uid}-size-${i}` : `${uid}-size-${i}-price`;
       }
       if (!next.sizes && complete === 0) {
-        next.sizes = "Add at least one size with a name and a price.";
+        next.sizes = "Add at least one option with a name and a price.";
         focusId ??= `${uid}-size-0`;
       }
     } else if (parsePriceInput(price) === null) {
@@ -258,100 +258,119 @@ export function QuickAddDish({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <label htmlFor={`${uid}-category`} className={fieldLabel}>
-                  Category
-                </label>
-                <select
-                  id={`${uid}-category`}
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className={control}
-                >
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {!hasSizes && (
-                <div className="space-y-1.5">
-                  <label htmlFor={`${uid}-price`} className={fieldLabel}>
-                    Price (Nu.)
-                  </label>
-                  <Input
-                    id={`${uid}-price`}
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    inputMode="decimal"
-                    placeholder="250"
-                    aria-invalid={!!errors.price}
-                    aria-describedby={errors.price ? `${uid}-price-error` : undefined}
-                    className={cn(control, "tabular-nums", errors.price && "border-red-500")}
-                  />
-                </div>
-              )}
-            </div>
-            {errors.price && (
-              <p id={`${uid}-price-error`} className="-mt-3 text-sm text-red-600">
-                {errors.price}
-              </p>
-            )}
-
-            {/* Sizes: only when the dish comes in more than one. */}
-            <div className="space-y-2">
-              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-0">
-                <input
-                  type="checkbox"
-                  checked={hasSizes}
-                  onChange={(e) => setHasSizes(e.target.checked)}
-                  className="h-4 w-4 accent-[hsl(var(--primary))]"
-                />
-                This dish comes in different sizes
+            <div className="space-y-1.5">
+              <label htmlFor={`${uid}-category`} className={fieldLabel}>
+                Category
               </label>
-              {hasSizes && (
-                <div className="space-y-2">
-                  {sizes.map((s, i) => (
-                    <div key={i} className="flex items-center gap-2">
-                      <Input
-                        id={`${uid}-size-${i}`}
-                        value={s.size_name}
-                        onChange={(e) => setSizes(sizes.map((x, j) => (j === i ? { ...x, size_name: e.target.value } : x)))}
-                        placeholder="Small"
-                        aria-label={`Size ${i + 1} name`}
-                        className={control}
-                      />
-                      <Input
-                        id={`${uid}-size-${i}-price`}
-                        value={s.price}
-                        onChange={(e) => setSizes(sizes.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
-                        inputMode="decimal"
-                        placeholder="150"
-                        aria-label={`Size ${i + 1} price`}
-                        className={cn(control, "tabular-nums")}
-                      />
-                      {sizes.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => setSizes(sizes.filter((_, j) => j !== i))}
-                          aria-label={`Remove size ${i + 1}`}
-                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-red-600 md:h-10 md:w-10"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  {errors.sizes && <p className="text-sm text-red-600">{errors.sizes}</p>}
-                  <Button type="button" variant="outline" size="sm" onClick={() => setSizes([...sizes, { size_name: "", price: "" }])}>
-                    <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
-                    Add a size
-                  </Button>
-                </div>
-              )}
+              <select
+                id={`${uid}-category`}
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className={control}
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.title}
+                  </option>
+                ))}
+              </select>
             </div>
+
+            {/* Pricing: one price, or options (Small, Half, Large...) each with its own, as in the full dish form. */}
+            <div className="space-y-2">
+              <span id={`${uid}-pricing`} className={fieldLabel}>
+                Pricing
+              </span>
+              <div role="group" aria-labelledby={`${uid}-pricing`} className="flex gap-3">
+                <Button
+                  type="button"
+                  variant={!hasSizes ? "default" : "outline"}
+                  aria-pressed={!hasSizes}
+                  size="sm"
+                  onClick={() => setHasSizes(false)}
+                  disabled={!!saving}
+                >
+                  Single Price
+                </Button>
+                <Button
+                  type="button"
+                  variant={hasSizes ? "default" : "outline"}
+                  aria-pressed={hasSizes}
+                  size="sm"
+                  onClick={() => setHasSizes(true)}
+                  disabled={!!saving}
+                >
+                  Options
+                </Button>
+              </div>
+            </div>
+
+            {hasSizes ? (
+              <div className="space-y-2">
+                <span className={fieldLabel}>Options and prices</span>
+                {sizes.map((s, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <Input
+                      id={`${uid}-size-${i}`}
+                      value={s.size_name}
+                      onChange={(e) => setSizes(sizes.map((x, j) => (j === i ? { ...x, size_name: e.target.value } : x)))}
+                      placeholder="Option name (e.g., Small, Half, Large)"
+                      aria-label={`Option ${i + 1} name`}
+                      className={cn(control, "min-w-0 flex-1")}
+                    />
+                    <Input
+                      id={`${uid}-size-${i}-price`}
+                      value={s.price}
+                      onChange={(e) => setSizes(sizes.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))}
+                      inputMode="decimal"
+                      placeholder="Price"
+                      aria-label={`Option ${i + 1} price in Nu.`}
+                      className={cn(control, "w-24 shrink-0 tabular-nums")}
+                    />
+                    {sizes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setSizes(sizes.filter((_, j) => j !== i))}
+                        aria-label={`Remove option ${i + 1}`}
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-red-600 md:h-10 md:w-10"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {errors.sizes && (
+                  <p role="alert" className="text-sm text-red-600">
+                    {errors.sizes}
+                  </p>
+                )}
+                <Button type="button" variant="outline" size="sm" onClick={() => setSizes([...sizes, { size_name: "", price: "" }])}>
+                  <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+                  Add option
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <label htmlFor={`${uid}-price`} className={fieldLabel}>
+                  Price (Nu.)
+                </label>
+                <Input
+                  id={`${uid}-price`}
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="250"
+                  aria-invalid={!!errors.price}
+                  aria-describedby={errors.price ? `${uid}-price-error` : undefined}
+                  className={cn(control, "tabular-nums", errors.price && "border-red-500")}
+                />
+                {errors.price && (
+                  <p id={`${uid}-price-error`} className="text-sm text-red-600">
+                    {errors.price}
+                  </p>
+                )}
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <label htmlFor={`${uid}-description`} className={fieldLabel}>
