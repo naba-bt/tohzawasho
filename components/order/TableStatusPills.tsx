@@ -21,7 +21,6 @@ export default function TableStatusPills({ items, className }: { items: OrderIte
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold",
             TONE[p.tone].pill,
-            p.attention && "ring-2 ring-copper-900 ring-offset-1",
           )}
         >
           <span className={cn("h-2 w-2 rounded-full", TONE[p.tone].dot)} />

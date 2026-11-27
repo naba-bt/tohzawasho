@@ -25,6 +25,8 @@ interface TableGridViewProps {
   /** Every table, for finding the open one and the empty ones an order can move to. Defaults to `tables`. */
   allTables?: TableWithOrder[];
   role: OrderRole;
+  /** Group the tables by what needs doing (the page without a filter); a filtered page is one plain grid. */
+  grouped?: boolean;
   /** The table whose panel is open. Owned by the page so the Ready to serve list can open a table too. */
   openTableId: string | null;
   onOpenTableChange: (tableId: string | null) => void;
@@ -34,12 +36,32 @@ interface TableGridViewProps {
   onTableSwitched?: (orderId: string) => void;
 }
 
+type Group = "serve" | "kitchen" | "pay" | "empty";
+
+const GROUPS: Array<{ key: Group; title: string; hint: string }> = [
+  { key: "serve", title: "Ready to serve", hint: "Dishes are waiting to be carried out" },
+  { key: "kitchen", title: "In the kitchen", hint: "Still being made" },
+  { key: "pay", title: "Ready to pay", hint: "Everything is served" },
+  { key: "empty", title: "Empty tables", hint: "" },
+];
+
+function groupOf(table: TableWithOrder): Group {
+  const order = table.active_order;
+  if (!order) return "empty";
+  const c = statusCounts(order.items);
+  if (c.ready > 0) return "serve";
+  if (c.pending + c.preparing > 0) return "kitchen";
+  return "pay";
+}
+
 // The tables as a grid of cards that never change size. A card shows what needs doing; tapping it opens the
-// dishes of that table in a panel beside the grid, so nothing in the grid moves.
+// dishes of that table in a panel beside the grid, so nothing in the grid moves. Without a filter the tables are
+// grouped by what they need (serve, kitchen, pay), so 25 tables read as three short lists and not one wall.
 export default function TableGridView({
   tables,
   allTables = tables,
   role,
+  grouped = false,
   openTableId,
   onOpenTableChange,
   onAddOrder,
@@ -100,76 +122,125 @@ export default function TableGridView({
     );
   }
 
+  const emptyCard = (table: TableWithOrder) => (
+    <div
+      key={table.id}
+      className="flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border border-border/60 bg-background px-4 py-3"
+    >
+      <div className="flex items-center justify-between">
+        <span className="flex items-center gap-3 font-bold">
+          <Circle className="h-3 w-3 fill-muted-foreground/40 text-muted-foreground/40" />
+          Table {table.table_number}
+        </span>
+        <span className="text-xs text-muted-foreground">Empty</span>
+      </div>
+      {!isStationRole(role) ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary-ink"
+          onClick={() => onAddOrder(table.id, table.table_number)}
+        >
+          <Plus className="mr-1.5 h-3.5 w-3.5" />
+          Add Order
+        </Button>
+      ) : (
+        <p className="py-0.5 text-center text-xs text-muted-foreground">Table is empty</p>
+      )}
+    </div>
+  );
+
+  const orderCard = (table: TableWithOrder) => {
+    const order = table.active_order!;
+    const hasReady = statusCounts(order.items).ready > 0;
+    const selected = openTableId === table.id;
+    return (
+      <button
+        key={table.id}
+        type="button"
+        onClick={() => onOpenTableChange(table.id)}
+        aria-haspopup="dialog"
+        className={cn(
+          "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          // Only a table with something to carry out gets a strong edge; the rest stay quiet.
+          hasReady ? "border-l-4 border-l-copper-900" : "border-border",
+          selected && "bg-muted/30 shadow-md",
+        )}
+      >
+        <span className="flex w-full items-center justify-between gap-3">
+          <span className="flex items-center gap-3 whitespace-nowrap font-bold">
+            <Circle
+              className={cn(
+                "h-3 w-3 shrink-0",
+                hasReady ? "fill-copper-900 text-copper-900" : "fill-muted-foreground/50 text-muted-foreground/50",
+              )}
+            />
+            Table {table.table_number}
+          </span>
+          {!isStationRole(role) && (
+            <span className="whitespace-nowrap text-sm font-semibold tabular-nums">Nu. {order.total.toFixed(2)}</span>
+          )}
+        </span>
+        <span className="flex w-full items-end justify-between gap-2">
+          <TableStatusPills items={order.items} />
+          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+            {waited(Date.parse(order.created_at), now)}
+          </span>
+        </span>
+      </button>
+    );
+  };
+
+  const card = (table: TableWithOrder) => (table.active_order ? orderCard(table) : emptyCard(table));
+  const gridClass =
+    "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2 min-[1500px]:grid-cols-3 min-[1900px]:grid-cols-4";
+
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2 min-[1500px]:grid-cols-3 min-[1900px]:grid-cols-4">
-        {tables.map((table) => {
-          const order = table.active_order;
-          const hasReady = !!order && statusCounts(order.items).ready > 0;
-          const selected = openTableId === table.id;
-
-          if (!order) {
+      {grouped ? (
+        <div className="space-y-6">
+          {GROUPS.map(({ key, title, hint }) => {
+            const members = tables.filter((t) => groupOf(t) === key);
+            if (members.length === 0) return null;
             return (
-              <div
-                key={table.id}
-                className="flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border border-border/60 bg-background px-4 py-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="flex items-center gap-3 font-bold">
-                    <Circle className="h-3 w-3 fill-muted-foreground/40 text-muted-foreground/40" />
-                    Table {table.table_number}
-                  </span>
-                  <span className="text-xs text-muted-foreground">Empty</span>
-                </div>
-                {!isStationRole(role) ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full border-dashed text-muted-foreground hover:border-primary hover:text-primary-ink"
-                    onClick={() => onAddOrder(table.id, table.table_number)}
-                  >
-                    <Plus className="mr-1.5 h-3.5 w-3.5" />
-                    Add Order
-                  </Button>
+              <section key={key} aria-label={title}>
+                <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
+                  {title}
+                  <span className="text-xs font-normal tabular-nums text-muted-foreground">{members.length}</span>
+                  {hint && <span className="hidden text-xs font-normal text-muted-foreground sm:inline">{hint}</span>}
+                </h2>
+                {key === "empty" ? (
+                  // Empty tables are not work: a row of small buttons, not a card each.
+                  <div className="flex flex-wrap gap-2">
+                    {members.map((t) =>
+                      isStationRole(role) ? (
+                        <span key={t.id} className="rounded-lg border border-dashed px-3 py-1.5 text-sm text-muted-foreground">
+                          {t.table_number}
+                        </span>
+                      ) : (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => onAddOrder(t.id, t.table_number)}
+                          aria-label={`Add order at table ${t.table_number}`}
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-dashed px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-primary-ink md:min-h-9"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          {t.table_number}
+                        </button>
+                      ),
+                    )}
+                  </div>
                 ) : (
-                  <p className="py-0.5 text-center text-xs text-muted-foreground">Table is empty</p>
+                  <div className={gridClass}>{members.map(card)}</div>
                 )}
-              </div>
+              </section>
             );
-          }
-
-          return (
-            <button
-              key={table.id}
-              type="button"
-              onClick={() => onOpenTableChange(table.id)}
-              aria-haspopup="dialog"
-              className={cn(
-                "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                "border-primary/40 shadow-sm",
-                hasReady && "border-copper-900 ring-1 ring-copper-900",
-                selected && "bg-muted/30 shadow-md",
-              )}
-            >
-              <span className="flex w-full items-center justify-between gap-3">
-                <span className="flex items-center gap-3 whitespace-nowrap font-bold">
-                  <Circle className="h-3 w-3 shrink-0 fill-copper-900 text-copper-900" />
-                  Table {table.table_number}
-                </span>
-                {!isStationRole(role) && (
-                  <span className="whitespace-nowrap text-sm font-semibold tabular-nums">Nu. {order.total.toFixed(2)}</span>
-                )}
-              </span>
-              <span className="flex w-full items-end justify-between gap-2">
-                <TableStatusPills items={order.items} />
-                <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
-                  {waited(Date.parse(order.created_at), now)}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
+          })}
+        </div>
+      ) : (
+        <div className={gridClass}>{tables.map(card)}</div>
+      )}
 
       <Sheet open={!!open?.active_order} onOpenChange={(next) => !next && onOpenTableChange(null)}>
         <SheetContent side="right" className="w-full overflow-y-auto px-5 sm:max-w-md">

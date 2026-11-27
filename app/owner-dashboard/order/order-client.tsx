@@ -734,6 +734,7 @@ export default function OrderClient({
                   allTables={tables}
                   role={role}
                   openTableId={openTableId}
+                  grouped={filter === "all"}
                   onOpenTableChange={setOpenTableId}
                   onAddOrder={(tableId, tableNumber) =>
                     setActivePanel({ mode: "add", tableId, tableNumber })
