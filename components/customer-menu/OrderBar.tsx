@@ -1,9 +1,9 @@
 // components/customer-menu/OrderBar.tsx
 // The bar that stays at the bottom once a dish is picked, and the sheet it opens. It is "Your order"
-// where guests can send orders from their phones, and "Your picks" (a list to show the server)
+// where guests can send orders from their phones, and "Your picks" (a list to show the waiter)
 // where the restaurant hasn't turned that on.
 // On the table's shared list the sheet also sends the order and shows what was sent, line by line; on a
-// phone's own list it is a tidy list to show the server.
+// phone's own list it is a tidy list to show the waiter.
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
@@ -23,6 +23,16 @@ export function listTitle(orderingEnabled: boolean, shared = false) {
   if (shared) return "Our order";
   return orderingEnabled ? "Your order" : "Your picks";
 }
+
+/**
+ * What a guest reads where the restaurant has no ordering from phones, so nobody thinks a dish added here is an order:
+ * once at the top of the menu, and again under the list.
+ */
+export const NO_ORDERING_NOTICE = {
+  title: "Ordering isn't available here.",
+  body: "Tap + to save dishes in Your picks, then tell your waiter.",
+  list: "This is not an order. Show this list to your waiter.",
+};
 
 /** The bar and the sheet are there while there is a list to send or an order that was sent. */
 export function hasList(order: OrderList): boolean {
@@ -558,7 +568,7 @@ export function OrderSheet({
             )}
             {!shared && (
               <p className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
-                Show this list to your server to place the order.
+                {NO_ORDERING_NOTICE.list}
               </p>
             )}
             {shared && showList && shared.canSend && (

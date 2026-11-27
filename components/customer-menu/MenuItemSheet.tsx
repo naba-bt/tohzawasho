@@ -1,6 +1,6 @@
 // components/customer-menu/MenuItemSheet.tsx
 // Dish details as a bottom sheet (a centred card on wider screens), with the size, the quantity and
-// "Add to order". Radix Dialog gives Escape to close, focus trap, background scroll lock and the
+// "Add to order" (or "Add to picks" where the restaurant has no ordering from phones). Radix Dialog gives Escape to close, focus trap, background scroll lock and the
 // dialog role.
 "use client";
 
@@ -21,9 +21,9 @@ interface MenuItemSheetProps {
   onClose: () => void;
   /** Holds the element to refocus on close (the dish row that opened the sheet). */
   returnFocusRef?: RefObject<HTMLElement | null>;
-  /** False where the restaurant has no ordering from phones: the sheet only shows the dish (no quantity, note or Add). */
-  canOrder: boolean;
-  /** Adds the dish to the order; size is null for a dish with one size, note null when empty. */
+  /** True where guests can send orders from their phones; false where the dish only goes on their picks list. */
+  ordering: boolean;
+  /** Adds the dish to the order (or the picks list); size is null for a dish with one size, note null when empty. */
   onAdd: (item: MenuItem, size: string | null, qty: number, note: string | null) => void;
 }
 
@@ -31,7 +31,7 @@ export default function MenuItemSheet({
   item,
   onClose,
   returnFocusRef,
-  canOrder,
+  ordering,
   onAdd,
 }: MenuItemSheetProps) {
   return (
@@ -42,7 +42,7 @@ export default function MenuItemSheet({
           <SheetBody
             key={item.id}
             item={item}
-            canOrder={canOrder}
+            ordering={ordering}
             onClose={onClose}
             onAdd={(size, qty, note) => {
               onAdd(item, size, qty, note);
@@ -63,21 +63,19 @@ export default function MenuItemSheet({
 
 function SheetBody({
   item,
-  canOrder,
+  ordering,
   onClose,
   onAdd,
   onCloseAutoFocus,
 }: {
   item: MenuItem;
-  canOrder: boolean;
+  ordering: boolean;
   onClose: () => void;
   onAdd: (size: string | null, qty: number, note: string | null) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const { from, sizeCount } = priceSummary(item);
   const available = item.isAvailable ?? true;
-  // Ordering (quantity, note, Add) is only offered where guests can order from their phones.
-  const showOrdering = canOrder && available;
   // Several sizes: the cheapest is picked to start with, so Add never waits on a choice.
   const cheapest =
     item.sizes.find((size) => sizePrice(item, size) === from) ?? item.sizes[0] ?? null;
@@ -107,10 +105,7 @@ function SheetBody({
          it without a transform, so the enter animation can use its own translate). */
       className="font-menu fixed inset-x-0 bottom-0 z-[51] mx-auto flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[1.75rem] bg-white shadow-[0_-8px_32px_rgba(4,4,3,0.18)] outline-none data-[state=open]:animate-in data-[state=open]:slide-in-from-bottom data-[state=open]:duration-300 data-[state=open]:ease-out data-[state=closed]:animate-out data-[state=closed]:slide-out-to-bottom data-[state=closed]:duration-200 sm:inset-0 sm:m-auto sm:h-fit sm:max-h-[88dvh] sm:w-[calc(100%-3rem)] sm:rounded-[1.75rem] sm:shadow-[0_16px_48px_rgba(4,4,3,0.22)] sm:data-[state=open]:slide-in-from-bottom-4 sm:data-[state=open]:zoom-in-95 sm:data-[state=closed]:slide-out-to-bottom-4 sm:data-[state=closed]:fade-out-0"
     >
-      <div
-        data-sheet-scroll
-        className={cn("min-h-0 flex-1 overflow-y-auto overscroll-none", canOrder ? "pb-24" : "pb-6")}
-      >
+      <div data-sheet-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-none pb-24">
         {/* The dish (or its default picture) fills the top; the card below rises over its edge. */}
         <div className="relative aspect-[5/4] w-full bg-[#FEFCF0]">
           <DishImage
@@ -150,42 +145,36 @@ function SheetBody({
 
           {sizeCount > 1 && (
             <fieldset className="mt-6">
-              <legend className="text-[0.9375rem] font-bold text-text">{canOrder ? "Size" : "Sizes"}</legend>
+              <legend className="text-[0.9375rem] font-bold text-text">Size</legend>
               <div className="mt-2.5 space-y-2">
                 {item.sizes.map((option) => {
                   const price = sizePrice(item, option);
-                  // View-only menu: the sizes are just a price list, nothing to pick.
-                  const picked = canOrder && option === size;
+                  const picked = option === size;
                   return (
                     <label
                       key={option}
                       className={cn(
-                        "flex min-h-12 items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-copper-700",
-                        canOrder && "cursor-pointer",
+                        "flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-copper-700",
                         picked ? "bg-copper-50 ring-copper-500" : "bg-white/80 ring-stone-200",
                       )}
                     >
-                      {canOrder && (
-                        <input
-                          type="radio"
-                          name={`size-${item.id}`}
-                          value={option}
-                          checked={picked}
-                          onChange={() => setSize(option)}
-                          className="sr-only"
-                        />
-                      )}
-                      {canOrder && (
-                        <span
-                          aria-hidden
-                          className={cn(
-                            "flex size-5 shrink-0 items-center justify-center rounded-full ring-2",
-                            picked ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
-                          )}
-                        >
-                          {picked && <Check className="size-3 text-white" strokeWidth={3} />}
-                        </span>
-                      )}
+                      <input
+                        type="radio"
+                        name={`size-${item.id}`}
+                        value={option}
+                        checked={picked}
+                        onChange={() => setSize(option)}
+                        className="sr-only"
+                      />
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "flex size-5 shrink-0 items-center justify-center rounded-full ring-2",
+                          picked ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
+                        )}
+                      >
+                        {picked && <Check className="size-3 text-white" strokeWidth={3} />}
+                      </span>
                       <span className="flex-1 text-[0.9375rem] text-text">{option}</span>
                       <span className="text-[0.9375rem] font-bold tabular-nums text-copper-800">
                         {price !== undefined ? formatPrice(price) : "-"}
@@ -197,7 +186,7 @@ function SheetBody({
             </fieldset>
           )}
 
-          {showOrdering && (
+          {available && (
             <div className="mt-6 flex items-center justify-between gap-4">
               <span id={`qty-${item.id}`} className="text-[0.9375rem] font-bold text-text">
                 Quantity
@@ -213,7 +202,7 @@ function SheetBody({
             </div>
           )}
 
-          {showOrdering && (
+          {available && (
             <div className="mt-6">
               <label htmlFor={noteId} className="text-[0.9375rem] font-bold text-text">
                 Special request{" "}
@@ -240,8 +229,7 @@ function SheetBody({
         </div>
       </div>
 
-      {/* One floating pill over a soft fade, like the order bar: no panel, no rule. Not there on a view-only menu. */}
-      {canOrder && (
+      {/* One floating pill over a soft fade, like the order bar: no panel, no rule. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-white via-white/90 to-transparent px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-8">
         {available ? (
           <button
@@ -250,7 +238,7 @@ function SheetBody({
             className="pointer-events-auto flex h-[3.25rem] w-full items-center justify-between gap-3 rounded-full bg-copper-700 px-6 text-white shadow-[0_6px_20px_-6px_rgba(94,59,30,0.55)] transition-[background-color,transform] hover:bg-copper-800 active:scale-[0.985] active:bg-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
           >
             <span className="flex items-center gap-2 text-[0.9375rem]">
-              <span className="font-bold">Add to order</span>
+              <span className="font-bold">{ordering ? "Add to order" : "Add to picks"}</span>
               {qty > 1 && (
                 <>
                   <span aria-hidden className="size-1 rounded-full bg-white/80" />
@@ -266,7 +254,6 @@ function SheetBody({
           </p>
         )}
       </div>
-      )}
 
       {/* Pull-down handle, on the photo. */}
       <span
