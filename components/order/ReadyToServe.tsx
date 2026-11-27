@@ -5,14 +5,8 @@ import { BellRing, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { TableWithOrder } from "@/lib/types/order";
 import { serveReadyDishes } from "./serveReady";
+import { waited } from "@/lib/utils/waited";
 
-// How long ago, in words a waiter reads at a glance.
-function waited(since: number, now: number) {
-  const mins = Math.max(0, Math.floor((now - since) / 60_000));
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} min`;
-  return `${Math.floor(mins / 60)} h ${mins % 60} min`;
-}
 
 // The dishes waiting to be carried out, by table, the longest wait first. It is read straight from the tables, so
 // it is always true: a dish leaves the list the moment it is served, with nothing to dismiss.

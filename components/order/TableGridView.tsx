@@ -17,9 +17,13 @@ import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/ord
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { statusCounts } from "@/lib/utils/table-status";
+import { waited } from "@/lib/utils/waited";
 
 interface TableGridViewProps {
+  /** The tables to show (a filter may hide some). */
   tables: TableWithOrder[];
+  /** Every table, for finding the open one and the empty ones an order can move to. Defaults to `tables`. */
+  allTables?: TableWithOrder[];
   role: OrderRole;
   /** The table whose panel is open. Owned by the page so the Ready to serve list can open a table too. */
   openTableId: string | null;
@@ -34,6 +38,7 @@ interface TableGridViewProps {
 // dishes of that table in a panel beside the grid, so nothing in the grid moves.
 export default function TableGridView({
   tables,
+  allTables = tables,
   role,
   openTableId,
   onOpenTableChange,
@@ -42,13 +47,19 @@ export default function TableGridView({
   onTablePaid,
   onTableSwitched,
 }: TableGridViewProps) {
+  // A tick every half minute keeps the "12 min" on each card true without a new order arriving.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(clock);
+  }, []);
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
     currentTableNumber: string;
     availableTables: Array<{ id: string; table_number: string }>;
   } | null>(null);
 
-  const open = openTableId ? tables.find((t) => t.id === openTableId) : undefined;
+  const open = openTableId ? allTables.find((t) => t.id === openTableId) : undefined;
 
   // A table that just had its order cleared (paid, switched) has nothing left to show in its panel.
   useEffect(() => {
@@ -56,7 +67,7 @@ export default function TableGridView({
   }, [open, onOpenTableChange]);
 
   const switchTargets = (table: TableWithOrder) =>
-    tables
+    allTables
       .filter((t) => !t.active_order && t.id !== table.id)
       .map((t) => ({ id: t.id, table_number: t.table_number }));
 
@@ -141,15 +152,20 @@ export default function TableGridView({
               )}
             >
               <span className="flex w-full items-center justify-between gap-3">
-                <span className="flex items-center gap-3 font-bold">
+                <span className="flex items-center gap-3 whitespace-nowrap font-bold">
                   <Circle className="h-3 w-3 shrink-0 fill-copper-900 text-copper-900" />
                   Table {table.table_number}
                 </span>
                 {!isStationRole(role) && (
-                  <span className="text-sm font-semibold tabular-nums">Nu. {order.total.toFixed(2)}</span>
+                  <span className="whitespace-nowrap text-sm font-semibold tabular-nums">Nu. {order.total.toFixed(2)}</span>
                 )}
               </span>
-              <TableStatusPills items={order.items} />
+              <span className="flex w-full items-end justify-between gap-2">
+                <TableStatusPills items={order.items} />
+                <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+                  {waited(Date.parse(order.created_at), now)}
+                </span>
+              </span>
             </button>
           );
         })}

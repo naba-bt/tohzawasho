@@ -3,6 +3,7 @@
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import ReadyToServe from "@/components/order/ReadyToServe";
+import TableFilters, { matchesFilter, type TableFilter } from "@/components/order/TableFilters";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -90,6 +91,7 @@ export default function OrderClient({
   const [view, setView] = useState<"tables" | "requests">("tables");
   // The table whose panel is open on a wide screen (opened by its card or from the Ready to serve list).
   const [openTableId, setOpenTableId] = useState<string | null>(null);
+  const [filter, setFilter] = useState<TableFilter>("all");
   useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
@@ -139,6 +141,7 @@ export default function OrderClient({
   );
   const businessId = profileBusinessId ?? tablesBusinessId;
   // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
+  const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
   const showAside = role === "restaurant-owner" || role === "waiter";
 
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
@@ -690,10 +693,23 @@ export default function OrderClient({
             />
           ) : (
             <>
+              {tables.length > 0 && (
+                <div className="mb-3">
+                  <TableFilters tables={tables} value={filter} onChange={setFilter} />
+                </div>
+              )}
+              {tables.length > 0 && shownTables.length === 0 && (
+                <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
+                  No tables match this filter.
+                </p>
+              )}
+              {(tables.length === 0 || shownTables.length > 0) && (
+              <>
               {/* Mobile: accordion list */}
               <div className="md:hidden max-w-2xl">
                 <TableAccordionList
-                  tables={tables}
+                  tables={shownTables}
+                  allTables={tables}
                   role={role}
                   onAddOrder={(tableId, tableNumber) =>
                     setActivePanel({ mode: "add", tableId, tableNumber })
@@ -714,7 +730,8 @@ export default function OrderClient({
               {/* Desktop: a grid of cards; a card opens its table in a panel */}
               <div className="hidden md:block">
                 <TableGridView
-                  tables={tables}
+                  tables={shownTables}
+                  allTables={tables}
                   role={role}
                   openTableId={openTableId}
                   onOpenTableChange={setOpenTableId}
@@ -733,6 +750,8 @@ export default function OrderClient({
                   onTableSwitched={handleTableSwitched}
                 />
               </div>
+              </>
+              )}
             </>
           )}
         </div>

@@ -25,6 +25,8 @@ import { statusCounts } from "@/lib/utils/table-status";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
+  /** Every table, for the empty ones an order can move to when a filter hides some. Defaults to `tables`. */
+  allTables?: TableWithOrder[];
   role: OrderRole;
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
@@ -34,6 +36,7 @@ interface TableAccordionListProps {
 
 export default function TableAccordionList({
   tables,
+  allTables = tables,
   role,
   onAddOrder,
   onEditOrder,
@@ -89,7 +92,7 @@ export default function TableAccordionList({
         const hasOrder = !!table.active_order;
         // something ready to serve: the card is outlined in green so it is seen at a glance
         const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
-        const availableTargetTables = tables
+        const availableTargetTables = allTables
           .filter((t) => !t.active_order && t.id !== table.id)
           .map((t) => ({ id: t.id, table_number: t.table_number }));
 
