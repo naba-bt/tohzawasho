@@ -20,7 +20,8 @@ export function matchesFilter(table: TableWithOrder, filter: TableFilter): boole
   if (!order) return filter === "empty";
   const c = statusCounts(order.items);
   if (filter === "serve") return c.ready > 0;
-  if (filter === "kitchen") return c.pending + c.preparing > 0;
+  // The same split as the groups on the page: a table with something ready is in To serve, not here too.
+  if (filter === "kitchen") return c.ready === 0 && c.pending + c.preparing > 0;
   if (filter === "pay") return order.items.length > 0 && c.ready + c.pending + c.preparing === 0;
   return false;
 }
