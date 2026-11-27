@@ -9,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { cn } from "@/lib/utils";
 import WriteOffDialog from "./WriteOffDialog";
 import {
   answerFirstOrder,
@@ -52,11 +53,17 @@ type Confirm = { title: string; description: string; label: string; run: () => P
 export default function TableRequests({
   businessId,
   active,
+  column = false,
   onState,
 }: {
   businessId: string | null;
   /** Whether this view is the one on screen. It stays mounted while hidden so the count and the sound keep working. */
   active: boolean;
+  /**
+   * The slim form for the Orders page's side column: only what needs an answer, one card wide. The other parts
+   * (the pause switch, the tables ordering, the blocked phones) stay in the full view.
+   */
+  column?: boolean;
   onState?: (state: RequestsState) => void;
 }) {
   const [board, setBoard] = useState<SessionBoard | null>(null);
@@ -196,16 +203,18 @@ export default function TableRequests({
   }, [board]);
 
   if (!active) return null;
+  // The column is only there when customers can order from their phones; otherwise there is nothing to answer.
+  if (column && !visible) return null;
 
   return (
-    <div className="space-y-6 p-3 sm:p-4">
+    <div className={column ? "space-y-3" : "space-y-6 p-3 sm:p-4"}>
       {error && (
         <p role="alert" className="rounded bg-copper-100 px-3 py-1 text-sm text-primary-ink">
           {error}
         </p>
       )}
 
-      {board?.orderingEnabled && (
+      {!column && board?.orderingEnabled && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
             board.orderingPaused ? "border-copper-200 bg-copper-50" : "bg-white"
@@ -239,10 +248,23 @@ export default function TableRequests({
         </div>
       )}
 
-      <section aria-label="Needs your answer">
-        <h2 className="mb-2 text-lg font-semibold">Needs your answer</h2>
-        {board && sorted.length === 0 && <p className="py-8 text-center text-gray-400">Nothing is waiting for you</p>}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <section
+        aria-label="Needs your answer"
+        // Below 1280px the column is not beside the tables, so an empty box would only push them down.
+        className={column ? cn("rounded-xl border bg-background p-3", sorted.length === 0 && "max-xl:hidden") : undefined}
+      >
+        <h2 className={column ? "mb-2 flex items-center gap-2 text-base font-semibold" : "mb-2 text-lg font-semibold"}>
+          Needs your answer
+          {column && sorted.length > 0 && (
+            <span className="rounded-full bg-red-600 px-2 py-0.5 text-xs font-semibold text-white">{sorted.length}</span>
+          )}
+        </h2>
+        {board && sorted.length === 0 && (
+          <p className={column ? "py-4 text-center text-sm text-gray-400" : "py-8 text-center text-gray-400"}>
+            Nothing is waiting for you
+          </p>
+        )}
+        <div className={column ? "grid gap-3" : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
           {sorted.map((item) => {
             if (item.kind === "first") {
               const card = item.card;
@@ -385,6 +407,8 @@ export default function TableRequests({
         </div>
       </section>
 
+      {!column && (
+      <>
       <section aria-label="Tables ordering">
         <h2 className="mb-2 text-lg font-semibold">Tables ordering</h2>
         {board && board.sessions.length === 0 && <p className="py-4 text-center text-gray-400">No table is ordering from their phones</p>}
@@ -491,6 +515,8 @@ export default function TableRequests({
             ))}
           </div>
         </section>
+      )}
+      </>
       )}
 
       {writeOff && (

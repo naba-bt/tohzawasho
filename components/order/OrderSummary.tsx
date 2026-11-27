@@ -6,14 +6,12 @@ import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
-import { serveTable, undoServe } from "@/lib/actions/station/actions";
+import { serveReadyDishes } from "./serveReady";
+import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
 import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
 import { DISH_ROW_ORDER, statusCounts } from "@/lib/utils/table-status";
 import { useRouter } from "next/navigation";
-import { attempt } from "@/lib/client/stale-build";
-import { UNDO_MS } from "@/lib/utils/undo-window";
-import toast from "react-hot-toast";
 
 interface OrderSummaryProps {
   order: Order;
@@ -78,43 +76,8 @@ export default function OrderSummary({
   const canServeAll = (isOwner || role === "waiter") && readyCount > 0;
   const serveAllReady = async () => {
     setServing(true);
-    const called = await attempt(() => serveTable({ order_id: order.id }));
+    await serveReadyDishes(order.id);
     setServing(false);
-    // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
-    if (!called.ok) {
-      if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
-      return;
-    }
-    const result = called.value;
-    if (!result.success) {
-      toast.error(result.error);
-      return;
-    }
-    toast.custom(
-      (t) => (
-        <div
-          className={cn(
-            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
-            t.visible ? "animate-in fade-in" : "opacity-0",
-          )}
-        >
-          <span>
-            {result.movedLineIds.length === 1 ? "1 dish served" : `${result.movedLineIds.length} dishes served`}
-          </span>
-          <button
-            onClick={async () => {
-              toast.dismiss(t.id);
-              const undone = await undoServe({ order_id: order.id, line_ids: result.movedLineIds, at: result.at });
-              if (!undone.success) toast.error(undone.error);
-            }}
-            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
-          >
-            Undo
-          </button>
-        </div>
-      ),
-      { duration: UNDO_MS },
-    );
   };
 
   return (
