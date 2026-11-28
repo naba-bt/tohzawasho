@@ -1,8 +1,18 @@
 # Plan: reliable staff notifications, and "Call a waiter"
 
-Status: **proposal for review, revision 2. This document contains no code.**
+Status: **proposal for review, revision 3. This document contains no code.**
 Base: `development` at `b8b2513` (after PR #143). Line references are to that commit.
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday.
+
+### What changed in revision 3
+
+dnamgyal00's review of revision 2 (PR #145, at `146b4a6`) accepted its direction and found two gaps in the call
+contract. Both are answered in 5.4, and the tests in section 6 are extended.
+
+| Review point | Answer |
+|---|---|
+| 1. Rejoining after Cancel was not told apart from replaying an old request. A phone that left and calls again stayed marked as gone, and one request id per caller could not remember both requests. | Membership and requests are now **two separate records**. A caller row says whether the phone is on the call now (`left_at`, `rejoined_at`). A **request log**, written once and never changed, maps each request id to the call and the answer it got. A new request from a phone that left **rejoins** it (after the 60 s cooldown); a replay of any old request returns its original answer and changes nothing, so it can never undo a Cancel or a rejoin. |
+| 2. One `tzs_call_<tableId>` cookie name still races: two tabs without a key ask together, the call commits with key A, then the later answer overwrites the cookie with key B. | Call keys use **#140's scheme** (`lib/sessions/http.ts`: `issuedCookies`, `prepareIdentity`): every key has a cookie **name of its own**, and a name never gets another value, so a late answer adds a key and never replaces one. The identity step hands back the oldest key not yet on a call before making a new one. The server recognises the phone by **any** of its keys, so a reload or a Cancel from either tab finds the call. |
 
 ### What changed in revision 2
 
@@ -217,38 +227,60 @@ Turning it on or off shows or hides the button within about 20 seconds.
   `expired`), `created_at`, `acknowledged_at` and `acknowledged_by` (a staff user id), `closed_at`, `closed_by` (a
   staff user id, or null when the guests, the tick or a reset closed it) and `close_reason`, `expires_at`.
 - **One open call per table:** a partial unique index on `table_id` where `status IN ('open','acknowledged')`.
-- `waiter_call_callers`: one row per phone on a call: `call_id`, `key_hash`, `client_request_id`, `joined_at`,
-  `left_at`. Unique on (`call_id`, `key_hash`) and on (`key_hash`, `client_request_id`).
+- `waiter_call_callers`: **whether a phone is on a call now.** One row per phone key and call: `call_id`, `key_hash`,
+  `joined_at`, `left_at` (null while on the call), `rejoined_at`. Unique on (`call_id`, `key_hash`). This row
+  changes when the phone joins, leaves or rejoins.
+- `waiter_call_requests`: **what each request got, written once and never changed.** `table_id`, `key_hash` (the
+  key the request acted with), `client_request_id`, `action` (`call` or `cancel`), `call_id` (null when refused),
+  `outcome` (`created`, `joined`, `rejoined`, `already_on`, `left`, `call_cancelled`, or a refusal reason such as
+  `cooldown`, `limit`, `switched_off`), `created_at`. Unique on (`key_hash`, `client_request_id`). It is written in
+  the same transaction as the change it describes, and pruned with the call history (after 7 days).
 
-**Server, the phone's identity** (answers RT01, as #140 did for start and join):
+**Server, the phone's identity** (answers RT01 and the two-tab race, as #140 did for start and join):
 
-- A phone that calls gets a **call identity** first: `POST /api/t/[token]/call-identity` sets an httpOnly per-table
-  cookie (`tzs_call_<tableId>`) holding a random key, and **creates nothing** (as `/api/t/[token]/identity` does
-  through `prepareIdentity`). The phone sends its call only after this answer has arrived. If the answer is lost,
-  the phone asks again, which is harmless.
-- The call identity is **its own cookie**, not the table session's `tzs_table_<tableId>`. A guest who calls first
-  and joins the table's order later keeps the same call identity, so the call still belongs to that phone. Only its
-  hash is stored. It holds no name, and it lives as long as the table cookie does.
-- `POST /api/t/[token]/call` carries a `client_request_id` made once per tap. **A repeat of the same request returns
-  the same call**, whatever happened to the first answer. A lost reply, a retry or a reload never makes a second call
-  and never leaves a call no phone can see.
-- `GET /api/t/[token]/call` returns the call this phone is a caller on, if any, with its state. All three routes are
-  no-store and keep to the guest routes' rules (JSON body, thin route, the service in `lib/sessions/waiter-call.ts`).
+- A phone that calls gets a **call key** first: `POST /api/t/[token]/call-identity` sets an httpOnly cookie and
+  **creates nothing**. The phone sends its call only after this answer has arrived. If the answer is lost, the phone
+  asks again, which is harmless.
+- **The same scheme as #140** (`lib/sessions/http.ts`: `issuedCookies`, `prepareIdentity`), with its own prefix:
+  - every key has a cookie **name of its own**: `tzs_call_<tableId>_<random>` (with `__Host-` where cookies are
+    secure). A name never gets another value, so a late answer can **add** a key but never replace one;
+  - the identity step gives back the **oldest key not yet on any call** under its existing name, and only makes a
+    new key (under a new name) when there is none, so tabs asking together are usually handed the same key;
+  - the server reads up to the **10 newest** call keys the phone holds for that table, as #140 does.
+- **The phone is recognised by any of its keys.** `GET` returns the call any of its keys is on. `Cancel` acts on that
+  call. Calling again finds a caller row of any of its keys. So two tabs that were handed different keys, in either
+  order, with a call committed between the two answers, still see and cancel the same call after a reload.
+- The call keys are **their own cookies**, separate from the table session's `tzs_table_<tableId>`. A guest who
+  calls first and joins the table's order later keeps the same keys, so the call still belongs to that phone. Only
+  hashes are stored. They hold no name, and they live as long as the table cookie does.
+- `POST /api/t/[token]/call` and `DELETE /api/t/[token]/call` each carry a `client_request_id`, made once per tap.
+  All the routes are no-store and keep to the guest routes' rules (JSON body, thin route, the service in
+  `lib/sessions/waiter-call.ts`).
 
-**Server, calling, joining and cancelling** (one short transaction each):
+**Server, calling, joining, cancelling and rejoining** (one short transaction each):
 
-- **Call:** lock the table's open call row if there is one (or insert a new one; on a conflict with the unique index,
-  read the winner). Then add this phone as a caller (on a conflict, the phone is already on it). Two phones pressing
-  at the same moment end up on one call with two callers. Only creating a call writes the outbox row; joining does
-  not ring again.
-- **Cancel (`DELETE`):** takes **only this phone** off the call (`left_at`). The call itself is cancelled, and staff
-  are told, only when no caller is left. A phone still waiting keeps the call open.
+- **A replay comes first.** If any of the phone's keys already has a `waiter_call_requests` row with this
+  `client_request_id`, the answer is that row's recorded outcome plus the call's state now. **Nothing else happens**:
+  an old Call replayed after a Cancel does not put the phone back, and an old Cancel replayed after a rejoin does not
+  take it off. A lost reply, a retry or a reload therefore never makes a second call, and never undoes anything.
+- **Call** (a new request):
+  - lock the table's open call if there is one; otherwise insert one (on a conflict with the unique index, read the
+    winner). Two phones pressing at the same moment end up on one call;
+  - if one of the phone's keys has a caller row on this call that is **on the call**, the outcome is `already_on`;
+  - if it has a row that **left**, the phone **rejoins**: `left_at` is cleared and `rejoined_at` set, after the
+    cooldown;
+  - otherwise a caller row is added with the key the phone acted with: a key already on this call if it has one,
+    otherwise its oldest key not on any call;
+  - only creating a call writes the outbox row. Joining or rejoining does not ring again.
+- **Cancel** (a new request): takes **only this phone** off the call (`left_at`). The call itself is cancelled, and
+  staff are told, only when no caller is left. A phone still waiting keeps the call open.
 - **Staff Done** closes the call for every caller.
-- **Rules, checked in the same transaction:**
+- **Rules, checked in the same transaction as the call:**
   - the switch is on, and the table exists and is not archived;
-  - a phone may call again **60 s** after it last left or its call ended;
-  - at most **6 new calls per table per 30 minutes** (joining an open call does not count).
-  These matter because a photo of a QR code works from anywhere.
+  - a phone (any of its keys) may call or rejoin **60 s** after it last left or its call ended;
+  - at most **6 new calls per table per 30 minutes** (joining or rejoining an open call does not count).
+  These matter because a photo of a QR code works from anywhere. A refusal is recorded too, so a retry of the same
+  request gets the same refusal. A new tap is a new request.
 - **What ends a call besides staff:**
   - the tick expires calls still `open` after 10 minutes, and closes `acknowledged` ones after 15;
   - the owner's **Reset** or **Archive** of the table ends its open call (`close_reason`), in the same transaction;
@@ -306,8 +338,8 @@ working after them); the next free numbers are 037 and 038.
 
 **PR 3: Call a waiter.**
 
-- Migration `038_waiter_calls.sql`: the setting, `waiter_calls` and `waiter_call_callers`, their indexes and
-  triggers, and the outbox kind.
+- Migration `038_waiter_calls.sql`: the setting, `waiter_calls`, `waiter_call_callers` and
+  `waiter_call_requests`, their indexes and triggers, and the outbox kind.
 - The service, the three routes (`call-identity`, `call`), and the tick expiry.
 - Ending calls on Reset, Archive and switching the setting off.
 - The guest button and its states.
@@ -322,6 +354,16 @@ working after them); the next free numbers are 037 and 038.
     phone reloads and finds its call; the identity reply is lost and asked again, creating nothing;
   - **call before joining**: a phone calls, then starts or joins the table's order, and still sees and can cancel
     its call;
+  - **rejoin versus replay**: A and B join one call → A cancels (B keeps it open) → A calls again within 60 s and is
+    refused (`cooldown`), still gone → after 60 s A calls again with a new request id and is back on the call
+    (`rejoined`). Then, while the call is still open, replaying A's **first** Call returns `joined` and A's Cancel
+    returns `left`, and A **stays on** the call. Staff press Done; replaying all three of A's request ids returns
+    their original outcomes and changes nothing;
+  - **two tabs, two keys**: two tabs without a key ask for one at the same time and are given different keys; a
+    call is committed with one key between the two answers. Test both orders in which the answers arrive. After a
+    reload, `GET` from either tab finds the call, and Cancel from either tab takes the phone off. When an unused key
+    exists, the identity step hands it back instead of making an eleventh;
+  - the request log: unique per key and request id, never updated after insert, pruned with the history;
   - routes: no-store, JSON body only, no name in any answer.
 
 **PR 4: checklist and devices.** Add "Call a waiter" and the notification steps to `docs/test-restaurant.md`, then
@@ -352,5 +394,7 @@ On an Android phone (Chrome) and an iPhone with the app on the Home Screen, for 
 - The iPhone with its ringer switch on silent: does the in-app chime play?
 - The guest calls a waiter with ordering on, and again with ordering off from Your picks. The second tap within 60 s is
   refused politely. On my way updates the guest's phone. Owner and waiter both see who is going.
-- Two guest phones at one table call; one cancels; staff still see the call; the other phone still shows it.
+- Two guest phones at one table call; one cancels; staff still see the call; the other phone still shows it. A minute
+  later the first phone calls again and is back on the same call.
+- Open the menu in two tabs on one phone, tap Call in one, reload both: both show the call, and Cancel works in either.
 - Put the guest's phone in airplane mode just after tapping Call, then back on: it shows the same call, not a second.
