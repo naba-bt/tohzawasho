@@ -1,8 +1,23 @@
 # Plan: reliable staff notifications, and "Call a waiter"
 
-Status: **proposal for review, revision 1. This document contains no code.**
+Status: **proposal for review, revision 2. This document contains no code.**
 Base: `development` at `b8b2513` (after PR #143). Line references are to that commit.
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday.
+
+### What changed in revision 2
+
+dnamgyal00's review of revision 1 (PR #145) found four gaps in the design and three smaller ones. Each is answered
+below. Nothing in the owner's decisions changes.
+
+| Review point | Answer | Where |
+|---|---|---|
+| 1. Replacing the page sounds would silence orders staff enter themselves: they are neither a request nor a call. | The attention read also lists **new orders** (by submission id, any source) for the owner and waiters. A device skips orders it placed itself, by their request id. Push rules are unchanged; the open screens still ring. | 5.1 |
+| 2. One phone key cannot represent a call that a second phone joins. | A call has **callers**, one row per phone. Find-or-create and join are one transaction. Cancel takes only your own phone off the call; the call ends when no caller is left. | 5.4 |
+| 3. Creating the call and handing out its cookie in one reply repeats RT01: a lost reply leaves a call no phone can claim. | The phone first gets a **confirmed call identity** (the same pattern as #140's identity step), then calls with an idempotency key, so a retry or a reload finds the same call. The identity has its own cookie and does not change when the guest later joins the table's order. | 5.4 |
+| 4. "Send at once" needs a real worker contract: one run claims 20 rows and sends them one by one. | A wake-up flag that is remembered while a run is busy, batches repeated until nothing is due, a drain at start-up and after a reconnect, and a few sends in parallel. "About a second" is the target for the worker to **start**, not a promise of delivery to the phone. | 5.3 |
+| Non-blocking: what reset, archive or switching off does to open calls. | They end every open call of that table (or restaurant), and the guest is told. | 5.4 |
+| Non-blocking: a push for a request or call already answered. | Checked again just before sending; an answered one is skipped. | 5.3 |
+| Non-blocking: the toasts need a table number and a kind, not only ids and counts. | The attention read returns, per item, its kind, table number and age. Never a guest name or a dish. | 5.1 |
 
 ## 1. Why
 
@@ -91,19 +106,39 @@ A `StaffAlertsProvider` mounted once in `app/owner-dashboard/layout.tsx`, for ev
 - **One live connection per tab.** `useOrderRealtime` becomes a subscription to the provider's shared `EventSource`
   instead of opening its own (B2).
 - **One read of what is waiting:** `GET /api/staff/attention` (no-store, `requireRole` for owner, waiter, kitchen
-  and bar), re-read on every live signal and every 15 s. It returns ids and counts only:
-  - owner: requests (first order, large order, resume, joins left unanswered) and open waiter calls;
-  - waiter: open waiter calls;
-  - kitchen and bar: their station's new lines.
+  and bar), re-read on every live signal and every 15 s. It returns a list of items, each with a stable id, its kind,
+  the table number, its age and, for a new order, the request id it was placed with. Never a guest name or a dish.
+  Scoped by role, and always to the signed-in user's restaurant:
+
+  | Role | Items |
+  |---|---|
+  | Owner | requests (first order, large order, resume, joins left unanswered), open waiter calls, **new orders** |
+  | Waiter | open waiter calls, **new orders** |
+  | Kitchen, bar | their station's new lines (as the station screen today) |
+
+- **New orders** replace the Tables view's own "New order at Table N" sound (`order-client.tsx:226-270`), so an
+  order a waiter types in still rings on the owner's laptop, and the other way round. An item is one submission
+  (`order_submissions.id`) of any source, staff or guest, from the last 10 minutes, whose lines were put on the
+  stations (pending or later; a held first order is a request until accepted). A guest round that needs no answer
+  is a new order too.
+- **No ring for your own order.** A staff order already carries a per-device request id (`AddOrderPanel.tsx:283`,
+  `order_submissions.client_request_id`). The provider remembers the request ids this device sent in the last 10
+  minutes and never rings for them. The same person's other device still rings, because the order did not come
+  from it.
 - **It rings by id, not by event.** A new id rings once; the existing `useAlarm` repeats it every 60 s until it is
-  tapped or answered. A missed live event is caught by the next read and still rings (fixes A4).
-- **On a page other than Orders**, a toast such as "Table 5 is calling a waiter" or "Table 3: first order", with
-  **Open**, which goes to Orders.
+  tapped or answered (requests and calls at most 3 times, as today; a new order rings once and is not repeated, as
+  the Tables view does today). A missed live event is caught by the next read and still rings (fixes A4). The first
+  read after the page opens only records what is there and rings for nothing, as the screens do today.
+- **On a page other than Orders**, a toast such as "Table 5 is calling a waiter", "Table 3: first order" or "New
+  order at Table 2", with **Open**, which goes to Orders.
 - **Badges:** a count on the sidebar's **Orders** item and on the header's menu button (C1, C2). Requests and calls
-  count; new dishes count for kitchen and bar only.
+  count until answered; new orders count until tapped or seen on the Tables view; new dishes count for kitchen and
+  bar only.
 
 The Tables view, the Requests tab and the station screen keep their own data and actions. They stop playing sounds
-and opening connections themselves.
+and opening connections themselves. The Tables view keeps its per-table unread counts and history, fed by the same
+shared connection. Its other in-page messages (dishes added, cancelled, ready, paid) are not part of this change and
+keep working as they do.
 
 ### 5.2 Sound you can trust
 
@@ -127,11 +162,27 @@ and opening connections themselves.
   - `new_lines` keeps going to its station. Owner devices get it only when the submission came from a guest, not
     when staff typed it (D5).
   - A table number on a locked screen is acceptable. Dish names and guest names still never appear.
-- **Sent immediately** (D2): a statement trigger on `notification_outbox` does `pg_notify('outbox_new')`. Each app
-  server keeps one `LISTEN` connection, started at boot from `instrumentation.ts` (`register()`, Node runtime only,
-  see `node_modules/next/dist/docs/01-app/02-guides/instrumentation.md`), and runs `deliverOutbox()` within about a
-  second, one run at a time. The lease already stops two runs from taking the same row. The minute tick stays as the
-  backstop.
+- **Sent without waiting for the tick** (D2). The contract:
+  - **Wake-up.** A statement-level trigger on `notification_outbox` does `pg_notify('outbox_new')`. Each app server
+    keeps one `LISTEN` connection, started at boot from `instrumentation.ts` (`register()`, Node runtime only, see
+    `node_modules/next/dist/docs/01-app/02-guides/instrumentation.md`). The signal carries nothing; it only means
+    "look".
+  - **One worker per server, and nothing is forgotten.** A signal that arrives while a run is busy sets a `wakeAgain`
+    flag instead of starting a second run. When the run ends, it starts again if the flag is set.
+  - **A run drains.** It claims a batch (20 rows, as now) and repeats until a claim comes back with fewer than 20, so
+    21 rows written in one commit (one signal) all go in the same run.
+  - **Sends in parallel within a batch**, a few at a time (proposed 5), each still capped at 10 s, so one slow push
+    service does not hold up the rows behind it. The order of rows only matters for the screens, which deduplicate
+    by id.
+  - **Start-up and reconnect.** The worker runs once when the server starts and again whenever its `LISTEN`
+    connection reconnects, because a signal sent while it was not listening is lost.
+  - **Backstop.** The minute tick keeps calling `deliverOutbox()`; the lease already stops two runs (in one server,
+    two servers or the tick) from taking the same row.
+  - **The target** is that the worker **starts** within about a second of the commit. It is not a promise that the
+    phone shows it then: the push service and the phone add their own delay, and a failed send still backs off.
+- **No push for something already answered.** Just before sending a `request` or `waiter_call` row, the worker
+  checks that the request is still pending or the call still open (as it already does for `batch_ready` in
+  `nothingToAnnounce`). If not, the row is marked sent without pushing.
 - **Who gets what:** `push_subscriptions` gets a nullable `role` column. Existing rows read as before: station null
   means owner. Waiters may subscribe (`PUSH_ROLES` adds `waiter`).
 - **The notification itself** (`sw.js`): `vibrate`, `renotify: true`, and `requireInteraction: true` for requests
@@ -154,28 +205,56 @@ Turning it on or off shows or hides the button within about 20 seconds.
   order). Kezang to design where exactly.
 - Tap → "Call a waiter to Table 5?" → **Call**. Then: "A waiter has been called" with **Cancel**. Then: "A waiter is
   on the way" once staff tap **On my way**. Calling again is offered after the call ends.
+- When a second phone at the same table calls while a call is open, it is told "A waiter has already been called
+  for this table" and is shown the same state, with its own **Cancel**.
 - If nobody answers in 10 minutes: "Nobody has answered yet. Call again, or wave to the staff."
-- The phone reads its call's state every 10 s while a call is open, and not otherwise.
+- When staff end the call, or the owner resets or archives the table or switches calls off: "This call has ended."
+- The phone reads its call's state every 10 s while it is on a call, and not otherwise. A reload reads it once.
 
-**Server:**
+**Server, the call:**
 
-- `waiter_calls` table: `id`, `business_id`, `table_id`, `session_id` (null when there is no table session), the
-  hash of the phone's key, `status` (`open`, `acknowledged`, `done`, `cancelled`, `expired`), `created_at`,
-  `acknowledged_at` and `acknowledged_by` (a staff user id), `closed_at` and `closed_by`, `expires_at`.
-- **The phone's key:** the table's existing cookie (`tzs_table_<tableId>`) when the phone has one, otherwise a new
-  httpOnly per-table cookie made for calls. Only its hash is stored, and there is no name.
-- `POST /api/t/[token]/call` makes a call, `DELETE` cancels this phone's open call, `GET` returns this phone's call
-  state. All are no-store. The service lives in `lib/sessions/waiter-call.ts`; the routes stay thin.
-- **Rules, enforced in SQL:**
+- `waiter_calls`: `id`, `business_id`, `table_id`, `status` (`open`, `acknowledged`, `done`, `cancelled`,
+  `expired`), `created_at`, `acknowledged_at` and `acknowledged_by` (a staff user id), `closed_at`, `closed_by` (a
+  staff user id, or null when the guests, the tick or a reset closed it) and `close_reason`, `expires_at`.
+- **One open call per table:** a partial unique index on `table_id` where `status IN ('open','acknowledged')`.
+- `waiter_call_callers`: one row per phone on a call: `call_id`, `key_hash`, `client_request_id`, `joined_at`,
+  `left_at`. Unique on (`call_id`, `key_hash`) and on (`key_hash`, `client_request_id`).
+
+**Server, the phone's identity** (answers RT01, as #140 did for start and join):
+
+- A phone that calls gets a **call identity** first: `POST /api/t/[token]/call-identity` sets an httpOnly per-table
+  cookie (`tzs_call_<tableId>`) holding a random key, and **creates nothing** (as `/api/t/[token]/identity` does
+  through `prepareIdentity`). The phone sends its call only after this answer has arrived. If the answer is lost,
+  the phone asks again, which is harmless.
+- The call identity is **its own cookie**, not the table session's `tzs_table_<tableId>`. A guest who calls first
+  and joins the table's order later keeps the same call identity, so the call still belongs to that phone. Only its
+  hash is stored. It holds no name, and it lives as long as the table cookie does.
+- `POST /api/t/[token]/call` carries a `client_request_id` made once per tap. **A repeat of the same request returns
+  the same call**, whatever happened to the first answer. A lost reply, a retry or a reload never makes a second call
+  and never leaves a call no phone can see.
+- `GET /api/t/[token]/call` returns the call this phone is a caller on, if any, with its state. All three routes are
+  no-store and keep to the guest routes' rules (JSON body, thin route, the service in `lib/sessions/waiter-call.ts`).
+
+**Server, calling, joining and cancelling** (one short transaction each):
+
+- **Call:** lock the table's open call row if there is one (or insert a new one; on a conflict with the unique index,
+  read the winner). Then add this phone as a caller (on a conflict, the phone is already on it). Two phones pressing
+  at the same moment end up on one call with two callers. Only creating a call writes the outbox row; joining does
+  not ring again.
+- **Cancel (`DELETE`):** takes **only this phone** off the call (`left_at`). The call itself is cancelled, and staff
+  are told, only when no caller is left. A phone still waiting keeps the call open.
+- **Staff Done** closes the call for every caller.
+- **Rules, checked in the same transaction:**
   - the switch is on, and the table exists and is not archived;
-  - **one open call per table** (a partial unique index on `table_id` where `status IN ('open','acknowledged')`): a
-    second phone calling the same table joins the open call instead of making a new one;
-  - a phone may call again **60 s** after its previous call ended;
-  - at most **6 calls per table per 30 minutes**.
-  These rules matter because a photo of a QR code works from anywhere.
-- **The tick** expires calls still `open` after 10 minutes, and closes `acknowledged` ones after 15.
-- **Triggers:** an insert writes the `waiter_call` outbox row (push and live signal). Every status change sends the
-  session signal with the table id, so staff screens and the guest's phone update at once.
+  - a phone may call again **60 s** after it last left or its call ended;
+  - at most **6 new calls per table per 30 minutes** (joining an open call does not count).
+  These matter because a photo of a QR code works from anywhere.
+- **What ends a call besides staff:**
+  - the tick expires calls still `open` after 10 minutes, and closes `acknowledged` ones after 15;
+  - the owner's **Reset** or **Archive** of the table ends its open call (`close_reason`), in the same transaction;
+  - switching the setting off ends every open call of the restaurant.
+- **Triggers:** inserting a call writes the `waiter_call` outbox row (push and live signal). Every change to a call
+  or its callers sends the session signal with the table id, so staff screens and the guests' phones update at once.
 
 **Staff (owner and waiter):**
 
@@ -196,12 +275,18 @@ working after them); the next free numbers are 037 and 038.
 
 - Migration `037_push_requests.sql`: `push_subscriptions.role`, the `request` outbox trigger, the guest-only rule for
   owners' `new_lines`, and the statement trigger that sends `outbox_new`.
-- The `instrumentation.ts` listener and immediate delivery.
-- `messageFor` for the new kinds.
+- The `instrumentation.ts` listener and the delivery worker (5.3: wake-up flag, draining runs, parallel sends,
+  start-up and reconnect drains).
+- `messageFor` for the new kinds, and the "already answered" check before sending.
 - `sw.js`: notification options and tap navigation.
 - `LISTEN` health checks and the `resync` signal.
-- Tests: database tests for each trigger (one row per request, none for joins, no owner row for staff-placed
-  lines), the `messageFor` texts (no dish or guest name), and delivery within a second (with a fake push client).
+- Tests:
+  - database tests for each trigger: one row per request, none for joins, no owner row for staff-placed lines;
+  - `messageFor` texts carry no dish or guest name;
+  - the worker, with a fake push client: 21 rows written in one commit are all sent in one run; a row inserted
+    while a run is busy is sent by the follow-up run, not left for the tick; rows written while the listener was
+    down are sent at reconnect; one slow send does not hold up the others; a request answered before its turn is
+    not pushed.
 
 **PR 2: the alert centre, badges and sound.** Fixes A1 to A4, B1, B2, C1, C2, D6 and D7.
 
@@ -210,16 +295,34 @@ working after them); the next free numbers are 037 and 038.
 - The sidebar and header badges, and toasts on other pages.
 - The "Sound is off" bar, the new chimes and the test sound.
 - The push switch in the header and Settings, with waiters allowed.
-- Tests: units for "rings by new id", the badge counts per role, and the audio state machine.
+- Tests:
+  - units for "rings by new id" (first read rings nothing, a missed event rings on the next read), the badge counts
+    per role, and the audio state machine;
+  - **staff orders between devices**: a waiter device places an order while the owner's device is on Dashboard and
+    another is on Orders. Both owner devices ring and show it; the waiter's own device does not. The same with the
+    owner placing and the waiter listening;
+  - `/api/staff/attention` per role: a waiter never gets requests, kitchen and bar only their station, no guest name
+    or dish in any answer, another restaurant's items never.
 
 **PR 3: Call a waiter.**
 
-- Migration `038_waiter_calls.sql`: the setting, the table, its indexes and triggers, and the outbox kind.
-- The service and routes, and the tick expiry.
+- Migration `038_waiter_calls.sql`: the setting, `waiter_calls` and `waiter_call_callers`, their indexes and
+  triggers, and the outbox kind.
+- The service, the three routes (`call-identity`, `call`), and the tick expiry.
+- Ending calls on Reset, Archive and switching the setting off.
 - The guest button and its states.
 - The Calls strip, the Settings card, and push for owner and waiter.
-- Tests: database tests for one open call per table, the cooldown, the per-table limit, the switch, archived
-  tables, expiry, first answer wins, and waiter versus owner access; route tests for no-store and no name.
+- Tests:
+  - database: one open call per table; two phones calling at once give one call with two callers; the cooldown; the
+    per-table limit (joins do not count); the switch; archived tables; expiry; first staff answer wins; waiter and
+    owner may answer, kitchen and bar may not; Reset, Archive and switching off end the call;
+  - **two phones**: both poll after joining; one cancels and the call stays open for the other; the second cancels
+    and the call is cancelled; staff Done ends it for both;
+  - **lost replies (RT01)**: the call's reply is lost and the same request is sent again, giving the same call; the
+    phone reloads and finds its call; the identity reply is lost and asked again, creating nothing;
+  - **call before joining**: a phone calls, then starts or joins the table's order, and still sees and can cancel
+    its call;
+  - routes: no-store, JSON body only, no name in any answer.
 
 **PR 4: checklist and devices.** Add "Call a waiter" and the notification steps to `docs/test-restaurant.md`, then
 run section 9 on real phones.
@@ -244,7 +347,10 @@ On an Android phone (Chrome) and an iPhone with the app on the Home Screen, for 
 
 - Open the Orders page and touch nothing: the "Sound is off" bar shows; one tap turns sound on.
 - Stay on Dashboard or Menu: a first order and a waiter call ring and show a toast, and the Orders badge counts them.
+- A waiter places an order on their phone: the owner's laptop rings, the waiter's phone does not.
 - Lock the phone: the push arrives within a few seconds; tapping it opens Orders.
 - The iPhone with its ringer switch on silent: does the in-app chime play?
 - The guest calls a waiter with ordering on, and again with ordering off from Your picks. The second tap within 60 s is
   refused politely. On my way updates the guest's phone. Owner and waiter both see who is going.
+- Two guest phones at one table call; one cancels; staff still see the call; the other phone still shows it.
+- Put the guest's phone in airplane mode just after tapping Call, then back on: it shows the same call, not a second.
