@@ -86,6 +86,26 @@ suite("dishes on the menu (real database)", () => {
     expect(dishes[0]).toEqual({ menu_item_id: expect.any(String), item_name: expect.any(String) });
   });
 
+  it("leaves out a dish the owner has hidden: it is not on the menu, so it is not a low performer", async () => {
+    await db.query(
+      `INSERT INTO public.menu_items (category_id, name, is_available, is_hidden) VALUES
+         ($1, 'Momo', true, false), ($1, 'Winter soup', true, true)`,
+      [CAT_ON],
+    );
+    expect((await catalog.readMenuDishes(BIZ_A)).map((d) => d.item_name)).toEqual(["Momo"]);
+  });
+
+  it("refuses a negative size price at the database itself (migration 036)", async () => {
+    const { rows } = await db.query(
+      `INSERT INTO public.menu_items (category_id, name) VALUES ($1, 'Momo') RETURNING id`,
+      [CAT_ON],
+    );
+    await expect(
+      db.query(`INSERT INTO public.menu_item_sizes (item_id, size_name, price) VALUES ($1, 'Regular', -1)`, [rows[0].id]),
+    ).rejects.toThrow(/menu_item_sizes_price_check/);
+    await db.query(`INSERT INTO public.menu_item_sizes (item_id, size_name, price) VALUES ($1, 'Regular', 0)`, [rows[0].id]); // free is fine
+  });
+
   it("is empty for a restaurant with no menu", async () => {
     expect(await catalog.readMenuDishes(BIZ_B)).toEqual([]);
   });

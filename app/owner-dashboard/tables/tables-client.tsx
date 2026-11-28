@@ -185,108 +185,112 @@ export default function TablesClient({
         }
       />
 
-      {/* Search, once there are enough tables to need it */}
-      {showSearch && (
-        <div className="relative max-w-sm">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Search tables"
-            aria-label="Search tables"
-            className="h-10 pl-9 pr-9"
-          />
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery("")}
-              aria-label="Clear search"
-              className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* New table: right under the header, where you can see it, not below a long list */}
-      {showNewTable && (
-        <div ref={newTableRef} className="max-w-md">
-          <TableCard isNew onUpdate={handleTableUpdate} />
-        </div>
-      )}
-
-      {/* Tables */}
-      {groups.map((group) => (
-        <section key={group.name || "tables"} className="space-y-2.5">
-          {showGroupHeadings && (
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
-              {group.name || "Tables"}
-              <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
-                {group.items.length}
-              </span>
-            </h2>
-          )}
-          <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]">
-            {group.items.map((table) => (
-              <TableCard
-                key={table.id}
-                table={table}
-                occupiedTotal={occupancy[table.id]}
-                onDelete={handleDeleteTable}
-                onUpdate={handleTableUpdate}
+      {/* From 1280px the tables take the page and the QR card steps sit in a column on the right. */}
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
+        <div className="min-w-0 space-y-6">
+          {/* Search, once there are enough tables to need it */}
+          {showSearch && (
+            <div className="relative max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search tables"
+                aria-label="Search tables"
+                className="h-10 pl-9 pr-9"
               />
-            ))}
-          </div>
-        </section>
-      ))}
-
-      {tables.length > 0 && visibleTables.length === 0 && (
-        <div className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
-          No table matches &ldquo;{query.trim()}&rdquo;
-        </div>
-      )}
-
-      {tables.length === 0 && !showNewTable && (
-        <div className="rounded-xl border border-dashed px-4 py-12 text-center">
-          <div className="mx-auto max-w-md">
-            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-muted">
-              <QrCode className="h-7 w-7 text-muted-foreground" />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear search"
+                  className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            <h2 className="mb-1 text-lg font-semibold">No tables yet</h2>
-            <p className="mb-5 text-sm text-muted-foreground">
-              Add your first table to print its QR card. Guests scan it to see
-              your menu and order.
-            </p>
-            <Button variant="default" onClick={handleAddTable}>
-              <Plus className="h-4 w-4" />
-              Add table
-            </Button>
-          </div>
-        </div>
-      )}
+          )}
 
-      {/* Instructions: open for a new restaurant, tucked away once there are many tables */}
-      {tables.length > 0 && (
-        <details
-          className="group rounded-lg bg-muted/50 px-4 py-2"
-          open={tables.length < SEARCH_FROM}
-        >
-          <summary className="flex min-h-11 cursor-pointer list-none items-center font-semibold">
-            How QR cards work
-            <span className="ml-2 text-xs font-normal text-muted-foreground group-open:hidden">
-              (show)
-            </span>
-          </summary>
-          <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-            <li>1. Choose QR card on a table to open its card</li>
-            <li>2. Download the card</li>
-            <li>3. Print it and place it on that table</li>
-            <li>4. Guests scan it to see your menu and order</li>
-          </ul>
-        </details>
-      )}
+          {/* New table: right under the header, where you can see it, not below a long list */}
+          {showNewTable && (
+            <div ref={newTableRef} className="max-w-md">
+              <TableCard isNew onUpdate={handleTableUpdate} />
+            </div>
+          )}
+
+          {/* Tables */}
+          {groups.map((group) => (
+            <section key={group.name || "tables"} className="space-y-2.5">
+              {showGroupHeadings && (
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-muted-foreground">
+                  {group.name || "Tables"}
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium">
+                    {group.items.length}
+                  </span>
+                </h2>
+              )}
+              <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]">
+                {group.items.map((table) => (
+                  <TableCard
+                    key={table.id}
+                    table={table}
+                    occupiedTotal={occupancy[table.id]}
+                    onDelete={handleDeleteTable}
+                    onUpdate={handleTableUpdate}
+                  />
+                ))}
+              </div>
+            </section>
+          ))}
+
+          {tables.length > 0 && visibleTables.length === 0 && (
+            <div className="rounded-xl border border-dashed py-10 text-center text-sm text-muted-foreground">
+              No table matches &ldquo;{query.trim()}&rdquo;
+            </div>
+          )}
+
+          {tables.length === 0 && !showNewTable && (
+            <div className="rounded-xl border border-dashed px-4 py-12 text-center">
+              <div className="mx-auto max-w-md">
+                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-muted">
+                  <QrCode className="h-7 w-7 text-muted-foreground" />
+                </div>
+                <h2 className="mb-1 text-lg font-semibold">No tables yet</h2>
+                <p className="mb-5 text-sm text-muted-foreground">
+                  Add your first table to print its QR card. Guests scan it to see
+                  your menu and order.
+                </p>
+                <Button variant="default" onClick={handleAddTable}>
+                  <Plus className="h-4 w-4" />
+                  Add table
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+          {/* Instructions: open for a new restaurant, tucked away once there are many tables */}
+          {tables.length > 0 && (
+            <details
+              className="group rounded-lg bg-muted/50 px-4 py-2 xl:sticky xl:top-4"
+              open={tables.length < SEARCH_FROM}
+            >
+              <summary className="flex min-h-11 cursor-pointer list-none items-center font-semibold">
+                How QR cards work
+                <span className="ml-2 text-xs font-normal text-muted-foreground group-open:hidden">
+                  (show)
+                </span>
+              </summary>
+              <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
+                <li>1. Choose QR card on a table to open its card</li>
+                <li>2. Download the card</li>
+                <li>3. Print it and place it on that table</li>
+                <li>4. Guests scan it to see your menu and order</li>
+              </ul>
+            </details>
+          )}
+      </div>
       {canCustomizeQrCard ? <QrCardEditor open={showQrEditor} onOpenChange={setShowQrEditor} /> : null}
     </PageShell>
   );

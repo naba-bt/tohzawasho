@@ -37,19 +37,19 @@ export default function DashboardLoading() {
           <Skeleton className="h-5 w-72 max-w-full" />
         </div>
 
-        {/* Revenue chart */}
-        <Card>
-          <CardHeader className="pb-0">
-            <Skeleton className="h-6 w-40" />
-          </CardHeader>
-          <CardContent>
-            <Skeleton className="mt-14 h-48 w-full" />
-            <Skeleton className="mt-2 h-5 w-full" />
-          </CardContent>
-        </Card>
+        {/* Chart and lists share one grid, as on the loaded page: one then two columns, three from 1280px */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {/* Revenue chart: two thirds of the first row from 1280px, with the first list beside it */}
+          <Card className="md:col-span-2 xl:col-span-2">
+            <CardHeader className="pb-0">
+              <Skeleton className="h-6 w-40" />
+            </CardHeader>
+            <CardContent>
+              <Skeleton className="mt-14 h-48 w-full" />
+              <Skeleton className="mt-2 h-5 w-full" />
+            </CardContent>
+          </Card>
 
-        {/* Dish and hour lists */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {Array.from({ length: 4 }, (_, i) => (
             <Card key={i}>
               <CardHeader className="pb-3">

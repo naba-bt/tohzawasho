@@ -16,7 +16,7 @@ export async function GET() {
     return NextResponse.json({
       success: true,
       categories: result.categories,
-    }, { headers: { "Cache-Control": "public, max-age=600, stale-while-revalidate=1800" } });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     console.error("Complete menu GET error:", error);
     return NextResponse.json(

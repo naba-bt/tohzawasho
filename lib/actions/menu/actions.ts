@@ -26,6 +26,7 @@ import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/busin
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { sortMenuByName } from "@/lib/utils/menu-sort";
+import { isValidPrice, MAX_PRICE } from "@/lib/utils/price-input";
 
 // Templates whose categories belong under "Drinks" on the customer menu's Food / Drinks switch.
 const DRINK_TEMPLATE_IDS = new Set([
@@ -200,13 +201,27 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
 
     const supabase = await createSupabaseServerClient();
 
+    // A new category goes after the others on the customer menu, not in front of them: without an order of
+    // its own it takes the next one up (the owner's list is alphabetical, so this only shows to guests).
+    let displayOrder = data.display_order;
+    if (displayOrder === undefined) {
+      const { data: last } = await supabase
+        .from("menu_categories")
+        .select("display_order")
+        .eq("business_id", businessId)
+        .order("display_order", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      displayOrder = (last?.display_order ?? -1) + 1;
+    }
+
     const { data: category, error } = await supabase
       .from("menu_categories")
       .insert({
         business_id: businessId,
         name: data.name,
         description: data.description,
-        display_order: data.display_order || 0,
+        display_order: displayOrder,
         template_id: data.template_id,
         kind: data.kind ?? defaultCategoryKind(data.template_id),
       })
@@ -389,6 +404,15 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
   }
 }
 
+
+// Every size price must be a real number from 0 up to the menu's limit. The forms check this first; this is
+// the server's own check, so a bad value can never reach an order total whatever called it.
+function badSizePrice(sizes: Array<{ price: number }> | undefined): string | null {
+  if (!sizes) return null;
+  return sizes.every((size) => isValidPrice(size.price))
+    ? null
+    : `Every price must be a number from 0 to ${MAX_PRICE.toLocaleString("en-IN")}.`;
+}
 // Create menu item with sizes
 export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
   success: boolean;
@@ -403,6 +427,23 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
       return { success: false, error: "Category not found" };
     }
 
+    const priceProblem = badSizePrice(data.sizes);
+    if (priceProblem) return { success: false, error: priceProblem };
+
+    // A new dish goes after the others in its category on the guest menu (which follows display_order),
+    // not tied with them at 0: it takes the next order up unless one is given.
+    let displayOrder = data.display_order;
+    if (displayOrder === undefined) {
+      const { data: last } = await supabase
+        .from("menu_items")
+        .select("display_order")
+        .eq("category_id", data.category_id)
+        .order("display_order", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      displayOrder = (last?.display_order ?? -1) + 1;
+    }
+
     // First create the menu item
     const { data: item, error: itemError } = await supabase
       .from("menu_items")
@@ -413,7 +454,7 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
         image_url: data.image_url || "/default-food-img.png", // Use provided image or default
         is_vegetarian:
           data.is_vegetarian !== undefined ? data.is_vegetarian : null, // Handle null for "no preference"
-        display_order: data.display_order || 0,
+        display_order: displayOrder,
         template_item_id: data.template_item_id,
         is_custom: data.is_custom || false,
         has_multiple_sizes: data.has_multiple_sizes,
@@ -520,6 +561,9 @@ export async function updateMenuItem(
       return { success: false, error: "Item not found" };
     }
 
+    const priceProblem = badSizePrice(data.sizes);
+    if (priceProblem) return { success: false, error: priceProblem };
+
     // If updating with a new image, delete the old one first
     if (data.image_url) {
       const { data: existingItem } = await supabase
@@ -547,6 +591,7 @@ export async function updateMenuItem(
         description: data.description,
         image_url: data.image_url,
         is_available: data.is_available,
+        is_hidden: data.is_hidden,
         is_vegetarian: data.is_vegetarian,
         display_order: data.display_order,
         has_multiple_sizes: data.has_multiple_sizes,

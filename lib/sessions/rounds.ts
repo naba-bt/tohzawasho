@@ -77,7 +77,7 @@ async function dishNow(db: Db, businessId: string, menuItemId: string, sizeId: s
        JOIN public.menu_categories mc ON mc.id = mi.category_id
        JOIN public.menu_item_sizes sz ON sz.item_id = mi.id
       WHERE mi.id = $1 AND sz.id = $2 AND mc.business_id = $3
-        AND coalesce(mi.is_available, true) AND coalesce(mc.is_active, true)`,
+        AND coalesce(mi.is_available, true) AND NOT coalesce(mi.is_hidden, false) AND coalesce(mc.is_active, true)`,
     [menuItemId, sizeId, businessId],
   );
   return rows[0] ?? null;
