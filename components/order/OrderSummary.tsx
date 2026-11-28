@@ -86,7 +86,7 @@ export default function OrderSummary({
         <Button
           onClick={serveAllReady}
           disabled={serving}
-          className="mb-3 h-12 w-full rounded-xl bg-copper-900 text-base font-semibold text-white hover:bg-copper-950"
+          className="mb-3 h-12 w-full rounded-xl bg-primary-strong text-base font-semibold text-white hover:bg-copper-800"
         >
           Serve all ready ({readyCount})
         </Button>

@@ -72,7 +72,7 @@ export default function ReadyToServe({
   return (
     <section aria-label="Ready to serve">
       <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
-        <BellRing className="h-4 w-4 self-center text-copper-900" aria-hidden="true" />
+        <BellRing className="h-4 w-4 self-center text-primary-ink" aria-hidden="true" />
         Ready to serve
         <span className="text-xs font-normal tabular-nums text-muted-foreground">
           {rows.length} {rows.length === 1 ? "table" : "tables"}, {total} {total === 1 ? "dish" : "dishes"}
@@ -85,7 +85,7 @@ export default function ReadyToServe({
           return (
             <li
               key={table.id}
-              className="flex items-stretch gap-3 rounded-xl border border-l-4 border-l-copper-900 bg-background py-2.5 pl-4 pr-2.5"
+              className="flex items-stretch gap-3 rounded-xl border border-l-4 border-l-primary-strong bg-background py-2.5 pl-4 pr-2.5"
             >
               <button
                 type="button"
@@ -104,7 +104,7 @@ export default function ReadyToServe({
                 )}
               </button>
               <Button
-                className="min-h-11 shrink-0 self-center bg-copper-900 px-4 text-white hover:bg-copper-950 md:min-h-10"
+                className="min-h-11 shrink-0 self-center bg-primary-strong px-4 text-white hover:bg-copper-800 md:min-h-10"
                 disabled={serving === orderId}
                 onClick={() => serve(orderId)}
                 aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}

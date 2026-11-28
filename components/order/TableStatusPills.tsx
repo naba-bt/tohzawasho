@@ -27,7 +27,7 @@ export default function TableStatusPills({
       <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", className)}>
         {pills.map((p) => (
           <span key={p.key} className={cn("inline-flex items-center gap-1.5", p.key === "ready" && "font-semibold text-foreground")}>
-            <span className={cn("h-2 w-2 rounded-full", p.tone === "ready" ? "bg-copper-900" : p.tone === "preparing" ? "bg-primary" : "bg-gray-300")} />
+            <span className={cn("h-2 w-2 rounded-full", p.tone === "ready" ? "bg-primary-strong" : p.tone === "preparing" ? "bg-primary" : "bg-gray-300")} />
             {p.text}
           </span>
         ))}

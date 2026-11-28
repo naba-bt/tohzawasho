@@ -580,11 +580,11 @@ function Card({
   return (
     <article
       onClick={() => onTap(id)}
-      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "ring-2 ring-primary" : ""}`}
+      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "border-primary/60 ring-1 ring-primary/30" : ""}`}
     >
       <header className="mb-2 flex items-baseline justify-between gap-2">
         <span className="text-lg font-bold">{title}</span>
-        <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">{tag}</span>
+        <span className="rounded bg-copper-100 px-2 py-0.5 text-xs font-medium text-copper-800">{tag}</span>
       </header>
       <p className="mb-2 text-xs text-gray-500">
         Asked {formatElapsed(now - new Date(age).getTime())} ago · {endsIn(ends, now)}
@@ -615,7 +615,7 @@ const Buttons = ({ children }: { children: React.ReactNode }) => <div className=
 
 function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="h-12 w-full rounded-lg bg-copper-900 px-3 font-semibold text-white active:bg-copper-950 disabled:opacity-40">
+    <button {...rest} className="h-12 w-full rounded-lg bg-primary-strong px-3 font-semibold text-white active:bg-copper-800 disabled:opacity-40">
       {children}
     </button>
   );
