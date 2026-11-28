@@ -23,6 +23,8 @@ export interface MenuItem {
   description?: string;
   image_url?: string;
   is_available: boolean;
+  /** Kept on the menu but not shown to guests and not orderable. Different from sold out, which guests still see. */
+  is_hidden?: boolean;
   is_vegetarian: boolean | null; // null = no preference, true = vegetarian, false = non-vegetarian
   display_order: number;
   template_item_id?: string;
@@ -97,6 +99,7 @@ export interface UpdateMenuItemDTO {
   description?: string;
   image_url?: string;
   is_available?: boolean;
+  is_hidden?: boolean;
   is_vegetarian?: boolean | null; // null = no preference, true = vegetarian, false = non-vegetarian
   display_order?: number;
   has_multiple_sizes?: boolean;

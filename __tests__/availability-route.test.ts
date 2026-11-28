@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   tokens: {} as Record<string, { businessId: string; tableId: string }>,
-  menuItems: [] as Array<{ id: string; business_id: string; is_available: boolean }>,
+  menuItems: [] as Array<{ id: string; business_id: string; is_available: boolean; is_hidden?: boolean }>,
   revalidatedTags: [] as string[],
   tokenLookups: 0,
   failQuery: false,
@@ -49,6 +49,14 @@ vi.mock("@/lib/supabase/server", () => ({
           );
           return query;
         },
+        // PostgREST filter string: "col.eq.value,col.eq.value" matches when any part does.
+        or: (expression: string) => {
+          const parts = expression.split(",").map((part) => part.split("."));
+          filters.push((row) =>
+            parts.some(([col, , value]) => String((row as Record<string, unknown>)[col]) === value),
+          );
+          return query;
+        },
         then: (resolve: (value: unknown) => unknown) =>
           resolve(
             state.failQuery
@@ -83,6 +91,7 @@ beforeEach(() => {
     { id: "momo", business_id: "biz-1", is_available: true },
     { id: "thukpa", business_id: "biz-1", is_available: false },
     { id: "other", business_id: "biz-2", is_available: false },
+    { id: "winter-soup", business_id: "biz-1", is_available: true, is_hidden: true },
   ];
   state.revalidatedTags = [];
   state.tokenLookups = 0;
@@ -96,11 +105,14 @@ describe("GET /api/t/[token]/availability", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ soldOut: ["thukpa"], ordering: { enabled: true, paused: false } });
+    expect(await response.json()).toEqual({ soldOut: ["thukpa", "winter-soup"], ordering: { enabled: true, paused: false } });
   });
 
   it("answers an empty list when nothing is sold out", async () => {
-    state.menuItems.forEach((row) => (row.is_available = true));
+    state.menuItems.forEach((row) => {
+      row.is_available = true;
+      row.is_hidden = false;
+    });
 
     expect(await (await call("tok123456789")).json()).toMatchObject({ soldOut: [] });
   });
@@ -167,8 +179,8 @@ describe("ordering state", () => {
 });
 
 describe("sold-out cache", () => {
-  it("reads sold-out ids for one business", async () => {
-    expect(await getSoldOutItemIds("biz-1")).toEqual(["thukpa"]);
+  it("reads the ids guests cannot order for one business: sold out, and hidden", async () => {
+    expect(await getSoldOutItemIds("biz-1")).toEqual(["thukpa", "winter-soup"]);
     expect(await getSoldOutItemIds("biz-2")).toEqual(["other"]);
   });
 

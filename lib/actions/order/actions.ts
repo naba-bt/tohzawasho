@@ -155,6 +155,7 @@ export async function searchMenuItems(query: string): Promise<{
       )
       .eq("menu_categories.business_id", businessId)
       .eq("is_available", true)
+      .eq("is_hidden", false)
       .order("name", { ascending: true })
       .limit(20);
 

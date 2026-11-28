@@ -17,6 +17,7 @@ import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { query } from "@/lib/db";
 import { sanitizeQrCardStyle, type QrCardStyle } from "@/lib/qr-card/style";
 
@@ -656,6 +657,7 @@ export async function getPublicMenuData(
             "category_id",
             (categories || []).map((cat) => cat.id),
           )
+          .eq("is_hidden", false) // a hidden dish is not on the guest menu
           .order("display_order", { ascending: true });
 
         if (itemsError) throw itemsError;
@@ -766,5 +768,45 @@ export async function getPublicMenuData(
       error:
         error instanceof Error ? error.message : "Failed to fetch menu data",
     };
+  }
+}
+
+/**
+ * The guest menu exactly as a scan of this restaurant's QR shows it, for the preview on the owner's
+ * Menu page. Owner only. It reads through the same cached loader as the QR page, which a menu edit
+ * clears, so the preview is as fresh as what a guest would get. It borrows the restaurant's first
+ * active table only to build the page; ordering is switched off, so nothing in the preview can start
+ * an order.
+ */
+export async function getMenuPreviewData(): Promise<{
+  success: boolean;
+  data?: PublicMenuData;
+  /** The restaurant has no active table yet, so there is no menu page to show. */
+  noTable?: boolean;
+  error?: string;
+}> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+
+    const supabase = await createSupabaseServerClient();
+    const { data: tables, error } = await supabase
+      .from("restaurant_tables")
+      .select("id, table_number")
+      .eq("business_id", access.businessId)
+      .eq("is_active", true);
+    if (error) throw error;
+    const first = [...(tables ?? [])].sort((a, b) => compareTableNumbers(a.table_number, b.table_number))[0];
+    if (!first) return { success: false, noTable: true };
+
+    const result = await getPublicMenuData(access.businessId, first.id);
+    if (!result.success || !result.data) return { success: false, error: result.error };
+    return {
+      success: true,
+      data: { ...result.data, restaurant: { ...result.data.restaurant, ordering_enabled: false } },
+    };
+  } catch (error) {
+    console.error("Error loading the menu preview:", error);
+    return { success: false, error: "Failed to load the menu preview" };
   }
 }

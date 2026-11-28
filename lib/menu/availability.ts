@@ -44,7 +44,8 @@ export async function getOrderingState(businessId: string): Promise<OrderingStat
   return lookup();
 }
 
-/** Ids of the restaurant's menu items that are marked sold out (not available). */
+/** Ids of the restaurant's menu items guests cannot order: sold out, or hidden. A cached menu page that still lists a
+ *  dish the owner has since hidden shows it as sold out until it refreshes. */
 export async function getSoldOutItemIds(businessId: string): Promise<string[]> {
   const lookup = unstable_cache(
     async () => {
@@ -52,7 +53,7 @@ export async function getSoldOutItemIds(businessId: string): Promise<string[]> {
         .from("menu_items")
         .select("id, menu_categories!inner(business_id)")
         .eq("menu_categories.business_id", businessId)
-        .eq("is_available", false);
+        .or("is_available.eq.false,is_hidden.eq.true");
 
       // Throw so a database error is never stored as "nothing is sold out".
       if (error) throw error;
@@ -83,7 +84,7 @@ export async function checkItemsOrderable(
 
   const { data, error } = await supabase
     .from("menu_items")
-    .select("id, name, is_available, menu_categories!inner(business_id)")
+    .select("id, name, is_available, is_hidden, menu_categories!inner(business_id)")
     .in("id", ids)
     .eq("menu_categories.business_id", businessId);
 
@@ -93,6 +94,7 @@ export async function checkItemsOrderable(
     id: string;
     name: string | null;
     is_available: boolean | null;
+    is_hidden: boolean | null;
   }>;
 
   // Every item must be on this business's own menu
@@ -100,8 +102,9 @@ export async function checkItemsOrderable(
     return { ok: false, error: "One or more items are not on your menu" };
   }
 
+  // A hidden dish cannot be ordered either (a guest on an old page may still have it): it is told the same.
   const soldOut = rows
-    .filter((row) => row.is_available === false)
+    .filter((row) => row.is_available === false || row.is_hidden === true)
     .map((row) => row.name || "An item");
   if (soldOut.length > 0) return { ok: false, error: soldOutMessage(soldOut) };
 

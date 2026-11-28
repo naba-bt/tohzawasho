@@ -173,3 +173,54 @@
     scroll-behavior: auto !important;
   }
 }
+
+/*
+  A category that was just added slides in at its place in the list. The row makes room (its height opens
+  from nothing) while the card travels in from the left and fades up, so the rest of the list eases down
+  instead of jumping. While it moves it wears a light tint of the brand copper, and when the slide is done
+  the tint fades out and the card is plain white again. It is slow enough to follow with the eye: about a
+  second, one ease-out curve, no bounce. The class is taken off after the move, and the reduced-motion rule
+  above already turns all of it off for people who asked for less.
+*/
+@keyframes category-make-room {
+  from { grid-template-rows: 0fr; }
+  to { grid-template-rows: 1fr; }
+}
+@keyframes category-slide-in {
+  from { opacity: 0; transform: translateX(-48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes category-drop-in {
+  from { opacity: 0; transform: translateY(-14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+/* The copper tint holds while the card slides (the first two thirds, about a second), then fades to nothing. */
+@keyframes category-tint {
+  0%, 62% { opacity: 1; }
+  100% { opacity: 0; }
+}
+.category-enter {
+  display: grid;
+  animation: category-make-room 800ms cubic-bezier(0.25, 0.6, 0.25, 1) both;
+}
+.category-enter > * {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  animation: category-slide-in 1100ms cubic-bezier(0.25, 0.6, 0.25, 1) both;
+}
+.category-enter > *::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  border-radius: inherit;
+  background: rgba(199, 136, 83, 0.2); /* the brand copper, light */
+  pointer-events: none;
+  animation: category-tint 1700ms ease-out both;
+}
+/* In the Categories list the row drops in from just above instead of travelling in from the side: the list
+   is a scrolling column that would clip a sideways slide. */
+.category-enter.category-enter-row > * {
+  animation: category-drop-in 1000ms cubic-bezier(0.25, 0.6, 0.25, 1) both;
+}

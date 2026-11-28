@@ -70,6 +70,7 @@ async function loadMenu(): Promise<LoadState> {
       for (const cat of full.categories) {
         categories.push({ id: cat.id, name: cat.name });
         for (const item of cat.items) {
+          if (item.is_hidden) continue; // a hidden dish is not on the menu being ordered from
           items.push({
             id: item.id,
             name: item.name,

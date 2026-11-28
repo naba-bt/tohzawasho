@@ -155,6 +155,9 @@ suite("shared list and first order (real database)", () => {
       expect(await tryAdd({ sizeId: TEA_R })).toEqual({ ok: false, reason: "dish_unavailable" }); // a size of another dish
       await db.query(`UPDATE public.menu_items SET is_available = false WHERE id = $1`, [TEA]);
       expect(await tryAdd({ menuItemId: TEA, sizeId: TEA_R })).toEqual({ ok: false, reason: "dish_unavailable" }); // sold out
+      await db.query(`UPDATE public.menu_items SET is_available = true, is_hidden = true WHERE id = $1`, [TEA]);
+      expect(await tryAdd({ menuItemId: TEA, sizeId: TEA_R })).toEqual({ ok: false, reason: "dish_unavailable" }); // hidden by the owner
+      await db.query(`UPDATE public.menu_items SET is_hidden = false WHERE id = $1`, [TEA]);
       await db.query(`UPDATE public.menu_categories SET is_active = false WHERE id = $1`, [CAT]);
       expect(await tryAdd({})).toEqual({ ok: false, reason: "dish_unavailable" }); // hidden category
     });
@@ -438,6 +441,14 @@ suite("shared list and first order (real database)", () => {
       expect(result).toEqual({ ok: false, reason: "dishes_unavailable", unavailable: ["Suja"] });
       expect(await count("orders")).toBe(0);
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
+    });
+
+    it("names a dish the owner hid meanwhile and changes nothing", async () => {
+      const { request } = await sentFirstOrder();
+      await db.query(`UPDATE public.menu_items SET is_hidden = true WHERE id = $1`, [TEA]);
+      const result = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 });
+      expect(result).toEqual({ ok: false, reason: "dishes_unavailable", unavailable: ["Suja"] });
+      expect(await count("orders")).toBe(0);
     });
   });
 
