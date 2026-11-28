@@ -7,9 +7,13 @@ import { TableWithOrder } from "@/lib/types/order";
 import { serveReadyDishes } from "./serveReady";
 import { waited } from "@/lib/utils/waited";
 
+// How many tables show before "Show all": enough to work through, short enough that the kitchen and payment lists
+// below it stay on the screen.
+const FIRST = 8;
 
 // The dishes waiting to be carried out, by table, the longest wait first. It is read straight from the tables, so
-// it is always true: a dish leaves the list the moment it is served, with nothing to dismiss.
+// it is always true: a dish leaves the list the moment it is served, with nothing to dismiss. Each row names the
+// dishes and has its own Serve button, so a waiter can clear the list without opening a single table.
 export default function ReadyToServe({
   tables,
   onOpenTable,
@@ -19,32 +23,45 @@ export default function ReadyToServe({
 }) {
   const [now, setNow] = useState(() => Date.now());
   const [serving, setServing] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), 20_000);
     return () => clearInterval(clock);
   }, []);
 
   const rows = useMemo(() => {
-    const list: Array<{ table: TableWithOrder; dishes: string; count: number; since: number }> = [];
+    const list: Array<{
+      table: TableWithOrder;
+      dishes: string;
+      count: number;
+      since: number;
+      cooking: number;
+    }> = [];
     for (const table of tables) {
       const order = table.active_order;
       if (!order) continue;
       const ready = order.items.filter((i) => i.status === "ready");
       if (ready.length === 0) continue;
-      const since = Math.min(...ready.map((i) => (i.ready_at ? Date.parse(i.ready_at) : Date.parse(order.updated_at))));
+      const since = Math.min(
+        ...ready.map((i) => (i.ready_at ? Date.parse(i.ready_at) : Date.parse(order.updated_at))),
+      );
       list.push({
         table,
         count: ready.reduce((n, i) => n + i.quantity, 0),
         dishes: ready.map((i) => `${i.quantity} × ${i.item_name}`).join(", "),
-        since: Number.isFinite(since) ? since : now,
+        cooking: order.items
+          .filter((i) => i.status === "pending" || i.status === "preparing")
+          .reduce((n, i) => n + i.quantity, 0),
+        since: Number.isFinite(since) ? since : Date.now(),
       });
     }
     return list.sort((a, b) => a.since - b.since);
-    // `now` only matters for the fallback; the wait text below reads it at render.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tables]);
 
+  if (rows.length === 0) return null;
+
   const total = rows.reduce((n, r) => n + r.count, 0);
+  const shown = showAll ? rows : rows.slice(0, FIRST);
 
   const serve = async (orderId: string) => {
     setServing(orderId);
@@ -53,46 +70,60 @@ export default function ReadyToServe({
   };
 
   return (
-    <section aria-label="Ready to serve" className="rounded-xl border bg-background">
-      <header className="flex items-center justify-between gap-2 border-b px-4 py-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold">
-          <BellRing className="h-4 w-4 text-primary-ink" aria-hidden="true" />
-          Ready to serve
-        </h2>
-        {total > 0 && (
-          <span className="rounded-full bg-copper-900 px-2 py-0.5 text-xs font-semibold text-white">{total}</span>
-        )}
-      </header>
-      {rows.length === 0 ? (
-        <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing is waiting to be served.</p>
-      ) : (
-        <ul className="max-h-[60vh] divide-y overflow-y-auto">
-          {rows.map(({ table, dishes, count, since }) => (
-            <li key={table.id} className="flex items-start justify-between gap-3 px-4 py-3">
+    <section aria-label="Ready to serve">
+      <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
+        <BellRing className="h-4 w-4 self-center text-copper-900" aria-hidden="true" />
+        Ready to serve
+        <span className="text-xs font-normal tabular-nums text-muted-foreground">
+          {rows.length} {rows.length === 1 ? "table" : "tables"}, {total} {total === 1 ? "dish" : "dishes"}
+        </span>
+        <span className="hidden text-xs font-normal text-muted-foreground sm:inline">Longest wait first</span>
+      </h2>
+      <ul className="grid gap-2 lg:grid-cols-2 min-[1900px]:grid-cols-3">
+        {shown.map(({ table, dishes, count, since, cooking }) => {
+          const orderId = table.active_order!.id;
+          return (
+            <li
+              key={table.id}
+              className="flex items-stretch gap-3 rounded-xl border border-l-4 border-l-copper-900 bg-background py-2.5 pl-4 pr-2.5"
+            >
               <button
                 type="button"
                 onClick={() => onOpenTable(table.id)}
-                className="min-w-0 flex-1 text-left"
                 aria-label={`Open table ${table.table_number}`}
+                aria-haspopup="dialog"
+                className="min-w-0 flex-1 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex items-baseline gap-2">
-                  <span className="font-semibold">Table {table.table_number}</span>
+                  <span className="font-bold">Table {table.table_number}</span>
                   <span className="text-xs text-muted-foreground">{waited(since, now)}</span>
                 </span>
-                <span className="mt-0.5 block text-sm text-muted-foreground">{dishes}</span>
+                <span className="mt-0.5 line-clamp-2 block text-sm text-foreground/80">{dishes}</span>
+                {cooking > 0 && (
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{cooking} more still cooking</span>
+                )}
               </button>
               <Button
-                size="sm"
-                className="shrink-0 bg-copper-900 text-white hover:bg-copper-950"
-                disabled={serving === table.active_order!.id}
-                onClick={() => serve(table.active_order!.id)}
+                className="min-h-11 shrink-0 self-center bg-copper-900 px-4 text-white hover:bg-copper-950 md:min-h-10"
+                disabled={serving === orderId}
+                onClick={() => serve(orderId)}
                 aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}
               >
-                {serving === table.active_order!.id ? <Loader2 className="h-4 w-4 animate-spin" /> : `Serve ${count}`}
+                {serving === orderId ? <Loader2 className="h-4 w-4 animate-spin" /> : `Serve ${count}`}
               </Button>
             </li>
-          ))}
-        </ul>
+          );
+        })}
+      </ul>
+      {rows.length > FIRST && (
+        <button
+          type="button"
+          onClick={() => setShowAll((v) => !v)}
+          aria-expanded={showAll}
+          className="mt-2 min-h-9 rounded-md px-2 text-sm font-medium text-primary-ink underline-offset-4 hover:underline"
+        >
+          {showAll ? "Show fewer" : `Show all ${rows.length} tables`}
+        </button>
       )}
     </section>
   );

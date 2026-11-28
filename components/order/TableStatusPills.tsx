@@ -10,9 +10,30 @@ const TONE = {
 } as const;
 
 // What needs doing at this table, in a line of coloured pills ("2 ready to serve", "1 preparing", ...).
-export default function TableStatusPills({ items, className }: { items: OrderItemDetail[]; className?: string }) {
+export default function TableStatusPills({
+  items,
+  className,
+  plain = false,
+}: {
+  items: OrderItemDetail[];
+  className?: string;
+  /** A quiet line of dots and words, for a card that already has a lot on it. */
+  plain?: boolean;
+}) {
   const pills = statusPills(items);
   if (pills.length === 0) return null;
+  if (plain) {
+    return (
+      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", className)}>
+        {pills.map((p) => (
+          <span key={p.key} className={cn("inline-flex items-center gap-1.5", p.key === "ready" && "font-semibold text-foreground")}>
+            <span className={cn("h-2 w-2 rounded-full", p.tone === "ready" ? "bg-copper-900" : p.tone === "preparing" ? "bg-primary" : "bg-gray-300")} />
+            {p.text}
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
       {pills.map((p) => (
