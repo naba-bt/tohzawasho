@@ -169,7 +169,7 @@ export default function TableGridView({
         className={cn(
           "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           // Only a table with something to carry out gets a strong edge; the rest stay quiet.
-          hasReady ? "border-l-4 border-l-copper-900" : "border-border",
+          hasReady ? "border-l-4 border-l-primary-strong" : "border-border",
           selected && "bg-muted/30 shadow-md",
         )}
       >
@@ -178,7 +178,7 @@ export default function TableGridView({
             <Circle
               className={cn(
                 "h-3 w-3 shrink-0",
-                hasReady ? "fill-copper-900 text-copper-900" : "fill-muted-foreground/50 text-muted-foreground/50",
+                hasReady ? "fill-primary-strong text-primary-strong" : "fill-muted-foreground/50 text-muted-foreground/50",
               )}
             />
             Table {table.table_number}
