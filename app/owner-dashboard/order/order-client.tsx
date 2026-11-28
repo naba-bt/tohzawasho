@@ -142,7 +142,10 @@ export default function OrderClient({
   const businessId = profileBusinessId ?? tablesBusinessId;
   // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
   const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
-  const showAside = role === "restaurant-owner" || role === "waiter";
+  // Owner and waiter get the Ready to serve list at the top of the tables. The column beside the tables is for what
+  // needs an answer from the owner, so it exists only while something does.
+  const showServeList = role === "restaurant-owner" || role === "waiter";
+  const showAside = role === "restaurant-owner" && requests.count > 0;
 
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
@@ -639,9 +642,8 @@ export default function OrderClient({
         </p>
       )}
 
-      {/* From 1280px the requests and the dishes ready to serve stay in a column beside the tables, where they
-          cannot be missed. Below that the requests stack above the tables; the table cards already say what is
-          ready. */}
+      {/* From 1280px a request that needs an answer stays in a column beside the tables, where it cannot be missed.
+          Below that it stacks above them. With nothing to answer the tables have the whole width. */}
       <div
         className={
           !activePanel && view === "tables" && showAside
@@ -652,7 +654,7 @@ export default function OrderClient({
         <aside
           className={
             !activePanel && view === "tables" && showAside
-              ? "space-y-4 xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+              ? "space-y-4 max-xl:max-h-[26rem] max-xl:overflow-y-auto xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
               : undefined
           }
         >
@@ -663,11 +665,6 @@ export default function OrderClient({
               column={view === "tables"}
               onState={setRequests}
             />
-          )}
-          {!activePanel && view === "tables" && (role === "restaurant-owner" || role === "waiter") && (
-            <div className="hidden xl:block">
-              <ReadyToServe tables={tables} onOpenTable={setOpenTableId} />
-            </div>
           )}
         </aside>
 
@@ -729,12 +726,19 @@ export default function OrderClient({
 
               {/* Desktop: a grid of cards; a card opens its table in a panel */}
               <div className="hidden md:block">
+                {showServeList && (filter === "all" || filter === "serve") && (
+                  <div className="mb-6">
+                    <ReadyToServe tables={tables} onOpenTable={setOpenTableId} />
+                  </div>
+                )}
                 <TableGridView
                   tables={shownTables}
                   allTables={tables}
                   role={role}
                   openTableId={openTableId}
-                  grouped={filter === "all"}
+                  grouped={filter === "all" || (showServeList && filter === "serve")}
+                  serveList={showServeList}
+                  hasAside={!activePanel && view === "tables" && showAside}
                   onOpenTableChange={setOpenTableId}
                   onAddOrder={(tableId, tableNumber) =>
                     setActivePanel({ mode: "add", tableId, tableNumber })

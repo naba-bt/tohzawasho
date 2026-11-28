@@ -27,6 +27,10 @@ interface TableGridViewProps {
   role: OrderRole;
   /** Group the tables by what needs doing (the page without a filter); a filtered page is one plain grid. */
   grouped?: boolean;
+  /** The page shows the tables with something ready as its own Ready to serve list, so the grid leaves that group out. */
+  serveList?: boolean;
+  /** A column of requests sits beside the grid, so it has less room. */
+  hasAside?: boolean;
   /** The table whose panel is open. Owned by the page so the Ready to serve list can open a table too. */
   openTableId: string | null;
   onOpenTableChange: (tableId: string | null) => void;
@@ -62,6 +66,8 @@ export default function TableGridView({
   allTables = tables,
   role,
   grouped = false,
+  serveList = false,
+  hasAside = false,
   openTableId,
   onOpenTableChange,
   onAddOrder,
@@ -182,7 +188,7 @@ export default function TableGridView({
           )}
         </span>
         <span className="flex w-full items-end justify-between gap-2">
-          <TableStatusPills items={order.items} />
+          <TableStatusPills items={order.items} plain />
           <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
             {waited(Date.parse(order.created_at), now)}
           </span>
@@ -192,14 +198,16 @@ export default function TableGridView({
   };
 
   const card = (table: TableWithOrder) => (table.active_order ? orderCard(table) : emptyCard(table));
-  const gridClass =
-    "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2 min-[1500px]:grid-cols-3 min-[1900px]:grid-cols-4";
+  const gridClass = hasAside
+    ? "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2 min-[1500px]:grid-cols-3 min-[1900px]:grid-cols-4"
+    : "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-[1900px]:grid-cols-5";
 
   return (
     <>
       {grouped ? (
         <div className="space-y-6">
           {GROUPS.map(({ key, title, hint }) => {
+            if (key === "serve" && serveList) return null;
             const members = tables.filter((t) => groupOf(t) === key);
             if (members.length === 0) return null;
             return (
