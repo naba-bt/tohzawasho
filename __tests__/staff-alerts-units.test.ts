@@ -25,6 +25,19 @@ describe("what rings", () => {
   });
 });
 
+describe("a table calling a waiter", () => {
+  const call = (id: string, state: "open" | "on_the_way", by: string | null = null): AttentionItem => ({ ...item(id, "waiter_call"), state, by });
+
+  it("rings with its own sound, before a request or an order", () => {
+    expect(ringFor([item("b", "new_order"), item("r", "first_order"), call("c", "open")])).toBe("call");
+  });
+
+  it("does not ring, and is not counted, once someone is on the way", () => {
+    expect(ringFor([call("c", "on_the_way", "karma")])).toBeNull();
+    expect(badgeCount([call("c", "on_the_way", "karma"), call("d", "open")], new Set())).toBe(1);
+  });
+});
+
 describe("the number on the bell and the sidebar", () => {
   it("counts every request still waiting, and the new orders not seen yet", () => {
     const items = [item("r1", "first_order"), item("r2", "resume"), item("o1", "new_order"), item("o2", "new_order")];
@@ -41,7 +54,8 @@ describe("the number on the bell and the sidebar", () => {
     expect(ageText(at, t + 60_000)).toBe("1 min");
     expect(ageText(at, t + 12 * 60_000 + 5_000)).toBe("12 min");
     expect(KIND_LABEL).toEqual({
-      first_order: "First order", large_order: "Large order", resume: "Continue the tab", join: "Wants to join", new_order: "New order",
+      first_order: "First order", large_order: "Large order", resume: "Continue the tab", join: "Wants to join",
+      waiter_call: "Calling a waiter", new_order: "New order",
     });
   });
 });
@@ -174,6 +188,21 @@ describe("whether sound is on", () => {
     await Promise.resolve();
     expect(FakeAudioContext.made).toBe(1);
     expect(sound.getSoundState()).toBe("on");
+  });
+
+  it("turns sound on at the CLICK, not when the finger goes down (a layout shift then would lose the tap)", async () => {
+    const listened: string[] = [];
+    vi.stubGlobal("document", {
+      visibilityState: "visible",
+      addEventListener: (type: string) => listened.push(type),
+      removeEventListener: () => {},
+    });
+    const sound = await import("@/lib/utils/notification-sound");
+    const stop = sound.installSoundUnlock();
+    expect(listened).toContain("click");
+    expect(listened).toContain("keydown");
+    expect(listened).not.toContain("pointerdown");
+    stop();
   });
 
   it("asks an iPhone to play even with the ringer switch on silent", async () => {

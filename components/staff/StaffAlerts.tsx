@@ -17,18 +17,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import toast from "react-hot-toast";
-import { BellRing, ChefHat, X } from "lucide-react";
+import { BellRing, ChefHat, ConciergeBell, X } from "lucide-react";
 import { useAuthProfile } from "@/components/AuthProvider";
 import { subscribeStaffStream } from "@/lib/client/staff-stream";
 import { readStaff } from "@/lib/client/staff-read";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AttentionItem } from "@/lib/staff/attention";
 import type { AlarmItem } from "@/lib/utils/alarm";
-import { KIND_LABEL, arrivals, badgeCount, isRequestKind, ringFor } from "@/lib/utils/attention";
+import { KIND_LABEL, arrivals, badgeCount, needsSomeone, ringFor } from "@/lib/utils/attention";
 import {
   getSoundState,
   installSoundUnlock,
   onSoundStateChange,
+  playCallSound,
   playNewOrderSound,
   playRequestSound,
   type SoundState,
@@ -41,7 +42,9 @@ const ORDERS_PATH = "/owner-dashboard/order";
 /** The Orders page listens for this to switch to its Requests tab when the bell or a toast opens a request. */
 export const OPEN_REQUESTS_EVENT = "tzs:open-requests";
 
-const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call: playCallSound };
+// A call is answered where the Calls strip is, on the Orders page itself; a request on its Requests tab.
+const opensRequests = (item: AttentionItem) => item.kind !== "new_order" && item.kind !== "waiter_call";
 
 type StaffAlertsValue = {
   /** What is waiting now (empty for the kitchen and the bar). */
@@ -56,6 +59,8 @@ type StaffAlertsValue = {
   open: (item?: AttentionItem) => void;
   /** New orders are counted until they are seen; the bell's list counts as seeing them. */
   markOrdersSeen: () => void;
+  /** Read what is waiting again now (after answering a call, for example). */
+  refresh: () => void;
   sound: SoundState;
   /** Whether this person gets the item list (the owner and waiters). */
   listsItems: boolean;
@@ -75,6 +80,7 @@ const EMPTY: StaffAlertsValue = {
   acknowledge: () => {},
   open: () => {},
   markOrdersSeen: () => {},
+  refresh: () => {},
   sound: "off",
   listsItems: false,
 };
@@ -120,7 +126,7 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
 
   const open = useCallback(
     (item?: AttentionItem) => {
-      const toRequests = item ? isRequestKind(item.kind) : false;
+      const toRequests = item ? opensRequests(item) : false;
       if (item) toast.dismiss(`alert:${item.id}`);
       if (onOrdersRef.current) {
         if (toRequests) window.dispatchEvent(new CustomEvent(OPEN_REQUESTS_EVENT));
@@ -143,24 +149,25 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     known.current = new Set(next.map((item) => item.id));
     setItems(next);
     if (onOrdersRef.current) markSeen(next);
-    // A toast for what is gone (answered, or no longer new) is taken away.
-    const ids = new Set(next.map((item) => item.id));
+    // A toast for what is gone (answered, or no longer new) or that someone is already on the way to is taken away.
+    const stillUp = new Set(next.filter((item) => item.kind === "new_order" || needsSomeone(item)).map((item) => item.id));
     for (const id of toastIds.current) {
-      if (!ids.has(id)) {
+      if (!stillUp.has(id)) {
         toast.dismiss(`alert:${id}`);
         toastIds.current.delete(id);
       }
     }
     const ring = ringFor(fresh);
-    if (ring === "request") playRequestSound();
+    if (ring === "call") playCallSound();
+    else if (ring === "request") playRequestSound();
     else if (ring === "order") playNewOrderSound();
     // On the Orders page the screen itself shows what arrived; elsewhere a small toast says it.
     if (!onOrdersRef.current) {
-      for (const item of fresh) {
+      for (const item of fresh.filter((f) => stillUp.has(f.id))) {
         toastIds.current.add(item.id);
         toast.custom((t) => <AlertToast item={item} visible={t.visible} onOpen={() => openRef.current(item)} onClose={() => toast.dismiss(t.id)} />, {
           id: `alert:${item.id}`,
-          duration: isRequestKind(item.kind) ? Infinity : NEW_ORDER_TOAST_MS,
+          duration: item.kind === "new_order" ? NEW_ORDER_TOAST_MS : Infinity,
           // Bottom corner: the other toasts and the header's bell are at the top, and must stay reachable.
           position: "bottom-right",
         });
@@ -199,9 +206,10 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     };
   }, [listsItems, refresh]);
 
-  // --- a request rings again every 60 s until its card is tapped or it is answered (at most 3 more times) ---
+  // --- a request or a call rings again every 60 s until it is tapped or answered (at most 3 more times) ---
   const waiting = useMemo(
-    (): AlarmItem[] => items.filter((item) => isRequestKind(item.kind)).map((item) => ({ id: item.id, kind: "request" })),
+    (): AlarmItem[] =>
+      items.filter(needsSomeone).map((item) => ({ id: item.id, kind: item.kind === "waiter_call" ? "call" : "request" })),
     [items],
   );
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
@@ -209,7 +217,8 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
 
   const markOrdersSeen = useCallback(() => markSeen(items), [markSeen, items]);
   // On the Orders page every new order is in front of the person: the count is the requests only.
-  const count = onOrders ? items.filter((item) => isRequestKind(item.kind)).length : badgeCount(items, seenOrders);
+  const count = onOrders ? items.filter(needsSomeone).length : badgeCount(items, seenOrders);
+  const refreshNow = useCallback(() => void refresh(), [refresh]);
 
   const value = useMemo<StaffAlertsValue>(
     () => ({
@@ -219,10 +228,11 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
       acknowledge: alarm.acknowledge,
       open,
       markOrdersSeen,
+      refresh: refreshNow,
       sound,
       listsItems,
     }),
-    [items, count, unacknowledged, alarm.acknowledge, open, markOrdersSeen, sound, listsItems],
+    [items, count, unacknowledged, alarm.acknowledge, open, markOrdersSeen, refreshNow, sound, listsItems],
   );
 
   return <StaffAlertsContext.Provider value={value}>{children}</StaffAlertsContext.Provider>;
@@ -230,8 +240,8 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
 
 // One alert, as a small card in the corner: "Table 5 · First order", Open, and a close button.
 function AlertToast({ item, visible, onOpen, onClose }: { item: AttentionItem; visible: boolean; onOpen: () => void; onClose: () => void }) {
-  const request = isRequestKind(item.kind);
-  const Icon = request ? BellRing : ChefHat;
+  const request = item.kind !== "new_order";
+  const Icon = item.kind === "waiter_call" ? ConciergeBell : request ? BellRing : ChefHat;
   return (
     <div
       role="status"

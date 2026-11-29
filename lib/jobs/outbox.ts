@@ -88,8 +88,9 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 
 // Nothing to announce any more. Read now, not when the row was written:
 // - a closed batch whose lines were all cancelled before it closed (a line committed at the last moment counts);
-// - a table's request that was answered, withdrawn or ran out before the row was sent (037): the owner is not
-//   woken for something already done. The row is still marked sent.
+// - a table's request that was answered, withdrawn or ran out before the row was sent (037), or a call to a waiter that
+//   someone already answered or that ended (038): nobody is woken for something already done. The row is still marked
+//   sent.
 async function nothingToAnnounce(row: OutboxRow): Promise<boolean> {
   if (row.kind === "batch_ready") {
     const live = await pool.query(
@@ -105,6 +106,13 @@ async function nothingToAnnounce(row: OutboxRow): Promise<boolean> {
       [row.payload.request_id, row.business_id],
     );
     return waiting.rows.length === 0;
+  }
+  if (row.kind === "waiter_call") {
+    const open = await pool.query(
+      `SELECT 1 FROM public.waiter_calls WHERE id = $1 AND business_id = $2 AND status = 'open' AND expires_at > now()`,
+      [row.payload.call_id, row.business_id],
+    );
+    return open.rows.length === 0;
   }
   return false;
 }

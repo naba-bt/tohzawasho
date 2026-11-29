@@ -15,6 +15,7 @@ import { CANT_REFRESH } from "@/lib/client/stale-build";
 import { answerOrder, nextRefreshState, readStaff, type RefreshState } from "@/lib/client/staff-read";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import { OPEN_REQUESTS_EVENT } from "@/components/staff/StaffAlerts";
+import { CallsStrip } from "@/components/staff/CallsStrip";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -22,7 +23,6 @@ import {
   playItemReadySound,
   playNewOrderSound,
   playPaymentSound,
-  primeAudioContext,
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -225,16 +225,7 @@ export default function OrderClient({
     };
   }, [fetchData]);
 
-  // Prime the AudioContext on the first user interaction so that sounds work
-  // on mobile Chrome/Android (AudioContext starts suspended without this).
-  useEffect(() => {
-    const handler = () => {
-      primeAudioContext();
-      document.removeEventListener("pointerdown", handler);
-    };
-    document.addEventListener("pointerdown", handler, { once: true });
-    return () => document.removeEventListener("pointerdown", handler);
-  }, []);
+  // Sound is turned on by the staff app's alert centre on the first tap anywhere (components/staff/StaffAlerts.tsx).
 
   // ── Realtime callbacks ────────────────────────────────────────────────────
 
@@ -692,6 +683,8 @@ export default function OrderClient({
           </button>
         </div>
       )}
+      {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
+      {!activePanel && <CallsStrip />}
       <PageHeader
         title="Orders"
         description={

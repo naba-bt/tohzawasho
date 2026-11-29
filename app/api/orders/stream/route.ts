@@ -54,7 +54,7 @@ export async function GET(request: Request) {
       // owner's screens refetch their cards. Names and lists never travel here.
       const sessionsChanged = coalesce(() => write("event: sessions\ndata: {}\n\n"));
       const unsubscribeSessions = subscribeToSessionChanges(
-        { businessId, kinds: ["table_sessions", "table_access_requests"] },
+        { businessId, kinds: ["table_sessions", "table_access_requests", "waiter_calls"] },
         () => sessionsChanged.call(),
       );
       // A station announcement: ids only, and only for the station the account works. The kitchen hears the

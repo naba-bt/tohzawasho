@@ -232,12 +232,15 @@ suite("customer ordering switches (real database)", () => {
     });
 
     it("an open menu reads the same state through the availability cache", async () => {
-      expect(await availability.getOrderingState(BIZ_A)).toEqual({ enabled: false, paused: false });
+      expect(await availability.getOrderingState(BIZ_A)).toEqual({ enabled: false, paused: false, waiterCall: false });
       await setEnabled(true);
-      expect(await availability.getOrderingState(BIZ_A)).toEqual({ enabled: true, paused: false });
+      expect(await availability.getOrderingState(BIZ_A)).toEqual({ enabled: true, paused: false, waiterCall: false });
       await settings.setOrderingPaused(true);
-      expect(await availability.getOrderingState(BIZ_A)).toEqual({ enabled: true, paused: true });
-      expect(await availability.getOrderingState(BIZ_B)).toEqual({ enabled: false, paused: false });
+      expect(await availability.getOrderingState(BIZ_A)).toEqual({ enabled: true, paused: true, waiterCall: false });
+      expect(await availability.getOrderingState(BIZ_B)).toEqual({ enabled: false, paused: false, waiterCall: false });
+      // "Call a waiter" is its own switch (038): it does not follow ordering, and ordering does not follow it.
+      await db.query(`UPDATE public.business_settings SET waiter_call_enabled = true WHERE business_id = $1`, [BIZ_B]);
+      expect(await availability.getOrderingState(BIZ_B)).toEqual({ enabled: false, paused: false, waiterCall: true });
     });
 
     it("the owner's board says whether it is paused", async () => {

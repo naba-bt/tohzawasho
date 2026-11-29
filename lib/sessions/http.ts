@@ -24,9 +24,9 @@ const MAX_BODY_BYTES = 16 * 1024;
 const COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 
 // COOKIE_SECURE=false lets a test server without HTTPS work; leave it unset in production.
-const secureCookies = () => process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE !== "false";
+export const secureCookies = () => process.env.NODE_ENV === "production" && process.env.COOKIE_SECURE !== "false";
 
-const cookieOptions = () => ({
+export const cookieOptions = () => ({
   httpOnly: true,
   sameSite: "lax" as const,
   secure: secureCookies(),

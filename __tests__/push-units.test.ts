@@ -71,6 +71,15 @@ describe("what a notification says", () => {
   });
 });
 
+describe("what a call from a table says (038)", () => {
+  it("names the table, stays until answered, and holds no name or dish", () => {
+    const message = messageFor({ kind: "waiter_call", station: null, dedupe_key: "waiter_call:c1", payload: { call_id: "c1" } }, { tableNumber: "5" });
+    expect(message).toEqual({
+      title: "Table 5: Calling a waiter", body: "Someone at the table needs you.", tag: "waiter_call:c1", url: "/owner-dashboard/order", urgent: true,
+    });
+  });
+});
+
 describe("what a request for the owner says (037)", () => {
   const request = (kind: string) => ({ kind: "request", station: null, dedupe_key: "request:r1", payload: { request_kind: kind, request_id: "r1" } });
 

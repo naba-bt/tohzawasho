@@ -7,9 +7,9 @@ import { vapidConfig } from "@/lib/push/config";
 import { hasSubscription, removeSubscription, saveSubscription, sendTestPush } from "@/lib/push/service";
 
 // Push notifications for the staff screens (plan 10, phase 8b). The owner's devices hear everything; a kitchen
-// or bar login hears its own station. A waiter has no notification yet, so a waiter's browser cannot subscribe.
+// or bar login hears its own station; a waiter hears calls from the tables (038).
 // Every call re-checks who is asking, and the subscription is always saved for the person asking.
-const PUSH_ROLES = ["restaurant-owner", "kitchen", "bar"] as const;
+const PUSH_ROLES = ["restaurant-owner", "waiter", "kitchen", "bar"] as const;
 const stationOf = (role: string): "kitchen" | "bar" | null => (role === "kitchen" || role === "bar" ? role : null);
 
 const subscriptionSchema = z.object({

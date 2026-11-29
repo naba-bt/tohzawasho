@@ -18,7 +18,7 @@ export function invalidateAvailability(businessId: string) {
   revalidateTag(availabilityTag(businessId), { expire: 0 });
 }
 
-export type OrderingState = { enabled: boolean; paused: boolean };
+export type OrderingState = { enabled: boolean; paused: boolean; /** Guests may call a waiter (038). */ waiterCall: boolean };
 
 /**
  * Whether guests can order from their phones right now, and whether the owner paused it. The cached menu page
@@ -30,13 +30,13 @@ export type OrderingState = { enabled: boolean; paused: boolean };
 export async function getOrderingState(businessId: string): Promise<OrderingState> {
   const lookup = unstable_cache(
     async (): Promise<OrderingState> => {
-      const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
-        `SELECT customer_ordering_enabled AS enabled, ordering_paused AS paused
+      const { rows } = await pool.query<{ enabled: boolean; paused: boolean; waiter_call: boolean }>(
+        `SELECT customer_ordering_enabled AS enabled, ordering_paused AS paused, waiter_call_enabled AS waiter_call
            FROM public.business_settings WHERE business_id = $1`,
         [businessId],
       );
       // No settings row means every default: off.
-      return { enabled: rows[0]?.enabled === true, paused: rows[0]?.paused === true };
+      return { enabled: rows[0]?.enabled === true, paused: rows[0]?.paused === true, waiterCall: rows[0]?.waiter_call === true };
     },
     ["ordering-state", businessId],
     { tags: [availabilityTag(businessId)], revalidate: SOLD_OUT_CACHE_SECONDS },

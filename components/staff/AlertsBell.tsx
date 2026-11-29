@@ -17,7 +17,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { KIND_LABEL, ageText, isRequestKind } from "@/lib/utils/attention";
+import { KIND_LABEL, ageText, isRequestKind, needsSomeone } from "@/lib/utils/attention";
 import { playNewOrderSound, unlockSound } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "./StaffAlerts";
 import { usePushSwitch } from "./usePushSwitch";
@@ -37,7 +37,8 @@ export function AlertsBell() {
   }, [open]);
 
   const count = alerts.count;
-  const listed = alerts.items.slice(-MAX_LISTED).reverse(); // newest first
+  // What needs someone or was not seen yet; a call someone is already on the way to is on the Calls strip instead.
+  const listed = alerts.items.filter((item) => item.kind === "new_order" || needsSomeone(item)).slice(-MAX_LISTED).reverse(); // newest first
 
   return (
     <DropdownMenu

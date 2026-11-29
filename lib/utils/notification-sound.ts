@@ -97,6 +97,11 @@ export const primeAudioContext = unlockSound;
 /**
  * Unlock the sound on any tap or key press anywhere, and check again when the screen comes back (a context the page
  * was allowed to use can often resume without a new tap). Returns a function that removes the listeners.
+ *
+ * On the CLICK, not on pointerdown: turning sound on hides the "Sound is off" line, and the page moves up. Done on
+ * pointerdown, that happened between the finger going down and coming up, so the tap landed on whatever moved under it
+ * and was lost (found by the PR 3 simulation). At the click the browser still counts the tap as the person's own, and
+ * the line goes after the tap has done its job.
  */
 export function installSoundUnlock(): () => void {
   const onGesture = () => unlockSound();
@@ -106,12 +111,12 @@ export function installSoundUnlock(): () => void {
     if (context && context.state !== "running" && context.state !== "closed") context.resume().then(announce, announce);
     announce();
   };
-  document.addEventListener("pointerdown", onGesture, true);
+  document.addEventListener("click", onGesture, true);
   document.addEventListener("keydown", onGesture, true);
   document.addEventListener("visibilitychange", onVisible);
   onVisible();
   return () => {
-    document.removeEventListener("pointerdown", onGesture, true);
+    document.removeEventListener("click", onGesture, true);
     document.removeEventListener("keydown", onGesture, true);
     document.removeEventListener("visibilitychange", onVisible);
   };
@@ -189,6 +194,21 @@ export function playRequestSound() {
     ),
   );
   vibrate([80, 50, 80, 50, 160, 300, 80, 50, 80, 50, 160]);
+}
+
+/** A table is calling a waiter: a bell-like "ding-dong", twice (unlike an order or a request). */
+export function playCallSound() {
+  playTones(
+    repeat(
+      [
+        { frequency: 1319, duration: 0.32, offset: 0, type: "sine", volume: 0.6 },
+        { frequency: 1047, duration: 0.45, offset: 0.34, type: "sine", volume: 0.6 },
+      ],
+      0.95,
+      2,
+    ),
+  );
+  vibrate([300, 120, 300, 400, 300, 120, 300]);
 }
 
 /** A dish is ready: one bright ping. */
