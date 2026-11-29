@@ -70,3 +70,29 @@ describe("what a notification says", () => {
     expect(message).not.toMatch(/table|momo|name/i);
   });
 });
+
+describe("what a request for the owner says (037)", () => {
+  const request = (kind: string) => ({ kind: "request", station: null, dedupe_key: "request:r1", payload: { request_kind: kind, request_id: "r1" } });
+
+  it("names the table and uses the Requests tab's words", () => {
+    expect(messageFor(request("first_order"), { tableNumber: "5" })).toEqual({
+      title: "Table 5: First order", body: "Waiting for your answer.", tag: "request:r1", url: "/owner-dashboard/order", urgent: true,
+    });
+    expect(messageFor(request("large_order"), { tableNumber: "T2" })?.title).toBe("Table T2: Large order");
+    expect(messageFor(request("resume"), { tableNumber: "3" })?.title).toBe("Table 3: Continue the tab");
+  });
+
+  it("still says something when the table cannot be read", () => {
+    expect(messageFor(request("first_order"))?.title).toBe("A table: First order");
+  });
+
+  it("stays on screen until answered; a new order does not", () => {
+    expect(messageFor(request("first_order"))?.urgent).toBe(true);
+    expect(messageFor({ kind: "new_lines", station: "kitchen", dedupe_key: "new_lines:k" })?.urgent).toBeUndefined();
+  });
+
+  it("is silent for a request kind the owner is not pushed for (a join is the captain's)", () => {
+    expect(messageFor(request("join"))).toBeNull();
+    expect(messageFor({ kind: "request", station: null, dedupe_key: "request:x" })).toBeNull();
+  });
+});

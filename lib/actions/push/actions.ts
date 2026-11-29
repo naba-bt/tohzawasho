@@ -45,6 +45,7 @@ export async function savePushSubscription(input: unknown): Promise<Result> {
       userId: access.userId,
       businessId: access.businessId,
       station: stationOf(access.role),
+      role: access.role as (typeof PUSH_ROLES)[number],
       subscription: parsed.data,
     });
     return saved.ok ? { success: true } : { success: false, error: saved.error };

@@ -122,7 +122,7 @@ export default function TableRequests({
     };
   }, [refresh]);
 
-  useOrderRealtime({ businessId, onSessions: refresh });
+  useOrderRealtime({ businessId, onSessions: refresh, onResync: refresh });
 
   // A request rings again every 60 seconds until the owner taps its card (or answers it), at most 3 more times;
   // after that only the badge stays, so a flood cannot keep the phone ringing (plan 7.5).

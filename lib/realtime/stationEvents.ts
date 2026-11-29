@@ -4,7 +4,8 @@
 // sessionChanges.ts. The signal carries ids only (the event id the screen deduplicates by, the kind, the
 // restaurant, the station and the batch), never a name or a dish: an open screen answers it by asking the
 // server what is new, under its own login.
-import { Client } from "pg";
+import { createListener, type Listener as PgListener } from "./listen";
+import { announceRealtimeResync } from "./resync";
 
 export type StationEvent = { id: string; kind: string; businessId: string; station: "kitchen" | "bar" | null; batchId: string | null };
 
@@ -16,12 +17,11 @@ type Listener = {
 
 interface State {
   listeners: Set<Listener>;
-  client: Client | null;
-  starting: boolean;
+  listener?: PgListener;
 }
 
 const g = globalThis as unknown as { stationEventsState?: State };
-const state: State = (g.stationEventsState ??= { listeners: new Set(), client: null, starting: false });
+const state: State = (g.stationEventsState ??= { listeners: new Set() });
 
 export function parseStationEvent(payload: string): StationEvent | null {
   let msg: { id?: unknown; kind?: unknown; business_id?: unknown; station?: unknown; batch_id?: unknown };
@@ -46,8 +46,9 @@ function handleNotification(payload: string) {
   if (!event) return;
   for (const l of state.listeners) {
     if (l.businessId !== event.businessId) continue;
-    // A station's screen hears its own station; an event with no station is for everyone of the restaurant.
-    if (l.station !== null && event.station !== null && l.station !== event.station) continue;
+    // A station's screen hears its own station only. An event with no station (a request for the owner, 037) is the
+    // owner's: the kitchen and the bar have no business knowing a table asked for something.
+    if (l.station !== null && l.station !== event.station) continue;
     try {
       l.fn(event);
     } catch (e) {
@@ -56,41 +57,19 @@ function handleNotification(payload: string) {
   }
 }
 
-async function connect(attempt = 0) {
-  if (state.client || state.starting) return;
-  state.starting = true;
-
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  const retry = () => {
-    if (state.client === client) state.client = null;
-    client.removeAllListeners();
-    client.end().catch(() => {});
-    // Only keep reconnecting while someone is listening.
-    if (state.listeners.size > 0) {
-      setTimeout(() => connect(attempt + 1), Math.min(1000 * 2 ** attempt, 15000));
-    }
-  };
-
-  client.on("notification", (m) => {
-    if (m.channel === "station_events" && m.payload) handleNotification(m.payload);
-  });
-  client.on("error", (e) => {
-    console.error("[stationEvents] listen connection error:", e.message);
-    retry();
-  });
-  client.on("end", retry);
-
-  try {
-    await client.connect();
-    await client.query("LISTEN station_events");
-    state.client = client;
-  } catch (e) {
-    console.error("[stationEvents] could not start listener:", (e as Error).message);
-    retry();
-  } finally {
-    state.starting = false;
-  }
-}
+// One kept-alive LISTEN connection (listen.ts). A reconnect means signals may have been missed: the screens read again.
+const connection: PgListener = (state.listener ??= createListener({
+  channel: "station_events",
+  label: "stationEvents",
+  onNotification: (payload) => {
+    if (payload) handleNotification(payload);
+  },
+  onConnect: (reconnected) => {
+    if (reconnected) announceRealtimeResync();
+  },
+  // Only keep reconnecting while someone is listening.
+  wanted: () => state.listeners.size > 0,
+}));
 
 /** Subscribe to the announcements of one restaurant: one station's, or both (station null). */
 export function subscribeToStationEvents(
@@ -99,7 +78,7 @@ export function subscribeToStationEvents(
 ): () => void {
   const listener: Listener = { businessId: filter.businessId, station: filter.station, fn };
   state.listeners.add(listener);
-  void connect();
+  connection.start();
   return () => {
     state.listeners.delete(listener);
   };
