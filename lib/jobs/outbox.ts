@@ -13,10 +13,14 @@ import { pool } from "@/lib/db";
 import { pushOutboxRow } from "@/lib/push/service";
 
 // Short enough that a crashed worker's rows come back within the next tick or two, long enough that a
-// normal batch (CLAIM_LIMIT rows, SEND_TIMEOUT_MS each) always finishes inside it.
+// normal batch always finishes inside it: CLAIM_LIMIT rows, SEND_CONCURRENCY at a time, SEND_TIMEOUT_MS each at
+// most, is 4 rounds of 10 s.
 export const LEASE_SECONDS = 120;
 export const CLAIM_LIMIT = 20;
 export const SEND_TIMEOUT_MS = 10_000;
+// Rows of one batch are sent a few at a time, so one slow push service does not hold up the rows behind it. The
+// screens deduplicate by id, so the order the signals arrive in does not matter.
+export const SEND_CONCURRENCY = 5;
 // After this many tries a row stops being retried and is left as 'failed' for a person to look at.
 export const MAX_ATTEMPTS = 8;
 
@@ -82,15 +86,27 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
 }
 
-// Nothing to prepare, nothing to announce: the batch's lines were all cancelled before it closed. Read now,
-// not when the batch closed, so a line committed at the last moment still counts.
+// Nothing to announce any more. Read now, not when the row was written:
+// - a closed batch whose lines were all cancelled before it closed (a line committed at the last moment counts);
+// - a table's request that was answered, withdrawn or ran out before the row was sent (037): the owner is not
+//   woken for something already done. The row is still marked sent.
 async function nothingToAnnounce(row: OutboxRow): Promise<boolean> {
-  if (row.kind !== "batch_ready") return false;
-  const live = await pool.query(
-    `SELECT 1 FROM public.order_items WHERE batch_id = $1 AND business_id = $2 AND status <> 'cancelled' LIMIT 1`,
-    [row.payload.batch_id, row.business_id],
-  );
-  return live.rows.length === 0;
+  if (row.kind === "batch_ready") {
+    const live = await pool.query(
+      `SELECT 1 FROM public.order_items WHERE batch_id = $1 AND business_id = $2 AND status <> 'cancelled' LIMIT 1`,
+      [row.payload.batch_id, row.business_id],
+    );
+    return live.rows.length === 0;
+  }
+  if (row.kind === "request") {
+    const waiting = await pool.query(
+      `SELECT 1 FROM public.table_access_requests
+        WHERE id = $1 AND business_id = $2 AND status = 'pending' AND expires_at > now()`,
+      [row.payload.request_id, row.business_id],
+    );
+    return waiting.rows.length === 0;
+  }
+  return false;
 }
 
 const broadcast: Sender = async (row) => {
@@ -115,20 +131,30 @@ export const sendEverywhere: Sender = async (row) => {
   await pushOutboxRow(row);
 };
 
+async function deliverRow(row: OutboxRow, send: Sender, result: OutboxResult): Promise<void> {
+  try {
+    await withTimeout(send(row), SEND_TIMEOUT_MS);
+  } catch (error) {
+    console.error(`[outbox] ${row.kind} ${row.dedupe_key} failed (try ${row.attempts}):`, error);
+    const outcome = await markFailed(row);
+    if (outcome === "retry") result.retried++;
+    else if (outcome === "failed") result.failed++;
+    return;
+  }
+  if (await markSent(row)) result.sent++;
+}
+
+/**
+ * Claims one batch of due rows (at most CLAIM_LIMIT) and sends them, SEND_CONCURRENCY at a time, oldest first.
+ * `claimed` tells the caller whether there may be more: a full batch means "call again" (outbox-worker.ts).
+ */
 export async function deliverOutbox(send: Sender = sendEverywhere): Promise<OutboxResult> {
   const rows = await claimOutbox();
   const result: OutboxResult = { claimed: rows.length, sent: 0, retried: 0, failed: 0 };
-  for (const row of rows) {
-    try {
-      await withTimeout(send(row), SEND_TIMEOUT_MS);
-    } catch (error) {
-      console.error(`[outbox] ${row.kind} ${row.dedupe_key} failed (try ${row.attempts}):`, error);
-      const outcome = await markFailed(row);
-      if (outcome === "retry") result.retried++;
-      else if (outcome === "failed") result.failed++;
-      continue;
-    }
-    if (await markSent(row)) result.sent++;
-  }
+  const queue = [...rows];
+  const lanes = Array.from({ length: Math.min(SEND_CONCURRENCY, queue.length) }, async () => {
+    for (let row = queue.shift(); row; row = queue.shift()) await deliverRow(row, send, result);
+  });
+  await Promise.all(lanes);
   return result;
 }

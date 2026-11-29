@@ -579,6 +579,7 @@ export default function OrderClient({
     businessId,
     onInsert: handleOrderInsert,
     onUpdate: handleOrderUpdate,
+    onResync: fetchData,
   });
 
   const handleTableOpen = useCallback((tableId: string) => {

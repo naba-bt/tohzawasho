@@ -12,7 +12,9 @@
  * useCallback — the latest version is always called without re-subscribing.
  *
  * EventSource reconnects on its own after a network drop. Events fired while disconnected are
- * not replayed; the order page's background reconciliation covers that gap.
+ * not replayed, so `onResync` is called when the stream comes back (its second "connected"), and when
+ * the server says its own database listener came back ("resync"): the screen reads everything again.
+ * The order page's background reconciliation still covers anything else.
  */
 
 import { Order } from "@/lib/types/order";
@@ -35,6 +37,8 @@ interface UseOrderRealtimeOptions {
    * more than once (delivery is at least once), so `id` is what a screen deduplicates by.
    */
   onStation?: (event: StationSignal) => void;
+  /** Changes may have been missed (a reconnect, here or on the server): read everything again. */
+  onResync?: () => void;
 }
 
 export type StationSignal = { id: string; kind: string; station: "kitchen" | "bar" | null; batch_id: string | null };
@@ -45,6 +49,7 @@ export function useOrderRealtime({
   onUpdate,
   onSessions,
   onStation,
+  onResync,
 }: UseOrderRealtimeOptions) {
   // Sync refs synchronously so the latest callback is always used
   // without ever needing to re-subscribe.
@@ -55,15 +60,18 @@ export function useOrderRealtime({
   onUpdateRef.current = onUpdate;
   onSessionsRef.current = onSessions;
   const onStationRef = useRef<((event: StationSignal) => void) | undefined>(onStation);
+  const onResyncRef = useRef<(() => void) | undefined>(onResync);
   // After each render (not during it), so the latest callback is used without a lint warning about refs.
   useEffect(() => {
     onStationRef.current = onStation;
+    onResyncRef.current = onResync;
   });
 
   useEffect(() => {
     if (!businessId) return;
 
     const source = new EventSource("/api/orders/stream");
+    let connectedBefore = false;
 
     const parse = (e: MessageEvent): Order | null => {
       try {
@@ -83,6 +91,12 @@ export function useOrderRealtime({
     });
 
     source.addEventListener("sessions", () => onSessionsRef.current?.());
+    // The first "connected" is the stream opening; a later one is EventSource reconnecting after a drop.
+    source.addEventListener("connected", () => {
+      if (connectedBefore) onResyncRef.current?.();
+      connectedBefore = true;
+    });
+    source.addEventListener("resync", () => onResyncRef.current?.());
     source.addEventListener("station", (e) => {
       try {
         onStationRef.current?.(JSON.parse((e as MessageEvent).data) as StationSignal);

@@ -147,6 +147,7 @@ export default function StationScreen({
     businessId,
     onInsert: refresh,
     onUpdate: refresh,
+    onResync: refresh,
   });
 
   const showUndo = (state: UndoState) => {
