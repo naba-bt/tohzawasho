@@ -367,6 +367,78 @@ suite("call a waiter (real database)", () => {
       expect(await ended("switched_off")).toBe(true);
     });
 
+    // Two connections interleaved on purpose (#148 review): a call and the switch going off at the same moment never
+    // leave an open call with calls switched off. A third connection only watches who is waiting for a lock.
+    describe("switching off while a phone calls", () => {
+      const connect = async () => {
+        const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+        await client.connect();
+        return client;
+      };
+      const openCalls = async () =>
+        (await db.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.waiter_calls WHERE status IN ('open', 'acknowledged')`)).rows[0].n;
+      // True once `n` connections wait for a lock; false if `finished()` turns true first (nothing ever waited).
+      const waitersReach = async (n: number, finished: () => boolean) => {
+        for (let i = 0; i < 400; i++) {
+          const { rows } = await db.query<{ n: number }>(
+            `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+          );
+          if (rows[0].n >= n) return true;
+          if (finished()) return false;
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        throw new Error(`never ${n} waiting`);
+      };
+
+      it("switched off first: the call waits for the switch, then is refused", async () => {
+        const owner = await connect();
+        try {
+          await owner.query("BEGIN");
+          await owner.query(`UPDATE public.business_settings SET waiter_call_enabled = false WHERE business_id = $1`, [BIZ_A]);
+          let finished = false;
+          const placing = place([A]).finally(() => (finished = true));
+          expect(await waitersReach(1, () => finished)).toBe(true); // it did not read "on" past the uncommitted switch
+          await owner.query("COMMIT");
+          expect(await placing).toEqual({ ok: false, reason: "switched_off", replayed: false });
+          expect(await openCalls()).toBe(0);
+        } finally {
+          await owner.query("ROLLBACK").catch(() => {});
+          await owner.end();
+        }
+      });
+
+      it("the call first: switching off waits for it to be made, then ends it", async () => {
+        // Holds the call at its insert, after it has read the switch: an uncommitted open call on the same table makes
+        // the insert wait on the one-open-call-per-table index (the switch-off's update cannot see that row).
+        const blocker = await connect();
+        const owner = await connect();
+        try {
+          await blocker.query("BEGIN");
+          await blocker.query(`INSERT INTO public.waiter_calls (business_id, table_id) VALUES ($1, $2)`, [BIZ_A, T1]);
+          let placed = false;
+          const placing = place([A]).finally(() => (placed = true));
+          expect(await waitersReach(1, () => placed)).toBe(true);
+
+          let switched = false;
+          const switching = owner
+            .query(`UPDATE public.business_settings SET waiter_call_enabled = false WHERE business_id = $1`, [BIZ_A])
+            .finally(() => (switched = true));
+          expect(await waitersReach(2, () => switched)).toBe(true); // the switch waits for the call being made
+
+          await blocker.query("ROLLBACK");
+          expect(await placing).toMatchObject({ ok: true, outcome: "created" });
+          await switching;
+          expect(await openCalls()).toBe(0);
+          expect((await callRows()).at(-1)).toMatchObject({ status: "done", close_reason: "switched_off" });
+          expect((await db.query(`SELECT waiter_call_enabled FROM public.business_settings WHERE business_id = $1`, [BIZ_A])).rows[0].waiter_call_enabled).toBe(false);
+        } finally {
+          await blocker.query("ROLLBACK").catch(() => {});
+          await blocker.end();
+          await owner.end();
+        }
+      });
+    });
+
     it("the tick: nobody answered in 10 minutes, or nobody pressed Done 15 minutes after On my way; and old history goes", async () => {
       const unanswered = await place([A]);
       await db.query(`UPDATE public.waiter_calls SET expires_at = now() - interval '1 second'`);

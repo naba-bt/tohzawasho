@@ -140,11 +140,15 @@ export async function placeCall(input: { tableId: string; keys: string[]; client
       return { ok: false, reason, replayed: false };
     };
 
+    // FOR SHARE: switching calls off (an update of this row) waits until this call is committed, and then its trigger
+    // ends it; or the switch-off commits first, and this read waits for it and sees off. Without the lock a call could
+    // read "on", the owner switch off (ending the calls there were), and the call be made after, open with calls off.
+    // Lock order: the table, then the settings row, then the call (switching off takes the row, then the calls).
     const settings = await db.query<{ on: boolean }>(
-      `SELECT coalesce((SELECT waiter_call_enabled FROM public.business_settings WHERE business_id = $1), false) AS on`,
+      `SELECT waiter_call_enabled AS on FROM public.business_settings WHERE business_id = $1 FOR SHARE`,
       [table.businessId],
     );
-    if (!settings.rows[0].on) return refuse("switched_off");
+    if (!settings.rows[0]?.on) return refuse("switched_off");
 
     // An open call past its time is closed first (the tick would have done it within a minute).
     await db.query(
