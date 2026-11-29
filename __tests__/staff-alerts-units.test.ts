@@ -2,7 +2,7 @@
 // sound, the badge count, the shared live connection, and when sound counts as on.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionItem } from "@/lib/staff/attention";
-import { KIND_LABEL, ageText, arrivals, badgeCount, ringFor } from "@/lib/utils/attention";
+import { KIND_LABEL, ageText, arrivals, badgeCount, bellList, latestReads, ringFor } from "@/lib/utils/attention";
 
 const item = (id: string, kind: AttentionItem["kind"], table = "1"): AttentionItem => ({ id, kind, table, at: "2026-11-29T10:00:00.000Z" });
 
@@ -57,6 +57,125 @@ describe("the number on the bell and the sidebar", () => {
       first_order: "First order", large_order: "Large order", resume: "Continue the tab", join: "Wants to join",
       waiter_call: "Calling a waiter", new_order: "New order",
     });
+  });
+});
+
+// A read whose answer the test hands back when it chooses.
+function deferredReads() {
+  const pending: Array<(value: AttentionItem[] | null) => void> = [];
+  const read = () => new Promise<AttentionItem[] | null>((resolve) => pending.push(resolve));
+  return { read, answer: (n: number, value: AttentionItem[] | null) => pending[n](value) };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("reads that overlap (review of #147: a late, older answer)", () => {
+  // The alert centre's own steps on each applied answer: what arrived rings, and becomes known.
+  function centre() {
+    let known: Set<string> | null = new Set(["R"]); // request R was already on screen
+    let shown: string[] = ["R"];
+    const rang: string[] = [];
+    const apply = (next: AttentionItem[]) => {
+      const ring = ringFor(arrivals(known, next));
+      if (ring) rang.push(ring);
+      known = new Set(next.map((i) => i.id));
+      shown = next.map((i) => i.id);
+    };
+    return { apply, rang, shown: () => shown };
+  }
+
+  it("drops an older read that answers after a newer one: an answered request does not come back or ring again", async () => {
+    const d = deferredReads();
+    const c = centre();
+    const reads = latestReads(d.read, c.apply);
+    const a = reads.run(); // read A starts while R is waiting
+    // ... R is answered, then read B starts
+    const b = reads.run();
+    d.answer(1, []); // B: nothing waiting
+    await b;
+    d.answer(0, [item("R", "first_order")]); // A comes back late, still with R
+    await a;
+    expect(c.shown()).toEqual([]);
+    expect(c.rang).toEqual([]);
+  });
+
+  it("does not hide a new arrival when the older read answers last", async () => {
+    const d = deferredReads();
+    const c = centre();
+    const reads = latestReads(d.read, c.apply);
+    const a = reads.run();
+    const b = reads.run();
+    d.answer(1, [item("R", "first_order"), item("N", "new_order")]);
+    await b;
+    d.answer(0, [item("R", "first_order")]);
+    await a;
+    expect(c.shown()).toEqual(["R", "N"]);
+    expect(c.rang).toEqual(["order"]);
+  });
+
+  it("applies answers that come back in order, and an older one when the newer read failed", async () => {
+    const d = deferredReads();
+    const applied: string[][] = [];
+    const reads = latestReads(d.read, (next) => applied.push(next.map((i) => i.id)));
+    const a = reads.run();
+    const b = reads.run();
+    d.answer(0, [item("x", "new_order")]);
+    d.answer(1, [item("x", "new_order"), item("y", "new_order")]);
+    await Promise.all([a, b]);
+    expect(applied).toEqual([["x"], ["x", "y"]]);
+
+    const c1 = reads.run();
+    const c2 = reads.run();
+    d.answer(3, null); // the newer read failed: it changes nothing
+    d.answer(2, [item("z", "new_order")]);
+    await Promise.all([c1, c2]);
+    expect(applied.at(-1)).toEqual(["z"]);
+  });
+
+  it("applies nothing still on its way once stopped (the screen closed, or another person signed in)", async () => {
+    const d = deferredReads();
+    const applied: unknown[] = [];
+    const reads = latestReads(d.read, (next) => applied.push(next));
+    const a = reads.run();
+    reads.stop();
+    d.answer(0, [item("R", "first_order")]);
+    await a;
+    await reads.run(); // and starts no new read
+    await settle();
+    expect(applied).toEqual([]);
+  });
+});
+
+describe("the bell's list (review of #147: more than it shows)", () => {
+  const orders = (n: number, from = 1) => Array.from({ length: n }, (_, i) => item(`o${from + i}`, "new_order"));
+
+  it("shows the newest eight; only those count as seen, so the ninth stays on the badge", () => {
+    const items = orders(9);
+    const { shown, more } = bellList(items);
+    expect(shown.map((i) => i.id)).toEqual(["o9", "o8", "o7", "o6", "o5", "o4", "o3", "o2"]);
+    expect(more).toBe(1);
+    expect(badgeCount(items, new Set(shown.map((i) => i.id)))).toBe(1);
+  });
+
+  it("with requests among the rows, the orders pushed out of the list stay counted", () => {
+    const items = [...orders(4), item("r1", "first_order"), item("r2", "join"), item("r3", "large_order"), ...orders(3, 5)];
+    const { shown, more } = bellList(items);
+    expect(shown).toHaveLength(8);
+    expect(more).toBe(2); // o1 and o2
+    const seen = new Set(shown.filter((i) => i.kind === "new_order").map((i) => i.id));
+    expect(badgeCount(items, seen)).toBe(3 + 2); // the three requests, and o1, o2
+  });
+
+  it("leaves out a call someone is already on the way to (it is on the Calls strip), and does not count it as more", () => {
+    const onTheWay: AttentionItem = { ...item("c1", "waiter_call"), state: "on_the_way", by: "waiter1" };
+    const open: AttentionItem = { ...item("c2", "waiter_call"), state: "open", by: null };
+    const { shown, more } = bellList([...orders(8), onTheWay, open]);
+    expect(shown.map((i) => i.id)).toEqual(["c2", "o8", "o7", "o6", "o5", "o4", "o3", "o2"]);
+    expect(more).toBe(1); // o1 only
+  });
+
+  it("shows everything, and nothing more, when it fits", () => {
+    expect(bellList(orders(3))).toEqual({ shown: orders(3).reverse(), more: 0 });
+    expect(bellList([])).toEqual({ shown: [], more: 0 });
   });
 });
 

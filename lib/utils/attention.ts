@@ -41,6 +41,45 @@ export function badgeCount(items: AttentionItem[], seenOrders: ReadonlySet<strin
   return items.filter((item) => (isRequestKind(item.kind) ? needsSomeone(item) : !seenOrders.has(item.id))).length;
 }
 
+/** How many rows the bell's list shows. */
+export const BELL_ROWS = 8;
+
+/**
+ * The bell's list: what is waiting, newest first, at most `rows` of it, and how many more did not fit. Only the shown
+ * rows count as seen, so a new order that did not fit stays on the badge. A call someone is already on the way to is
+ * left out: it is on the Calls strip instead.
+ */
+export function bellList(items: AttentionItem[], rows = BELL_ROWS): { shown: AttentionItem[]; more: number } {
+  const listable = items.filter((item) => item.kind === "new_order" || needsSomeone(item));
+  const shown = listable.slice(-rows).reverse();
+  return { shown, more: listable.length - shown.length };
+}
+
+/**
+ * Reads that can overlap (the poll, a live signal, the screen coming back) and answer in any order. Only an answer newer
+ * than the last one applied is applied: an older read that answers late is dropped, so a request answered in between
+ * cannot come back and ring again, and a new item cannot be hidden. After stop() (the screen closed, or another person
+ * signed in) every answer still on its way is dropped.
+ */
+export function latestReads<T>(read: () => Promise<T | null>, apply: (value: T) => void) {
+  let started = 0;
+  let applied = 0;
+  let stopped = false;
+  return {
+    async run(): Promise<void> {
+      if (stopped) return;
+      const mine = ++started;
+      const value = await read();
+      if (stopped || value === null || mine <= applied) return; // a failed read changes nothing; the next one tries again
+      applied = mine;
+      apply(value);
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}
+
 /** "now", "1 min", "12 min": how long ago, as the Requests cards say it. */
 export function ageText(at: string, now: number): string {
   const minutes = Math.floor((now - new Date(at).getTime()) / 60_000);

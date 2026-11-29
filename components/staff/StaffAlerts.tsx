@@ -24,7 +24,7 @@ import { readStaff } from "@/lib/client/staff-read";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AttentionItem } from "@/lib/staff/attention";
 import type { AlarmItem } from "@/lib/utils/alarm";
-import { KIND_LABEL, arrivals, badgeCount, needsSomeone, ringFor } from "@/lib/utils/attention";
+import { KIND_LABEL, arrivals, badgeCount, latestReads, needsSomeone, ringFor } from "@/lib/utils/attention";
 import {
   getSoundState,
   installSoundUnlock,
@@ -57,8 +57,8 @@ type StaffAlertsValue = {
   acknowledge: (...ids: string[]) => void;
   /** Open what an item is about: the Orders page, on the Requests tab for a request. */
   open: (item?: AttentionItem) => void;
-  /** New orders are counted until they are seen; the bell's list counts as seeing them. */
-  markOrdersSeen: () => void;
+  /** New orders are counted until they are seen; the bell marks the ones its list shows. */
+  markOrdersSeen: (shown: AttentionItem[]) => void;
   /** Read what is waiting again now (after answering a call, for example). */
   refresh: () => void;
   sound: SoundState;
@@ -89,6 +89,7 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   const { profile } = useAuthProfile();
   const role = profile?.role;
   const listsItems = role === "restaurant-owner" || role === "waiter";
+  const userId = profile?.id ?? null;
   const pathname = usePathname();
   const router = useRouter();
   const onOrders = pathname?.startsWith(ORDERS_PATH) ?? false;
@@ -141,10 +142,8 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     openRef.current = open;
   }, [open]);
 
-  const refresh = useCallback(async () => {
-    const called = await readStaff<{ success: boolean; items?: AttentionItem[] }>("/api/staff/attention");
-    if (!called.ok || !called.value.success || !called.value.items) return; // the next read tries again
-    const next = called.value.items;
+  // Applies one read's answer: what is waiting, what rings, the toasts.
+  const apply = useCallback((next: AttentionItem[]) => {
     const fresh = arrivals(known.current, next);
     known.current = new Set(next.map((item) => item.id));
     setItems(next);
@@ -174,20 +173,36 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
       }
     }
   }, [markSeen]);
+  const applyRef = useRef(apply);
+  useEffect(() => {
+    applyRef.current = apply;
+  }, [apply]);
+  // The running effect's read, for refresh() in the context: it goes through the same newest-answer-only guard.
+  const runRead = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!listsItems) return;
     known.current = null; // a new person or role: the first read only records what is there
+    // Reads overlap (poll, live signals, focus); only the newest answer is applied, and none once this stops.
+    const reads = latestReads(
+      async () => {
+        const called = await readStaff<{ success: boolean; items?: AttentionItem[] }>("/api/staff/attention");
+        return called.ok && called.value.success && called.value.items ? called.value.items : null;
+      },
+      (next) => applyRef.current(next),
+    );
+    const refresh = () => void reads.run();
+    runRead.current = refresh;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const soon = () => {
       if (timer) return;
       timer = setTimeout(() => {
         timer = null;
-        void refresh();
+        refresh();
       }, COALESCE_MS);
     };
-    const first = setTimeout(() => void refresh(), 0);
-    const poll = setInterval(() => void refresh(), REFRESH_MS);
+    const first = setTimeout(refresh, 0);
+    const poll = setInterval(refresh, REFRESH_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") soon();
     };
@@ -203,8 +218,10 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
       window.removeEventListener("online", soon);
       document.removeEventListener("visibilitychange", onVisible);
       unsubscribe();
+      reads.stop();
+      runRead.current = () => {};
     };
-  }, [listsItems, refresh]);
+  }, [listsItems, userId]);
 
   // --- a request or a call rings again every 60 s until it is tapped or answered (at most 3 more times) ---
   const waiting = useMemo(
@@ -215,10 +232,10 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
   const unacknowledged = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
 
-  const markOrdersSeen = useCallback(() => markSeen(items), [markSeen, items]);
+  const markOrdersSeen = markSeen;
   // On the Orders page every new order is in front of the person: the count is the requests only.
   const count = onOrders ? items.filter(needsSomeone).length : badgeCount(items, seenOrders);
-  const refreshNow = useCallback(() => void refresh(), [refresh]);
+  const refreshNow = useCallback(() => runRead.current(), []);
 
   const value = useMemo<StaffAlertsValue>(
     () => ({

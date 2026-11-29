@@ -17,12 +17,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { KIND_LABEL, ageText, isRequestKind, needsSomeone } from "@/lib/utils/attention";
+import { KIND_LABEL, ageText, bellList, isRequestKind } from "@/lib/utils/attention";
 import { playNewOrderSound, unlockSound } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "./StaffAlerts";
 import { usePushSwitch } from "./usePushSwitch";
 
-const MAX_LISTED = 8;
 const small = "h-9 shrink-0 rounded-lg px-3 text-sm font-semibold disabled:opacity-40";
 
 export function AlertsBell() {
@@ -37,18 +36,19 @@ export function AlertsBell() {
   }, [open]);
 
   const count = alerts.count;
-  // What needs someone or was not seen yet; a call someone is already on the way to is on the Calls strip instead.
-  const listed = alerts.items.filter((item) => item.kind === "new_order" || needsSomeone(item)).slice(-MAX_LISTED).reverse(); // newest first
+  const { items, markOrdersSeen } = alerts;
+  const { shown: listed, more } = bellList(items); // newest first
+  // While the list is open, the new orders it shows count as seen; the ones that did not fit stay on the badge.
+  useEffect(() => {
+    if (open) markOrdersSeen(bellList(items).shown);
+  }, [open, items, markOrdersSeen]);
 
   return (
     <DropdownMenu
       open={open}
       onOpenChange={(next) => {
         setOpen(next);
-        if (next) {
-          setNow(Date.now());
-          alerts.markOrdersSeen();
-        }
+        if (next) setNow(Date.now());
       }}
     >
       <DropdownMenuTrigger asChild>
@@ -90,6 +90,11 @@ export function AlertsBell() {
                     </DropdownMenuItem>
                   );
                 })}
+                {more > 0 && (
+                  <DropdownMenuItem onSelect={() => alerts.open()} className="mx-1 flex min-h-11 cursor-pointer items-center rounded-lg px-2 text-sm font-medium text-primary-ink">
+                    {more} more on the Orders page
+                  </DropdownMenuItem>
+                )}
               </div>
             )}
             <DropdownMenuSeparator className="my-0" />
