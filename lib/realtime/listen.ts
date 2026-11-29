@@ -8,11 +8,15 @@
 // small query every HEALTH_MS proves the connection still answers; when it does not, the connection is closed and
 // opened again. Signals sent while it was down are lost (Postgres does not keep them), so `onConnect` tells the
 // caller whether this was a REconnect, and the caller makes the screens read again (see resync.ts).
+//
+// Starting has a deadline too (STARTUP_MS): a server that accepts the TCP connection but never finishes the handshake,
+// or never answers LISTEN, would otherwise leave this listener waiting for ever, never retrying (#146 review).
 
 import { Client } from "pg";
 
 export const HEALTH_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 5_000;
+export const STARTUP_MS = 10_000;
 const MAX_BACKOFF_MS = 15_000;
 
 export type ListenOptions = {
@@ -27,6 +31,8 @@ export type ListenOptions = {
   /** Keep (re)connecting only while this is true. Default: always. */
   wanted?: () => boolean;
   healthMs?: number;
+  /** How long connecting and LISTEN may take before this try is given up and retried. */
+  startupMs?: number;
   /** Replaceable for tests. */
   connectionString?: () => string | undefined;
 };
@@ -50,6 +56,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 export function createListener(options: ListenOptions): Listener {
   const wanted = options.wanted ?? (() => true);
   const healthMs = options.healthMs ?? HEALTH_MS;
+  const startupMs = options.startupMs ?? STARTUP_MS;
   const connectionString = options.connectionString ?? (() => process.env.DATABASE_URL);
 
   let client: Client | null = null;
@@ -75,7 +82,13 @@ export function createListener(options: ListenOptions): Listener {
     if (stopped || client || starting) return;
     starting = true;
     // Named, so `SELECT * FROM pg_stat_activity WHERE application_name LIKE 'tzs-listen:%'` finds the listeners.
-    const c = new Client({ connectionString: connectionString(), keepAlive: true, application_name: `tzs-listen:${options.channel}` });
+    // connectionTimeoutMillis: pg closes the socket and fails connect() if the handshake is not done in time.
+    const c = new Client({
+      connectionString: connectionString(),
+      keepAlive: true,
+      application_name: `tzs-listen:${options.channel}`,
+      connectionTimeoutMillis: startupMs,
+    });
     let dropped = false;
     // Error then end, or a failed health check then end: whichever comes first closes this client, once.
     const drop = () => {
@@ -109,7 +122,8 @@ export function createListener(options: ListenOptions): Listener {
 
     try {
       await c.connect();
-      await c.query(`LISTEN ${options.channel}`);
+      // A LISTEN that never answers fails here; drop() then ends the client, which closes a socket with a query on it.
+      await withTimeout(c.query(`LISTEN ${options.channel}`), startupMs);
       if (dropped) return;
       if (stopped) {
         drop();

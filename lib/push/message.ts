@@ -19,6 +19,8 @@ export type PushMessage = {
 export type MessageContext = { tableNumber?: string | null };
 
 const SCREEN = "/owner-dashboard/order";
+/** A request opens the Requests tab (the Orders page reads ?view=requests; public/staff/sw.js allows only this query). */
+const REQUESTS = "/owner-dashboard/order?view=requests";
 const stationWord = (station: OutboxRow["station"]) => (station === "bar" ? "the bar" : "the kitchen");
 
 // The Requests tab's card tags (components/requests/TableRequests.tsx).
@@ -44,7 +46,7 @@ export function messageFor(
       const tag = REQUEST_TAGS[String(row.payload?.request_kind)];
       if (!tag) return null;
       const table = context.tableNumber ? `Table ${context.tableNumber}` : "A table";
-      return { title: `${table}: ${tag}`, body: "Waiting for your answer.", tag: row.dedupe_key, url: SCREEN, urgent: true };
+      return { title: `${table}: ${tag}`, body: "Waiting for your answer.", tag: row.dedupe_key, url: REQUESTS, urgent: true };
     }
     default:
       return null;

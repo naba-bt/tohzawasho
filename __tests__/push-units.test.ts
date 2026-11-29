@@ -83,9 +83,9 @@ describe("what a call from a table says (038)", () => {
 describe("what a request for the owner says (037)", () => {
   const request = (kind: string) => ({ kind: "request", station: null, dedupe_key: "request:r1", payload: { request_kind: kind, request_id: "r1" } });
 
-  it("names the table and uses the Requests tab's words", () => {
+  it("names the table, uses the Requests tab's words, and opens the Requests tab", () => {
     expect(messageFor(request("first_order"), { tableNumber: "5" })).toEqual({
-      title: "Table 5: First order", body: "Waiting for your answer.", tag: "request:r1", url: "/owner-dashboard/order", urgent: true,
+      title: "Table 5: First order", body: "Waiting for your answer.", tag: "request:r1", url: "/owner-dashboard/order?view=requests", urgent: true,
     });
     expect(messageFor(request("large_order"), { tableNumber: "T2" })?.title).toBe("Table T2: Large order");
     expect(messageFor(request("resume"), { tableNumber: "3" })?.title).toBe("Table 3: Continue the tab");

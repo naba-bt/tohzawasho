@@ -96,15 +96,24 @@ export default function OrderClient({
   useEffect(() => {
     if (!requests.visible && view === "requests") setView("tables");
   }, [requests.visible, view]);
-  // The bell or a toast opened a request (components/staff/StaffAlerts.tsx): show the Requests tab once it is there. From
-  // another page it comes as ?view=requests (read through Next, which knows the new address during a navigation); on
-  // this page as an event.
+  // The bell, a toast or a push notification opened a request: show the Requests tab once it is there. From another
+  // page (or a new window) it comes as ?view=requests (read through Next, which knows the new address during a
+  // navigation); on this page as an event, from components/staff/StaffAlerts.tsx or the service worker.
   const searchParams = useSearchParams();
   const [wantRequests, setWantRequests] = useState(() => searchParams?.get("view") === "requests");
   useEffect(() => {
     const onOpen = () => setWantRequests(true);
+    // A tapped request notification, with this page already open, comes from the service worker (public/staff/sw.js).
+    const onWorker = (event: MessageEvent) => {
+      if (event.data?.type === OPEN_REQUESTS_EVENT) setWantRequests(true);
+    };
+    const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null;
     window.addEventListener(OPEN_REQUESTS_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_REQUESTS_EVENT, onOpen);
+    worker?.addEventListener("message", onWorker);
+    return () => {
+      window.removeEventListener(OPEN_REQUESTS_EVENT, onOpen);
+      worker?.removeEventListener("message", onWorker);
+    };
   }, []);
   if (wantRequests && requests.visible) {
     setWantRequests(false);
