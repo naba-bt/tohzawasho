@@ -22,7 +22,6 @@ import {
   playItemReadySound,
   playNewOrderSound,
   playPaymentSound,
-  primeAudioContext,
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -225,16 +224,7 @@ export default function OrderClient({
     };
   }, [fetchData]);
 
-  // Prime the AudioContext on the first user interaction so that sounds work
-  // on mobile Chrome/Android (AudioContext starts suspended without this).
-  useEffect(() => {
-    const handler = () => {
-      primeAudioContext();
-      document.removeEventListener("pointerdown", handler);
-    };
-    document.addEventListener("pointerdown", handler, { once: true });
-    return () => document.removeEventListener("pointerdown", handler);
-  }, []);
+  // Sound is turned on by the staff app's alert centre on the first tap anywhere (components/staff/StaffAlerts.tsx).
 
   // ── Realtime callbacks ────────────────────────────────────────────────────
 
