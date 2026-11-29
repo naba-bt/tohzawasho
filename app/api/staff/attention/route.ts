@@ -1,0 +1,22 @@
+// GET /api/staff/attention: what is waiting for the signed-in staff member (lib/staff/attention.ts). Read by the staff
+// app's alert centre on every live signal and every 15 seconds. Ids, kinds, table numbers and times only; the business
+// and the role always come from the session.
+import { requireRole } from "@/lib/auth/roles";
+import { readAttention, type AttentionRole } from "@/lib/staff/attention";
+
+export const dynamic = "force-dynamic";
+
+const STAFF = ["restaurant-owner", "waiter", "kitchen", "bar"] as const;
+const noStore = { "Cache-Control": "no-store" };
+
+export async function GET() {
+  const access = await requireRole(STAFF);
+  if (!access.ok) return Response.json({ success: false, error: access.error }, { status: 403, headers: noStore });
+  try {
+    const items = await readAttention({ businessId: access.businessId, userId: access.userId, role: access.role as AttentionRole });
+    return Response.json({ success: true, items }, { headers: noStore });
+  } catch (error) {
+    console.error("Error reading what is waiting:", error);
+    return Response.json({ success: false, error: "Failed to read what is waiting" }, { status: 500, headers: noStore });
+  }
+}

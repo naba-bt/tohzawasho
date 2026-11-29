@@ -3,21 +3,22 @@
 /**
  * useOrderRealtime
  *
- * Listens to the server-sent events stream at /api/orders/stream and fires callbacks on order
- * INSERT and UPDATE. The server decides which business's orders are sent from the session
- * cookie, so `businessId` here only controls whether to subscribe (pass null to skip) and
- * resubscribes if it changes.
+ * Listens to the staff live stream (/api/orders/stream) and fires callbacks on order INSERT and UPDATE. The server
+ * decides which business's orders are sent from the session cookie, so `businessId` here only controls whether to
+ * subscribe (pass null to skip) and resubscribes if it changes.
  *
- * Uses refs for callbacks so callers never need to stabilise them with
- * useCallback — the latest version is always called without re-subscribing.
+ * Every user of this hook in a tab shares ONE connection (lib/client/staff-stream.ts) instead of opening its own.
  *
- * EventSource reconnects on its own after a network drop. Events fired while disconnected are
- * not replayed, so `onResync` is called when the stream comes back (its second "connected"), and when
- * the server says its own database listener came back ("resync"): the screen reads everything again.
- * The order page's background reconciliation still covers anything else.
+ * Uses refs for callbacks so callers never need to stabilise them with useCallback: the latest version is always
+ * called without re-subscribing.
+ *
+ * Events fired while the stream was down are not replayed, so `onResync` is called when the stream comes back, and
+ * when the server says its own database listener came back ("resync"): the screen reads everything again. The order
+ * page's background reconciliation still covers anything else.
  */
 
 import { Order } from "@/lib/types/order";
+import { subscribeStaffStream } from "@/lib/client/staff-stream";
 import { useEffect, useRef } from "react";
 
 interface UseOrderRealtimeOptions {
@@ -43,68 +44,41 @@ interface UseOrderRealtimeOptions {
 
 export type StationSignal = { id: string; kind: string; station: "kitchen" | "bar" | null; batch_id: string | null };
 
-export function useOrderRealtime({
-  businessId,
-  onInsert,
-  onUpdate,
-  onSessions,
-  onStation,
-  onResync,
-}: UseOrderRealtimeOptions) {
-  // Sync refs synchronously so the latest callback is always used
-  // without ever needing to re-subscribe.
-  const onInsertRef = useRef<((order: Order) => void) | undefined>(onInsert);
-  const onUpdateRef = useRef<((order: Order) => void) | undefined>(onUpdate);
-  const onSessionsRef = useRef<(() => void) | undefined>(onSessions);
-  onInsertRef.current = onInsert;
-  onUpdateRef.current = onUpdate;
-  onSessionsRef.current = onSessions;
-  const onStationRef = useRef<((event: StationSignal) => void) | undefined>(onStation);
-  const onResyncRef = useRef<(() => void) | undefined>(onResync);
-  // After each render (not during it), so the latest callback is used without a lint warning about refs.
+type Callbacks = Omit<UseOrderRealtimeOptions, "businessId">;
+
+const parse = <T,>(data: string): T | null => {
+  try {
+    return JSON.parse(data) as T;
+  } catch {
+    return null;
+  }
+};
+
+export function useOrderRealtime({ businessId, ...callbacks }: UseOrderRealtimeOptions) {
+  const latest = useRef<Callbacks>(callbacks);
+  // After each render (not during it), so the latest callbacks are used without re-subscribing.
   useEffect(() => {
-    onStationRef.current = onStation;
-    onResyncRef.current = onResync;
+    latest.current = callbacks;
   });
 
   useEffect(() => {
     if (!businessId) return;
-
-    const source = new EventSource("/api/orders/stream");
-    let connectedBefore = false;
-
-    const parse = (e: MessageEvent): Order | null => {
-      try {
-        return JSON.parse(e.data) as Order;
-      } catch {
-        return null;
-      }
-    };
-
-    source.addEventListener("insert", (e) => {
-      const order = parse(e as MessageEvent);
-      if (order) onInsertRef.current?.(order);
-    });
-    source.addEventListener("update", (e) => {
-      const order = parse(e as MessageEvent);
-      if (order) onUpdateRef.current?.(order);
-    });
-
-    source.addEventListener("sessions", () => onSessionsRef.current?.());
-    // The first "connected" is the stream opening; a later one is EventSource reconnecting after a drop.
-    source.addEventListener("connected", () => {
-      if (connectedBefore) onResyncRef.current?.();
-      connectedBefore = true;
-    });
-    source.addEventListener("resync", () => onResyncRef.current?.());
-    source.addEventListener("station", (e) => {
-      try {
-        onStationRef.current?.(JSON.parse((e as MessageEvent).data) as StationSignal);
-      } catch {
+    return subscribeStaffStream(({ type, data }) => {
+      const on = latest.current;
+      if (type === "insert" || type === "update") {
+        const order = parse<Order>(data);
+        if (!order) return;
+        if (type === "insert") on.onInsert?.(order);
+        else on.onUpdate?.(order);
+      } else if (type === "sessions") {
+        on.onSessions?.();
+      } else if (type === "station") {
         // a malformed signal is ignored; the screen's own refresh still catches up
+        const signal = parse<StationSignal>(data);
+        if (signal) on.onStation?.(signal);
+      } else if (type === "resync") {
+        on.onResync?.();
       }
     });
-
-    return () => source.close();
   }, [businessId]);
 }

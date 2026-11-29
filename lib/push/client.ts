@@ -1,5 +1,5 @@
 // The browser's half of push (plan 10): is it possible here, register the worker, subscribe. Nothing in this file
-// talks to our server; the PushToggle does that through the owner-only actions.
+// talks to our server; usePushSwitch (components/staff) does that through the push actions.
 
 export const STAFF_SW_URL = "/staff/sw.js";
 export const STAFF_SW_SCOPE = "/owner-dashboard/";

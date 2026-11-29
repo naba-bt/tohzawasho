@@ -14,7 +14,7 @@ import type { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { CANT_REFRESH } from "@/lib/client/stale-build";
 import { answerOrder, nextRefreshState, readStaff, type RefreshState } from "@/lib/client/staff-read";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
-import PushToggle from "@/components/staff/PushToggle";
+import { OPEN_REQUESTS_EVENT } from "@/components/staff/StaffAlerts";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -25,6 +25,7 @@ import {
   primeAudioContext,
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { tableRank } from "@/lib/utils/table-status";
 
@@ -95,6 +96,20 @@ export default function OrderClient({
   useEffect(() => {
     if (!requests.visible && view === "requests") setView("tables");
   }, [requests.visible, view]);
+  // The bell or a toast opened a request (components/staff/StaffAlerts.tsx): show the Requests tab once it is there. From
+  // another page it comes as ?view=requests (read through Next, which knows the new address during a navigation); on
+  // this page as an event.
+  const searchParams = useSearchParams();
+  const [wantRequests, setWantRequests] = useState(() => searchParams?.get("view") === "requests");
+  useEffect(() => {
+    const onOpen = () => setWantRequests(true);
+    window.addEventListener(OPEN_REQUESTS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_REQUESTS_EVENT, onOpen);
+  }, []);
+  if (wantRequests && requests.visible) {
+    setWantRequests(false);
+    setView("requests");
+  }
   // Per-table unread count — incremented on new events, cleared when the user opens the table
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   // Per-table notification history — populated alongside the top banner so
@@ -249,7 +264,6 @@ export default function OrderClient({
           id: `insert:${newOrder.id}:${Date.now()}`,
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
-          sound: "new-order" as const,
           tableId: newOrder.table_id,
         });
         setUnreadCounts((prev) => ({
@@ -415,7 +429,6 @@ export default function OrderClient({
             id: `added:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: ${addedItems.join(", ")} added to order`,
             variant: "info" as const,
-            sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
           bumpUnread();
@@ -430,7 +443,6 @@ export default function OrderClient({
             id: `reorder:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: reordered ${itemNames}`,
             variant: "info" as const,
-            sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
           bumpUnread();
@@ -476,7 +488,6 @@ export default function OrderClient({
           id: `insert:${updatedOrder.id}:${Date.now()}`,
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
-          sound: "new-order" as const,
           tableId: updatedOrder.table_id,
         });
         setUnreadCounts((prev) => ({
@@ -673,7 +684,6 @@ export default function OrderClient({
   return (
     <PageShell>
       <ConnectionBanner />
-      <PushToggle />
       {refresh.warning && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>{refresh.warning}</span>
