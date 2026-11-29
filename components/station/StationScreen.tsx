@@ -14,7 +14,6 @@ import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
-import PushToggle from "@/components/staff/PushToggle";
 import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
@@ -335,7 +334,6 @@ export default function StationScreen({
       </div>
 
       <ConnectionBanner />
-      <PushToggle />
 
       {unheardTables > 0 && (
         <div
