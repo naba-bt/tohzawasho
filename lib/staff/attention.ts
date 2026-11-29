@@ -7,8 +7,8 @@
 // restaurant (the route passes the signed-in user's business):
 //
 //   owner          requests that only the owner answers (the Requests tab's cards: a first order, a large order, a
-//                  party continuing its tab, a join the captain left unanswered) and new orders
-//   waiter         new orders
+//                  party continuing its tab, a join the captain left unanswered), calls from the tables, and new orders
+//   waiter         calls from the tables, and new orders
 //   kitchen, bar   nothing here: their station screen reads its own queue and rings by itself
 //
 // A new order is one submission whose dishes went to the stations in the last NEW_ORDER_MINUTES: an order staff typed
@@ -20,10 +20,11 @@ import { listFirstOrderCards } from "@/lib/sessions/first-order";
 import { listResumeCards } from "@/lib/sessions/resume";
 import { listLargeOrderCards } from "@/lib/sessions/rounds";
 import { listOwnerRequests } from "@/lib/sessions/service";
+import { listStaffCalls } from "@/lib/sessions/waiter-call";
 
 export const NEW_ORDER_MINUTES = 10;
 
-export type AttentionKind = "first_order" | "large_order" | "resume" | "join" | "new_order";
+export type AttentionKind = "first_order" | "large_order" | "resume" | "join" | "waiter_call" | "new_order";
 
 export type AttentionItem = {
   /** Stable: the request's id, or the submission's for a new order. */
@@ -32,6 +33,9 @@ export type AttentionItem = {
   table: string;
   /** When it arrived (ISO). */
   at: string;
+  /** A call only: still waiting for someone, or someone is on the way (then `by` says who, null when it is me). */
+  state?: "open" | "on_the_way";
+  by?: string | null;
 };
 
 export type AttentionRole = "restaurant-owner" | "waiter" | "kitchen" | "bar";
@@ -76,11 +80,16 @@ async function ownerRequests(businessId: string): Promise<AttentionItem[]> {
   return [...first.map(item("first_order")), ...large.map(item("large_order")), ...resume.map(item("resume")), ...joins.map(item("join"))];
 }
 
+async function calls(businessId: string, userId: string): Promise<AttentionItem[]> {
+  return (await listStaffCalls(businessId, userId)).map((c) => ({ id: c.id, kind: "waiter_call", table: c.table, at: c.at, state: c.state, by: c.by }));
+}
+
 export async function readAttention(who: { businessId: string; userId: string; role: AttentionRole }): Promise<AttentionItem[]> {
   if (who.role === "kitchen" || who.role === "bar") return [];
-  const [requests, orders] = await Promise.all([
+  const [requests, tableCalls, orders] = await Promise.all([
     who.role === "restaurant-owner" ? ownerRequests(who.businessId) : Promise.resolve([]),
+    calls(who.businessId, who.userId),
     newOrders(who.businessId, who.userId),
   ]);
-  return [...requests, ...orders].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+  return [...requests, ...tableCalls, ...orders].sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
 }

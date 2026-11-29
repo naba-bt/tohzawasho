@@ -122,10 +122,13 @@ export function OrderSheet({
   serviceChargeRate = 0,
   open,
   onOpenChange,
+  afterPicksNote,
 }: {
   order: OrderList;
   tableNumber: string;
   orderingEnabled?: boolean;
+  /** Under "show this list to your waiter" on a phone's own list: the Call a waiter button, when calls are on. */
+  afterPicksNote?: React.ReactNode;
   /** The restaurant's rates in percent; a charge at 0 isn't shown. */
   gstRate?: number;
   serviceChargeRate?: number;
@@ -571,6 +574,7 @@ export function OrderSheet({
                 {NO_ORDERING_NOTICE.list}
               </p>
             )}
+            {!shared && afterPicksNote}
             {shared && showList && shared.canSend && (
               <>
                 {shared.sendChoice && (

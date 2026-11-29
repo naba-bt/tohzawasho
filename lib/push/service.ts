@@ -74,17 +74,21 @@ async function sendToMany(rows: SubscriptionRow[], message: PushMessage, options
 //   waiter typed in is not pushed to the owner's phone: they placed it (plan "staff notifications", D5). A row
 //   whose submission cannot be read is pushed to the owner too, as before.
 // - request: the owner's devices only (037).
+// - waiter_call: the owner's devices and the waiters' (038).
 // The owner's devices are those with no station whose role is the owner's (null on rows saved before 037).
-type Audience = { owner: boolean; station: "kitchen" | "bar" | null };
-const PUSHED_KINDS = new Set(["new_lines", "request"]);
+type Audience = { owner: boolean; waiters?: boolean; station: "kitchen" | "bar" | null };
+const PUSHED_KINDS = new Set(["new_lines", "request", "waiter_call"]);
 
 async function audienceAndContext(row: OutboxRow): Promise<{ audience: Audience; context: MessageContext }> {
-  if (row.kind === "request") {
+  if (row.kind === "request" || row.kind === "waiter_call") {
     const table = await pool.query<{ table_number: string }>(
       `SELECT table_number FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`,
       [row.payload.table_id ?? null, row.business_id],
     );
-    return { audience: { owner: true, station: null }, context: { tableNumber: table.rows[0]?.table_number ?? null } };
+    return {
+      audience: { owner: true, waiters: row.kind === "waiter_call", station: null },
+      context: { tableNumber: table.rows[0]?.table_number ?? null },
+    };
   }
   if (row.kind === "new_lines" && typeof row.payload.submission_id === "string") {
     const submission = await pool.query<{ source: string }>(
@@ -111,8 +115,9 @@ export async function pushOutboxRow(row: OutboxRow, deps: PushDeps = {}): Promis
     `SELECT id, endpoint, p256dh, auth FROM public.push_subscriptions
       WHERE business_id = $1
         AND (($2::boolean AND station IS NULL AND coalesce(role, 'restaurant-owner') = 'restaurant-owner')
+          OR ($4::boolean AND station IS NULL AND role = 'waiter')
           OR ($3::text IS NOT NULL AND station = $3::text))`,
-    [row.business_id, audience.owner, audience.station],
+    [row.business_id, audience.owner, audience.station, audience.waiters === true],
   );
   const outcome = await sendToMany(rows, message, { ttlSeconds: 60 * 60, urgency: "high" }, deps);
   if (outcome.sent === 0 && outcome.failed > 0) throw new Error(`push to ${outcome.failed} device(s) failed`);

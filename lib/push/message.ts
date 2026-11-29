@@ -36,6 +36,10 @@ export function messageFor(
   switch (row.kind) {
     case "new_lines":
       return { title: "New order", body: `A new order for ${stationWord(row.station)}.`, tag: row.dedupe_key, url: SCREEN };
+    case "waiter_call": {
+      const table = context.tableNumber ? `Table ${context.tableNumber}` : "A table";
+      return { title: `${table}: Calling a waiter`, body: "Someone at the table needs you.", tag: row.dedupe_key, url: SCREEN, urgent: true };
+    }
     case "request": {
       const tag = REQUEST_TAGS[String(row.payload?.request_kind)];
       if (!tag) return null;

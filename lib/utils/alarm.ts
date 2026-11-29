@@ -9,7 +9,7 @@
 export const ALARM_REPEAT_MS = 60_000;
 export const REQUEST_MAX_REPEATS = 3;
 
-export type AlarmKind = "order" | "request";
+export type AlarmKind = "order" | "request" | "call";
 export type AlarmItem = { id: string; kind: AlarmKind };
 export type AlarmState = Map<string, { kind: AlarmKind; lastRang: number; repeats: number }>;
 

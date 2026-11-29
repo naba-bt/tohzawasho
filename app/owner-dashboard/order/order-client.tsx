@@ -15,6 +15,7 @@ import { CANT_REFRESH } from "@/lib/client/stale-build";
 import { answerOrder, nextRefreshState, readStaff, type RefreshState } from "@/lib/client/staff-read";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import { OPEN_REQUESTS_EVENT } from "@/components/staff/StaffAlerts";
+import { CallsStrip } from "@/components/staff/CallsStrip";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -682,6 +683,8 @@ export default function OrderClient({
           </button>
         </div>
       )}
+      {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
+      {!activePanel && <CallsStrip />}
       <PageHeader
         title="Orders"
         description={

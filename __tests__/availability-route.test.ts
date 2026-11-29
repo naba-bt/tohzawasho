@@ -10,8 +10,8 @@ const state = vi.hoisted(() => ({
   revalidatedTags: [] as string[],
   tokenLookups: 0,
   failQuery: false,
-  // business_id -> the two switches in business_settings (no row = every default: off)
-  ordering: {} as Record<string, { enabled: boolean; paused: boolean }>,
+  // business_id -> the switches in business_settings (no row = every default: off)
+  ordering: {} as Record<string, { enabled: boolean; paused: boolean; waiter_call?: boolean }>,
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -105,7 +105,7 @@ describe("GET /api/t/[token]/availability", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ soldOut: ["thukpa", "winter-soup"], ordering: { enabled: true, paused: false } });
+    expect(await response.json()).toEqual({ soldOut: ["thukpa", "winter-soup"], ordering: { enabled: true, paused: false, waiterCall: false } });
   });
 
   it("answers an empty list when nothing is sold out", async () => {
@@ -115,6 +115,13 @@ describe("GET /api/t/[token]/availability", () => {
     });
 
     expect(await (await call("tok123456789")).json()).toMatchObject({ soldOut: [] });
+  });
+
+  it("says whether guests may call a waiter (the owner's switch, 038), whatever ordering is", async () => {
+    state.ordering["biz-1"] = { enabled: false, paused: false, waiter_call: true };
+    expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { enabled: false, waiterCall: true } });
+    state.ordering["biz-1"] = { enabled: true, paused: false, waiter_call: false };
+    expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { waiterCall: false } });
   });
 
   it("says whether ordering from the phone is on and whether the owner paused it", async () => {
@@ -127,7 +134,7 @@ describe("GET /api/t/[token]/availability", () => {
   it("says off when the restaurant has no settings row, and carries nothing else about the restaurant", async () => {
     state.ordering = {};
     const body = await (await call("tok123456789")).json();
-    expect(body.ordering).toEqual({ enabled: false, paused: false });
+    expect(body.ordering).toEqual({ enabled: false, paused: false, waiterCall: false });
     expect(Object.keys(body).sort()).toEqual(["ordering", "soldOut"]);
   });
 
@@ -173,8 +180,8 @@ describe("GET /api/t/[token]/availability", () => {
 describe("ordering state", () => {
   it("is per restaurant", async () => {
     state.ordering["biz-2"] = { enabled: false, paused: true };
-    expect(await getOrderingState("biz-1")).toEqual({ enabled: true, paused: false });
-    expect(await getOrderingState("biz-2")).toEqual({ enabled: false, paused: true });
+    expect(await getOrderingState("biz-1")).toEqual({ enabled: true, paused: false, waiterCall: false });
+    expect(await getOrderingState("biz-2")).toEqual({ enabled: false, paused: true, waiterCall: false });
   });
 });
 

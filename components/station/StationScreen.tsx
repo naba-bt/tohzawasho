@@ -45,7 +45,7 @@ type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: stri
 // second round of the same dish is new to tap.
 const waitingIds = (lines: QueueLine[]) => lines.filter((l) => l.status === "pending").map((l) => l.id);
 // A station has only orders; the other kinds are the owner's (the alarm needs a sound for each).
-const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call: playRequestSound };
 
 // A table's cancelled dishes are one notice; the time keeps a later cancellation of the same table a new one.
 const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;

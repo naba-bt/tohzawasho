@@ -25,6 +25,19 @@ describe("what rings", () => {
   });
 });
 
+describe("a table calling a waiter", () => {
+  const call = (id: string, state: "open" | "on_the_way", by: string | null = null): AttentionItem => ({ ...item(id, "waiter_call"), state, by });
+
+  it("rings with its own sound, before a request or an order", () => {
+    expect(ringFor([item("b", "new_order"), item("r", "first_order"), call("c", "open")])).toBe("call");
+  });
+
+  it("does not ring, and is not counted, once someone is on the way", () => {
+    expect(ringFor([call("c", "on_the_way", "karma")])).toBeNull();
+    expect(badgeCount([call("c", "on_the_way", "karma"), call("d", "open")], new Set())).toBe(1);
+  });
+});
+
 describe("the number on the bell and the sidebar", () => {
   it("counts every request still waiting, and the new orders not seen yet", () => {
     const items = [item("r1", "first_order"), item("r2", "resume"), item("o1", "new_order"), item("o2", "new_order")];
@@ -41,7 +54,8 @@ describe("the number on the bell and the sidebar", () => {
     expect(ageText(at, t + 60_000)).toBe("1 min");
     expect(ageText(at, t + 12 * 60_000 + 5_000)).toBe("12 min");
     expect(KIND_LABEL).toEqual({
-      first_order: "First order", large_order: "Large order", resume: "Continue the tab", join: "Wants to join", new_order: "New order",
+      first_order: "First order", large_order: "Large order", resume: "Continue the tab", join: "Wants to join",
+      waiter_call: "Calling a waiter", new_order: "New order",
     });
   });
 });
@@ -149,6 +163,14 @@ describe("the bell's list (review of #147: more than it shows)", () => {
     expect(more).toBe(2); // o1 and o2
     const seen = new Set(shown.filter((i) => i.kind === "new_order").map((i) => i.id));
     expect(badgeCount(items, seen)).toBe(3 + 2); // the three requests, and o1, o2
+  });
+
+  it("leaves out a call someone is already on the way to (it is on the Calls strip), and does not count it as more", () => {
+    const onTheWay: AttentionItem = { ...item("c1", "waiter_call"), state: "on_the_way", by: "waiter1" };
+    const open: AttentionItem = { ...item("c2", "waiter_call"), state: "open", by: null };
+    const { shown, more } = bellList([...orders(8), onTheWay, open]);
+    expect(shown.map((i) => i.id)).toEqual(["c2", "o8", "o7", "o6", "o5", "o4", "o3", "o2"]);
+    expect(more).toBe(1); // o1 only
   });
 
   it("shows everything, and nothing more, when it fits", () => {

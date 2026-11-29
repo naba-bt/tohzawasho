@@ -196,6 +196,21 @@ export function playRequestSound() {
   vibrate([80, 50, 80, 50, 160, 300, 80, 50, 80, 50, 160]);
 }
 
+/** A table is calling a waiter: a bell-like "ding-dong", twice (unlike an order or a request). */
+export function playCallSound() {
+  playTones(
+    repeat(
+      [
+        { frequency: 1319, duration: 0.32, offset: 0, type: "sine", volume: 0.6 },
+        { frequency: 1047, duration: 0.45, offset: 0.34, type: "sine", volume: 0.6 },
+      ],
+      0.95,
+      2,
+    ),
+  );
+  vibrate([300, 120, 300, 400, 300, 120, 300]);
+}
+
 /** A dish is ready: one bright ping. */
 export function playItemReadySound() {
   playTones([{ frequency: 1047, duration: 0.28, offset: 0, type: "sine", volume: 0.55 }]);

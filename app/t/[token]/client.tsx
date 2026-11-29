@@ -19,6 +19,8 @@ import DishLine from "@/components/customer-menu/DishLine";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
 import { NO_ORDERING_NOTICE, OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
+import { CallWaiterButton, CallWaiterRow } from "@/components/customer-menu/CallWaiter";
+import { useWaiterCall } from "@/components/customer-menu/useWaiterCall";
 import { SCOPE_WORDS } from "@/components/customer-menu/tableSessionApi";
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
@@ -97,6 +99,9 @@ export default function CustomerMenuClient({
   // "Your picks", a list kept on this phone to show the waiter, and a notice says plainly that ordering is not here.
   const orderingEnabled = liveOrdering ? liveOrdering.enabled : menuData.restaurant.ordering_enabled === true;
   const orderingPaused = orderingEnabled && liveOrdering?.paused === true;
+  // "Call a waiter": the owner's switch, learned from the live poll (the cached page does not carry it).
+  const waiterCallOn = liveOrdering?.waiterCall === true;
+  const waiter = useWaiterCall(token ?? "", waiterCallOn && !!token);
   const ownList = useOrderList(token, menuItems);
   const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
   const order = orderingEnabled ? tableList : ownList;
@@ -740,6 +745,7 @@ export default function CustomerMenuClient({
           )}
         </div>
 
+        {waiterCallOn && <CallWaiterRow waiter={waiter} tableNumber={tableNumber} />}
         {orderingPaused && (
           <p
             role="status"
@@ -881,6 +887,7 @@ export default function CustomerMenuClient({
         serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
         open={orderOpen}
         onOpenChange={setOrderOpen}
+        afterPicksNote={waiterCallOn ? <CallWaiterButton waiter={waiter} /> : null}
       />
       <CategorySheet
         open={categoriesOpen}

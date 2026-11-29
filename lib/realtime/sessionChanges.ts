@@ -11,7 +11,8 @@ export type SessionChangeKind =
   | "table_session_devices"
   | "table_access_requests"
   | "basket_items"
-  | "order_items";
+  | "order_items"
+  | "waiter_calls";
 
 export type SessionChange = { kind: SessionChangeKind; businessId: string; tableId: string };
 
@@ -30,7 +31,7 @@ interface State {
 const g = globalThis as unknown as { sessionChangesState?: State };
 const state: State = (g.sessionChangesState ??= { listeners: new Set() });
 
-const KINDS = new Set<string>(["table_sessions", "table_session_devices", "table_access_requests", "basket_items", "order_items"]);
+const KINDS = new Set<string>(["table_sessions", "table_session_devices", "table_access_requests", "basket_items", "order_items", "waiter_calls"]);
 
 function handleNotification(payload: string) {
   let msg: { kind?: string; business_id?: string; table_id?: string };
