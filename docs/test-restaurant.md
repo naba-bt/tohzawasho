@@ -66,6 +66,10 @@ note what you saw and the time, and do not switch a feature on for real restaura
 - [ ] Send a second round from the customer phone (no question this time) and take it back with **Undo**.
 - [ ] **Pause ordering** on the owner's Requests tab: within about 20 seconds the customer's menu shows "Ordering is
       paused, please ask the owner". **Resume ordering** clears it.
+- [ ] **Ordering off:** in the super admin dashboard press **Disable ordering** on the TEST restaurant. On a customer
+      phone the menu says "Ordering isn't available here". Tap + on a dish: the bar says
+      **Your picks** (there is no Send), and the list says "This is not an order" and to show it to the waiter. The list
+      is kept on that phone for 6 hours and sends nothing. Press **Enable ordering** again when done.
 - [ ] Second customer phone (or a private tab): open the same table, **Ask to join**; the first phone gets "wants to join";
       **Allow**; both see the same list.
 - [ ] Second customer phone: **Ask to join**, and on the first phone tap **No**. The second phone says "You were not let in"

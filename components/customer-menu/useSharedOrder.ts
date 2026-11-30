@@ -24,6 +24,7 @@ import {
 import { addDish, newRequestKey } from "./addFlow";
 import { browserDishStore, clearPending, dishFate, loadPending, savePending, settleAfterAdd } from "./pendingDish";
 import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
+import { alreadyAsked, askForPlace, placeNow } from "./seatFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
@@ -446,11 +447,11 @@ export function useSharedOrder(
     setBusy(true);
     setGateError(null);
     const canResume = resumeHere(snapshotRef.current?.resume, tableId)?.state === "can_resume";
-    const start = () => callApi(`/api/t/${encodeURIComponent(token)}/draft`, "POST", { nickname });
+    const start = () => askForPlace(callApi, token, "draft", nickname);
     let result = canResume
       ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
       : gate === "join" || access === "declined"
-        ? await callApi(`/api/t/${encodeURIComponent(token)}/join`, "POST", { nickname })
+        ? await askForPlace(callApi, token, "join", nickname)
         : await start();
     // If the session ended since the guest was told no, start a new draft instead of asking to join.
     if (!result.ok && result.reason === "no_session") result = await start();
@@ -461,14 +462,15 @@ export function useSharedOrder(
       setGate("join");
       return;
     }
-    if (!result.ok && result.reason === "already_member") {
-      // Another tab admitted this browser while this tab still showed the join question.
-      // Refresh with the unchanged cookie; the normal apply step adds any pending dish once.
+    if (!result.ok && alreadyAsked(result.reason)) {
+      // An earlier try went through but its answer was lost, or another tab got here first.
+      // Look again; the normal apply step adds any pending dish once.
       const next = await refresh();
       setBusy(false);
-      if (isAtTable(next?.view, tableId)) {
+      const place = placeNow(next?.view, tableId);
+      if (place) {
         setAckDeclined(false);
-        setGate(null);
+        setGate(place === "waiting" ? "waiting" : null);
       } else {
         setGateError(explain(result.reason));
       }

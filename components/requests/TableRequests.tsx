@@ -27,11 +27,10 @@ import {
 import { setOrderingPaused } from "@/lib/actions/settings/actions";
 import { CANT_REFRESH, noteIfStale } from "@/lib/client/stale-build";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
-import { useAlarm } from "@/lib/hooks/useAlarm";
-import type { AlarmItem } from "@/lib/utils/alarm";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
-import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
+import { primeAudioContext } from "@/lib/utils/notification-sound";
+import { useStaffAlerts } from "@/components/staff/StaffAlerts";
 import { formatElapsed } from "@/lib/utils/ticket-age";
 import { money } from "@/lib/utils/write-off";
 import type { StaffSession } from "@/lib/sessions/service";
@@ -45,8 +44,6 @@ const UNDO_TOAST_MS = 8_000;
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
 
 export type RequestsState = { count: number; visible: boolean };
-
-const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
 
 type Confirm = { title: string; description: string; label: string; run: () => Promise<void> } | null;
 
@@ -73,7 +70,6 @@ export default function TableRequests({
   // The table whose bill the owner is about to cancel and write off (the dialog shows the amount and asks why)
   const [writeOff, setWriteOff] = useState<StaffSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const seen = useRef<Set<string> | null>(null);
   // Only the newest answer may change the screen: an answer's reload and a stream's reload can overlap, and
   // the older one finishing last would bring back a request that was just answered, and ring for it.
   const answers = useRef(answerOrder());
@@ -100,17 +96,6 @@ export default function TableRequests({
     setError(null);
     setBoard(result.data);
     idle.current = !result.data.orderingEnabled && pendingCount(result.data) === 0 && result.data.sessions.length === 0;
-    // Ring once for a request that was not on the board before; the first load only fills the set.
-    const ids = new Set([
-      ...result.data.firstOrders.map((c) => c.request_id),
-      ...result.data.largeOrders.map((c) => c.request_id),
-      ...result.data.resumes.map((c) => c.request_id),
-      ...result.data.joins.map((c) => c.request_id),
-    ]);
-    if (seen.current) {
-      if ([...ids].some((id) => !seen.current!.has(id))) playRequestSound();
-    }
-    seen.current = ids;
   }, []);
 
   useEffect(() => {
@@ -129,17 +114,11 @@ export default function TableRequests({
     };
   }, [refresh]);
 
-  useOrderRealtime({ businessId, onSessions: refresh });
+  useOrderRealtime({ businessId, onSessions: refresh, onResync: refresh });
 
-  // A request rings again every 60 seconds until the owner taps its card (or answers it), at most 3 more times;
-  // after that only the badge stays, so a flood cannot keep the phone ringing (plan 7.5).
-  const waiting = useMemo((): AlarmItem[] => {
-    if (!board) return [];
-    const requests = [...board.firstOrders, ...board.largeOrders, ...board.resumes, ...board.joins];
-    return requests.map((c): AlarmItem => ({ id: c.request_id, kind: "request" }));
-  }, [board]);
-  const alarm = useAlarm(waiting, ALARM_SOUNDS);
-  const unacknowledged = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
+  // The ringing (once when a request arrives, again every 60 seconds until its card is tapped or it is answered) is the
+  // staff app's alert centre's, so it works on every page; a card here is highlighted until it is tapped.
+  const { unacknowledged, acknowledge } = useStaffAlerts();
   useEffect(() => {
     // Back online: read what was missed (the focus refresh above covers a phone woken from sleep).
     window.addEventListener("online", refresh);
@@ -270,7 +249,7 @@ export default function TableRequests({
               const card = item.card;
               const hasTab = card.unpaid_tab_total !== null;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <Lines lines={card.lines} />
                   {hasTab ? (
                     <>
@@ -332,7 +311,7 @@ export default function TableRequests({
             if (item.kind === "large") {
               const card = item.card;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Large order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <Lines lines={card.lines} />
                   <Buttons>
                     <Primary
@@ -353,7 +332,7 @@ export default function TableRequests({
             if (item.kind === "resume") {
               const card = item.card;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
                   <p className="mb-1 text-sm text-gray-600">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
                   <Lines lines={card.lines} />
                   <p className="mb-2 text-sm font-medium">Tab so far {money(card.tab_total)}</p>
@@ -374,7 +353,7 @@ export default function TableRequests({
             }
             const card = item.card;
             return (
-              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={alarm.acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
+              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
                 <p className="mb-2 text-sm text-gray-600">Guest {card.guest_number} asked to join and the person ordering has not answered.</p>
                 <Buttons>
                   <Primary

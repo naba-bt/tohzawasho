@@ -14,7 +14,6 @@ import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
-import PushToggle from "@/components/staff/PushToggle";
 import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
@@ -46,7 +45,7 @@ type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: stri
 // second round of the same dish is new to tap.
 const waitingIds = (lines: QueueLine[]) => lines.filter((l) => l.status === "pending").map((l) => l.id);
 // A station has only orders; the other kinds are the owner's (the alarm needs a sound for each).
-const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound };
+const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call: playRequestSound };
 
 // A table's cancelled dishes are one notice; the time keeps a later cancellation of the same table a new one.
 const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;
@@ -147,6 +146,7 @@ export default function StationScreen({
     businessId,
     onInsert: refresh,
     onUpdate: refresh,
+    onResync: refresh,
   });
 
   const showUndo = (state: UndoState) => {
@@ -334,7 +334,6 @@ export default function StationScreen({
       </div>
 
       <ConnectionBanner />
-      <PushToggle />
 
       {unheardTables > 0 && (
         <div

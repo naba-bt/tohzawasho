@@ -3,7 +3,7 @@
 //
 // Plan phase 6 replaces the storage with the table's shared list ("Our order", plan 8.1) once the
 // customer endpoints exist; the screens only use the functions returned here, so they stay as they
-// are. Until then the list is something to show the server, and nothing is sent anywhere.
+// are. Until then the list is something to show the waiter, and nothing is sent anywhere.
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";

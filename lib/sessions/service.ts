@@ -375,6 +375,39 @@ export async function deviceByToken(db: Db, token: string | undefined): Promise<
   return rows[0] ?? null;
 }
 
+export type HeldDevice = DeviceRow & { token_hash: string; live: boolean };
+
+// The devices behind several tokens one phone holds, the one that counts most first: in a session that is still
+// live; then at the table (captain or member), then waiting to be let in, then any other visitor; then the newest.
+export async function devicesByTokens(db: Db, tokens: Array<string | undefined>): Promise<HeldDevice[]> {
+  const hashes = tokens.filter((t): t is string => Boolean(t)).map(hashTableToken);
+  if (hashes.length === 0) return [];
+  const { rows } = await db.query<HeldDevice>(
+    `SELECT d.id, d.table_id, d.session_id, d.role, (d.blocked_until IS NOT NULL AND d.blocked_until > now()) AS blocked,
+            d.guest_number, d.nickname, d.verified_by, d.admitted_by_device, d.token_hash,
+            coalesce(s.status <> 'closed' AND NOT public.table_session_expired(s), false) AS live
+       FROM public.table_session_devices d
+       LEFT JOIN public.table_sessions s ON s.id = d.session_id
+      WHERE d.token_hash = ANY($1::text[])
+      ORDER BY live DESC,
+               CASE WHEN d.role IN ('captain','member') THEN 3
+                    WHEN d.role = 'visitor' AND EXISTS (SELECT 1 FROM public.table_access_requests r
+                                                         WHERE r.device_id = d.id AND r.status = 'pending' AND r.expires_at > now()) THEN 2
+                    WHEN d.role = 'visitor' THEN 1
+                    ELSE 0 END DESC,
+               d.joined_at DESC`,
+    [hashes],
+  );
+  return rows;
+}
+
+// The token a new device gets: the oldest one the phone was issued before it asked (see prepareIdentity in http.ts)
+// that no device has yet. `held` must cover every issued token and have been read under the table's lock.
+const newDeviceToken = (issued: string[], held: HeldDevice[]): string => {
+  const used = new Set(held.map((d) => d.token_hash));
+  return issued.find((t) => !used.has(hashTableToken(t))) ?? newTableToken();
+};
+
 type TableCheck = { ok: true } | { ok: false; reason: "not_available" | "table_unknown" };
 
 // Customer ordering must be on and not paused, and the table must be this restaurant's active table.
@@ -481,6 +514,7 @@ export type StartDraftResult =
         | "bad_name"
         | "blocked"
         | "session_exists"
+        | "already_member"
         | "too_many_drafts";
       // with "session_exists": the name the person who started that order gave, so the phone can say
       // "ask to join Pema" (a name is for the people at the table, and a phone that wants to join is about to be one)
@@ -492,6 +526,7 @@ export async function startDraft(input: {
   tableId: string;
   nickname: string;
   cookieToken?: string;
+  issuedTokens?: string[];
 }): Promise<StartDraftResult> {
   const nickname = cleanName(input.nickname);
   if (!nickname) return { ok: false, reason: "bad_name" };
@@ -512,7 +547,16 @@ export async function startDraft(input: {
     await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [input.tableId]);
 
     const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
-    if (live) return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, live.captain_device_id) } as const;
+    // Read after the lock: an earlier try of this same request, or another tab's, may have been running until now.
+    const issued = input.issuedTokens ?? [];
+    const held = await devicesByTokens(db, issued);
+    if (held.some((d) => d.blocked)) return { ok: false, reason: "blocked" } as const;
+    if (live) {
+      // The phone asking may be the one already at this table (it did not get the answer that said so).
+      const seated = [...held, known].some((d) => d?.session_id === live.id && (d.role === "captain" || d.role === "member"));
+      if (seated) return { ok: false, reason: "already_member" } as const;
+      return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, live.captain_device_id) } as const;
+    }
 
     const recent = await db.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM public.table_sessions
@@ -527,7 +571,7 @@ export async function startDraft(input: {
       [input.businessId, input.tableId],
     );
     const sessionId = session.rows[0].id;
-    const token = newTableToken();
+    const token = newDeviceToken(issued, held);
     const device = await db.query<{ id: string }>(
       `INSERT INTO public.table_session_devices
          (business_id, table_id, session_id, token_hash, role, nickname, guest_number, verified_by)
@@ -579,6 +623,7 @@ export async function requestJoin(input: {
   tableId: string;
   nickname: string;
   cookieToken?: string;
+  issuedTokens?: string[];
 }): Promise<RequestJoinResult> {
   const nickname = cleanName(input.nickname);
   if (!nickname) return { ok: false, reason: "bad_name" };
@@ -592,16 +637,22 @@ export async function requestJoin(input: {
 
     const session = await closeIfExpired(db, await liveSession(db, input.tableId, true));
     if (!session) return { ok: false, reason: "no_session" } as const;
-    if (await removedFromSession(db, known, session.id)) return { ok: false, reason: "blocked" } as const;
+    // Read after the lock: an earlier try of this same request, or another tab's, may have been running until now.
+    // If this phone has a device in this session by now, that is who is asking (the one that counts most).
+    const issued = input.issuedTokens ?? [];
+    const held = await devicesByTokens(db, [input.cookieToken, ...issued]);
+    if (held.some((d) => d.blocked)) return { ok: false, reason: "blocked" } as const;
+    const mine = held.find((d) => d.session_id === session.id) ?? known;
+    if (await removedFromSession(db, mine, session.id)) return { ok: false, reason: "blocked" } as const;
 
     // A stale tab may ask to join after another tab has already started or joined this session.
     // Never replace an admitted device's cookie with a visitor token for the same session.
-    if (known?.session_id === session.id && (known.role === "captain" || known.role === "member")) {
+    if (mine?.session_id === session.id && (mine.role === "captain" || mine.role === "member")) {
       return { ok: false, reason: "already_member" } as const;
     }
 
     // Keep the one-pending-ask limit within this table; membership at other tables is independent.
-    const visitor = known?.session_id === session.id && known.role === "visitor" ? known : null;
+    const visitor = mine?.session_id === session.id && mine.role === "visitor" ? mine : null;
     const ended = visitor ? await endedVisitor(db, visitor) : null;
     if (visitor && !ended) return { ok: false, reason: "already_waiting" } as const;
 
@@ -622,7 +673,7 @@ export async function requestJoin(input: {
       `SELECT coalesce(max(guest_number), 0) + 1 AS n FROM public.table_session_devices WHERE session_id = $1`,
       [session.id],
     );
-    const token = newTableToken();
+    const token = newDeviceToken(issued, held);
     const device = await db.query<{ id: string }>(
       `INSERT INTO public.table_session_devices
          (business_id, table_id, session_id, token_hash, role, nickname, guest_number)

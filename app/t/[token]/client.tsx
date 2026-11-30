@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   ArrowRight,
   ChevronDown,
+  Info,
   List,
   Search,
   UtensilsCrossed,
@@ -17,11 +18,14 @@ import DishCard from "@/components/customer-menu/DishCard";
 import DishLine from "@/components/customer-menu/DishLine";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
-import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
+import { NO_ORDERING_NOTICE, OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
+import { CallWaiterButton, CallWaiterRow } from "@/components/customer-menu/CallWaiter";
+import { useWaiterCall } from "@/components/customer-menu/useWaiterCall";
 import { SCOPE_WORDS } from "@/components/customer-menu/tableSessionApi";
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
+import { useOrderList } from "@/components/customer-menu/useOrderList";
 import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
 import { lineToStep } from "@/components/customer-menu/tableSessionApi";
 import {
@@ -91,12 +95,17 @@ export default function CustomerMenuClient({
   );
 
   // Where the platform has switched ordering from phones on for this restaurant, the list is the table's shared
-  // one (the server keeps it). Where it has not, the menu is view-only: no + buttons, no list, no order bar.
+  // one (the server keeps it). Where it has not, nothing can be ordered from the phone: the guest still builds
+  // "Your picks", a list kept on this phone to show the waiter, and a notice says plainly that ordering is not here.
   const orderingEnabled = liveOrdering ? liveOrdering.enabled : menuData.restaurant.ordering_enabled === true;
   const orderingPaused = orderingEnabled && liveOrdering?.paused === true;
-  const order = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
-  // The table's list and order bar exist only while ordering is on.
-  const showList = orderingEnabled && hasList(order);
+  // "Call a waiter": the owner's switch, learned from the live poll (the cached page does not carry it).
+  const waiterCallOn = liveOrdering?.waiterCall === true;
+  const waiter = useWaiterCall(token ?? "", waiterCallOn && !!token);
+  const ownList = useOrderList(token, menuItems);
+  const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
+  const order = orderingEnabled ? tableList : ownList;
+  const showList = hasList(order);
   const [orderOpen, setOrderOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -434,7 +443,6 @@ export default function CustomerMenuClient({
     qty: order.qtyByItem.get(item.id) ?? 0,
     // On the table's shared list the counter is the guest's own quantity, not the table's (audit F13).
     quantityLabel: order.shared ? SCOPE_WORDS.yours : undefined,
-    canOrder: orderingEnabled,
     onSelect: openItem,
     onAdd: addOne,
     onChange: changeQty,
@@ -737,12 +745,24 @@ export default function CustomerMenuClient({
           )}
         </div>
 
+        {waiterCallOn && <CallWaiterRow waiter={waiter} tableNumber={tableNumber} />}
         {orderingPaused && (
           <p
             role="status"
             className="font-menu mx-4 mt-3 rounded-2xl bg-copper-50 px-4 py-3 text-sm font-semibold text-copper-900"
           >
             Ordering is paused, please ask the owner. You can still look at the menu.
+          </p>
+        )}
+        {!orderingEnabled && (
+          <p
+            role="note"
+            className="font-menu mx-4 mt-3 flex items-start gap-2.5 rounded-2xl bg-copper-50 px-4 py-3 text-sm leading-snug text-copper-900"
+          >
+            <Info className="mt-0.5 size-4 shrink-0" strokeWidth={2.25} aria-hidden />
+            <span>
+              <strong className="font-bold">{NO_ORDERING_NOTICE.title}</strong> {NO_ORDERING_NOTICE.body}
+            </span>
           </p>
         )}
         <main className={cn("px-4", showList ? "pb-24" : "pb-6")}>
@@ -774,7 +794,7 @@ export default function CustomerMenuClient({
               body={
                 vegActive
                   ? "Turn off Veg to see everything."
-                  : "Please ask your server what's available today."
+                  : "Please ask your waiter what's available today."
               }
               action={vegActive ? "Show everything" : undefined}
               onAction={() => setVegOnly(false)}
@@ -848,26 +868,27 @@ export default function CustomerMenuClient({
 
       {orderingEnabled && (
         <>
-          <TableStatusBar order={order} />
-          <TableGate order={order} tableNumber={tableNumber} />
-          <OrderBar
-            order={order}
-            orderingEnabled={orderingEnabled}
-            gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
-            serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
-            onOpen={() => setOrderOpen(true)}
-          />
-          <OrderSheet
-            order={order}
-            tableNumber={tableNumber}
-            orderingEnabled={orderingEnabled}
-            gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
-            serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
-            open={orderOpen}
-            onOpenChange={setOrderOpen}
-          />
+          <TableStatusBar order={tableList} />
+          <TableGate order={tableList} tableNumber={tableNumber} />
         </>
       )}
+      <OrderBar
+        order={order}
+        orderingEnabled={orderingEnabled}
+        gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
+        serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
+        onOpen={() => setOrderOpen(true)}
+      />
+      <OrderSheet
+        order={order}
+        tableNumber={tableNumber}
+        orderingEnabled={orderingEnabled}
+        gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
+        serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
+        open={orderOpen}
+        onOpenChange={setOrderOpen}
+        afterPicksNote={waiterCallOn ? <CallWaiterButton waiter={waiter} /> : null}
+      />
       <CategorySheet
         open={categoriesOpen}
         onOpenChange={setCategoriesOpen}
@@ -891,7 +912,7 @@ export default function CustomerMenuClient({
         item={selectedItem}
         onClose={() => setSelectedItem(null)}
         returnFocusRef={openerRef}
-        canOrder={orderingEnabled}
+        ordering={orderingEnabled}
         onAdd={(item, size, qty, note) => order.add(item.id, size, qty, note)}
       />
     </div>
