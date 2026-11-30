@@ -177,6 +177,8 @@ export default function DashboardClient({
         scheduleRefresh(REALTIME_REFRESH_DELAY_MS);
       }
     },
+    // The live connection came back: a payment may have been missed.
+    onResync: () => scheduleRefresh(REALTIME_REFRESH_DELAY_MS),
   });
 
   // Live updates via SSE. The client list lives in server memory, so this only

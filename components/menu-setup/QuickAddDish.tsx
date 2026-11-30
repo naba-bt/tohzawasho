@@ -82,12 +82,12 @@ export function QuickAddDish({
     setOpen(true);
   };
 
-  // Anything typed or chosen that would be lost if the modal closed now.
+  // Anything typed or chosen that would be lost if the modal closed now. The dietary choice alone does not count:
+  // it is kept between saves on purpose, so an empty form after Save and add another must close without a question.
   const hasContent =
     name.trim() !== "" ||
     price.trim() !== "" ||
     description.trim() !== "" ||
-    diet !== null ||
     photo !== null ||
     (hasSizes && sizes.some((s) => s.size_name.trim() !== "" || s.price.trim() !== ""));
 

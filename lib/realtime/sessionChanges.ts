@@ -3,14 +3,16 @@
 // out to SSE clients. Same shape as orderChanges.ts. The signal has no content, only what changed, the
 // restaurant and the table, so a listener learns nothing it was not already allowed to know: the
 // customer stream is keyed by table and re-reads under the cookie; the staff stream by restaurant.
-import { Client } from "pg";
+import { createListener, type Listener as PgListener } from "./listen";
+import { announceRealtimeResync } from "./resync";
 
 export type SessionChangeKind =
   | "table_sessions"
   | "table_session_devices"
   | "table_access_requests"
   | "basket_items"
-  | "order_items";
+  | "order_items"
+  | "waiter_calls";
 
 export type SessionChange = { kind: SessionChangeKind; businessId: string; tableId: string };
 
@@ -23,14 +25,13 @@ type Listener = {
 
 interface State {
   listeners: Set<Listener>;
-  client: Client | null;
-  starting: boolean;
+  listener?: PgListener;
 }
 
 const g = globalThis as unknown as { sessionChangesState?: State };
-const state: State = (g.sessionChangesState ??= { listeners: new Set(), client: null, starting: false });
+const state: State = (g.sessionChangesState ??= { listeners: new Set() });
 
-const KINDS = new Set<string>(["table_sessions", "table_session_devices", "table_access_requests", "basket_items", "order_items"]);
+const KINDS = new Set<string>(["table_sessions", "table_session_devices", "table_access_requests", "basket_items", "order_items", "waiter_calls"]);
 
 function handleNotification(payload: string) {
   let msg: { kind?: string; business_id?: string; table_id?: string };
@@ -53,41 +54,19 @@ function handleNotification(payload: string) {
   }
 }
 
-async function connect(attempt = 0) {
-  if (state.client || state.starting) return;
-  state.starting = true;
-
-  const client = new Client({ connectionString: process.env.DATABASE_URL });
-  const retry = () => {
-    if (state.client === client) state.client = null;
-    client.removeAllListeners();
-    client.end().catch(() => {});
-    // Only keep reconnecting while someone is listening.
-    if (state.listeners.size > 0) {
-      setTimeout(() => connect(attempt + 1), Math.min(1000 * 2 ** attempt, 15000));
-    }
-  };
-
-  client.on("notification", (m) => {
-    if (m.channel === "session_changes" && m.payload) handleNotification(m.payload);
-  });
-  client.on("error", (e) => {
-    console.error("[sessionChanges] listen connection error:", e.message);
-    retry();
-  });
-  client.on("end", retry);
-
-  try {
-    await client.connect();
-    await client.query("LISTEN session_changes");
-    state.client = client;
-  } catch (e) {
-    console.error("[sessionChanges] could not start listener:", (e as Error).message);
-    retry();
-  } finally {
-    state.starting = false;
-  }
-}
+// One kept-alive LISTEN connection (listen.ts). A reconnect means signals may have been missed: the screens read again.
+const connection: PgListener = (state.listener ??= createListener({
+  channel: "session_changes",
+  label: "sessionChanges",
+  onNotification: (payload) => {
+    if (payload) handleNotification(payload);
+  },
+  onConnect: (reconnected) => {
+    if (reconnected) announceRealtimeResync();
+  },
+  // Only keep reconnecting while someone is listening.
+  wanted: () => state.listeners.size > 0,
+}));
 
 /** Subscribe to session changes of one restaurant (and optionally one table, and some kinds). */
 export function subscribeToSessionChanges(
@@ -101,7 +80,7 @@ export function subscribeToSessionChanges(
     fn,
   };
   state.listeners.add(listener);
-  void connect();
+  connection.start();
   return () => {
     state.listeners.delete(listener);
   };

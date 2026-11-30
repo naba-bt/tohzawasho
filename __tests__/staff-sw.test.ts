@@ -9,7 +9,9 @@ import { isIos, urlBase64ToBytes } from "@/lib/push/client";
 
 type Listener = (event: unknown) => void;
 
-function loadWorker(windows: Array<{ url: string; focus: () => Promise<void> }> = []) {
+type FakeWindow = { url: string; focus: () => Promise<void>; postMessage?: (m: unknown) => void; navigate?: (url: string) => Promise<unknown> };
+
+function loadWorker(windows: FakeWindow[] = []) {
   const listeners: Record<string, Listener> = {};
   const shown: Array<{ title: string; options: Record<string, unknown> }> = [];
   const opened: string[] = [];
@@ -71,7 +73,11 @@ describe("the staff service worker", () => {
   });
 
   it("sends a tap to the order screen, and never to an address the message brought from outside", async () => {
-    const bad = ["https://evil.example/", "//evil.example/", "javascript:alert(1)", "/owner-dashboard/../login", "/owner-dashboard/order?x=1", "/menu/abc", 42, null, undefined];
+    const bad = [
+      "https://evil.example/", "//evil.example/", "javascript:alert(1)", "/owner-dashboard/../login", "/owner-dashboard/order?x=1",
+      "/owner-dashboard/order?view=requests&x=1", "/owner-dashboard/order?view=requests#x", "/owner-dashboard/order?view=tables",
+      "/menu/abc?view=requests", "?view=requests", "/menu/abc", 42, null, undefined,
+    ];
     for (const url of bad) {
       const { listeners, shown } = loadWorker();
       await fire(listeners, "push", pushOf({ title: "t", url }));
@@ -93,6 +99,45 @@ describe("the staff service worker", () => {
     expect(close).toHaveBeenCalled();
     expect(focus).toHaveBeenCalled();
     expect(opened).toEqual([]);
+  });
+
+  it("lets a request's tap ask for the Requests tab, the one query allowed", async () => {
+    const { listeners, shown } = loadWorker();
+    await fire(listeners, "push", pushOf({ title: "t", url: "/owner-dashboard/order?view=requests" }));
+    expect(shown[0].options.data).toEqual({ url: "/owner-dashboard/order?view=requests" });
+  });
+
+  it("a request tapped while the Orders page is open: brought forward and told to open Requests, not reloaded", async () => {
+    const focus = vi.fn(() => Promise.resolve());
+    const postMessage = vi.fn();
+    const navigate = vi.fn(() => Promise.resolve({}));
+    const { listeners, opened } = loadWorker([{ url: "https://tohzawasho.com/owner-dashboard/order", focus, postMessage, navigate }]);
+    await fire(listeners, "notificationclick", { notification: { close: vi.fn(), data: { url: "/owner-dashboard/order?view=requests" } } });
+    expect(focus).toHaveBeenCalled();
+    expect(postMessage).toHaveBeenCalledWith({ type: "tzs:open-requests" });
+    expect(navigate).not.toHaveBeenCalled();
+    expect(opened).toEqual([]);
+  });
+
+  it("an order or a call tapped while the Orders page is open is not sent to Requests", async () => {
+    const postMessage = vi.fn();
+    const { listeners } = loadWorker([{ url: "https://tohzawasho.com/owner-dashboard/order", focus: vi.fn(() => Promise.resolve()), postMessage }]);
+    await fire(listeners, "notificationclick", { notification: { close: vi.fn(), data: { url: "/owner-dashboard/order" } } });
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("a request tapped while another staff page is open: that window goes to the Requests tab", async () => {
+    const navigate = vi.fn(() => Promise.resolve({}));
+    const { listeners, opened } = loadWorker([{ url: "https://tohzawasho.com/owner-dashboard", focus: vi.fn(() => Promise.resolve()), navigate }]);
+    await fire(listeners, "notificationclick", { notification: { close: vi.fn(), data: { url: "/owner-dashboard/order?view=requests" } } });
+    expect(navigate).toHaveBeenCalledWith("/owner-dashboard/order?view=requests");
+    expect(opened).toEqual([]);
+  });
+
+  it("a request tapped with no staff screen open: a window on the Requests tab", async () => {
+    const { listeners, opened } = loadWorker([]);
+    await fire(listeners, "notificationclick", { notification: { close: vi.fn(), data: { url: "/owner-dashboard/order?view=requests" } } });
+    expect(opened).toEqual(["/owner-dashboard/order?view=requests"]);
   });
 
   it("opens the order screen on a tap when no staff screen is open", async () => {

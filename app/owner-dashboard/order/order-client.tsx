@@ -16,7 +16,8 @@ import type { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { CANT_REFRESH } from "@/lib/client/stale-build";
 import { answerOrder, nextRefreshState, readStaff, type RefreshState } from "@/lib/client/staff-read";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
-import PushToggle from "@/components/staff/PushToggle";
+import { OPEN_REQUESTS_EVENT } from "@/components/staff/StaffAlerts";
+import { CallsStrip } from "@/components/staff/CallsStrip";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
@@ -24,9 +25,9 @@ import {
   playItemReadySound,
   playNewOrderSound,
   playPaymentSound,
-  primeAudioContext,
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { tableRank } from "@/lib/utils/table-status";
 
@@ -100,6 +101,29 @@ export default function OrderClient({
   useEffect(() => {
     if (!requests.visible && view === "requests") setView("tables");
   }, [requests.visible, view]);
+  // The bell, a toast or a push notification opened a request: show the Requests tab once it is there. From another
+  // page (or a new window) it comes as ?view=requests (read through Next, which knows the new address during a
+  // navigation); on this page as an event, from components/staff/StaffAlerts.tsx or the service worker.
+  const searchParams = useSearchParams();
+  const [wantRequests, setWantRequests] = useState(() => searchParams?.get("view") === "requests");
+  useEffect(() => {
+    const onOpen = () => setWantRequests(true);
+    // A tapped request notification, with this page already open, comes from the service worker (public/staff/sw.js).
+    const onWorker = (event: MessageEvent) => {
+      if (event.data?.type === OPEN_REQUESTS_EVENT) setWantRequests(true);
+    };
+    const worker = "serviceWorker" in navigator ? navigator.serviceWorker : null;
+    window.addEventListener(OPEN_REQUESTS_EVENT, onOpen);
+    worker?.addEventListener("message", onWorker);
+    return () => {
+      window.removeEventListener(OPEN_REQUESTS_EVENT, onOpen);
+      worker?.removeEventListener("message", onWorker);
+    };
+  }, []);
+  if (wantRequests && requests.visible) {
+    setWantRequests(false);
+    setView("requests");
+  }
   // Ref to suppress self-notifications: when THIS device edits an order, the
   // realtime UPDATE fires back to us too. We skip add/cancel detection for that
   // one event so the editor doesn't get a badge for their own action.
@@ -205,16 +229,7 @@ export default function OrderClient({
     };
   }, [fetchData]);
 
-  // Prime the AudioContext on the first user interaction so that sounds work
-  // on mobile Chrome/Android (AudioContext starts suspended without this).
-  useEffect(() => {
-    const handler = () => {
-      primeAudioContext();
-      document.removeEventListener("pointerdown", handler);
-    };
-    document.addEventListener("pointerdown", handler, { once: true });
-    return () => document.removeEventListener("pointerdown", handler);
-  }, []);
+  // Sound is turned on by the staff app's alert centre on the first tap anywhere (components/staff/StaffAlerts.tsx).
 
   // ── Realtime callbacks ────────────────────────────────────────────────────
 
@@ -237,7 +252,6 @@ export default function OrderClient({
           id: `insert:${newOrder.id}:${Date.now()}`,
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
-          sound: "new-order" as const,
           tableId: newOrder.table_id,
         });
       }
@@ -389,7 +403,6 @@ export default function OrderClient({
             id: `added:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: ${addedItems.join(", ")} added to order`,
             variant: "info" as const,
-            sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
         }
@@ -403,7 +416,6 @@ export default function OrderClient({
             id: `reorder:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: reordered ${itemNames}`,
             variant: "info" as const,
-            sound: "new-order" as const,
             tableId: updatedOrder.table_id,
           });
         }
@@ -446,7 +458,6 @@ export default function OrderClient({
           id: `insert:${updatedOrder.id}:${Date.now()}`,
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
-          sound: "new-order" as const,
           tableId: updatedOrder.table_id,
         });
       }
@@ -541,6 +552,7 @@ export default function OrderClient({
     businessId,
     onInsert: handleOrderInsert,
     onUpdate: handleOrderUpdate,
+    onResync: fetchData,
   });
 
   // ── Manual data fetching ──────────────────────────────────────────────────
@@ -602,7 +614,6 @@ export default function OrderClient({
   return (
     <PageShell>
       <ConnectionBanner />
-      <PushToggle />
       {refresh.warning && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>{refresh.warning}</span>
@@ -611,6 +622,8 @@ export default function OrderClient({
           </button>
         </div>
       )}
+      {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
+      {!activePanel && <CallsStrip />}
       <PageHeader
         title="Orders"
         description={
