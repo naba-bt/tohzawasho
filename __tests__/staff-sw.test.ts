@@ -77,6 +77,8 @@ describe("the staff service worker", () => {
       "https://evil.example/", "//evil.example/", "javascript:alert(1)", "/owner-dashboard/../login", "/owner-dashboard/order?x=1",
       "/owner-dashboard/order?view=requests&x=1", "/owner-dashboard/order?view=requests#x", "/owner-dashboard/order?view=tables",
       "/menu/abc?view=requests", "?view=requests", "/menu/abc", 42, null, undefined,
+      // ?view=requests belongs to the Orders page only (#149 review)
+      "/owner-dashboard/settings?view=requests", "/owner-dashboard/order/?view=requests", "/owner-dashboard/?view=requests",
     ];
     for (const url of bad) {
       const { listeners, shown } = loadWorker();

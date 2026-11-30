@@ -17,14 +17,12 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 
 // Where a tap goes: only a page of the staff app, never an address the message supplied from outside. The one query
-// allowed is the Orders page's ?view=requests (a request's notification opens the Requests tab).
-const QUERIES = ["", "?view=requests"];
+// allowed is ?view=requests, and only on the Orders page itself (a request's notification opens the Requests tab).
+const REQUESTS = SCREEN + "?view=requests";
 function target(url) {
   if (typeof url !== "string") return SCREEN;
-  const at = url.indexOf("?");
-  const path = at < 0 ? url : url.slice(0, at);
-  const query = at < 0 ? "" : url.slice(at);
-  return /^\/owner-dashboard\/[A-Za-z0-9\-_/]*$/.test(path) && QUERIES.includes(query) ? url : SCREEN;
+  if (url === REQUESTS) return url;
+  return /^\/owner-dashboard\/[A-Za-z0-9\-_/]*$/.test(url) ? url : SCREEN;
 }
 // What a page already open on the Orders page is told, instead of being reloaded: open the Requests tab. The same name
 // as OPEN_REQUESTS_EVENT in components/staff/StaffAlerts.tsx, which the Orders page listens for.
@@ -72,7 +70,7 @@ self.addEventListener("notificationclick", (event) => {
       const focused = (await client.focus().catch(() => null)) || client;
       if (onPage) {
         // Already there: a request switches it to the Requests tab, without a reload that would lose what is open.
-        if (url.endsWith("?view=requests") && typeof focused.postMessage === "function") focused.postMessage({ type: OPEN_REQUESTS });
+        if (url === REQUESTS && typeof focused.postMessage === "function") focused.postMessage({ type: OPEN_REQUESTS });
         return;
       }
       // navigate() exists only for a window this worker controls (and not in every browser); otherwise open the page
