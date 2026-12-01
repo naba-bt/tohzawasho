@@ -36,7 +36,7 @@ export function ringFor(fresh: AttentionItem[]): "call" | "request" | "order" | 
   return null;
 }
 
-/** The number on the bell and the sidebar: every request or call still needing someone, and the new orders not seen yet. */
+/** The number on the bell: every request or call still needing someone, and the new orders not seen yet. */
 export function badgeCount(items: AttentionItem[], seenOrders: ReadonlySet<string>): number {
   return items.filter((item) => (isRequestKind(item.kind) ? needsSomeone(item) : !seenOrders.has(item.id))).length;
 }

@@ -4,6 +4,20 @@ Status: **proposal for review, revision 3. This document contains no code.**
 Base: `development` at `b8b2513` (after PR #143). Line references are to that commit.
 Reviewers: Hemanthlepcha, dnamgyal00, KezangLoday.
 
+### After local testing (2026-11-30, the follow-up to PRs #146–#150)
+
+The owner tested the built feature and changed these points. They override what 5.1 and 5.4 say below.
+
+| Point | Now |
+|---|---|
+| Staff answer a call | **Done only.** On my way is gone from the staff screens: a busy waiter taps once, after seeing to the table. The guest no longer sees "A waiter is on the way"; after Done the guest's button simply returns. The server still accepts On my way, for a screen on the previous release (expand, then contract). |
+| Timings | The wait applies only after the guest's **own Cancel**, and is **20 s** (not 60 s after any end). No wait after Done. **10** new calls per table per 30 minutes (not 6). An unanswered call closes after **20 minutes** (not 10), set when the call is made, so no migration. |
+| Counts | The **bell** holds the one count. The sidebar's Orders count is removed. |
+| The guest's button (open point 3) | **At the right end of the Food / Drinks row**, in the sticky header, as a small pill that shows the call's state ("Waiter called"). It opens a **popup in the middle of the screen over a dimmed menu**, so the guest's attention is on it: "Call a waiter?" with Call a waiter / Not now, then "A waiter has been called" with OK and Cancel call, and any refusal inside it. A menu without both food and drinks keeps the row under the header (its button opens the same popup). |
+| Refusals | Shown where they were asked: inside the popup, or in Your picks. |
+| Alert card on a staff page other than Orders | At the **top right, just under the bell** (it was bottom right, easy to miss). A request or call card stays until answered or closed. The OS notification (Windows, phone) is placed by the system. |
+| Ordering off | No banner on the menu. Your picks says "This is not an order. Show this list to your waiter." |
+
 ### What changed in revision 3
 
 dnamgyal00's review of revision 2 (PR #145, at `146b4a6`) accepted its direction and found two gaps in the call
