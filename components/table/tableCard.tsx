@@ -296,16 +296,19 @@ export default function TableCard({
   }
 
   const occupied = typeof occupiedTotal === "number";
+  // The name on the card follows the table prop, so a rename made in the dialog shows at once; the draft above is
+  // only for the inline editor.
+  const shownNumber = table?.table_number ?? tableNumber;
 
   return (
     <>
       <div className="group flex flex-col overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
         {/* The table seen from above, with its name on the tabletop. Whether it is in use is on the Orders page. */}
-        <div className="px-3 pb-2 pt-3" title={`Table ${tableNumber}`}>
+        <div className="px-3 pb-2 pt-3" title={`Table ${shownNumber}`}>
           <div className="relative mx-auto w-full max-w-[11rem] text-primary">
             <TableDrawing />
             <span className="absolute left-1/2 top-1/2 max-w-[66%] -translate-x-1/2 -translate-y-1/2 truncate text-[15px] font-semibold tracking-tight text-primary-ink">
-              Table {tableNumber}
+              Table {shownNumber}
             </span>
           </div>
         </div>
@@ -317,7 +320,7 @@ export default function TableCard({
             className="h-11 w-full px-2 py-0 text-foreground/75 md:h-9"
             onClick={handleGenerateQR}
             disabled={isGeneratingQR}
-            aria-label={`QR card for table ${tableNumber}`}
+            aria-label={`QR card for table ${shownNumber}`}
             title="QR card"
           >
             {isGeneratingQR ? <Loader2 className="h-[1.125rem] w-[1.125rem] animate-spin" /> : <QrCodeIcon className="h-[1.125rem] w-[1.125rem]" />}
@@ -328,7 +331,7 @@ export default function TableCard({
             className="h-11 w-full px-2 py-0 text-foreground/75 md:h-9"
             onClick={() => (onEdit && table ? onEdit(table) : setIsEditing(true))}
             disabled={isPending}
-            aria-label={`Edit table ${tableNumber}`}
+            aria-label={`Edit table ${shownNumber}`}
             title="Edit"
           >
             <Pencil className="h-[1.125rem] w-[1.125rem]" />
@@ -340,7 +343,7 @@ export default function TableCard({
               className="h-11 w-full px-2 py-0 text-muted-foreground hover:bg-red-50 hover:text-red-600 md:h-9"
               disabled={isPending}
               onClick={handleDelete}
-              aria-label={`Delete table ${tableNumber}`}
+              aria-label={`Delete table ${shownNumber}`}
               title="Delete"
             >
               {isPending ? <Loader2 className="h-[1.125rem] w-[1.125rem] animate-spin" /> : <Trash2 className="h-[1.125rem] w-[1.125rem]" />}

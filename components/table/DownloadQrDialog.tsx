@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { downloadAllQrCards } from "@/lib/utils/bulk-qr-download";
 import { cn } from "@/lib/utils";
+import { useRestoreFocus } from "./useRestoreFocus";
 
 // Choose which tables' QR cards to download as one ZIP. Every table starts ticked, so "all of them" is one click and
 // "just these few" is a few clicks.
@@ -29,12 +30,13 @@ export function DownloadQrDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const restoreFocus = useRestoreFocus();
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}
     >
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-lg" {...restoreFocus}>
         {/* Mounted only while open, so every table starts ticked each time */}
         <Picker
           tables={tables}
