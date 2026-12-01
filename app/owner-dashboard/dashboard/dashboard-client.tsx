@@ -270,7 +270,7 @@ export default function DashboardClient({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
             {error}
           </p>
-          <Button variant="outline" className="h-11 sm:h-10" onClick={() => void fetchAnalytics(false)}>
+          <Button variant="outline" size="header" onClick={() => void fetchAnalytics(false)}>
             Retry
           </Button>
         </div>
