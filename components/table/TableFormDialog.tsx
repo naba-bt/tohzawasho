@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { createTable, updateTable } from "@/lib/actions/table/actions";
+import { useRestoreFocus } from "./useRestoreFocus";
 
 // Adding a table and renaming one are the same single field, so they share one small dialog, like the others,
 // instead of a card dropped into the list. With `table` it renames that table; without it, it adds one.
@@ -29,9 +30,10 @@ export function TableFormDialog({
   onSaved: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const restoreFocus = useRestoreFocus();
   return (
     <Dialog open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
-      <DialogContent className="max-w-sm rounded-xl p-6">
+      <DialogContent className="max-w-sm rounded-xl p-6" {...restoreFocus}>
         {/* Mounted only while the dialog is open, so the field starts fresh every time */}
         <TableForm table={table ?? null} onClose={() => onOpenChange(false)} onSaved={onSaved} onBusy={setBusy} />
       </DialogContent>
