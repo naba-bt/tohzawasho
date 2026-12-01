@@ -16,14 +16,7 @@ import {
   QrCode as QrCodeIcon,
   Download,
   Loader2,
-  MoreVertical,
 } from "lucide-react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { RestaurantTable } from "@/lib/types/table-management";
 import {
   createTable,
@@ -318,7 +311,7 @@ export default function TableCard({
             </p>
           )}
         </div>
-        {/* Actions: QR card and Edit are labelled; Delete lives in the More menu */}
+        {/* Actions: QR card and Edit are labelled; Delete is the trash icon */}
         <div className="mt-auto flex items-center gap-1 border-t border-border/60 p-1.5">
           <Button
             variant="ghost"
@@ -347,32 +340,17 @@ export default function TableCard({
             Edit
           </Button>
           {onDelete && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="shrink-0"
-                  disabled={isPending}
-                  aria-label={`More actions for table ${tableNumber}`}
-                >
-                  {isPending ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <MoreVertical className="h-4 w-4" />
-                  )}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem
-                  className="min-h-11 text-red-600 focus:bg-red-50 focus:text-red-700 md:min-h-0"
-                  onSelect={handleDelete}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete table
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 text-muted-foreground hover:bg-red-50 hover:text-red-600"
+              disabled={isPending}
+              onClick={handleDelete}
+              aria-label={`Delete table ${tableNumber}`}
+              title="Delete table"
+            >
+              {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+            </Button>
           )}
         </div>
       </div>
