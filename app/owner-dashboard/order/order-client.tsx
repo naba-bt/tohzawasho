@@ -670,7 +670,7 @@ export default function OrderClient({
         <aside
           className={
             !activePanel && view === "tables" && showAside
-              ? "space-y-4 max-xl:max-h-[26rem] max-xl:overflow-y-auto xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+              ? "space-y-4 xl:sticky xl:top-4 xl:order-2 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
               : undefined
           }
         >
