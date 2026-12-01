@@ -63,7 +63,7 @@ function TableDrawing() {
   return (
     <svg viewBox="0 0 160 84" className="block h-auto w-full" aria-hidden focusable="false">
       <rect x={22} y={18} width={116} height={48} rx={10} fill="currentColor" fillOpacity={0.13} stroke="currentColor" strokeOpacity={0.4} />
-      <rect x={26} y={22} width={108} height={40} rx={7} fill="none" stroke="#fff" strokeOpacity={0.7} />
+      <rect x={26} y={22} width={108} height={40} rx={7} fill="none" className="stroke-background" strokeOpacity={0.7} />
       {/* top and bottom chairs: the backrest is on the outside */}
       {[38, 98].map((x) => chair(x, 5, 24, 10, { x, y: 2, w: 24, h: 3 }))}
       {[38, 98].map((x) => chair(x, 69, 24, 10, { x, y: 79, w: 24, h: 3 }))}
@@ -356,11 +356,15 @@ export default function TableCard({
 
       <ConfirmDialog
         open={showDeleteConfirm}
-        title={`Delete table ${table?.table_number}?`}
-        description={`${
-          occupied ? `Table ${table?.table_number} has an open bill of ${formatNu(occupiedTotal)}. ` : ""
-        }Table ${table?.table_number} will be removed and its QR will stop working. Past orders are kept.`}
+        title={occupied ? `Table ${table?.table_number} is in use` : `Delete table ${table?.table_number}?`}
+        description={
+          occupied
+            ? `Table ${table?.table_number} has an open bill of ${formatNu(occupiedTotal)}. It can be deleted once the bill is paid.`
+            : `Table ${table?.table_number} will be removed and its QR will stop working. Past orders are kept.`
+        }
         confirmLabel="Delete"
+        cancelLabel={occupied ? "Got it" : "Cancel"}
+        hideConfirm={occupied}
         destructive
         isPending={isPending}
         onConfirm={handleConfirmDelete}
