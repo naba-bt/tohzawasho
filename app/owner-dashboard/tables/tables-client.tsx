@@ -236,14 +236,14 @@ export default function TablesClient({
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search tables"
                 aria-label="Search tables"
-                className="h-10 pl-9 pr-9"
+                className="h-11 pl-9 pr-9 md:h-9"
               />
               {query && (
                 <button
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label="Clear search"
-                  className="absolute right-0 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                  className="absolute right-0 top-1/2 flex h-11 w-11 md:h-9 md:w-9 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
