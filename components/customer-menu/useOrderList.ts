@@ -236,6 +236,8 @@ export interface OrderList {
     dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
     /** Whether this phone may press Send now. The server decides (who_can_send, the first order); the screen shows the button from it. */
     canSend: boolean;
+    /** Why the table's last first order did not go ahead (declined, or no answer in time), until the next Send. */
+    notice: string | null;
     sending: boolean;
     sendError: string | null;
     /** Some dishes cannot be ordered: how many could be sent and how many are left out. The guest decides. */

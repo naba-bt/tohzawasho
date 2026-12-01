@@ -220,25 +220,33 @@ suite("call a waiter (real database)", () => {
   });
 
   describe("limits (a photo of the QR works from anywhere)", () => {
-    it("a phone may call or rejoin only 60 s after it last left or its call ended", async () => {
+    it("a phone that cancelled may call again only after 20 s; after staff press Done it may call again at once", async () => {
       await place([A]);
       await cancel([A]);
       expect(await place([A])).toMatchObject({ ok: false, reason: "cooldown" });
-      await age(61);
+      await age(21);
       expect(await place([A])).toMatchObject({ ok: true, outcome: "created" });
+      const callId = (await callRows()).at(-1)!.id;
+      await calls.answerCall({ businessId: BIZ_A, userId: USER_A, callId, answer: "done" });
+      expect(await place([A])).toMatchObject({ ok: true, outcome: "created" }); // no wait: they may need something else
     });
 
-    it("at most 6 new calls per table in 30 minutes; joining an open call does not count", async () => {
-      for (let i = 0; i < 6; i++) {
+    it("at most 10 new calls per table in 30 minutes; joining an open call does not count", async () => {
+      for (let i = 0; i < 10; i++) {
         const phone = `hash-phone-${i}`;
         expect(await place([phone])).toMatchObject({ ok: true, outcome: "created" });
         if (i === 0) expect(await place(["hash-joiner"])).toMatchObject({ ok: true, outcome: "joined" });
         const callId = (await callRows()).at(-1)!.id;
         await calls.answerCall({ businessId: BIZ_A, userId: USER_A, callId, answer: "done" });
       }
-      await age(61);
       expect(await place(["hash-phone-new"])).toMatchObject({ ok: false, reason: "limit" });
       expect(await place(["hash-phone-new"], id(), T2)).toMatchObject({ ok: true, outcome: "created" }); // another table is fine
+    });
+
+    it("a new call waits 20 minutes for an answer before it is closed as unanswered", async () => {
+      await place([A]);
+      const { rows } = await db.query(`SELECT extract(epoch FROM expires_at - created_at)::int AS secs FROM public.waiter_calls`);
+      expect(rows[0].secs).toBe(20 * 60);
     });
   });
 
@@ -265,7 +273,7 @@ suite("call a waiter (real database)", () => {
       expect(await place([B])).toMatchObject({ outcome: "joined" });
       const callId = (await callRows())[0].id;
       expect(await cancel([A], aCancel)).toMatchObject({ outcome: "left" });
-      expect(await place([A])).toMatchObject({ ok: false, reason: "cooldown" }); // within 60 s: still gone
+      expect(await place([A])).toMatchObject({ ok: false, reason: "cooldown" }); // within 20 s: still gone
       expect(await onCall(callId)).toEqual([{ key_hash: A, here: false }, { key_hash: B, here: true }]);
       await age(61);
       expect(await place([A], aRejoin)).toMatchObject({ ok: true, outcome: "rejoined", call: { status: "open" } });
@@ -439,7 +447,7 @@ suite("call a waiter (real database)", () => {
       });
     });
 
-    it("the tick: nobody answered in 10 minutes, or nobody pressed Done 15 minutes after On my way; and old history goes", async () => {
+    it("the tick: nobody answered in time, or nobody pressed Done 15 minutes after On my way; and old history goes", async () => {
       const unanswered = await place([A]);
       await db.query(`UPDATE public.waiter_calls SET expires_at = now() - interval '1 second'`);
       expect(await read([A])).toMatchObject({ status: "ended", reason: "unanswered" }); // reads check the time themselves

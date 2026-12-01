@@ -7,7 +7,6 @@ import {
   LayoutGrid,
   ArrowRight,
   ChevronDown,
-  Info,
   List,
   Search,
   UtensilsCrossed,
@@ -18,8 +17,8 @@ import DishCard from "@/components/customer-menu/DishCard";
 import DishLine from "@/components/customer-menu/DishLine";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
-import { NO_ORDERING_NOTICE, OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
-import { CallWaiterButton, CallWaiterRow } from "@/components/customer-menu/CallWaiter";
+import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
+import { CallWaiterButton, CallWaiterDialog, CallWaiterPill, CallWaiterRow } from "@/components/customer-menu/CallWaiter";
 import { useWaiterCall } from "@/components/customer-menu/useWaiterCall";
 import { SCOPE_WORDS } from "@/components/customer-menu/tableSessionApi";
 import VegMark from "@/components/customer-menu/VegMark";
@@ -685,6 +684,8 @@ export default function CustomerMenuClient({
                   </button>
                 );
               })}
+              {/* Call a waiter, at the row's right end: in the sticky header, so it is there wherever the guest is. */}
+              {waiterCallOn && <CallWaiterPill waiter={waiter} />}
             </div>
           )}
 
@@ -745,24 +746,16 @@ export default function CustomerMenuClient({
           )}
         </div>
 
-        {waiterCallOn && <CallWaiterRow waiter={waiter} tableNumber={tableNumber} />}
+        {/* A menu without both food and drinks has no Food / Drinks row: the call is a row of its own here. */}
+        {waiterCallOn && !hasBothKinds && <CallWaiterRow waiter={waiter} />}
+        {/* The popup both open: in the middle of the screen, over a dimmed menu. */}
+        {waiterCallOn && <CallWaiterDialog waiter={waiter} tableNumber={tableNumber} />}
         {orderingPaused && (
           <p
             role="status"
             className="font-menu mx-4 mt-3 rounded-2xl bg-copper-50 px-4 py-3 text-sm font-semibold text-copper-900"
           >
             Ordering is paused, please ask the owner. You can still look at the menu.
-          </p>
-        )}
-        {!orderingEnabled && (
-          <p
-            role="note"
-            className="font-menu mx-4 mt-3 flex items-start gap-2.5 rounded-2xl bg-copper-50 px-4 py-3 text-sm leading-snug text-copper-900"
-          >
-            <Info className="mt-0.5 size-4 shrink-0" strokeWidth={2.25} aria-hidden />
-            <span>
-              <strong className="font-bold">{NO_ORDERING_NOTICE.title}</strong> {NO_ORDERING_NOTICE.body}
-            </span>
           </p>
         )}
         <main className={cn("px-4", showList ? "pb-24" : "pb-6")}>

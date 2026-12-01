@@ -13,11 +13,16 @@
 import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
 
-/** A phone may call (or rejoin) again this long after it last left a call or its call ended. */
-export const CALL_COOLDOWN_SECONDS = 60;
+/**
+ * A phone that cancelled may call (or rejoin) again this long after. Only its own Cancel counts: after staff press Done,
+ * or a call ends any other way, the guests may call again at once (they may well need something else).
+ */
+export const CALL_COOLDOWN_SECONDS = 20;
 /** At most this many NEW calls per table in CALL_LIMIT_MINUTES (joining or rejoining an open call does not count). */
-export const CALL_LIMIT = 6;
+export const CALL_LIMIT = 10;
 export const CALL_LIMIT_MINUTES = 30;
+/** A call nobody has answered (Done) is closed after this long, and the phone says nobody answered. */
+export const CALL_EXPIRY_MINUTES = 20;
 /** An ended call is still shown to its phones for this long ("This call has ended"). */
 const ENDED_SHOWN_MINUTES = 5;
 
@@ -106,10 +111,11 @@ async function record(db: Db, input: { tableId: string; keyHash: string; clientR
   );
 }
 
-// When the phone (any of its keys) last left a call of this table, or a call it was on ended.
+// Whether the phone (any of its keys) cancelled a call of this table a moment ago. A call that staff closed (Done), or
+// that ended any other way, does not count: only the phone's own Cancel, so call-cancel-call cannot be repeated quickly.
 async function inCooldown(db: Db, tableId: string, keys: string[]): Promise<boolean> {
   const { rows } = await db.query<{ cooling: boolean }>(
-    `SELECT coalesce(max(greatest(cc.left_at, c.closed_at)) > now() - make_interval(secs => $3), false) AS cooling
+    `SELECT coalesce(max(cc.left_at) > now() - make_interval(secs => $3), false) AS cooling
        FROM public.waiter_call_callers cc
        JOIN public.waiter_calls c ON c.id = cc.call_id
       WHERE cc.key_hash = ANY($2) AND c.table_id = $1`,
@@ -197,8 +203,9 @@ export async function placeCall(input: { tableId: string; keys: string[]; client
       );
       if (recent.rows[0].n >= CALL_LIMIT) return refuse("limit");
       const made = await db.query<{ id: string }>(
-        `INSERT INTO public.waiter_calls (business_id, table_id) VALUES ($1, $2) RETURNING id`,
-        [table.businessId, input.tableId],
+        `INSERT INTO public.waiter_calls (business_id, table_id, expires_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3)) RETURNING id`,
+        [table.businessId, input.tableId, CALL_EXPIRY_MINUTES],
       );
       callId = made.rows[0].id;
       await db.query(`INSERT INTO public.waiter_call_callers (call_id, key_hash) VALUES ($1, $2)`, [callId, keyHash]);
@@ -277,8 +284,9 @@ export type StaffAnswerResult =
 const byName = (username: string | null, role: string | null) => username ?? (role === "restaurant-owner" ? "The owner" : null);
 
 /**
- * "On my way" (the first answer wins: a second one is told who is already going) or "Done" (closes the call for every
- * phone on it). Always within the caller's restaurant.
+ * "Done" (closes the call for every phone on it) or "On my way" (the first answer wins: a second one is told who is
+ * already going). Always within the caller's restaurant. The staff screens offer Done only, so a busy waiter taps once;
+ * On my way stays here for a screen still running the previous release (expand, then contract).
  */
 export async function answerCall(input: { businessId: string; userId: string; callId: string; answer: StaffAnswer }): Promise<StaffAnswerResult> {
   if (input.answer === "on_my_way") {

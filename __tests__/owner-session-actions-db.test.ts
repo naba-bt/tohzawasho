@@ -287,7 +287,8 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.answerFirstOrder({ requestId, decision: "decline" })).toMatchObject({ success: true, data: { decision: "decline" } });
       const again = await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total });
       expect(again).toMatchObject({ success: false, reason: "already_answered", error: "Someone already answered this." });
-      expect(await actions.answerFirstOrder({ requestId, decision: "undo_decline" })).toMatchObject({ success: true });
+      // an owner screen of the previous build may still send Undo: the decline is not taken back
+      expect(await actions.answerFirstOrder({ requestId, decision: "undo_decline" })).toMatchObject({ success: false, reason: "already_answered" });
     });
   });
 

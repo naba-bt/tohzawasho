@@ -1,5 +1,5 @@
 // Where a restaurant has no ordering from phones, a guest still builds "Your picks" to show the waiter. The words
-// must never read like an order: the guest is told twice that ordering is not available here.
+// must never read like an order: the list itself says it is not one.
 import { describe, expect, it } from "vitest";
 import { NO_ORDERING_NOTICE, listTitle } from "@/components/customer-menu/OrderBar";
 
@@ -12,13 +12,7 @@ describe("the list's name", () => {
 });
 
 describe("the notice where ordering is off", () => {
-  it("says at the top of the menu that ordering is not available, and what to do instead", () => {
-    expect(NO_ORDERING_NOTICE.title).toMatch(/isn't available/);
-    expect(NO_ORDERING_NOTICE.body).toMatch(/Your picks/);
-    expect(NO_ORDERING_NOTICE.body).toMatch(/tell your waiter/);
-  });
-
-  it("says under the list that it is not an order and to show it to the waiter", () => {
+  it("is one short line under Your picks: not an order, show it to the waiter", () => {
     expect(NO_ORDERING_NOTICE.list).toMatch(/not an order/i);
     expect(NO_ORDERING_NOTICE.list).toMatch(/show this list to your waiter/i);
   });
