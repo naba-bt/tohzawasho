@@ -155,7 +155,9 @@ export default function TableGridView({
 
   const orderCard = (table: TableWithOrder) => {
     const order = table.active_order!;
-    const hasReady = statusCounts(order.items).ready > 0;
+    const counts = statusCounts(order.items);
+    const hasReady = counts.ready > 0;
+    const toPay = order.items.length > 0 && counts.ready + counts.pending + counts.preparing === 0;
     const selected = openTableId === table.id;
     return (
       <button
@@ -165,8 +167,13 @@ export default function TableGridView({
         aria-haspopup="dialog"
         className={cn(
           "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left shadow-sm transition-[box-shadow,border-color] hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          // A table with something to carry out is tinted; the rest stay plain. The status chips say what.
-          hasReady ? "border-primary/30 bg-primary/[0.04]" : "border-border/60",
+          // A table with something to carry out is tinted green and one waiting for its bill teal; the rest stay
+          // plain. The status chips say what.
+          hasReady
+            ? "border-status-ready-dot/30 bg-status-ready-soft/40"
+            : toPay
+              ? "border-status-pay-dot/30 bg-status-pay-soft/30"
+              : "border-border/60",
           selected && "border-primary/50 ring-1 ring-primary/30",
         )}
       >

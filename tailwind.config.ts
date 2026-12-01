@@ -40,6 +40,16 @@ export default {
           900: "#5E3B1E",
           950: "#46290F", // pressed state on copper-900 fills
         },
+        // What a table or a request is doing. Used for state only, always beside a word, never as decoration.
+        // soft = a tinted fill, ink = text on that fill (6.4:1 or better), dot = a small marker (4.5:1 or better on
+        // white; idle's dot is decorative and always has a word beside it), strong = a button fill with white text.
+        // Preparing stays the brand copper (copper-100 with copper-900 text).
+        status: {
+          ready: { soft: "#E6F0E4", ink: "#2E5E37", dot: "#3F7A49", strong: "#2F6B3A" },
+          pay: { soft: "#DDEFF0", ink: "#1F5C63", dot: "#2A7F8A", strong: "#27707A" },
+          late: { soft: "#F8E1DC", ink: "#8F3023", dot: "#C4503D", strong: "#A8402E" },
+          idle: { soft: "#EEF0F1", ink: "#4B5558", dot: "#9AA3A6", strong: "#5B666A" },
+        },
         screen: "#FBFEF9",
         buttonText: "#FCFAF9",
         text: "#040403",
