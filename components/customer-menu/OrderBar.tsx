@@ -436,6 +436,11 @@ export function OrderSheet({
               </section>
             )}
             {onOrders && awaiting && <AwaitingStaff tableNumber={tableNumber} />}
+            {onOrders && shared?.notice && (
+              <p role="status" className="mt-2 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
+                {shared.notice}
+              </p>
+            )}
             {onOrders && showList && groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
               <section key={group.person?.guestNumber ?? "own"} aria-label={group.person && order.shared ? personName(group.person, order.shared.youGuestNumber) : undefined}>
                 {order.shared && group.person && (

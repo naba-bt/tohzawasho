@@ -755,7 +755,10 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
         const sent = await first.sendFirstOrder({ cookieToken: stranger.token, rows: await rowsOf(stranger.token), clientRequestId: key() });
         if (!sent.ok) throw new Error(sent.reason);
         expect(await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "decline" })).toMatchObject({ ok: true });
-        await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'declined', closed_at = now() WHERE status = 'awaiting_staff'`);
+        // A decline gives the stranger its list back as a draft (plan next-party 3.5); it never ordered, and when it
+        // leaves its draft ends. Either way it does not end the earlier party's right to continue its tab.
+        expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [stranger.sessionId])).rows[0].status).toBe("draft");
+        await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'draft_ended', closed_at = now() WHERE id = $1`, [stranger.sessionId]);
         expect(await resume.readResumeOffer(t.captain.token)).toMatchObject({ state: "can_resume" });
       });
 

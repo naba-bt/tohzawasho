@@ -137,7 +137,9 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
 }
 
 // Accept or decline a table's first order. Accept names the total on the card in front of the owner, and when
-// the table has an unpaid tab, what to do with it. Decline can be taken back within the undo window.
+// the table has an unpaid tab, what to do with it. Decline gives the group its list back as a draft; the owner's
+// screen asks first, so there is no undo. "undo_decline" is kept for one release for owner screens of the previous
+// build and is always answered "already answered".
 export async function answerFirstOrder(data: {
   requestId: string;
   decision: "accept" | "decline" | "undo_decline";

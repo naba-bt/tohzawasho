@@ -37,15 +37,13 @@ import type { StaffSession } from "@/lib/sessions/service";
 import { blockedLeftText, endsIn, pendingCount } from "./helpers";
 
 const REFRESH_MS = 15_000;
-// How long the Undo after a decline stays on screen. The server's window is 5 to 15 seconds (the restaurant's
-// undo setting); a tap after it is refused in plain words, so being a little long is harmless.
-const UNDO_TOAST_MS = 8_000;
 
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
 
 export type RequestsState = { count: number; visible: boolean };
 
-type Confirm = { title: string; description: string; label: string; run: () => Promise<void> } | null;
+// Every Decline asks first (plan next-party 3.5): a mistaken tap costs nothing, so there is no Undo to race against.
+type Confirm = { title: string; description: string; label: string; cancel?: string; run: () => Promise<void> } | null;
 
 export default function TableRequests({
   businessId,
@@ -150,27 +148,6 @@ export default function TableRequests({
     }
   };
 
-  // A first order is declined with one tap, so a mistaken tap is taken back here, for the few seconds the
-  // server allows. The table's phone gets its question back as if nothing happened.
-  const declinedFirstOrder = (requestId: string, tableNumber: string) =>
-    toast(
-      (t) => (
-        <span className="flex items-center gap-3">
-          <span>Table {tableNumber}: order declined</span>
-          <button
-            className="rounded bg-gray-900 px-3 py-1 text-sm font-semibold text-white"
-            onClick={() => {
-              toast.dismiss(t.id);
-              void answer(requestId, () => answerFirstOrder({ requestId, decision: "undo_decline" }), `Table ${tableNumber}: decline taken back`);
-            }}
-          >
-            Undo
-          </button>
-        </span>
-      ),
-      { duration: UNDO_TOAST_MS },
-    );
-
   const sorted = useMemo(() => {
     if (!board) return [];
     return [
@@ -254,7 +231,7 @@ export default function TableRequests({
                   {hasTab ? (
                     <>
                       <p className="mb-2 rounded bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
-                        This table has an unpaid tab of {money(card.unpaid_tab_total!)}. Choose what happens to it.
+                        This table has an unpaid bill of {money(card.unpaid_tab_total!)}. Choose where this order goes.
                       </p>
                       <Buttons>
                         <Primary
@@ -267,14 +244,14 @@ export default function TableRequests({
                             )
                           }
                         >
-                          Add to that tab · {money(card.total_if_continued ?? card.total)}
+                          Add to that bill · +{money(card.total_if_continued ?? card.total)}
                         </Primary>
                         <Secondary
                           disabled={busy === card.request_id}
                           onClick={() =>
                             setConfirm({
-                              title: `Write off the unpaid tab at Table ${card.table_number}?`,
-                              description: `The ${money(card.unpaid_tab_total!)} tab is cleared as a loss and this order starts a new tab. This cannot be undone.`,
+                              title: `Write off the unpaid bill at Table ${card.table_number}?`,
+                              description: `The ${money(card.unpaid_tab_total!)} bill is cleared as a loss and this order starts a new bill. This cannot be undone.`,
                               label: "Write off and accept",
                               run: () =>
                                 answer(
@@ -285,7 +262,7 @@ export default function TableRequests({
                             })
                           }
                         >
-                          Write it off · {money(card.total)}
+                          Write it off, new bill · {money(card.total)}
                         </Secondary>
                       </Buttons>
                     </>
@@ -303,7 +280,15 @@ export default function TableRequests({
                   )}
                   <Decline
                     disabled={busy === card.request_id}
-                    onClick={() => answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "decline" }), () => declinedFirstOrder(card.request_id, card.table_number))}
+                    onClick={() =>
+                      setConfirm({
+                        title: `Decline Table ${card.table_number}'s order?`,
+                        description: "The guests get their list back and can send it again.",
+                        label: "Decline",
+                        cancel: "Keep it",
+                        run: () => answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: order declined`),
+                      })
+                    }
                   />
                 </Card>
               );
@@ -324,7 +309,15 @@ export default function TableRequests({
                   <Decline
                     disabled={busy === card.request_id}
                     hint="The table gets the dishes back to split the order."
-                    onClick={() => answer(card.request_id, () => answerLargeOrder({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: order declined`)}
+                    onClick={() =>
+                      setConfirm({
+                        title: `Decline this order from Table ${card.table_number}?`,
+                        description: "The table gets the dishes back to split the order.",
+                        label: "Decline",
+                        cancel: "Keep it",
+                        run: () => answer(card.request_id, () => answerLargeOrder({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: order declined`),
+                      })
+                    }
                   />
                 </Card>
               );
@@ -346,7 +339,15 @@ export default function TableRequests({
                   </Buttons>
                   <Decline
                     disabled={busy === card.request_id}
-                    onClick={() => answer(card.request_id, () => answerResume({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: request declined`)}
+                    onClick={() =>
+                      setConfirm({
+                        title: `Say no to the group at Table ${card.table_number}?`,
+                        description: "Their earlier bill stays unpaid. They can start a new order.",
+                        label: "Say no",
+                        cancel: "Keep it",
+                        run: () => answer(card.request_id, () => answerResume({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: request declined`),
+                      })
+                    }
                   />
                 </Card>
               );
@@ -378,7 +379,15 @@ export default function TableRequests({
                 </Buttons>
                 <Decline
                   disabled={busy === card.request_id}
-                  onClick={() => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: guest ${card.guest_number} declined`)}
+                  onClick={() =>
+                    setConfirm({
+                      title: `Say no to guest ${card.guest_number} at Table ${card.table_number}?`,
+                      description: "They are told and can ask again.",
+                      label: "Say no",
+                      cancel: "Keep it",
+                      run: () => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "decline" }), `Table ${card.table_number}: guest ${card.guest_number} declined`),
+                    })
+                  }
                 />
               </Card>
             );
@@ -522,6 +531,7 @@ export default function TableRequests({
         title={confirm?.title ?? ""}
         description={confirm?.description}
         confirmLabel={confirm?.label}
+        cancelLabel={confirm?.cancel}
         destructive
         onCancel={() => setConfirm(null)}
         onConfirm={() => {

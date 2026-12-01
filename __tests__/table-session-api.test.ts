@@ -12,6 +12,7 @@ import {
   SCOPE_WORDS,
   itemsThisRound,
   whoSendsWords,
+  firstOrderNotice,
   takeBackWords,
 } from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
@@ -163,5 +164,18 @@ describe("saying who sends, and what each number is (audit F13)", () => {
     expect(SCOPE_WORDS.tableBill).toBe("Table bill so far");
     expect(itemsThisRound(1)).toBe("1 item this round");
     expect(itemsThisRound(4)).toBe("4 items this round");
+  });
+});
+
+describe("firstOrderNotice (plan next-party 3.5)", () => {
+  it("tells a declined first order apart from one nobody answered, and never sends the guests to the counter", () => {
+    expect(firstOrderNotice("declined")).toBe("The restaurant didn't accept this order. Check your list and send it again.");
+    expect(firstOrderNotice("expired")).toBe("We couldn't confirm your table in time. Send your order again.");
+    for (const last of ["declined", "expired"] as const) expect(firstOrderNotice(last)).not.toMatch(/counter|ask the owner/i);
+  });
+
+  it("says nothing for a draft whose first order was never sent, or an answer without the field", () => {
+    expect(firstOrderNotice(null)).toBeNull();
+    expect(firstOrderNotice(undefined)).toBeNull();
   });
 });
