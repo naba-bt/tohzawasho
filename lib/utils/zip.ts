@@ -1,5 +1,7 @@
 // A minimal ZIP writer: files are stored, not compressed. The QR cards are PNG images, which are already
 // compressed, so storing them costs nothing and keeps this to one small file with no dependency.
+// The whole archive is built in memory and has no ZIP64 support, so it suits up to a few hundred cards (each a few
+// hundred KB); the format itself limits it to 65,535 files and 4 GB.
 
 export interface ZipFile {
   name: string;

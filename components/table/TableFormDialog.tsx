@@ -121,6 +121,7 @@ function TableForm({
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "table-number-error" : undefined}
           disabled={isPending}
+          maxLength={40}
           className="h-11"
         />
         {error && (
