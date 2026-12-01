@@ -1,5 +1,12 @@
 import { useState, useEffect, useRef } from "react";
-import { createPortal } from "react-dom";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/shadcn-button";
 import L from "leaflet";
 
 interface LeafletMapModalProps {
@@ -31,7 +38,9 @@ export default function LeafletMapModal({
     lat: 27.4712, // Default coordinates for Bhutan
     lng: 89.6339,
   });
-  const mapRef = useRef<HTMLDivElement>(null);
+  // The map box lives inside the dialog, which mounts a moment after `isOpen` turns true, so it is kept in state and
+  // the map starts when the box actually exists.
+  const [mapEl, setMapEl] = useState<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Fix Leaflet icon issues
@@ -67,7 +76,7 @@ export default function LeafletMapModal({
 
   // Initialize map when modal opens
   useEffect(() => {
-    if (!isOpen || !mapRef.current) return;
+    if (!isOpen || !mapEl) return;
 
     try {
       // Make sure we have Leaflet CSS
@@ -76,7 +85,7 @@ export default function LeafletMapModal({
       linkElement.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
       document.head.appendChild(linkElement);
 
-      const newMap = L.map(mapRef.current, {
+      const newMap = L.map(mapEl, {
         zoomControl: true,
         attributionControl: true,
       }).setView([currentPosition.lat, currentPosition.lng], 15);
@@ -178,7 +187,7 @@ export default function LeafletMapModal({
         }`
       );
     }
-  }, [isOpen, currentPosition.lat, currentPosition.lng]);
+  }, [isOpen, mapEl, currentPosition.lat, currentPosition.lng]);
 
   // Function to reverse geocode using Nominatim (OpenStreetMap's service)
   const reverseGeocode = async (lat: number, lng: number) => {
@@ -260,101 +269,54 @@ export default function LeafletMapModal({
     onClose();
   };
 
-  // Check if we're in a browser environment before using createPortal
-  if (typeof window === "undefined" || !isOpen) {
-    return null;
-  }
+  return (
+    <Dialog open={isOpen} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="flex max-w-4xl flex-col">
+        <DialogHeader>
+          <DialogTitle>Select location</DialogTitle>
+          <DialogDescription>
+            Drag the marker or click on the map to select a location.
+          </DialogDescription>
+        </DialogHeader>
 
-  return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
-      <div className="relative bg-white rounded-lg w-full max-w-4xl max-h-[95vh] flex flex-col overflow-hidden">
-        {/* Header */}
-        <div className="p-3 sm:p-4 border-b flex justify-between items-center">
-          <h2 className="text-base sm:text-lg font-medium">Select Location</h2>
-          <button
-            className="text-gray-500 hover:text-gray-700 focus:outline-none"
-            onClick={onClose}
-            aria-label="Close"
-          >
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+        <div className="flex items-center gap-2">
+          <input
+            ref={searchInputRef}
+            type="text"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Search for a location"
+            className="h-10 flex-1 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+          />
+          <Button type="button" onClick={handleSearch} disabled={isSearching}>
+            {isSearching ? "Searching..." : "Search"}
+          </Button>
         </div>
 
-        {/* Search bar */}
-        <div className="p-3 sm:p-4 border-b">
-          <div className="flex items-center gap-2">
-            <input
-              ref={searchInputRef}
-              type="text"
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Search for a location"
-              className="flex-1 px-3 py-2 text-sm sm:text-base border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
-            />
-            <button
-              onClick={handleSearch}
-              disabled={isSearching}
-              className="px-3 sm:px-4 py-2 bg-primary-strong text-white text-sm sm:text-base rounded-md hover:bg-copper-800 disabled:bg-gray-400 whitespace-nowrap"
-            >
-              {isSearching ? "Searching..." : "Search"}
-            </button>
-          </div>
-        </div>
-
-        {/* Map container with explicit height */}
-        <div className="flex-1 p-3 sm:p-4 min-h-[250px] sm:min-h-[350px]">
+        <div className="min-h-[250px] sm:min-h-[350px]">
           {mapError ? (
-            <div className="w-full h-full flex items-center justify-center bg-gray-100 rounded-md">
-              <p className="text-red-500">{mapError}</p>
+            <div className="flex h-full min-h-[250px] w-full items-center justify-center rounded-md bg-muted">
+              <p className="text-sm text-destructive">{mapError}</p>
             </div>
           ) : (
             <div
-              ref={mapRef}
-              className="w-full h-full rounded-md"
-              style={{ height: "300px", minHeight: "250px" }} // Explicit height
+              ref={setMapEl}
+              className="w-full rounded-md"
+              style={{ height: "300px", minHeight: "250px" }}
             />
           )}
         </div>
 
-        {/* Footer - Simplified */}
-        <div className="p-3 sm:p-4 border-t">
-          <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-            <div className="text-xs sm:text-sm text-gray-500">
-              <p>Drag the marker or click on the map to select a location</p>
-            </div>
-            <div className="flex gap-2 justify-end sm:flex-shrink-0">
-              <button
-                onClick={onClose}
-                className="px-3 sm:px-4 py-2 text-sm sm:text-base border border-gray-300 rounded-md hover:bg-gray-50"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleConfirm}
-                className="px-3 sm:px-4 py-2 text-sm sm:text-base bg-primary-strong text-white rounded-md hover:bg-copper-800"
-                disabled={!address}
-              >
-                Confirm Location
-              </button>
-            </div>
-          </div>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" onClick={handleConfirm} disabled={!address}>
+            Confirm location
+          </Button>
         </div>
-      </div>
-    </div>,
-    document.body
+      </DialogContent>
+    </Dialog>
   );
 }
