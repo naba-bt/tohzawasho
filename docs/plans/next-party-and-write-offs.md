@@ -1,9 +1,9 @@
 # Plan: seat the next group without waiting for the last one to pay, record write-offs, confirm declines, show who is at the table
 
-Status: **proposal for review, revision 2. This document contains no code.**
+Status: **proposal for review, revision 3. This document contains no code.**
 Base: `development` at `81e988b` (all line references are to that commit).
 Written 2026-12-01 from the owner's walk-through of a real restaurant evening and a local simulation of it (Appendix A).
-Reviewer: dnamgyal00 (revision 1, changes requested; Appendix C shows how each point was handled).
+Reviewer: dnamgyal00 (revisions 1 and 2, changes requested; Appendices C and D show how each point was handled).
 Related plan: [customer-self-service-ordering.md](customer-self-service-ordering.md) (sections 7.2 to 7.5 and T24 are the ones this plan changes).
 
 > **Owner decisions of 2026-12-01** (section 2 has the full list):
@@ -18,7 +18,7 @@ Related plan: [customer-self-service-ordering.md](customer-self-service-ordering
 
 ### What changed in revision 2
 
-| Area | Revision 1 | Revision 2 (this file) |
+| Area | Revision 1 | Revision 2 |
 |---|---|---|
 | Who is at the table | Staff see guest numbers only | **The owner sees names, the captain and join times** on Requests (3.7, new PR 6, migration 040) |
 | Accepting over an unpaid bill (review P1) | The old "continue / write off" answer had no bill id, and the old write-off touched every unpaid bill at the table | **Every answer names the bill it is about.** An answer that does not, from an older screen, is accepted only when the table has exactly one unpaid bill, and otherwise refused with nothing changed. No write-off is ever table-wide (6.3) |
@@ -29,6 +29,15 @@ Related plan: [customer-self-service-ordering.md](customer-self-service-ordering
 | A finished visit's browser tab | Not covered | **The tab leaves the table when the visit ends** and becomes the restaurant's view-only menu (3.8, new PR 7) |
 | Migration numbers | 039, 040 | 039 write-offs, **040 guest join times**, **041 several bills** |
 | Estimate | 11.5 to 15 days | **14.5 to 19.5 days** (PR 6, PR 7 and the review fixes) |
+
+### What changed in revision 3
+
+| Area | Revision 2 | Revision 3 (this file) |
+|---|---|---|
+| Which names the owner may see (review P2) | A name was shown when the phone had `admitted_at` | **A separate marker, `name_notice`, records that the guest typed the name on the screen that says the restaurant sees it.** It is set when the name is given, never later. `admitted_at` is only the join time (3.7, 4.2) |
+| How a tab learns its visit ended (review P2) | The server said "ended" to the phone's cookie for 12 hours, so a fresh tab in the same browser was sent away too | **The tab names the visit it was in** (a visit id kept in the tab), and the server answers about that visit only. A fresh scan has no visit id and works normally, even in the same browser; the cookie decides nothing; no 12-hour window (3.8) |
+| Section 9 questions | Open | **Answered** with the reviewer's recommendations (D16 to D18). None are left open |
+| Estimate | 14.5 to 19.5 days | **15 to 20 days** (the marker and the visit id) |
 
 ## 0. Summary
 
@@ -44,7 +53,7 @@ Related plan: [customer-self-service-ordering.md](customer-self-service-ordering
 
 Release order: **PR 1, PR 2, PR 6 and PR 7** can ship at any time. **PR 3 and PR 4** ship together and change no data. **PR 5** ships in a later release than PR 3 and PR 4. Because the code that can *read* several bills, and refuse any answer that does not name its bill, is live before any code can *create* a second bill, a rollback is always safe and no on/off switch is needed (section 5).
 
-Estimate: about **14.5 to 19.5 working days** in total (section 7).
+Estimate: about **15 to 20 working days** in total (section 7).
 
 ---
 
@@ -94,6 +103,14 @@ Adopted on the reviewer's recommendation (revision 2). The owner can overrule an
 | D11 | "Add to the 3:30 bill" is offered on the owner's card **only when that bill has no group ordering by phone** (a waiter took it, or its group's session has ended). A group that is still ordering by phone should be joined instead. |
 | D13 | "Seat the next group" is allowed **while dishes are not served yet**, with a warning that names them. They **stay on the group's bill**; the kitchen keeps making them and the waiter serves them. |
 | D14 | The **"since" time is when the owner accepted the group's first order** (`table_sessions.first_sent_at`), not when the draft started. |
+
+Adopted on the reviewer's recommendation (revision 3). The owner can overrule any of them:
+
+| # | Rule |
+|---|---|
+| D16 | Names are shown to the **owner only** in this work. Waiters, kitchen and bar keep guest numbers. |
+| D17 | **"Joined" is the time the guest was let in** (`admitted_at`). The time they asked is shown only while they wait. |
+| D18 | **No scan marker on the QR code in this work** (no reprint). A tab that recorded a visit leaves it when the visit ends (3.8); a fresh entry is treated as a new visitor, as today. |
 
 ---
 
@@ -224,7 +241,7 @@ The page reads with one SQL query (`UNION ALL` of `payments` and the listed writ
 
 **Why.** The owner looks at a table card and cannot tell who is sitting there, who holds the table or since when (P10). When a guest asks at the counter "I'm with Pema's table", or a captain has left, the owner has to guess between "Guest 1" and "Guest 2". Names make the join requests, "Give the table" and "Remove" decisions safe.
 
-**Who sees names.** The **owner only**, on the **Requests** tab of the Orders page. That screen is already owner-only (`requireRole(OWNER_ONLY)` in `lib/actions/session/actions.ts:89-92`, read through `/api/staff/session-board`). Waiters, kitchen and bar keep seeing guest numbers at most. Question 1 in section 9 asks whether waiters should see them too.
+**Who sees names.** The **owner only**, on the **Requests** tab of the Orders page. That screen is already owner-only (`requireRole(OWNER_ONLY)` in `lib/actions/session/actions.ts:89-92`, read through `/api/staff/session-board`). Waiters, kitchen and bar keep seeing guest numbers at most (D16).
 
 **Design.** Clean and quiet: names are the main text, the details are small grey text, no avatars, no colours per guest.
 
@@ -254,7 +271,7 @@ The "Tables ordering" card:
 - Times are Bhutan time, "3:31 pm". Within the last minute: "just now".
 - Guests are listed by guest number. A phone that was removed is not listed. Phones waiting to be let in are listed under **Waiting to join**, by name.
 - A name is at most 20 characters (as today) and is cut with "…" on a narrow phone; the full name is in the row's `title`.
-- A guest whose name is not available (see "Existing phones" below) shows as "Guest 2".
+- A guest whose name may not be shown (see "Which names the owner sees" below) shows as "Guest 2", still with the captain badge and the join time when there is one.
 - A settling group ("Paying") lists its guests the same way, without Remove.
 
 The other cards use the names too:
@@ -270,9 +287,25 @@ The other cards use the names too:
 
 **What the guests are told.** The name screen says today "Your friends see it next to your dishes. It is deleted when the table closes." (`TableGate.tsx:51`). It becomes: "**Your friends and the restaurant see it while you are at the table.** It is deleted when the table closes." The guests must be told the truth about who sees their name.
 
-**Existing phones.** Phones that gave a name before this release were told only their friends would see it. So a name is shown to the owner only when the guest gave it under the new words. Migration 040 adds `admitted_at`, which only the new code sets; a phone with no `admitted_at` is shown as "Guest 2" with no name and no time. This affects only the tables that are live during the deploy.
+**Which names the owner sees** (review of revision 2). A name is shown only if the guest typed it **on the screen with the new words**. Being let in later does not count. Two values are kept apart:
 
-**Data.** Migration 040 (expand): `table_session_devices.admitted_at timestamptz` (nullable). Set to `now()` when a phone becomes the captain (`startDraft`, a resume) or a member (Allow by the captain or the owner), and again when it is given the table (`give_table`). "Waiting to join … asked 2 min ago" uses the request's `created_at`, which exists.
+| Value | What it records | Set when | Used for |
+|---|---|---|---|
+| `name_notice` | Which words the guest saw when they gave the name: empty = the old words ("your friends see it"), `2` = the new words ("your friends and the restaurant") | **Once, when the name is given**: `startDraft`, `requestJoin`, or a resume request. Never changed afterwards | Whether the owner sees the name |
+| `admitted_at` | When the phone was let in to the table | Becoming the captain (`startDraft`, an approved resume), being allowed (by the captain or the owner), being given the table (`give_table`) | "joined 3:31 pm", "captain since 3:52 pm" |
+
+- The new name screen sends `nameNotice: 2` with the name; the server stores it only when it is present. A page loaded before the release sends no marker, even if the name arrives after the release, so that name is never shown.
+- A resume request keeps its own `name_notice` next to its `nickname` (`table_access_requests`, `resume.ts:238`), and it is copied onto the phone together with the name when the resume is approved (`resume.ts:429`).
+- The cases:
+
+| Case | Name shown to the owner? | Join time shown? |
+|---|---|---|
+| Asked to join before the release, allowed after it | **No** ("Guest 4"): the name was given under the old words | Yes, from the Allow |
+| A guest from before the release is given the table after it | **No** | "captain since …" yes |
+| A new visitor waiting to join, after the release | **Yes**, under "Waiting to join" (no `admitted_at` needed) | No; "asked 2 min ago" from the request's `created_at` |
+| Started or joined after the release | Yes | Yes |
+
+**Data.** Migration 040 (expand): `table_session_devices.admitted_at timestamptz`, `table_session_devices.name_notice smallint` and `table_access_requests.name_notice smallint`, all nullable, no backfill. The close trigger still clears `nickname` (`017_table_sessions.sql:145`) and is not changed: `name_notice` on its own is not personal (it says which words were on the screen, not what was typed).
 
 ### 3.8 When a visit ends, the phones leave the table (PR 7)
 
@@ -296,7 +329,17 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 **What the phone does.**
 1. The moment the phone learns its visit ended (the table's live stream, or the next poll when the phone wakes up), it shows a short sheet: "**Thank you for dining at Druk Cafe.** Your visit at Table 1 has ended." with one button, **See the menu**. A few seconds later it moves on by itself.
 2. The page then **replaces itself** with the restaurant's menu, `/menu/<restaurant>` (`location.replace`, so the table's link is removed from this tab's history). Pressing Back, reopening the tab or restoring it after the browser was closed shows the restaurant's menu, not the table.
-3. Phones often unload a background tab and reload it when it is opened again, from its original address. So while the phone is at a table, the tab keeps a small note in its own `sessionStorage` ("this tab was at Table 1 in visit X"). When a tab with that note loads the table's page and the server says visit X has ended, it goes to the restaurant's menu straight away. A **fresh scan** of the QR opens a new tab with no note, so it works exactly as today.
+3. Phones often unload a background tab and reload it from its original address when it is opened again, so the tab must know **which visit it was in**. This is decided by the tab, not by the cookie: the table cookie (`tzs_table_<table>`) is shared by every tab in the browser and lasts 24 hours (`lib/sessions/http.ts:24`), so it cannot tell an old tab from a fresh scan (review of revision 2).
+
+**Each tab records its own visit.**
+- When a tab is let in to a table as the captain or a member, the member view gives it the visit's id (`visitId`, the session's id). The tab writes it to its own `sessionStorage`: "this tab was at Table 1 in visit X". Only one visit is recorded per tab.
+- Every read the tab makes of the table (on load, after a live signal, on a poll) sends that id (`X-Visit-Id: X`).
+- When the server answers that **visit X ended** (for a reason in the table above), the tab leaves at once (steps 1 and 2). It does this **whatever the cookie says now**, before it reads or changes anything else at the table, and it does not clear the cookie.
+- When X closed for a reason that does **not** end the visit (idle, draft ended, declined), the tab behaves as today: it is offered to continue the tab, or starts or joins again, and then records the new visit.
+
+**A fresh entry is a new visitor.** A tab with no recorded visit (a fresh scan of the QR, a new tab, a link opened from a message) is treated exactly as today, even in the same browser just after paying: the cookie's phone belongs to a closed visit, so the member view answers `none`, and the guest can start or join a new visit as usual.
+
+**The same browser, two visits** (the case from the review). Pema pays at 4:10. At 4:20, still at the table, she scans the QR again in a new tab and starts visit Y; the cookie now belongs to Y. At 4:30 the old tab, still recording X, wakes up. It sends X, learns X ended, and goes to the restaurant's menu. Visit Y is not read, changed or interrupted; the new tab keeps ordering.
 
 **The restaurant's menu** (`/menu/<restaurant>`, new; `/menu/*` is already a public route in `proxy.ts`):
 - The same menu screen as a table, built from the same component the owner's preview already uses without a table (`app/menu-preview/page.tsx` renders `CustomerMenuClient` with no token).
@@ -305,9 +348,16 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 - After a visit ended, a quiet line at the top, until it is closed: "To order again, scan the QR code on your table."
 - Cached like the table's page; the restaurant id in the address is the one the old `/menu/<restaurant>/<table>` links already use.
 
-**What the server adds.** The member view (`readMemberView`, `service.ts:954`) answers `{ state: "ended", restaurant, tableNumber }`, instead of `none`, to a phone whose own session closed for one of the reasons above in the last 12 hours. Only the phone that was in that session gets it, so a stranger learns nothing. No name is involved (names are deleted at close, as always).
+**What the server adds.** The member view (`readMemberView`, `service.ts:954`):
+- adds `visitId` to the captain and member answers;
+- takes the tab's recorded visit as an optional input. When it is given, the answer also carries `recordedVisit: { ended: true, restaurant, tableNumber }` if that visit belongs to the restaurant of the table in the address and closed for one of the reasons above. Otherwise the field is absent and the rest of the answer is as today.
+- The cookie plays no part in this check. Knowing a visit id lets a tab learn only whether that visit ended, with the restaurant and table number it already knows, and the answer is the same for anyone who sends it.
+- Closed sessions are kept (nothing deletes them), so **no time window is needed**: a tab reopened days later still leaves. Revision 2's 12-hour window is dropped.
 
-**What this does not stop.** A person who deliberately types the table's link, finds it in the browser's history list, or photographs the QR code can still open the table and ask to order. That is a choice, not a temptation, and it still meets the owner's Accept on the first order. Proving that a phone is really at the table needs location mode (plan phase 5b). Question 3 in section 9 offers one more layer that could come before it.
+**What this guarantees, and what it does not.**
+- The guarantee covers **a tab that recorded the visit and still has its `sessionStorage`**. Browsers keep it when a tab is reloaded, or unloaded in the background and opened again, and usually when the browser restores its tabs after a restart.
+- **Any other entry is a fresh entry.** That covers a tab closed and the link opened again from the history list, a bookmark or a message, a typed link, a photo of the QR code, or a browser whose site data was cleared. A fresh entry is a new visitor, exactly as today: the guest may start an order or ask to join, and a first order still needs the owner's Accept.
+- Proving that a phone is really at the table needs location mode (plan phase 5b). A scan marker on the QR code is not part of this work (D18).
 
 ---
 
@@ -331,13 +381,15 @@ Backfill, in the same migration:
 
 Safe for the previous version: three nullable columns and an index it never reads. Nothing changes the meaning of `write_off_reason`.
 
-### 4.2 Migration 040: guest join times (PR 6, expand)
+### 4.2 Migration 040: guest join times and the name notice (PR 6, expand)
 
 ```
-ALTER TABLE table_session_devices ADD COLUMN admitted_at timestamptz;   -- set only by the new code (3.7)
+ALTER TABLE table_session_devices ADD COLUMN admitted_at timestamptz,    -- when the phone was let in (3.7)
+                                  ADD COLUMN name_notice smallint;       -- the words shown when the name was given; null = old words
+ALTER TABLE table_access_requests ADD COLUMN name_notice smallint;       -- the same, for a resume request's name
 ```
 
-No backfill, on purpose (3.7, "Existing phones"). Safe for the previous version: a nullable column it never reads.
+No backfill, on purpose (3.7, "Which names the owner sees"). Safe for the previous version: nullable columns it never reads or writes. After a rollback to today's app the old screen (old words) inserts names with an empty `name_notice`, so they stay hidden when the new version returns.
 
 ### 4.3 No migration in PR 3 and PR 4
 
@@ -431,7 +483,8 @@ The inventory below lists every place that looks a bill up by its table, or list
 | `lib/utils/station-queue.ts:57-58,104-130`, `components/station/StationScreen.tsx` | Label "T1 · 3:30" when `table_bills > 1`; the Bulk breakdown keyed by bill, not `table_number` |
 | `components/customer-menu/TableGate.tsx`, `useSharedOrder.ts`, `OrderBar.tsx` | The "new group?" screen (3.2), the settling view (3.3), the decline message (3.5), the name-screen wording (3.7) |
 | `app/owner-dashboard/transactions/page.tsx`, `components/order/TransactionsTable.tsx`, `lib/actions/payment/actions.ts`, `lib/utils/transactions-query.ts` | 3.6 |
-| New `app/menu/[businessId]/page.tsx`; `app/t/[token]/client.tsx`, `useSharedOrder.ts`, `useTableSession.ts`; `readMemberView` (`lib/sessions/service.ts:954`) | 3.8 (PR 7): the `ended` view, the thank-you sheet, `location.replace`, the `sessionStorage` note, the view-only restaurant menu |
+| New `app/menu/[businessId]/page.tsx`; `app/t/[token]/client.tsx`, `useSharedOrder.ts`, `useTableSession.ts`; `readMemberView` (`lib/sessions/service.ts:954`) | 3.8 (PR 7): `visitId` and the `recordedVisit` answer, the tab's recorded visit in `sessionStorage` and the `X-Visit-Id` header on every table read, the thank-you sheet, `location.replace`, the view-only restaurant menu |
+| `app/api/t/[token]/*` name-taking routes (start, join, resume), `lib/sessions/service.ts` `startDraft`, `requestJoin`, `decideJoinRequest`, `lib/sessions/resume.ts` | 3.7 (PR 6): accept and store `nameNotice`; set `admitted_at` on admission; a new owner-only board read that returns a name only when `name_notice = 2` |
 
 ### 6.3 The owner's answer always names its bill (PR 3, review P1)
 
@@ -464,13 +517,13 @@ Each PR goes to `development`, is reviewed and merged by the author, and is test
 |---|---|---|---|---|
 | 1 | `fix/decline-confirm` | 3.5: confirmation dialogs on every Decline; a first-order Decline returns the group to draft without a block; the phone's message; P5 labels; `TableGate` wording | DB: decline → draft, list back and unlocked, no `blocked_until`, an old Send refused (version), a second and third decline behave the same; `undo_decline` answers "already answered". Unit: member view `lastFirstOrder`. Sim S6 | 1.5 to 2 |
 | 2 | `feat/write-off-records` | Migration 039 + backfill; amount/note/dishes in every write-off; Write off on the Tables bill card; Transactions type filter, rows, totals, SQL union | DB: each path records the right amount before lines are cancelled; backfill from `table_reset` events; empty write-offs not listed; paging and totals with both kinds; another restaurant's write-offs never listed. Sims S8, S9 | 2.5 to 3 |
-| 6 | `feat/guests-at-table` | Migration 040; 3.7: owner-only names, captain, join times on Requests; the name-screen wording | DB: `admitted_at` set on start, Allow (captain and owner), give_table and resume, never on a visitor; the owner read returns names and a waiter, kitchen or bar read never does (T24 test updated, not removed); names gone after close; a phone without `admitted_at` shows no name. Sim S11 | 1.5 to 2 |
+| 6 | `feat/guests-at-table` | Migration 040; 3.7: owner-only names, captain, join times on Requests; the name-screen wording | DB: `admitted_at` set on start, Allow (captain and owner), give_table and resume, never on a visitor; `name_notice` set only when the name arrives with the marker, never by Allow or give_table; a join asked without the marker and allowed later shows no name but a join time; an old guest given the table shows no name; a new waiting visitor shows a name; a resume request's marker is copied with its name; the owner read returns names and a waiter, kitchen or bar read never does (T24 test updated, not removed); names gone after close. Sim S11 | 2 to 2.5 |
 | 3 | `refactor/bill-not-table` | 6.1 and 6.3 (services, SQL, actions, the answer contract, the sweep) with no other behaviour change | DB: every existing test passes; new tests build two unpaid bills **directly in SQL with the index dropped in the test database** and check each service touches only its own bill; the 6.3 rules including old-style and unknown answers; the sweep closes a settling row inserted in SQL | 3.5 to 4.5 |
 | 4 | `feat/staff-per-bill-views` | 6.2 read side: Tables cards per bill, station labels, realtime handlers, types | Unit: `station-queue` labels and Bulk keys with two bills at one table; order-client reducers. Sim S5 on a test database with two bills | 1.5 to 2 |
 | 5 | `feat/next-group` | Migration 041; 3.2 guest screens, 3.3 owner card and Seat the next group, Add order "Start a new bill", Switch table rule, settling view | DB: the 041 rules (pay one bill closes only its group; write-off closes only its group; move moves only its group; two starting groups refused; all-served check; QR replace and archive close an open and a settling group and leave both bills unpaid); the S42 compatibility check of section 5. Sims S1 to S4, S10, S12 | 3 to 4 |
-| 7 | `feat/visit-ended` | 3.8: the `ended` member view, the thank-you sheet and redirect, the `sessionStorage` note, the view-only restaurant menu | DB: `ended` only for the phone that was in the session, only for the listed reasons, only for 12 hours; `idle`, `draft_ended`, `empty_timeout` and `declined` still answer as today; a stranger's cookie gets `none`. Unit: the tab note. Sim S13 | 1.5 to 2 |
+| 7 | `feat/visit-ended` | 3.8: `visitId`, the recorded-visit answer, the tab's recorded visit, the thank-you sheet and redirect, the view-only restaurant menu | DB: `recordedVisit.ended` only for the listed reasons and only for a visit of the same restaurant; `idle`, `draft_ended`, `empty_timeout` and `declined` give no `ended`; the answer does not change with the cookie (no cookie, the old phone's cookie, a cookie now in a new visit); no request without a visit id ever gets `ended`. Unit: the tab records a visit only as captain or member, leaves on `ended` before any other call, and follows a new visit after a non-ending close. Sims S13, S14 | 1.5 to 2 |
 
-Total: **14.5 to 19.5 days**.
+Total: **15 to 20 days**.
 
 ---
 
@@ -499,23 +552,23 @@ Scripts like the one in Appendix A (Playwright, owner `owner@tohzawasho.test`, `
 | S8 | Write off from Requests (group bill) and from Orders → Tables (waiter bill) | Both on Transactions with amount, reason and name of the staff member; payments total unchanged; the Type filter and search work |
 | S9 | Transactions with a bank chosen | Write-offs hidden |
 | S10 | Waiter "Start a new bill" on a busy table, then Switch table | A second card; a move into a table where both groups order by phone is refused in plain words |
-| S11 | Three phones at a table; the owner on Requests; a waiter on Orders | The owner sees "Pema [Captain] · started the order 3:28 pm", "Karma · joined 3:31 pm", a waiting "Sonam"; the waiter's and kitchen's screens and every push and toast show no name; after payment the names are gone |
+| S11 | Three phones at a table; the owner on Requests; a waiter on Orders | The owner sees "Pema [Captain] · started the order 3:28 pm", "Karma · joined 3:31 pm", a waiting "Sonam"; the waiter's and kitchen's screens and every push and toast show no name; after payment the names are gone. A join asked from a page loaded before the release (no marker) and allowed after it shows "Guest 4 · joined …" with no name |
 | S12 | Replace the QR of a table with an ordering and a settling group | Both groups closed, names gone, both bills still unpaid on Orders → Tables |
-| S13 | A group pays while one phone is on the menu and another is in the background | The open phone shows "Your visit at Table 1 has ended" and moves to the restaurant's menu; Back does not return to the table; the background tab, reloaded, goes to the restaurant's menu too; a fresh scan of the same QR in a new tab starts a new order as usual; an idle-closed group is still offered to continue its tab |
+| S13 | A group pays while one phone is on the menu and another is in the background | The open phone shows "Your visit at Table 1 has ended" and moves to the restaurant's menu; Back does not return to the table; the background tab, reloaded, goes to the restaurant's menu too; an idle-closed group is still offered to continue its tab |
+| S14 | Same browser, two visits (review of revision 2): a phone pays; the same browser opens the QR in a fresh tab and starts a new order; then the old tab is woken | The fresh tab is not sent away and its first order reaches the owner; the old tab leaves for the restaurant's menu; the new visit's session, list and device are unchanged afterwards (checked in SQL) and the new tab keeps ordering |
 
 ---
 
 ## 9. Questions for the reviewers
 
-Revision 1's questions were answered by the review and are now rules D8 to D11, D13 and D14 (section 2). New in revision 2, for PR 6:
+None are open. Revision 1's questions became D8 to D11, D13 and D14; revision 2's became D16 to D18 (section 2):
 
-1. Should **waiters** see the names as well (they are the ones at the tables), or the owner only? This plan says the owner only, because the Requests screen is owner-only today.
-2. Is "joined" the time the guest was **let in** (this plan), or the time they **asked**? The time they asked is shown only while they are waiting.
-
-For PR 7:
-
-3. Should there be **one more layer against reopened links**? The QR code would carry a scan marker (`/t/<token>?scan=1`) that the page removes from the address bar at once. A link opened without it (from the browser's history, a bookmark or a shared message) would show the restaurant's menu with "To order, scan the QR code on your table." It stops casual reuse of a link, not a person who photographs the QR. **Every printed QR card would have to be printed again** before a restaurant turns phone ordering on (none has in production yet). This plan does not include it unless the reviewers ask for it.
-4. Is **12 hours** the right time for a phone to be told "your visit has ended"? After that it is treated as a phone that never visited.
+| Revision 2 question | Answer |
+|---|---|
+| Should waiters see names? | No, the owner only (D16) |
+| Is "joined" the time let in or the time asked? | Let in (D17) |
+| A scan marker on the QR code (reprint)? | Not in this work (D18) |
+| Is 12 hours the right window for "your visit has ended"? | No window is needed any more: the tab names its own visit, and closed visits are kept (3.8) |
 
 ---
 
@@ -566,6 +619,7 @@ Two points were read from the code, not simulated: P4 (payment closing the other
 | 2026-12-01 | Owner | D12: the owner sees the names, the captain and the join times of each table's guests. Supersedes, for the owner only, the rule of [customer-self-service-ordering.md](customer-self-service-ordering.md) that names are never shown to staff (revision 9, T24); deletion at close is unchanged |
 | 2026-12-01 | Reviewer (dnamgyal00), adopted | D8, D9, D11, D13, D14; D10 changed from "three declines" to no limit |
 | 2026-12-01 | Owner | D15: when a group's visit ends, its phones leave the table and see the restaurant's view-only menu |
+| 2026-12-01 | Reviewer (dnamgyal00), adopted | D16, D17, D18; the 12-hour "visit ended" window replaced by the tab's recorded visit |
 
 ## Appendix C. Review of revision 1 (dnamgyal00, changes requested)
 
@@ -579,3 +633,12 @@ Two points were read from the code, not simulated: P4 (payment closing the other
 | Section 9: use the first acceptance for "since" | D14 |
 | Section 9: three declines is a retry limit, not an abuse limit | D10: the limit is dropped; abuse is limited by Accept and the existing per-table caps |
 | Section 9: "Seat the next group" with dishes not served needs an explicit warning and must keep those dishes on the original bill | D13, 3.3, S3 |
+
+## Appendix D. Review of revision 2 (dnamgyal00, changes requested)
+
+| Point | Handled in revision 3 |
+|---|---|
+| **P2** `admitted_at` does not show that a guest gave the name under the new words: a join asked before the release and allowed after it, or an old guest given the table, would expose a name collected under the old promise; a new visitor waiting has no `admitted_at`, so the named "Waiting to join" could not work | 3.7 and 4.2: a separate `name_notice`, set once when the name is given and only when the new screen sends the marker (also on resume requests, copied on approval). `admitted_at` is only the join time. Tests in PR 6 and S11: a join asked before the release and allowed after it, an old guest given the table, a new waiting visitor |
+| **P2** The `ended` answer was keyed by the cookie, which all tabs share and which lasts 24 hours: a fresh scan in the same browser would be sent away, and the answer had no visit id to compare with the tab's note | 3.8: each tab records its visit id and sends it; the server answers about that visit only, never by cookie; a tab with no recorded visit is a new visitor as today. Tests in PR 7 and the new S14: pay, start a new visit in a fresh tab of the same browser, wake the old tab; the old tab leaves and the new visit is untouched |
+| Section 9: names owner-only; "joined" = admission time; no QR reprint for a scan marker | D16, D17, D18 |
+| Section 9: a 12-hour window lets a tab reopened later act as a new visitor; narrow the guarantee | The window is gone (the tab names its visit and closed visits are kept). The guarantee is stated for tabs that keep their `sessionStorage`; every other entry is a fresh entry (3.8, "What this guarantees, and what it does not") |
