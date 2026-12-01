@@ -38,6 +38,8 @@ interface TableCardProps {
   isNew?: boolean;
   onDelete?: (id: string) => void;
   onUpdate?: () => void;
+  /** When given, Edit calls this (the page opens its dialog) instead of turning the card into a form. */
+  onEdit?: (table: RestaurantTable) => void;
   /**
    * The pending bill total when the table is occupied, null when it is free, undefined while that is not
    * known. It is not shown on the card; it is used to warn before deleting a table that is in use.
@@ -49,11 +51,32 @@ function formatNu(amount: number): string {
   return `Nu. ${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
+// A table from above: a tabletop with a lighter edge, two chairs on each long side. Each chair
+// has a seat and a backrest, and a small gap to the table, which is what makes it read as a chair.
+function TableDrawing() {
+  const chair = (x: number, y: number, w: number, h: number, back: { x: number; y: number; w: number; h: number }) => (
+    <g key={`${x}-${y}`}>
+      <rect x={x} y={y} width={w} height={h} rx={3} fill="currentColor" fillOpacity={0.3} />
+      <rect x={back.x} y={back.y} width={back.w} height={back.h} rx={1.5} fill="currentColor" fillOpacity={0.6} />
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 160 84" className="block h-auto w-full" aria-hidden focusable="false">
+      <rect x={22} y={18} width={116} height={48} rx={10} fill="currentColor" fillOpacity={0.13} stroke="currentColor" strokeOpacity={0.4} />
+      <rect x={26} y={22} width={108} height={40} rx={7} fill="none" stroke="#fff" strokeOpacity={0.7} />
+      {/* top and bottom chairs: the backrest is on the outside */}
+      {[38, 98].map((x) => chair(x, 5, 24, 10, { x, y: 2, w: 24, h: 3 }))}
+      {[38, 98].map((x) => chair(x, 69, 24, 10, { x, y: 79, w: 24, h: 3 }))}
+    </svg>
+  );
+}
+
 export default function TableCard({
   table,
   isNew = false,
   onDelete,
   onUpdate,
+  onEdit,
   occupiedTotal,
 }: TableCardProps) {
   const [isEditing, setIsEditing] = useState(isNew);
@@ -276,56 +299,54 @@ export default function TableCard({
 
   return (
     <>
-      <div className="flex flex-col overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
-        {/* Card body: the table number, on one line even for a long name. Whether it is in use is on the Orders page. */}
-        <div className="px-3 pb-2 pt-3">
-          <span
-            className="block truncate text-base font-semibold leading-tight"
-            title={`Table ${tableNumber}`}
-          >
-            Table {tableNumber}
-          </span>
+      <div className="group flex flex-col overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
+        {/* The table seen from above, with its name on the tabletop. Whether it is in use is on the Orders page. */}
+        <div className="px-3 pb-2 pt-3" title={`Table ${tableNumber}`}>
+          <div className="relative mx-auto w-full max-w-[11rem] text-primary">
+            <TableDrawing />
+            <span className="absolute left-1/2 top-1/2 max-w-[66%] -translate-x-1/2 -translate-y-1/2 truncate text-[15px] font-semibold tracking-tight text-primary-ink">
+              Table {tableNumber}
+            </span>
+          </div>
         </div>
-        {/* Actions: QR card and Edit are labelled; Delete is the trash icon */}
-        <div className="mt-auto flex items-center gap-1 border-t border-border/60 p-1.5">
+        {/* Three icon buttons, each named for a screen reader and on hover. QR card is the one people come for. */}
+        <div className="mt-auto grid grid-cols-3 items-center gap-1 border-t border-border/60 p-1.5">
           <Button
             variant="ghost"
             size="sm"
-            className="h-11 min-w-0 flex-1 gap-1.5 px-2 text-xs md:h-9"
+            className="h-11 w-full px-2 py-0 text-foreground/75 md:h-9"
             onClick={handleGenerateQR}
             disabled={isGeneratingQR}
             aria-label={`QR card for table ${tableNumber}`}
+            title="QR card"
           >
-            {isGeneratingQR ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <QrCodeIcon className="h-4 w-4" />
-            )}
-            QR card
+            {isGeneratingQR ? <Loader2 className="h-[1.125rem] w-[1.125rem] animate-spin" /> : <QrCodeIcon className="h-[1.125rem] w-[1.125rem]" />}
           </Button>
           <Button
             variant="ghost"
             size="sm"
-            className="h-11 min-w-0 flex-1 gap-1.5 px-2 text-xs md:h-9"
-            onClick={() => setIsEditing(true)}
+            className="h-11 w-full px-2 py-0 text-foreground/75 md:h-9"
+            onClick={() => (onEdit && table ? onEdit(table) : setIsEditing(true))}
             disabled={isPending}
             aria-label={`Edit table ${tableNumber}`}
+            title="Edit"
           >
-            <Pencil className="h-4 w-4" />
-            Edit
+            <Pencil className="h-[1.125rem] w-[1.125rem]" />
           </Button>
-          {onDelete && (
+          {onDelete ? (
             <Button
               variant="ghost"
-              size="icon"
-              className="shrink-0 text-muted-foreground hover:bg-red-50 hover:text-red-600"
+              size="sm"
+              className="h-11 w-full px-2 py-0 text-muted-foreground hover:bg-red-50 hover:text-red-600 md:h-9"
               disabled={isPending}
               onClick={handleDelete}
               aria-label={`Delete table ${tableNumber}`}
-              title="Delete table"
+              title="Delete"
             >
-              {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              {isPending ? <Loader2 className="h-[1.125rem] w-[1.125rem] animate-spin" /> : <Trash2 className="h-[1.125rem] w-[1.125rem]" />}
             </Button>
+          ) : (
+            <span />
           )}
         </div>
       </div>
@@ -334,8 +355,8 @@ export default function TableCard({
         open={showDeleteConfirm}
         title={`Delete table ${table?.table_number}?`}
         description={`${
-          occupied ? `This table has an open bill of ${formatNu(occupiedTotal)}. ` : ""
-        }The table is removed and its QR stops working. Past orders are kept.`}
+          occupied ? `Table ${table?.table_number} has an open bill of ${formatNu(occupiedTotal)}. ` : ""
+        }Table ${table?.table_number} will be removed and its QR will stop working. Past orders are kept.`}
         confirmLabel="Delete"
         destructive
         isPending={isPending}
