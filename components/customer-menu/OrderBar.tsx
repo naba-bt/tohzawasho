@@ -26,11 +26,9 @@ export function listTitle(orderingEnabled: boolean, shared = false) {
 
 /**
  * What a guest reads where the restaurant has no ordering from phones, so nobody thinks a dish added here is an order:
- * once at the top of the menu, and again under the list.
+ * one short line under the list, in Your picks. (The menu itself has no banner: the bar already says "Your picks".)
  */
 export const NO_ORDERING_NOTICE = {
-  title: "Ordering isn't available here.",
-  body: "Tap + to save dishes in Your picks, then tell your waiter.",
   list: "This is not an order. Show this list to your waiter.",
 };
 
