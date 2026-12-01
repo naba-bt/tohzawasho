@@ -378,7 +378,7 @@ export default function MenuReview({
       <Dialog open={!!editingItem} onOpenChange={() => setEditingItem(null)}>
         <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit Menu Item</DialogTitle>
+            <DialogTitle>Edit menu item</DialogTitle>
           </DialogHeader>
 
           {editingItem && (

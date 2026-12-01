@@ -170,7 +170,7 @@ export default function EditEmployeeModal({
         </DialogHeader>
 
         <Tabs defaultValue="username" className="mt-2">
-          <TabsList className="w-full h-11 bg-transparent border-b rounded-none p-0 gap-0">
+          <TabsList className="w-full h-11 md:h-9 bg-transparent border-b rounded-none p-0 gap-0">
             <TabsTrigger
               value="username"
               className="flex-1 h-full rounded-none border-b-2 border-transparent data-[state=active]:border-primary-strong data-[state=active]:text-primary-ink data-[state=active]:shadow-none data-[state=active]:bg-transparent text-muted-foreground font-medium transition-colors"

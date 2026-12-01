@@ -71,7 +71,7 @@ export default function SwitchTableDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Switch Table</DialogTitle>
+          <DialogTitle>Switch table</DialogTitle>
           <DialogDescription>
             Move this active order from{" "}
             <span className="font-semibold text-foreground">
