@@ -70,9 +70,9 @@ export default function ReadyToServe({
   };
 
   return (
-    <section aria-label="Ready to serve" className="max-w-3xl rounded-2xl border border-status-ready-dot/25 bg-status-ready-soft/50">
+    <section aria-label="Ready to serve" className="max-w-3xl rounded-2xl border border-primary/20 bg-primary/5">
       <h2 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-4 pb-1.5 pt-3.5 text-sm font-semibold">
-        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-status-ready-strong text-white">
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary-strong text-white">
           <BellRing className="size-3.5" aria-hidden="true" />
         </span>
         Ready to serve
@@ -85,7 +85,7 @@ export default function ReadyToServe({
         {shown.map(({ table, dishes, count, since, cooking }) => {
           const orderId = table.active_order!.id;
           return (
-            <li key={table.id} className="flex items-center gap-3 border-b border-status-ready-dot/20 px-2 py-2 last:border-b-0">
+            <li key={table.id} className="flex items-center gap-3 border-b border-primary/15 px-2 py-2 last:border-b-0">
               <button
                 type="button"
                 onClick={() => onOpenTable(table.id)}
@@ -104,7 +104,7 @@ export default function ReadyToServe({
               </button>
               <Button
                 variant="outline"
-                className="min-w-[5.5rem] shrink-0 border-status-ready-dot/50 bg-background px-4 text-status-ready-ink shadow-none hover:border-status-ready-strong hover:bg-status-ready-strong hover:text-white"
+                className="min-w-[5.5rem] shrink-0 border-primary/40 bg-background px-4 text-primary-ink shadow-none hover:border-primary-strong hover:bg-primary-strong hover:text-white"
                 disabled={serving === orderId}
                 onClick={() => serve(orderId)}
                 aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}
@@ -121,7 +121,7 @@ export default function ReadyToServe({
             type="button"
             onClick={() => setShowAll((v) => !v)}
             aria-expanded={showAll}
-            className="min-h-9 rounded-md text-sm font-medium text-status-ready-ink underline-offset-4 hover:underline"
+            className="min-h-9 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline"
           >
             {showAll ? "Show fewer" : `Show all ${rows.length} tables`}
           </button>

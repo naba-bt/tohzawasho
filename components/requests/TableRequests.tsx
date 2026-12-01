@@ -230,7 +230,7 @@ export default function TableRequests({
             >
               Needs your answer
               {sorted.length > 0 && (
-                <span className="rounded-full bg-status-late-strong px-2 py-0.5 text-xs font-semibold text-white">{sorted.length}</span>
+                <span className="rounded-full bg-primary-strong px-2 py-0.5 text-xs font-semibold text-white">{sorted.length}</span>
               )}
               <span className="ml-auto text-xs font-normal text-muted-foreground xl:hidden">{expanded ? "Hide" : "Show"}</span>
               <ChevronDown className={cn("size-4 text-muted-foreground transition-transform xl:hidden", expanded && "rotate-180")} aria-hidden="true" />
@@ -637,7 +637,7 @@ const Buttons = ({ children }: { children: React.ReactNode }) => <div className=
 
 function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="h-11 min-w-[7rem] max-w-[16rem] flex-1 rounded-md bg-status-ready-strong px-3 text-sm font-semibold text-white hover:bg-status-ready-ink active:bg-status-ready-ink disabled:opacity-40 md:h-9">
+    <button {...rest} className="h-11 min-w-[7rem] max-w-[16rem] flex-1 rounded-md bg-primary-strong px-3 text-sm font-semibold text-white hover:bg-copper-800 active:bg-copper-800 disabled:opacity-40 md:h-9">
       {children}
     </button>
   );
@@ -656,7 +656,7 @@ function Decline({ hint, ...rest }: { hint?: string } & React.ButtonHTMLAttribut
     <button
       {...rest}
       title={hint}
-      className="h-11 rounded-md px-3 text-sm font-medium text-status-late-ink hover:bg-status-late-soft disabled:opacity-40 md:h-9"
+      className="h-11 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 md:h-9"
     >
       Decline
     </button>
