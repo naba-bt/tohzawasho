@@ -214,7 +214,7 @@ export default function EditEmployeeModal({
                   disabled={isPending}
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-1">
+              <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
                 <Button
                   type="button"
                   variant="outline"
@@ -265,7 +265,7 @@ export default function EditEmployeeModal({
                   disabled={isPending}
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-1">
+              <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
                 <Button
                   type="button"
                   variant="outline"
