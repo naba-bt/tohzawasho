@@ -96,8 +96,12 @@ if [ "$(docker exec "$caddy_id" sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1)"
 fi
 
 # Keep the three newest image tags for quick rollbacks, drop the rest (and any untagged leftovers).
+# Remove by tag, not by image ID: releases with identical contents share one ID and several tags, and
+# `docker rmi <id>` refuses those, so the old images used to pile up. `docker rmi repo:tag` only untags,
+# and deletes the image once its last tag is gone. A tag a container still runs is refused, which is right.
 docker image prune -f >/dev/null || true
-docker image ls tohzawasho-app --format '{{.ID}} {{.Tag}}' | grep -v ' latest$' | tail -n +4 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
+docker image ls tohzawasho-app --format '{{.Tag}}' | grep -vx -e latest -e '<none>' | tail -n +4 \
+  | xargs -r -I{} docker rmi "tohzawasho-app:{}" >/dev/null 2>&1 || true
 
 # Prepare the resized menu photos so the first customers after a deploy do not wait for them. Best effort:
 # a failure or timeout here never fails the deploy.
