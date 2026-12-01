@@ -8,7 +8,9 @@ import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
-import { Info, Palette, Plus, Search, X, QrCode } from "lucide-react";
+import { Download, Info, Loader2, Palette, Plus, Search, X, QrCode } from "lucide-react";
+import toast from "react-hot-toast";
+import { downloadAllQrCards } from "@/lib/utils/bulk-qr-download";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TablesError } from "@/components/ui/dashboard-error";
@@ -16,6 +18,9 @@ import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { TablesSkeleton } from "@/components/table/tables-skeleton";
 import { QrCardEditor } from "@/components/qr-card/qr-card-editor";
+
+// Header buttons: touch-sized on a phone, the same 36px as the info button on a desktop.
+const HEADER_BUTTON = "h-11 py-0 md:h-9";
 
 // Search only helps once the list is long enough to need it.
 const SEARCH_FROM = 9;
@@ -41,6 +46,7 @@ export default function TablesClient({
   const [error, setError] = useState<string | null>(null);
   const [showNewTable, setShowNewTable] = useState(false);
   const [showQrEditor, setShowQrEditor] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<{ done: number; total: number } | null>(null);
   const [query, setQuery] = useState("");
   const newTableRef = useRef<HTMLDivElement>(null);
   // table id -> the pending bill total (occupied) or null (free). Empty until it has loaded, and left
@@ -102,6 +108,27 @@ export default function TablesClient({
     }
     fetchTables();
   }, [fetchTables]);
+
+  // All the QR cards in one ZIP, for printing them together.
+  const handleDownloadAll = async () => {
+    if (downloadProgress) return;
+    setDownloadProgress({ done: 0, total: tables.length });
+    try {
+      const result = await downloadAllQrCards(tables, (done, total) => setDownloadProgress({ done, total }));
+      if (result.done === 0) {
+        toast.error("Could not make the QR cards. Please try again.");
+      } else if (result.failed.length > 0) {
+        toast.error(`Downloaded ${result.done} cards. Not made: ${result.failed.join(", ")}.`);
+      } else {
+        toast.success(`${result.done} QR cards downloaded as qr-cards.zip`);
+      }
+    } catch (error) {
+      console.error("Bulk QR download failed:", error);
+      toast.error("Could not make the QR cards. Please try again.");
+    } finally {
+      setDownloadProgress(null);
+    }
+  };
 
   const handleAddTable = () => {
     setShowNewTable(true);
@@ -189,7 +216,7 @@ export default function TablesClient({
                   <ol className="space-y-2.5 text-sm text-muted-foreground">
                     {[
                       "Choose QR card on a table to open its card",
-                      "Download the card",
+                      "Download the card, or all of them at once",
                       "Print it and place it on that table",
                       "Guests scan it to see your menu and order",
                     ].map((step, i) => (
@@ -205,14 +232,26 @@ export default function TablesClient({
               </DropdownMenu>
             ) : null}
             {canCustomizeQrCard ? (
-              <Button variant="outline" onClick={() => setShowQrEditor(true)}>
+              <Button variant="outline" className={HEADER_BUTTON} onClick={() => setShowQrEditor(true)}>
                 <Palette className="h-4 w-4" />
                 Customize QR card
               </Button>
             ) : null}
             {tables.length > 0 ? (
               <Button
+                variant="outline"
+                className={HEADER_BUTTON}
+                onClick={handleDownloadAll}
+                disabled={downloadProgress !== null}
+              >
+                {downloadProgress ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                {downloadProgress ? `Preparing ${downloadProgress.done} of ${downloadProgress.total}` : "Download all QR cards"}
+              </Button>
+            ) : null}
+            {tables.length > 0 ? (
+              <Button
                 variant="default"
+                className={HEADER_BUTTON}
                 onClick={handleAddTable}
                 disabled={showNewTable}
               >
