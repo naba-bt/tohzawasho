@@ -62,7 +62,7 @@ step fails, note what you saw and the time, and do not switch a feature on for r
 - [ ] Waiter phone: place an order for a table. The owner's laptop (Tables view) rings for the new order; the waiter's
       own phone does not ring for it.
 - [ ] Laptop on the **Dashboard** (not Orders): the waiter places another order. It rings, a card "Table N · New order"
-      with **Open** appears in the bottom corner, and the bell and the sidebar's *Orders* show a count. **Open** goes to
+      with **Open** appears in the bottom corner, and the bell shows a count (the sidebar has none). **Open** goes to
       Orders.
 - [ ] Turn the kitchen phone's screen off. Place another order: a notification "New order" arrives within a few
       seconds, and tapping it opens the order screen.
@@ -80,9 +80,9 @@ step fails, note what you saw and the time, and do not switch a feature on for r
 - [ ] **Pause ordering** on the owner's Requests tab: within about 20 seconds the customer's menu shows "Ordering is
       paused, please ask the owner". **Resume ordering** clears it.
 - [ ] **Ordering off:** in the super admin dashboard press **Disable ordering** on the TEST restaurant. On a customer
-      phone the menu says "Ordering isn't available here". Tap + on a dish: the bar says
-      **Your picks** (there is no Send), and the list says "This is not an order" and to show it to the waiter. The list
-      is kept on that phone for 6 hours and sends nothing. Press **Enable ordering** again when done.
+      phone the menu has no banner about it. Tap + on a dish: the bar says **Your picks** (there is no Send), and the
+      list says "This is not an order. Show this list to your waiter." The list is kept on that phone for 6 hours and
+      sends nothing. Press **Enable ordering** again when done.
 - [ ] Second customer phone (or a private tab): open the same table, **Ask to join**; the first phone gets "wants to join";
       **Allow**; both see the same list.
 - [ ] Second customer phone: **Ask to join**, and on the first phone tap **No**. The second phone says "You were not let in"
@@ -98,20 +98,28 @@ step fails, note what you saw and the time, and do not switch a feature on for r
       "cancelled by the owner" notice for the dish (tap **Got it**), and the dish is gone from its columns. It is not in Transactions.
 
 **Call a waiter** (laptop, waiter phone, customer phone; the switch is on, see setup step 6)
-- [ ] Customer phone: open table T2's QR link. **Call a waiter** sits under the menu's header. Tap it: "Call a waiter to
-      Table 2?", **Call**. The phone says "A waiter has been called." with **Cancel**.
+- [ ] Customer phone: open table T2's QR link. **Call waiter** sits at the right end of the Food / Drinks row (on a
+      menu with only food or only drinks, under the header). Tap it: a popup opens in the middle of the screen, the
+      menu behind it dimmed and not tappable, asking "Call a waiter?" with **Call a waiter** and **Not now** (**Not
+      now**, a tap on the dimmed menu and Escape all close it). After **Call a waiter** it says "A waiter has been
+      called" with **OK** and **Cancel call**. **OK** closes it and the button says **Waiter called**; tapping the
+      button again shows the popup with **Cancel call**.
+- [ ] Scroll down the menu and back up a little: the button comes back with the Food / Drinks row, still saying
+      **Waiter called**.
 - [ ] The laptop and the waiter phone ring (a different sound from an order), and the Orders page shows the call at the
-      top: "Table 2, Calling a waiter", with **On my way** and **Done**. A locked waiter phone gets "Table 2: Calling a
+      top: "Table 2, Calling a waiter", with one button, **Done**. A locked waiter phone gets "Table 2: Calling a
       waiter".
-- [ ] Waiter phone: **On my way**. The customer's phone says "A waiter is on the way." The waiter sees "You're on the
-      way" and the laptop sees "*(the waiter's name)* is on the way". No name reaches the customer.
-- [ ] **Done**: the call leaves both staff screens, and the customer's phone says "This call has ended."
-- [ ] Call again at once: "Please wait a moment before calling again." A minute later the call goes through.
+- [ ] **Done**: the call leaves both staff screens, and the customer's button goes back to **Call waiter**. Call again
+      at once: it goes through (no wait after Done). **Done** it.
+- [ ] Call, then **Cancel call**, then call again at once: "Please wait a moment before calling again." About 20 seconds
+      later it goes through.
 - [ ] Second customer phone (or a private tab) on T2 while the call is open: **Call** puts it on the same call. Staff see
       one call. **Cancel** on the first phone: staff still see the call and the second phone still shows it. **Cancel**
       on the second phone: the call is gone from the staff screens.
 - [ ] **Ordering off** (super admin, **Disable ordering**): add a dish and open **Your picks**. A **Call a waiter**
-      button sits under the list, and calls the same way. Press **Enable ordering** again when done.
+      button sits under the list, and calls the same way. Cancel from the menu's button, then tap Call in Your picks at
+      once: "Please wait a moment…" shows **in Your picks**, under its button (from the menu's popup, it shows in the
+      popup). Press **Enable ordering** again when done.
 - [ ] With a call open, switch **Let guests call a waiter** off in Settings: the call leaves the staff screens, the phone
       says "This call has ended.", and within about 20 seconds the button is gone. Switch it back on.
 
@@ -128,7 +136,7 @@ step fails, note what you saw and the time, and do not switch a feature on for r
     second one;
   - open the menu in two tabs on one phone, call in one, reload both: both show the call, and **Cancel** works in
     either;
-  - leave a call unanswered for 10 minutes: the phone says "Nobody has answered yet. Call again, or wave to the
+  - leave a call unanswered for 20 minutes: the phone's button says **No answer yet**, and its popup says "Nobody has answered yet. Call again, or wave to the
     staff." with **Call again**;
   - a table with an order and an open call: **Cancel and write off unpaid bill** on the Requests tab ends the call too.
 - *Money, bills, receipts, analytics:* take a payment, open Transactions and the receipt, and check the analytics

@@ -8,8 +8,9 @@
 // - rings for an item it has not seen before (by id, so a missed live signal still rings at the next read): the
 //   request sound when something needs the owner's answer, the order sound for a new order. A request rings again every
 //   60 seconds until someone taps its card or answers it, at most 3 more times (useAlarm);
-// - on a page other than Orders, shows a small toast with Open; a request's toast stays until it is answered;
-// - counts what is waiting for the bell and the sidebar: requests until answered, new orders until seen on Orders;
+// - on a page other than Orders, shows a card at the top right, under the bell, with Open; a request's toast stays until it is answered;
+// - counts what is waiting for the bell, the one count (the sidebar has none): requests until answered, new orders
+//   until seen on Orders;
 // - turns sound on with any tap anywhere, and tells the "Sound is off" bar when it cannot play.
 //
 // The kitchen and the bar keep their station screen's own queue and ringing; for them this only handles the sound.
@@ -49,7 +50,7 @@ const opensRequests = (item: AttentionItem) => item.kind !== "new_order" && item
 type StaffAlertsValue = {
   /** What is waiting now (empty for the kitchen and the bar). */
   items: AttentionItem[];
-  /** The number on the bell and the sidebar. */
+  /** The number on the bell. */
   count: number;
   /** Requests that still ring (not tapped yet). */
   unacknowledged: ReadonlySet<string>;
@@ -167,8 +168,9 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
         toast.custom((t) => <AlertToast item={item} visible={t.visible} onOpen={() => openRef.current(item)} onClose={() => toast.dismiss(t.id)} />, {
           id: `alert:${item.id}`,
           duration: item.kind === "new_order" ? NEW_ORDER_TOAST_MS : Infinity,
-          // Bottom corner: the other toasts and the header's bell are at the top, and must stay reachable.
-          position: "bottom-right",
+          // Top right, just under the bell (the card's own top margin puts it below the header), so the card and the
+          // bell it belongs to are together. The bell itself stays uncovered.
+          position: "top-right",
         });
       }
     }
@@ -255,14 +257,14 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   return <StaffAlertsContext.Provider value={value}>{children}</StaffAlertsContext.Provider>;
 }
 
-// One alert, as a small card in the corner: "Table 5 · First order", Open, and a close button.
+// One alert, as a card at the top right under the bell: "Table 5 · First order", Open, and a close button.
 function AlertToast({ item, visible, onOpen, onClose }: { item: AttentionItem; visible: boolean; onOpen: () => void; onClose: () => void }) {
   const request = item.kind !== "new_order";
   const Icon = item.kind === "waiter_call" ? ConciergeBell : request ? BellRing : ChefHat;
   return (
     <div
       role="status"
-      className={`pointer-events-auto flex w-80 max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border border-copper-100 bg-white p-3 shadow-[0_6px_24px_rgba(94,59,30,0.16)] transition-all duration-200 ${
+      className={`pointer-events-auto mt-14 flex w-96 max-w-[calc(100vw-2rem)] items-center gap-3 rounded-2xl border border-copper-200 bg-white p-3.5 shadow-[0_10px_32px_rgba(94,59,30,0.22)] transition-all duration-200 ${
         visible ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0"
       }`}
     >
