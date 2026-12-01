@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { ArrowLeftRight, Circle, Plus } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import OrderSummary from "./OrderSummary";
 import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
@@ -250,12 +250,12 @@ export default function TableGridView({
         <div className={gridClass}>{tables.map(card)}</div>
       )}
 
-      <Sheet open={!!open?.active_order} onOpenChange={(next) => !next && onOpenTableChange(null)}>
-        <SheetContent side="right" className="w-full overflow-y-auto px-5 sm:max-w-md">
+      <Dialog open={!!open?.active_order} onOpenChange={(next) => !next && onOpenTableChange(null)}>
+        <DialogContent className="max-w-md">
           {open?.active_order && (
             <>
-              <SheetHeader className="pr-8 text-left">
-                <SheetTitle className="flex items-center gap-2 text-xl">
+              <DialogHeader className="pr-8 text-left">
+                <DialogTitle className="flex items-center gap-2 text-lg">
                   Table {open.table_number}
                   {!isStationRole(role) && (
                     <button
@@ -269,13 +269,13 @@ export default function TableGridView({
                       <ArrowLeftRight className="h-4 w-4" />
                     </button>
                   )}
-                </SheetTitle>
-                <SheetDescription>
+                </DialogTitle>
+                <DialogDescription>
                   {!isStationRole(role)
                     ? `Bill so far: Nu. ${open.active_order.total.toFixed(2)}`
                     : "Dishes at this table"}
-                </SheetDescription>
-              </SheetHeader>
+                </DialogDescription>
+              </DialogHeader>
               <OrderSummary
                 order={open.active_order}
                 role={role}
@@ -287,8 +287,8 @@ export default function TableGridView({
               />
             </>
           )}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
 
       {switchDialog && (
         <SwitchTableDialog

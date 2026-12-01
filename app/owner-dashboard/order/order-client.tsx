@@ -1,5 +1,6 @@
 "use client";
 
+import { Button } from "@/components/ui/shadcn-button";
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import ReadyToServe from "@/components/order/ReadyToServe";
@@ -637,14 +638,16 @@ export default function OrderClient({
           role === "restaurant-owner" && !activePanel && requests.visible ? (
             // What needs an answer is always in the side column. This is the rest of phone ordering: the pause
             // switch, the tables that are ordering and the blocked phones.
-            <button
+            <Button
               type="button"
+              variant="outline"
+              size="header"
               onClick={() => setView(view === "tables" ? "requests" : "tables")}
               aria-pressed={view === "requests"}
-              className="min-h-11 rounded-lg border px-3 py-1.5 text-sm font-medium md:min-h-9 aria-pressed:bg-primary-strong aria-pressed:text-white"
+              className="aria-pressed:border-transparent aria-pressed:bg-primary-strong aria-pressed:text-white aria-pressed:hover:bg-copper-800 aria-pressed:hover:text-white"
             >
               {view === "requests" ? "Back to tables" : "Phone ordering"}
-            </button>
+            </Button>
           ) : undefined
         }
       />
