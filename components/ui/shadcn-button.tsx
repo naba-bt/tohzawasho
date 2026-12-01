@@ -24,6 +24,8 @@ const buttonVariants = cva(
         default: "px-4 py-3",
         sm: "px-3 py-2 text-sm",
         lg: "px-8 py-4",
+        // The buttons beside a page title: touch-sized on a phone, 36px on a desktop, the same on every page.
+        header: "h-11 px-4 py-0 md:h-9",
         icon: "h-11 w-11 md:h-9 md:w-9",
       },
     },

@@ -19,9 +19,6 @@ import { PageShell } from "@/components/owner-nav/page-shell";
 import { TablesSkeleton } from "@/components/table/tables-skeleton";
 import { QrCardEditor } from "@/components/qr-card/qr-card-editor";
 
-// Header buttons: touch-sized on a phone, the same 36px as the info button on a desktop.
-const HEADER_BUTTON = "h-11 py-0 md:h-9";
-
 // Search only helps once the list is long enough to need it.
 const SEARCH_FROM = 9;
 
@@ -202,13 +199,13 @@ export default function TablesClient({
               </DropdownMenu>
             ) : null}
             {canCustomizeQrCard ? (
-              <Button variant="outline" className={HEADER_BUTTON} onClick={() => setShowQrEditor(true)}>
+              <Button variant="outline" size="header" onClick={() => setShowQrEditor(true)}>
                 <Palette className="h-4 w-4" />
                 Customize QR card
               </Button>
             ) : null}
             {tables.length > 0 ? (
-              <Button variant="outline" className={HEADER_BUTTON} onClick={() => setShowDownload(true)}>
+              <Button variant="outline" size="header" onClick={() => setShowDownload(true)}>
                 <Download className="h-4 w-4" />
                 Download QR cards
               </Button>
@@ -216,7 +213,7 @@ export default function TablesClient({
             {tables.length > 0 ? (
               <Button
                 variant="default"
-                className={HEADER_BUTTON}
+                size="header"
                 onClick={handleAddTable}
               >
                 <Plus className="h-4 w-4" />
