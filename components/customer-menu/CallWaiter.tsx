@@ -14,6 +14,7 @@
 // When staff press Done the guest's button simply goes back to "Call waiter".
 "use client";
 
+import { useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConciergeBell, Check, Clock } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -24,6 +25,9 @@ const primary = cn("h-9 shrink-0 rounded-full bg-copper-700 px-4 text-sm font-bo
 const quiet = cn("h-9 shrink-0 rounded-full px-3 text-sm font-semibold text-copper-900 underline-offset-2 hover:underline disabled:opacity-60", focusRing);
 
 type Phase = "idle" | "called" | "on_the_way" | "unanswered" | "ended";
+
+/** Marks the row under the header, so the popup can give focus back to it when its button has been replaced. */
+const ROW = "data-call-waiter-row";
 
 /** Where the guest is with the call. Staff pressing Done, or the guests cancelling, brings back the plain button. */
 export function phase(call: WaiterCall["call"]): Phase {
@@ -80,12 +84,31 @@ export function CallWaiterDialog({ waiter, tableNumber }: { waiter: WaiterCall; 
         ? `Someone is coming to Table ${tableNumber}.`
         : `Someone will come to Table ${tableNumber}.`;
   const big = cn("h-12 w-full rounded-full text-base font-bold transition-colors disabled:opacity-60", focusRing);
+  // The buttons that open this popup are not Dialog.Triggers (the pill and the row live elsewhere in the page), and a
+  // modal Radix dialog only gives focus back to its trigger. So keep what had focus when it opened and give focus back
+  // to it on close: a keyboard user lands on Call waiter again, not at the top of the page.
+  const opener = useRef<HTMLElement | null>(null);
 
   return (
     <Dialog.Root open={waiter.panel} onOpenChange={(open) => (open ? waiter.openPanel() : waiter.closePanel())}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
-        <Dialog.Content data-call-waiter-dialog="" className="font-menu fixed left-1/2 top-1/2 z-[51] w-[calc(100%-2.5rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-white px-6 pb-6 pt-7 text-center outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
+        <Dialog.Content
+          data-call-waiter-dialog=""
+          onOpenAutoFocus={() => {
+            const el = document.activeElement;
+            opener.current = el instanceof HTMLElement && el !== document.body ? el : null;
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const was = opener.current;
+            opener.current = null;
+            if (!was) return; // opened by a tap that did not focus the button (iPhone): nothing to give back
+            // The row swaps its button for a status line after a call, so the opener may be gone: use the row's button.
+            const to = was.isConnected ? was : document.querySelector<HTMLElement>(`[${ROW}] button:not([disabled])`);
+            to?.focus();
+          }}
+          className="font-menu fixed left-1/2 top-1/2 z-[51] w-[calc(100%-2.5rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-white px-6 pb-6 pt-7 text-center outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95">
           <span
             className={cn(
               "mx-auto flex size-14 items-center justify-center rounded-full",
@@ -143,7 +166,7 @@ export function CallWaiterRow({ waiter }: { waiter: WaiterCall }) {
   const message = waiter.message?.from === "menu" && !waiter.panel ? waiter.message.text : null;
 
   return (
-    <div className="font-menu mx-4 mt-3" aria-live="polite">
+    <div {...{ [ROW]: "" }} className="font-menu mx-4 mt-3" aria-live="polite">
       {now === "called" ? (
         <Status icon={<Clock className="size-4" aria-hidden />} text="A waiter has been called.">
           <button type="button" onClick={() => waiter.cancel("menu")} disabled={waiter.busy} className={quiet}>
