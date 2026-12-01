@@ -9,7 +9,7 @@ import { waited } from "@/lib/utils/waited";
 
 // How many tables show before "Show all": enough to work through, short enough that the kitchen and payment lists
 // below it stay on the screen.
-const FIRST = 8;
+const FIRST = 6;
 
 // The dishes waiting to be carried out, by table, the longest wait first. It is read straight from the tables, so
 // it is always true: a dish leaves the list the moment it is served, with nothing to dismiss. Each row names the
@@ -70,23 +70,22 @@ export default function ReadyToServe({
   };
 
   return (
-    <section aria-label="Ready to serve">
-      <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
-        <BellRing className="h-4 w-4 self-center text-primary-ink" aria-hidden="true" />
+    <section aria-label="Ready to serve" className="max-w-3xl rounded-2xl border border-primary/20 bg-primary/5">
+      <h2 className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-4 pb-1.5 pt-3.5 text-sm font-semibold">
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary-strong text-white">
+          <BellRing className="size-3.5" aria-hidden="true" />
+        </span>
         Ready to serve
         <span className="text-xs font-normal tabular-nums text-muted-foreground">
           {rows.length} {rows.length === 1 ? "table" : "tables"}, {total} {total === 1 ? "dish" : "dishes"}
         </span>
-        <span className="hidden text-xs font-normal text-muted-foreground sm:inline">Longest wait first</span>
+        <span className="hidden text-xs font-normal text-muted-foreground sm:inline">· longest wait first</span>
       </h2>
-      <ul className="grid gap-2 lg:grid-cols-2 min-[1900px]:grid-cols-3">
+      <ul className="px-2">
         {shown.map(({ table, dishes, count, since, cooking }) => {
           const orderId = table.active_order!.id;
           return (
-            <li
-              key={table.id}
-              className="flex items-stretch gap-3 rounded-xl border border-l-4 border-l-primary-strong bg-background py-2.5 pl-4 pr-2.5"
-            >
+            <li key={table.id} className="flex items-center gap-3 border-b border-primary/15 px-2 py-2 last:border-b-0">
               <button
                 type="button"
                 onClick={() => onOpenTable(table.id)}
@@ -95,16 +94,17 @@ export default function ReadyToServe({
                 className="min-w-0 flex-1 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex items-baseline gap-2">
-                  <span className="font-bold">Table {table.table_number}</span>
-                  <span className="text-xs text-muted-foreground">{waited(since, now)}</span>
+                  <span className="font-semibold">Table {table.table_number}</span>
+                  <span className="text-xs tabular-nums text-muted-foreground">{waited(since, now)}</span>
                 </span>
-                <span className="mt-0.5 line-clamp-2 block text-sm text-foreground/80">{dishes}</span>
-                {cooking > 0 && (
-                  <span className="mt-0.5 block text-xs text-muted-foreground">{cooking} more still cooking</span>
-                )}
+                <span className="mt-0.5 line-clamp-2 block text-sm text-foreground/80">
+                  {dishes}
+                  {cooking > 0 && <span className="text-xs text-muted-foreground"> · {cooking} more cooking</span>}
+                </span>
               </button>
               <Button
-                className="min-h-11 shrink-0 self-center bg-primary-strong px-4 text-white hover:bg-copper-800 md:min-h-9"
+                variant="outline"
+                className="min-w-[5.5rem] shrink-0 border-primary/40 bg-background px-4 text-primary-ink shadow-none hover:border-primary-strong hover:bg-primary-strong hover:text-white"
                 disabled={serving === orderId}
                 onClick={() => serve(orderId)}
                 aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}
@@ -115,15 +115,19 @@ export default function ReadyToServe({
           );
         })}
       </ul>
-      {rows.length > FIRST && (
-        <button
-          type="button"
-          onClick={() => setShowAll((v) => !v)}
-          aria-expanded={showAll}
-          className="mt-2 min-h-9 rounded-md px-2 text-sm font-medium text-primary-ink underline-offset-4 hover:underline"
-        >
-          {showAll ? "Show fewer" : `Show all ${rows.length} tables`}
-        </button>
+      {rows.length > FIRST ? (
+        <div className="px-4 pb-3 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            aria-expanded={showAll}
+            className="min-h-9 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline"
+          >
+            {showAll ? "Show fewer" : `Show all ${rows.length} tables`}
+          </button>
+        </div>
+      ) : (
+        <div className="h-2" />
       )}
     </section>
   );
