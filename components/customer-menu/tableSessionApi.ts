@@ -119,6 +119,16 @@ export const takeBackWords = (reason: string | undefined): string =>
   (reason && TAKE_BACK_WORDS[reason]) || explain(reason);
 
 /**
+ * Why the table's first order did not go ahead, said on every phone at the table until the next Send (plan next-party
+ * 3.5). A decline is the restaurant's choice and the guests can simply send again; they are not sent to the counter.
+ */
+export function firstOrderNotice(last: "declined" | "expired" | null | undefined): string | null {
+  if (last === "declined") return "The restaurant didn't accept this order. Check your list and send it again.";
+  if (last === "expired") return "We couldn't confirm your table in time. Send your order again.";
+  return null;
+}
+
+/**
  * Said under the list to a phone that may not press Send (audit F13): who does, and what happens to its dishes.
  * `firstOrder` is the table's first send (the owner then confirms it); after that it is the restaurant's choice.
  */
