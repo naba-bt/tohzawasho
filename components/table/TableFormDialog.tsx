@@ -30,12 +30,16 @@ export function TableFormDialog({
   onSaved: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  // Radix keeps the content mounted while it fades out, and by then the parent has cleared `table`. Keep the table the
+  // dialog was opened with so the wording does not flip from "Edit table T1" to "Add table" mid-fade.
+  const [kept, setKept] = useState(table ?? null);
+  if (open && (table ?? null) !== kept) setKept(table ?? null);
   const restoreFocus = useRestoreFocus();
   return (
     <Dialog open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
       <DialogContent className="max-w-sm rounded-xl p-6" {...restoreFocus}>
         {/* Mounted only while the dialog is open, so the field starts fresh every time */}
-        <TableForm table={table ?? null} onClose={() => onOpenChange(false)} onSaved={onSaved} onBusy={setBusy} />
+        <TableForm table={kept} onClose={() => onOpenChange(false)} onSaved={onSaved} onBusy={setBusy} />
       </DialogContent>
     </Dialog>
   );

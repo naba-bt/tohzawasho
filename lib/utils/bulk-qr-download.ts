@@ -58,8 +58,10 @@ export async function downloadAllQrCards(
   const ready: ZipFile[] = [];
   for (const file of files) {
     if (!file) continue;
-    const count = seen.get(file.name) ?? 0;
-    seen.set(file.name, count + 1);
+    // Windows and macOS treat T1 and t1 as the same file, so compare without case
+    const key = file.name.toLowerCase();
+    const count = seen.get(key) ?? 0;
+    seen.set(key, count + 1);
     ready.push(count === 0 ? file : { ...file, name: file.name.replace(/\.png$/, `-${count + 1}.png`) });
   }
   if (ready.length === 0) return { done: 0, failed };
