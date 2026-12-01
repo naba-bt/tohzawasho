@@ -37,26 +37,32 @@ export default function TableFilters({
   onChange: (next: TableFilter) => void;
 }) {
   return (
-    <div role="group" aria-label="Show tables" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
-      {(Object.keys(LABELS) as TableFilter[]).map((key) => {
-        const count = tables.filter((t) => matchesFilter(t, key)).length;
-        const active = value === key;
-        return (
-          <button
-            key={key}
-            type="button"
-            onClick={() => onChange(key)}
-            aria-pressed={active}
-            className={cn(
-              "inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium transition-colors md:min-h-9",
-              active ? "border-primary-strong bg-primary-strong text-white" : "bg-background text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {LABELS[key]}
-            <span className={cn("tabular-nums text-xs", active ? "text-white/80" : "text-muted-foreground")}>{count}</span>
-          </button>
-        );
-      })}
+    <div className="-mx-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div
+        role="group"
+        aria-label="Show tables"
+        className="inline-flex h-11 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-9"
+      >
+        {(Object.keys(LABELS) as TableFilter[]).map((key) => {
+          const count = tables.filter((t) => matchesFilter(t, key)).length;
+          const active = value === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onChange(key)}
+              aria-pressed={active}
+              className={cn(
+                "flex h-full shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {LABELS[key]}
+              <span className="text-xs tabular-nums opacity-70">{count}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }

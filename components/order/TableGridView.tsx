@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowLeftRight, Circle, Plus } from "lucide-react";
+import { ArrowLeftRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import {
   Dialog,
@@ -134,10 +134,7 @@ export default function TableGridView({
       className="flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border border-border/60 bg-background px-4 py-3"
     >
       <div className="flex items-center justify-between">
-        <span className="flex items-center gap-3 font-bold">
-          <Circle className="h-3 w-3 fill-muted-foreground/40 text-muted-foreground/40" />
-          Table {table.table_number}
-        </span>
+        <span className="font-semibold">Table {table.table_number}</span>
         <span className="text-xs text-muted-foreground">Empty</span>
       </div>
       {!isStationRole(role) ? (
@@ -167,29 +164,23 @@ export default function TableGridView({
         onClick={() => onOpenTableChange(table.id)}
         aria-haspopup="dialog"
         className={cn(
-          "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          // Only a table with something to carry out gets a strong edge; the rest stay quiet.
-          hasReady ? "border-l-4 border-l-primary-strong" : "border-border",
-          selected && "bg-muted/30 shadow-md",
+          "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left shadow-sm transition-[box-shadow,border-color] hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          // A table with something to carry out is tinted; the rest stay plain. The status chips say what.
+          hasReady ? "border-primary/30 bg-primary/[0.04]" : "border-border/60",
+          selected && "border-primary/50 ring-1 ring-primary/30",
         )}
       >
         <span className="flex w-full items-center justify-between gap-3">
-          <span className="flex items-center gap-3 whitespace-nowrap font-bold">
-            <Circle
-              className={cn(
-                "h-3 w-3 shrink-0",
-                hasReady ? "fill-primary-strong text-primary-strong" : "fill-muted-foreground/50 text-muted-foreground/50",
-              )}
-            />
-            Table {table.table_number}
-          </span>
+          <span className="whitespace-nowrap font-semibold">Table {table.table_number}</span>
           {!isStationRole(role) && (
-            <span className="whitespace-nowrap text-sm font-semibold tabular-nums">Nu. {order.total.toFixed(2)}</span>
+            <span className="whitespace-nowrap text-sm font-medium tabular-nums text-muted-foreground">
+              Nu. {order.total.toFixed(2)}
+            </span>
           )}
         </span>
-        <span className="flex w-full items-end justify-between gap-2">
-          <TableStatusPills items={order.items} plain />
-          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">
+        <span className="flex w-full flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
+          <TableStatusPills items={order.items} />
+          <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
             {waited(Date.parse(order.created_at), now)}
           </span>
         </span>
@@ -212,9 +203,11 @@ export default function TableGridView({
             if (members.length === 0) return null;
             return (
               <section key={key} aria-label={title}>
-                <h2 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
+                <h2 className="mb-2.5 flex items-center gap-2 text-sm font-semibold">
                   {title}
-                  <span className="text-xs font-normal tabular-nums text-muted-foreground">{members.length}</span>
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium tabular-nums text-muted-foreground">
+                    {members.length}
+                  </span>
                   {hint && <span className="hidden text-xs font-normal text-muted-foreground sm:inline">{hint}</span>}
                 </h2>
                 {key === "empty" ? (
