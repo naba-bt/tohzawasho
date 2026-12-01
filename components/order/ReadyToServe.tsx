@@ -104,7 +104,7 @@ export default function ReadyToServe({
                 )}
               </button>
               <Button
-                className="min-h-11 shrink-0 self-center bg-primary-strong px-4 text-white hover:bg-copper-800 md:min-h-10"
+                className="min-h-11 shrink-0 self-center bg-primary-strong px-4 text-white hover:bg-copper-800 md:min-h-9"
                 disabled={serving === orderId}
                 onClick={() => serve(orderId)}
                 aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}
