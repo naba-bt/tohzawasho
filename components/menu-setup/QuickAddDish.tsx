@@ -200,7 +200,7 @@ export function QuickAddDish({
         onClick={openDrawer}
         disabled={categories.length === 0}
         title={categories.length === 0 ? "Add a category first" : undefined}
-        className="h-11 gap-1.5 font-medium md:h-10"
+        size="header"
       >
         <Plus className="h-4 w-4" aria-hidden="true" />
         Add dish
