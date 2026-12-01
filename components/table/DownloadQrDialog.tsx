@@ -111,10 +111,10 @@ function Picker({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-base font-semibold">
+        <DialogTitle>
           Download QR cards
         </DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">
+        <DialogDescription>
           Choose the tables you need. The cards come together in one ZIP, ready
           to print.
         </DialogDescription>

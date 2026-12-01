@@ -123,9 +123,9 @@ export function AddRoleButton({
         </Button>
       </DialogTrigger>
 
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Add Staff Account</DialogTitle>
+          <DialogTitle>Add staff account</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-4 pt-2">
