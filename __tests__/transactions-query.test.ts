@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  matchesPaymentSearch,
+  containsPattern,
   parseTransactionsQuery,
   transactionsQueryString,
   zonedDayRange,
@@ -10,7 +10,8 @@ describe("parseTransactionsQuery", () => {
   it("falls back to defaults for missing or invalid values", () => {
     expect(
       parseTransactionsQuery({ page: "-3", bank: "Not A Bank", date: "yesterday", sort: "up" }),
-    ).toEqual({ page: 1, search: "", bank: "all", date: "", sortDir: "desc" });
+    ).toEqual({ page: 1, search: "", bank: "all", type: "all", date: "", sortDir: "desc" });
+    expect(parseTransactionsQuery({ type: "refunds" }).type).toBe("all");
     expect(parseTransactionsQuery({ page: "abc" }).page).toBe(1);
   });
 
@@ -22,13 +23,14 @@ describe("parseTransactionsQuery", () => {
         bank: "Cash",
         date: "2026-10-27",
         sort: "asc",
+        type: "written_off",
       }),
-    ).toEqual({ page: 3, search: "8123", bank: "Cash", date: "2026-10-27", sortDir: "asc" });
+    ).toEqual({ page: 3, search: "8123", bank: "Cash", type: "written_off", date: "2026-10-27", sortDir: "asc" });
   });
 
   it("round-trips through the query string and omits defaults", () => {
     expect(transactionsQueryString(parseTransactionsQuery({}))).toBe("");
-    const query = parseTransactionsQuery({ q: "abc", bank: "Cash", date: "2026-10-27", sort: "asc", page: "2" });
+    const query = parseTransactionsQuery({ q: "abc", bank: "Cash", type: "payments", date: "2026-10-27", sort: "asc", page: "2" });
     expect(parseTransactionsQuery(Object.fromEntries(new URLSearchParams(transactionsQueryString(query))))).toEqual(query);
   });
 });
@@ -42,25 +44,15 @@ describe("zonedDayRange", () => {
   });
 });
 
-describe("matchesPaymentSearch", () => {
-  const row = {
-    journal_number: "JRN-100",
-    phone_number: "17111111",
-    participants_json: [
-      { phone_number: "17222222", journal_number: "JRN-200" },
-      { phone_number: "17333333", journal_number: null },
-    ],
-  };
-
-  it("matches the payment and any payer, ignoring case", () => {
-    expect(matchesPaymentSearch(row, "jrn-100")).toBe(true);
-    expect(matchesPaymentSearch(row, "17333")).toBe(true);
-    expect(matchesPaymentSearch(row, "JRN-200")).toBe(true);
-    expect(matchesPaymentSearch(row, "nothing")).toBe(false);
+describe("containsPattern", () => {
+  it("matches the text anywhere, and nothing at all for an empty search", () => {
+    expect(containsPattern("  jrn-1 ")).toBe("%jrn-1%");
+    expect(containsPattern("   ")).toBeNull();
   });
 
-  it("matches everything when the search is empty", () => {
-    expect(matchesPaymentSearch(row, "  ")).toBe(true);
-    expect(matchesPaymentSearch({}, "x")).toBe(false);
+  it("treats %, _ and a backslash typed by the owner as plain characters", () => {
+    expect(containsPattern("100%")).toBe("%100\\%%");
+    expect(containsPattern("a_b")).toBe("%a\\_b%");
+    expect(containsPattern("a\\b")).toBe("%a\\\\b%");
   });
 });

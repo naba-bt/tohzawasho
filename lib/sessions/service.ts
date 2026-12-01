@@ -299,7 +299,7 @@ export async function writeOffEmptyTab(db: Db, businessId: string, tableId: stri
   if (!reconciled) return;
   await db.query(
     `UPDATE public.orders o
-        SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty',
+        SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty', written_off_amount = 0,
             written_off_by = coalesce($3::uuid, o.written_off_by),
             items = '[]'::jsonb, subtotal = 0, total = 0, updated_at = now()
       WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'
@@ -308,6 +308,16 @@ export async function writeOffEmptyTab(db: Db, businessId: string, tableId: stri
     [businessId, tableId, userId ?? null],
   );
 }
+
+// The dishes on ONE bill by where they are, in portions, as the JSON a write-off keeps (orders.write_off_dishes,
+// migration 039). `o` is the bill's row in the statement this is put into. Held lines (a large order still waiting
+// for the owner) are not on the bill, so they are not counted.
+export const BILL_DISHES_SQL = `(SELECT jsonb_build_object(
+      'waiting', coalesce(sum(i.quantity) FILTER (WHERE i.status = 'pending'), 0),
+      'preparing', coalesce(sum(i.quantity) FILTER (WHERE i.status = 'preparing'), 0),
+      'ready', coalesce(sum(i.quantity) FILTER (WHERE i.status = 'ready'), 0),
+      'served', coalesce(sum(i.quantity) FILTER (WHERE i.status = 'served'), 0))
+    FROM public.order_items i WHERE i.order_id = o.id AND i.business_id = o.business_id)`;
 
 // What an open tab at a table holds right now: its total, and its dishes by where they are (in portions). The
 // owner's write-off dialog shows it, and the write-off records it, because the wipe itself leaves the order at
@@ -1174,8 +1184,9 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
 // A plain close leaves the blocked browsers and the bill as they are. `busy` is a reset that changed
 // nothing because the tab could not be brought up to date just now.
 //
-// A reset throws a bill away, so it records what was thrown away and why: `note` is the owner's reason, and the
-// audit row "table_reset" keeps it with the amount and the dishes on the bill (the order itself ends at Nu. 0).
+// A reset throws a bill away, so it records what was thrown away and why: `note` is the owner's reason. The bill is
+// written off as 'owner' with the amount, the note and the dishes it held before they were cancelled (migration 039;
+// its lines end cancelled, so its own total is Nu. 0), and the audit row "table_reset" keeps the same.
 // What the owner confirmed is bound to the exact bill they were shown: `expectedOrderId` and `expectedSessionId`
 // are that bill and that table session (null for "none yet"), `expectedTotal` its amount. If any differs by now
 // (a new round came in, or a different party's bill took its place) nothing is changed and `changed` says what
@@ -1212,6 +1223,24 @@ export async function closeTableSession(input: {
         cancelledBy: input.userId,
       });
       if (!wiped.ok) return { closed: false, busy: true };
+      // The bill is written off as the owner's loss with what it held before the dishes were cancelled: the amount,
+      // the reason and the dishes (plan next-party 3.6). A bill with nothing on it is cleared at Nu. 0 below instead.
+      if (tab.orderId && tab.total > 0) {
+        await db.query(
+          `UPDATE public.orders
+              SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3, write_off_reason = 'owner',
+                  written_off_amount = $4, write_off_note = $5, write_off_dishes = $6::jsonb, updated_at = now()
+            WHERE id = $1 AND business_id = $2 AND payment_status = 'pending'`,
+          [
+            tab.orderId,
+            input.businessId,
+            input.userId,
+            tab.total,
+            input.note ?? null,
+            JSON.stringify({ waiting: tab.waiting, preparing: tab.preparing, ready: tab.ready, served: tab.served }),
+          ],
+        );
+      }
       await audit(db, {
         businessId: input.businessId,
         sessionId: sessionNow,

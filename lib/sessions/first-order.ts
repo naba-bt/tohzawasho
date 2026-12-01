@@ -16,7 +16,7 @@ import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
 import type { Rates } from "@/lib/sessions/rates";
-import { audit, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, returnFirstOrderToDraft, settleSession } from "@/lib/sessions/service";
+import { audit, BILL_DISHES_SQL, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, returnFirstOrderToDraft, settleSession } from "@/lib/sessions/service";
 
 export type BadLine = { rowId: string; reason: "unavailable" };
 
@@ -407,10 +407,12 @@ export async function decideFirstOrder(
 
     if (input.unpaidTab === "write_off") {
       await db.query(
-        `UPDATE public.orders
+        // What it held is kept on the bill (migration 039): the amount and the dishes. No reason is asked on this card.
+        `UPDATE public.orders o
             SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3,
-                write_off_reason = 'new_party', updated_at = now()
-          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+                write_off_reason = 'new_party', written_off_amount = o.total, write_off_dishes = ${BILL_DISHES_SQL},
+                updated_at = now()
+          WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'`,
         [input.businessId, request.table_id, input.userId],
       );
     }

@@ -3,7 +3,7 @@
 
 import { withTransaction } from "@/lib/db";
 import { cancelSessionLines } from "@/lib/orders/service";
-import { audit, closeSession, lockAndReconcileTableOrders, NOBODY_THERE_MINUTES, writeOffEmptyTab } from "@/lib/sessions/service";
+import { audit, BILL_DISHES_SQL, closeSession, lockAndReconcileTableOrders, NOBODY_THERE_MINUTES, writeOffEmptyTab } from "@/lib/sessions/service";
 import { reconcileOrderForChange } from "@/lib/orders/service";
 
 const BLOCK_HOURS = 24;
@@ -11,15 +11,21 @@ export { NOBODY_THERE_MINUTES };
 
 export type WriteOffResult =
   | { ok: true; tabTotal: number }
-  | { ok: false; reason: "not_found" | "not_open" | "busy" };
+  | { ok: false; reason: "not_found" | "not_open" | "busy" }
+  // the bill is not the amount the owner was shown any more (a round came in, a dish was cancelled): nothing changed
+  | { ok: false; reason: "bill_changed"; tabTotal: number };
 
-// The owner clears an unpaid tab: it becomes 'written_off' (shown as a loss, never as revenue). If a
-// session is still open over it, that session closes too ('unpaid_walkout'). A tab with no live lines
-// is written off as 'empty' at Nu. 0 instead of as a loss.
+// The owner clears an unpaid bill (Orders -> Tables, "Write off"): it becomes 'written_off' (shown as a loss on
+// Transactions, never as revenue) and keeps what it held: the amount, the owner's reason and the dishes (migration 039).
+// Its dishes stay on it as they were; the stations only show unpaid bills, so they leave the kitchen and bar screens.
+// If a session is still open over it, that session closes too ('unpaid_walkout'). A bill with no live lines is cleared
+// as 'empty' at Nu. 0 instead. `expectedTotal` is the amount the owner confirmed: a bill that differs is not touched.
 export async function writeOffTab(input: {
   businessId: string;
   userId: string;
   orderId: string;
+  note?: string | null;
+  expectedTotal?: number;
 }): Promise<WriteOffResult> {
   return withTransaction(async (db): Promise<WriteOffResult> => {
     // Lock the order first (the session comes after it, like payment), and bring it up to date with
@@ -38,6 +44,9 @@ export async function writeOffTab(input: {
       [input.orderId, input.businessId],
     );
     const order = counted.rows[0];
+    if (input.expectedTotal !== undefined && Math.abs(Number(order.total) - input.expectedTotal) > 0.005) {
+      return { ok: false, reason: "bill_changed", tabTotal: Number(order.total) };
+    }
 
     // Close the open session first, so its members are cleared whatever else happens.
     const open = await db.query<{ id: string }>(
@@ -50,11 +59,12 @@ export async function writeOffTab(input: {
       await writeOffEmptyTab(db, input.businessId, order.table_id);
     } else {
       await db.query(
-        `UPDATE public.orders
+        `UPDATE public.orders o
             SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3,
-                write_off_reason = 'owner', updated_at = now()
-          WHERE id = $1 AND business_id = $2 AND payment_status = 'pending'`,
-        [input.orderId, input.businessId, input.userId],
+                write_off_reason = 'owner', written_off_amount = o.total, write_off_note = $4,
+                write_off_dishes = ${BILL_DISHES_SQL}, updated_at = now()
+          WHERE o.id = $1 AND o.business_id = $2 AND o.payment_status = 'pending'`,
+        [input.orderId, input.businessId, input.userId, input.note ?? null],
       );
     }
     return { ok: true, tabTotal: Number(order.total) };
