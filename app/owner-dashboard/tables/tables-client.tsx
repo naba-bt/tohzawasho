@@ -10,7 +10,7 @@ import { getTables } from "@/lib/actions/table/actions";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
 import { Info, Palette, Plus, Search, X, QrCode } from "lucide-react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TablesError } from "@/components/ui/dashboard-error";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
@@ -41,7 +41,6 @@ export default function TablesClient({
   const [error, setError] = useState<string | null>(null);
   const [showNewTable, setShowNewTable] = useState(false);
   const [showQrEditor, setShowQrEditor] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
   const [query, setQuery] = useState("");
   const newTableRef = useRef<HTMLDivElement>(null);
   // table id -> the pending bill total (occupied) or null (free). Empty until it has loaded, and left
@@ -169,20 +168,41 @@ export default function TablesClient({
         actions={
           <>
             {tables.length > 0 ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowHelp(true)}
-                    aria-label="How QR cards work"
-                  >
-                    <Info className="h-4 w-4" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>How QR cards work</TooltipContent>
-              </Tooltip>
+              <DropdownMenu>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:bg-transparent hover:text-primary-ink data-[state=open]:text-primary-ink"
+                        aria-label="How QR cards work"
+                      >
+                        <Info className="size-5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>How QR cards work</TooltipContent>
+                </Tooltip>
+                <DropdownMenuContent align="start" sideOffset={6} className="w-80 p-4">
+                  <p className="mb-3 text-sm font-semibold">How QR cards work</p>
+                  <ol className="space-y-2.5 text-sm text-muted-foreground">
+                    {[
+                      "Choose QR card on a table to open its card",
+                      "Download the card",
+                      "Print it and place it on that table",
+                      "Guests scan it to see your menu and order",
+                    ].map((step, i) => (
+                      <li key={step} className="flex items-start gap-3">
+                        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary-ink">
+                          {i + 1}
+                        </span>
+                        <span className="pt-0.5">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
             {canCustomizeQrCard ? (
               <Button variant="outline" onClick={() => setShowQrEditor(true)}>
@@ -290,29 +310,6 @@ export default function TablesClient({
         </div>
       </div>
 
-      <Dialog open={showHelp} onOpenChange={setShowHelp}>
-        <DialogContent className="max-w-sm rounded-xl p-6">
-          <DialogHeader>
-            <DialogTitle className="text-base font-semibold">How QR cards work</DialogTitle>
-            <DialogDescription className="sr-only">Steps to print a QR card for a table</DialogDescription>
-          </DialogHeader>
-          <ol className="space-y-2.5 text-sm text-muted-foreground">
-            {[
-              "Choose QR card on a table to open its card",
-              "Download the card",
-              "Print it and place it on that table",
-              "Guests scan it to see your menu and order",
-            ].map((step, i) => (
-              <li key={step} className="flex items-start gap-3">
-                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary-ink">
-                  {i + 1}
-                </span>
-                <span className="pt-0.5">{step}</span>
-              </li>
-            ))}
-          </ol>
-        </DialogContent>
-      </Dialog>
       {canCustomizeQrCard ? <QrCardEditor open={showQrEditor} onOpenChange={setShowQrEditor} /> : null}
     </PageShell>
   );
