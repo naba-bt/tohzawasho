@@ -40,15 +40,13 @@ export default {
           900: "#5E3B1E",
           950: "#46290F", // pressed state on copper-900 fills
         },
-        // What a table or a request is doing. Used for state only, always beside a word, never as decoration.
-        // soft = a tinted fill, ink = text on that fill (6.4:1 or better), dot = a small marker (4.5:1 or better on
-        // white; idle's dot is decorative and always has a word beside it), strong = a button fill with white text.
-        // Preparing stays the brand copper (copper-100 with copper-900 text).
+        // Three quiet chip colours that sit beside the brand copper, for what a table is doing. Used only on small
+        // chips, always beside a word: soft = the chip fill, ink = its text (6.5:1 or better), dot = its marker.
+        // Preparing stays the brand copper (copper-100 with copper-900 text). Buttons stay copper.
         status: {
-          ready: { soft: "#E6F0E4", ink: "#2E5E37", dot: "#3F7A49", strong: "#2F6B3A" },
-          pay: { soft: "#DDEFF0", ink: "#1F5C63", dot: "#2A7F8A", strong: "#27707A" },
-          late: { soft: "#F8E1DC", ink: "#8F3023", dot: "#C4503D", strong: "#A8402E" },
-          idle: { soft: "#EEF0F1", ink: "#4B5558", dot: "#9AA3A6", strong: "#5B666A" },
+          ready: { soft: "#E8F1E6", ink: "#2E5E37", dot: "#3F7A49" }, // ready to serve
+          pay: { soft: "#F6ECD2", ink: "#6B4A0E", dot: "#9A6A14" }, // all served, bill next
+          idle: { soft: "#EEF0F1", ink: "#4B5558", dot: "#9AA3A6" }, // not started, served
         },
         screen: "#FBFEF9",
         buttonText: "#FCFAF9",
