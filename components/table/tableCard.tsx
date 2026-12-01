@@ -39,8 +39,8 @@ interface TableCardProps {
   onDelete?: (id: string) => void;
   onUpdate?: () => void;
   /**
-   * What is happening at the table right now: the pending bill total when it is occupied, null when it
-   * is free, undefined while that is not known (not loaded yet, or it could not be loaded).
+   * The pending bill total when the table is occupied, null when it is free, undefined while that is not
+   * known. It is not shown on the card; it is used to warn before deleting a table that is in use.
    */
   occupiedTotal?: number | null;
 }
@@ -273,43 +273,18 @@ export default function TableCard({
   }
 
   const occupied = typeof occupiedTotal === "number";
-  const statusKnown = occupiedTotal !== undefined;
 
   return (
     <>
       <div className="flex flex-col overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm transition-all duration-200 hover:border-primary/40 hover:shadow-md">
-        {/* Card body: the table number (one line even for long names), and what is happening there */}
-        <div className="min-h-[4.25rem] px-3 pb-2 pt-3">
+        {/* Card body: the table number, on one line even for a long name. Whether it is in use is on the Orders page. */}
+        <div className="px-3 pb-2 pt-3">
           <span
             className="block truncate text-base font-semibold leading-tight"
             title={`Table ${tableNumber}`}
           >
             Table {tableNumber}
           </span>
-          {statusKnown && (
-            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs">
-              <span
-                aria-hidden
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  occupied ? "bg-primary" : "bg-gray-300"
-                }`}
-              />
-              <span
-                className={
-                  occupied
-                    ? "font-medium text-primary-ink"
-                    : "text-muted-foreground"
-                }
-              >
-                {occupied ? "Occupied" : "Free"}
-              </span>
-              {occupied && (
-                <span className="text-muted-foreground">
-                  {formatNu(occupiedTotal)}
-                </span>
-              )}
-            </p>
-          )}
         </div>
         {/* Actions: QR card and Edit are labelled; Delete is the trash icon */}
         <div className="mt-auto flex items-center gap-1 border-t border-border/60 p-1.5">
@@ -358,7 +333,9 @@ export default function TableCard({
       <ConfirmDialog
         open={showDeleteConfirm}
         title={`Delete table ${table?.table_number}?`}
-        description="The table is removed and its QR stops working. Past orders are kept."
+        description={`${
+          occupied ? `This table has an open bill of ${formatNu(occupiedTotal)}. ` : ""
+        }The table is removed and its QR stops working. Past orders are kept.`}
         confirmLabel="Delete"
         destructive
         isPending={isPending}
