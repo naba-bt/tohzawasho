@@ -42,7 +42,7 @@ export function PeriodControl({
                 e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" });
               }}
               className={cn(
-                "min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-10 sm:flex-none sm:px-5",
+                "min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-9 sm:flex-none sm:px-5",
                 active ? "bg-primary-strong text-white shadow-sm" : "text-foreground hover:bg-background/70",
               )}
             >

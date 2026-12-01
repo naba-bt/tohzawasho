@@ -287,7 +287,7 @@ export default function LeafletMapModal({
             onChange={(e) => setAddress(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Search for a location"
-            className="h-10 flex-1 rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+            className="h-11 flex-1 rounded-md border border-input md:h-9 bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
           />
           <Button type="button" onClick={handleSearch} disabled={isSearching}>
             {isSearching ? "Searching..." : "Search"}
