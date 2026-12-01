@@ -97,10 +97,10 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
           {answer === "captain_declined"
             ? `${decider} said no. If that was a mistake, ask to join again.`
             : answer === "owner_declined"
-              ? "The restaurant said no. If that was a mistake, ask to join again or ask at the counter."
+              ? "The restaurant said no. If that was a mistake, ask to join again."
               : answer === "removed"
                 ? "You were removed from this order. If that was a mistake, ask to join again."
-                : "Ask to join again. If it keeps failing, please ask at the counter."}
+                : "Nobody answered in time. Ask to join again."}
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>

@@ -4,10 +4,11 @@
 //
 //   send    draft -> awaiting_staff   list rows consumed by a held submission, a first_order request
 //   accept  awaiting_staff -> open    the lines become the table's order; the request is approved
-//   decline awaiting_staff            request declined, the captain's browser blocked for the day;
-//                                     the session closes for good once the owner's undo window passes
-//   undo    (within the window)       the decline is taken back
-//   expiry  awaiting_staff -> draft   no answer in time: the list unlocks, "please ask at the counter"
+//   decline awaiting_staff -> draft   request declined; the list comes back unlocked and the group can send
+//                                     it again (no phone is blocked, plan next-party 3.5, D6)
+//   expiry  awaiting_staff -> draft   no answer in time: the list unlocks the same way
+//   undo_decline                      kept for one release for owner screens of the previous build: it
+//                                     always answers "already_answered" (a decline is no longer undone)
 
 import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
@@ -15,9 +16,7 @@ import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
 import type { Rates } from "@/lib/sessions/rates";
-import { audit, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
-
-const BLOCK_HOURS = 24;
+import { audit, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, returnFirstOrderToDraft, settleSession } from "@/lib/sessions/service";
 
 export type BadLine = { rowId: string; reason: "unavailable" };
 
@@ -251,7 +250,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed" | "busy";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -292,13 +291,10 @@ export async function decideFirstOrder(
 
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; table_id: string; submission_id: string | null;
-      status: string; expired: boolean; decided_at: string | null; undo_over: boolean;
+      status: string; expired: boolean;
     }>(
-      `SELECT r.id, r.session_id, r.device_id, r.table_id, r.submission_id, r.status, (r.expires_at <= now()) AS expired,
-              r.decided_at,
-              (r.decided_at IS NOT NULL AND r.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) <= now()) AS undo_over
+      `SELECT r.id, r.session_id, r.device_id, r.table_id, r.submission_id, r.status, (r.expires_at <= now()) AS expired
          FROM public.table_access_requests r
-         LEFT JOIN public.business_settings bs ON bs.business_id = r.business_id
         WHERE r.id = $1 AND r.business_id = $2 AND r.kind = 'first_order' FOR UPDATE OF r`,
       [input.requestId, input.businessId],
     );
@@ -307,22 +303,9 @@ export async function decideFirstOrder(
     const sessionId = request.session_id;
     const submissionId = request.submission_id;
 
-    if (input.decision === "undo_decline") {
-      if (request.status !== "declined") return { ok: false, reason: "already_answered" };
-      if (request.undo_over) return { ok: false, reason: "undo_over" };
-      // The window is open, so the session has not been closed: put the question back and unblock the captain.
-      await db.query(
-        `UPDATE public.table_access_requests
-            SET status = 'pending', decided_at = NULL, decided_by = NULL,
-                expires_at = greatest(expires_at, now() + interval '30 seconds')
-          WHERE id = $1`,
-        [request.id],
-      );
-      await db.query(`UPDATE public.table_session_devices SET blocked_until = NULL WHERE id = $1`, [request.device_id]);
-      await db.query(`UPDATE public.order_submissions SET status = 'held', decided_at = NULL WHERE id = $1`, [submissionId]);
-      await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "decline_undone" });
-      return { ok: true, decision: "undo_decline" };
-    }
+    // A decline now gives the group its list back at once (below), so there is nothing to take back. An owner
+    // screen of the previous build may still send this; it is told the request was already answered.
+    if (input.decision === "undo_decline") return { ok: false, reason: "already_answered" };
 
     if (request.status === "cancelled") return { ok: false, reason: "session_closed" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
@@ -346,11 +329,11 @@ export async function decideFirstOrder(
         [request.id, input.userId],
       );
       if (!declined.rowCount) return { ok: false, reason: "already_answered" };
-      await db.query(
-        `UPDATE public.table_session_devices SET blocked_until = now() + make_interval(hours => $2) WHERE id = $1`,
-        [request.device_id, BLOCK_HOURS],
-      );
+      // The group gets its list back and may send it again (plan next-party 3.5): the submission is rejected, its rows
+      // return to the list unlocked with their version bumped (an old Send is refused), and the session is a draft
+      // again with the same captain and members. No phone is blocked.
       await db.query(`UPDATE public.order_submissions SET status = 'rejected', decided_at = now(), decided_by = $2 WHERE id = $1`, [submissionId, input.userId]);
+      await returnFirstOrderToDraft(db, sessionId, submissionId);
       await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "first_order_declined" });
       return { ok: true, decision: "decline" };
     }

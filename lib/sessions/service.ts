@@ -103,9 +103,10 @@ export async function closeSession(
 // (plan 7.2). Both are decided where the session is read, like expiry, so nothing depends on a timer:
 //   - the request was not answered within its expiry: the first order is withdrawn, the list is
 //     unlocked with every row back as it was (version bumped, so a stale send is refused) and the
-//     session is a draft again ("please ask at the counter");
-//   - the owner said No and the undo window has passed: the session closes as 'declined' (names
-//     cleared by the close trigger). The owner's undo is handled in first-order.ts.
+//     session is a draft again, so the group can send it again;
+//   - a session the PREVIOUS build declined (it stayed awaiting_staff with a declined request until the
+//     owner's undo window passed) still closes as 'declined'. A decline by this build returns the
+//     session to a draft at once (first-order.ts), so it never waits here. Remove after one release.
 export async function settleSession(db: Db, sessionId: string): Promise<void> {
   const { rows } = await db.query<{
     req_id: string | null;
@@ -920,6 +921,9 @@ export type MemberView =
       members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
       // join requests only the captain's own phone sees (names are for the people at the table)
       joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
+      // While the table is a draft again: why its last first order did not go ahead (the owner declined it, or
+      // nobody answered in time), so every phone can say so until the next Send. Null otherwise.
+      lastFirstOrder: "declined" | "expired" | null;
     }
   // Staff moved this phone's party to another table while it was looking at this one: where it is now, and that
   // table's own QR token so the page can open it. Only ever said to a phone that really is part of the party.
@@ -1027,6 +1031,16 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
         [device.session_id],
       )
     : { rows: [] };
+  // The newest first order of a draft: a draft whose last one was declined or ran out says so (plan next-party 3.5).
+  const lastFirst =
+    session.status === "draft"
+      ? await pool.query<{ status: string }>(
+          `SELECT status FROM public.table_access_requests
+            WHERE session_id = $1 AND kind = 'first_order' ORDER BY created_at DESC LIMIT 1`,
+          [device.session_id],
+        )
+      : { rows: [] as Array<{ status: string }> };
+  const lastStatus = lastFirst.rows[0]?.status;
   return {
     state: "member",
     status: session.status,
@@ -1040,6 +1054,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
       nickname: r.nickname,
       askedAt: r.created_at,
     })),
+    lastFirstOrder: lastStatus === "declined" || lastStatus === "expired" ? lastStatus : null,
   };
 }
 

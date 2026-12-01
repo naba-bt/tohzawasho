@@ -17,6 +17,7 @@ import { priceSummary } from "./price";
 import {
   callApi as requestApi,
   explain,
+  firstOrderNotice,
   isAtTable,
   resumeHere,
   takeBackWords,
@@ -133,7 +134,7 @@ export function useSharedOrder(
       if (after.view.status === "open") {
         toast(`Table ${after.view.tableNumber} is open and your order was sent.`, { duration: 6000 });
       } else if (after.view.status === "draft") {
-        toast("We could not confirm your table. Please ask the owner.", { duration: 8000 });
+        toast(firstOrderNotice(after.view.lastFirstOrder) ?? firstOrderNotice("expired")!, { duration: 8000 });
       }
     }
     if (pending.current) {
@@ -545,6 +546,8 @@ export function useSharedOrder(
             return dish ? { image: dish.image, kind: dish.kind === "drink" ? "drink" : "food", sized: dish.sizes.length > 1 } : null;
           },
           canSend: member.you.canSend,
+          // Why the last first order did not go ahead, shown on the list until the next Send (plan next-party 3.5).
+          notice: member.status === "draft" ? firstOrderNotice(member.lastFirstOrder) : null,
           sending,
           sendError,
           sendChoice,
