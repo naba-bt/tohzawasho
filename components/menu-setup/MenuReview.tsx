@@ -500,7 +500,7 @@ export default function MenuReview({
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-4 border-t">
+              <div className="flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
                 <Button
                   variant="outline"
                   onClick={() => setEditingItem(null)}
