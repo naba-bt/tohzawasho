@@ -255,7 +255,7 @@ export default function TableGridView({
           {open?.active_order && (
             <>
               <DialogHeader className="pr-8 text-left">
-                <DialogTitle className="flex items-center gap-2 text-lg">
+                <DialogTitle className="flex items-center gap-2">
                   Table {open.table_number}
                   {!isStationRole(role) && (
                     <button
