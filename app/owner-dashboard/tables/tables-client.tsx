@@ -172,8 +172,9 @@ export default function TablesClient({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="icon"
+                    className="text-muted-foreground hover:text-foreground"
                     onClick={() => setShowHelp(true)}
                     aria-label="How QR cards work"
                   >
