@@ -12,7 +12,7 @@ import { Download, Info, Palette, Plus, Search, X, QrCode } from "lucide-react";
 import { TableFormDialog } from "@/components/table/TableFormDialog";
 import { DownloadQrDialog } from "@/components/table/DownloadQrDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TablesError } from "@/components/ui/dashboard-error";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
@@ -162,10 +162,10 @@ export default function TablesClient({
         actions={
           <>
             {tables.length > 0 ? (
-              <DropdownMenu>
+              <Popover>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <DropdownMenuTrigger asChild>
+                    <PopoverTrigger asChild>
                       <Button
                         variant="ghost"
                         size="icon"
@@ -174,11 +174,11 @@ export default function TablesClient({
                       >
                         <Info className="size-5" />
                       </Button>
-                    </DropdownMenuTrigger>
+                    </PopoverTrigger>
                   </TooltipTrigger>
                   <TooltipContent>How QR cards work</TooltipContent>
                 </Tooltip>
-                <DropdownMenuContent align="start" sideOffset={6} className="w-80 p-4">
+                <PopoverContent align="start" sideOffset={6} className="w-80 p-4">
                   <p className="mb-3 text-sm font-semibold">How QR cards work</p>
                   <ol className="space-y-2.5 text-sm text-muted-foreground">
                     {[
@@ -195,8 +195,8 @@ export default function TablesClient({
                       </li>
                     ))}
                   </ol>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                </PopoverContent>
+              </Popover>
             ) : null}
             {canCustomizeQrCard ? (
               <Button variant="outline" size="header" onClick={() => setShowQrEditor(true)}>
