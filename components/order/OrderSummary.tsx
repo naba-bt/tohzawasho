@@ -101,16 +101,16 @@ export default function OrderSummary({
           <div
             key={item.line_id ?? `${item.menu_item_id}-${item.size_id}-${idx}`}
             className={cn(
-              "flex flex-col gap-1 text-sm rounded-md transition-colors",
+              "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm rounded-md transition-colors",
               // Highlight "ready" rows for waiter — jumps out visually when scanning
               role === "waiter" && item.status === "ready"
                 ? "bg-blue-50 dark:bg-blue-900/20 -mx-2 px-2 py-1"
                 : "",
             )}
           >
-            {/* Row 1: name + status (the owner picks any status; kitchen and waiter get their one action button) */}
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground min-w-0">
+            {/* The name, then the status (the owner picks any status; kitchen and waiter get their one action button).
+                On a phone the name takes the full width and the status sits on the line below, beside the price. */}
+            <span className="col-span-2 min-w-0 text-muted-foreground sm:col-span-1">
                 {quantity}
                 {" \u00d7 "}
                 <span className="font-medium text-foreground">
@@ -121,9 +121,10 @@ export default function OrderSummary({
                     ({item.size_name})
                   </span>
                 )}
-              </span>
+            </span>
 
-              {/* Status — the owner picks any of the four; kitchen and bar staff move theirs on their own screens too */}
+            {/* Status: beside the name on a computer, under it on a phone */}
+            <div className="col-start-2 row-start-2 justify-self-end sm:row-start-1">
               <ItemStatusDropdown
                 orderId={order.id}
                 lineId={item.line_id}
@@ -137,9 +138,9 @@ export default function OrderSummary({
               />
             </div>
 
-            {/* Row 2: price below item name — owner only */}
+            {/* Price below the name: owner only */}
             {isOwner && (
-              <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
+              <span className="col-start-1 row-start-2 text-xs font-medium text-muted-foreground tabular-nums">
                 = Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
             )}
