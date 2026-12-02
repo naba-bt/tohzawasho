@@ -1,3 +1,4 @@
+import type { CombinationSize } from "@/lib/analytics/combinations";
 import type {
   ItemCombinationAnalytics,
   MenuItemAnalytics,
@@ -24,4 +25,6 @@ export type LoadedAnalytics = {
   };
   peakHours: PeakHoursAnalytics[];
   combinations: ItemCombinationAnalytics[];
+  /** How many dishes each combination holds: the size this response was loaded for. */
+  combinationSize: CombinationSize;
 };
