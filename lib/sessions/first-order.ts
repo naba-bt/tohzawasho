@@ -55,7 +55,7 @@ export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string;
     )
     .digest("hex");
 
-// The captain's one Send of a new table. Names the exact rows and versions the captain reviewed; takes
+// The table's one first Send (anyone at the table, D20). Names the exact rows and versions the captain reviewed; takes
 // them in one statement and refuses all of it if any row changed or was already taken.
 // `rows[].unitPrice` and `rates`: what the guest was shown (audit F06); a send whose prices or rates are different now is
 // refused with "price_changed". Left out by a page from before this, they are not checked.
@@ -84,7 +84,7 @@ export async function sendFirstOrder(input: {
 
     // the kill switches (7.11); a retry of a send that already happened still gets its first answer
     if (!previous.rows[0] && !(await customerOrderingOn(db, member.session.businessId))) return { ok: false, reason: "not_available" };
-    if (member.device.role !== "captain") return { ok: false, reason: "not_captain" };
+    // anyone at the table may send the first order (plan next-party 3.9, D20); resolveMember returns only those
     if (member.session.status === "awaiting_staff" && !previous.rows[0]) return { ok: false, reason: "already_waiting" };
     if (member.session.status === "open" && !previous.rows[0]) return { ok: false, reason: "table_open" };
 

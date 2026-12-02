@@ -103,7 +103,7 @@ suite("who is at the table (real database)", () => {
     const r = await sessions.decideJoinRequest({
       requestId,
       decision,
-      by: by === "owner" ? { kind: "owner", ...owner } : { kind: "captain", cookieToken: captainToken! },
+      by: by === "owner" ? { kind: "owner", ...owner } : { kind: "guest", cookieToken: captainToken! },
     });
     if (!r.ok) throw new Error(r.reason);
   };
@@ -217,9 +217,69 @@ suite("who is at the table (real database)", () => {
       await allow(again.requestId, "captain", captain.token);
 
       const list = (await basket.readBasket(again.token))!;
-      expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, mine: true, addedBy: { guestNumber: 3, nickname: "Sonam" } })]);
+      expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, mine: true, addedBy: { guestNumber: 3, nickname: "Sonam", left: false } })]);
       expect((await db.query(`SELECT count(*)::int AS n FROM public.basket_items WHERE device_id = $1`, [sonam.deviceId])).rows[0].n).toBe(0);
       expect(await basket.updateBasketRow({ cookieToken: again.token, rowId: list.rows[0].id, delta: 1 })).toMatchObject({ ok: true, quantity: 3 });
+    });
+  });
+
+  // Owner 2026-12-02 (plan next-party 3.9): a removed guest's dishes keep their name while the table is open, so nobody
+  // can say an anonymous "Guest 3" ordered them; names are still deleted when the table closes.
+  describe("the dishes of someone no longer at the table", () => {
+    it("keep their name, marked as left, also after they ask again; and no name is left once the table closes", async () => {
+      const rounds = await import("@/lib/sessions/rounds");
+      const tableOrder = await import("@/lib/sessions/table-order");
+      const captain = await start("Pema");
+      const firstOrder = await sent(captain.token);
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      const sonam = await ask("Sonam");
+      await allow(sonam.requestId, "captain", captain.token);
+      // Sonam sends a round of her own
+      const added = await basket.addToBasket({ cookieToken: sonam.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 });
+      if (!added.ok) throw new Error(added.reason);
+      const rows = (await basket.readBasket(sonam.token))!.rows.filter((r) => r.mine).map((r) => ({ id: r.id, version: r.version }));
+      const round = await rounds.sendRound({ cookieToken: sonam.token, rows, clientRequestId: "round-key-0009" });
+      if (!round.ok) throw new Error(round.reason);
+      const sonamsLine = async () => {
+        const view = (await tableOrder.readTableOrder(captain.token))!;
+        return view.rounds.flatMap((r) => r.lines).find((l) => l.addedBy?.guestNumber === 2)?.addedBy;
+      };
+      expect(await sonamsLine()).toEqual({ guestNumber: 2, nickname: "Sonam", left: false });
+
+      // removed: her sent dish is still hers, marked as left
+      const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sonamsLine()).toEqual({ guestNumber: 2, nickname: "Sonam", left: true });
+      // the owner's card lists her under "Left the table", with when
+      let table = only((await people()).sessions);
+      expect(table.left).toEqual([{ guest_number: 2, name: "Sonam", left_at: expect.any(String) }]);
+      expect(table.guests.map((g) => g.name)).toEqual(["Pema"]);
+      // she asks again (her old record is retired): still "Sonam", never an anonymous Guest 2
+      const again = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: sonam.token });
+      if (!again.ok) throw new Error(again.reason);
+      expect(await device(sonam.deviceId)).toMatchObject({ role: "removed", nickname: "Sonam" });
+      expect(await sonamsLine()).toEqual({ guestNumber: 2, nickname: "Sonam", left: true });
+      // and on the owner's card she is waiting to join now, not listed twice
+      table = only((await people()).sessions);
+      expect(table.left).toEqual([]);
+      expect(table.waiting.map((w) => w.name)).toEqual(["Sonam"]);
+      // told No this time: she is listed as having left again (her removed record, with when), not forgotten
+      expect((await sessions.decideJoinRequest({ requestId: again.requestId, decision: "decline", by: { kind: "guest", cookieToken: captain.token } })).ok).toBe(true);
+      table = only((await people()).sessions);
+      expect(table.left).toEqual([{ guest_number: 2, name: "Sonam", left_at: expect.any(String) }]);
+      expect(table.waiting).toEqual([]);
+      // asks once more and is let in: back at the table, so no longer listed as having left
+      const third = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: again.token });
+      if (!third.ok) throw new Error(third.reason);
+      await allow(third.requestId, "captain", captain.token);
+      table = only((await people()).sessions);
+      expect(table.left).toEqual([]);
+      expect(table.guests.map((g) => g.name)).toEqual(["Pema", "Sonam"]);
+
+      // the table closes: every name is deleted, the retired record's too
+      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+      expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rows[0].n).toBe(0);
     });
   });
 
@@ -256,7 +316,7 @@ suite("who is at the table (real database)", () => {
       if (!again.ok) throw new Error(again.reason);
       await allow(again.requestId, "captain", captain.token);
       const list = (await basket.readBasket(again.token))!;
-      expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, mine: true, addedBy: { guestNumber: 3, nickname: "Sonam" } })]);
+      expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, mine: true, addedBy: { guestNumber: 3, nickname: "Sonam", left: false } })]);
     });
   });
 

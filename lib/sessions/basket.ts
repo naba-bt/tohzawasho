@@ -217,11 +217,11 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
   const { rows } = await pool.query<{
     id: string; version: number; menu_item_id: string; size_id: string; item_name: string; size_name: string;
     unit_price: number; quantity: number; note: string | null; guest_number: number; nickname: string | null;
-    device_id: string; available: boolean;
+    device_id: string; role: string; available: boolean;
   }>(
     `SELECT b.id, b.version, b.menu_item_id, b.size_id, coalesce(mi.name, '?') AS item_name,
             coalesce(sz.size_name, '?') AS size_name, coalesce(sz.price, 0) AS unit_price, b.quantity, b.note,
-            d.guest_number, d.nickname, b.device_id,
+            d.guest_number, d.nickname, b.device_id, d.role,
             (mi.id IS NOT NULL AND sz.id IS NOT NULL AND coalesce(mi.is_available, true) AND NOT coalesce(mi.is_hidden, false) AND coalesce(mc.is_active, true)) AS available
        FROM public.basket_items b
        JOIN public.table_session_devices d ON d.id = b.device_id
@@ -249,7 +249,8 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       unitPrice: Number(r.unit_price),
       quantity: r.quantity,
       note: r.note,
-      addedBy: { guestNumber: r.guest_number, nickname: r.nickname },
+      // left: that phone is no longer at the table (removed), so the screen says "Sonam (left the table)"
+      addedBy: { guestNumber: r.guest_number, nickname: r.nickname, left: r.role !== "captain" && r.role !== "member" },
       mine: r.device_id === member.device.id,
       canEdit: !locked && (r.device_id === member.device.id || member.device.role === "captain"),
       available: r.available,

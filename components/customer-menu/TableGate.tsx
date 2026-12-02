@@ -63,13 +63,15 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
     body = (
       <>
         <p className="mt-1 text-sm text-stone-600">
+          {/* anyone already at the table can let them in (plan next-party 3.9) */}
           {captain
-            ? `${captain} started this order. Ask to join and ${captain} will let you in; your dishes go on the same list.`
-            : "Ask to join. The person who started it will let you in, and your dishes go on the same list."}
+            ? `${captain} started this order. Ask to join and someone at the table will let you in; your dishes go on the same list.`
+            : "Ask to join. Someone at the table will let you in, and your dishes go on the same list."}
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
-          {captain ? `Ask to join ${captain}` : "Ask to join"}
+          {/* the name says which group this is (a friend recognises it), not who decides: anyone there lets them in */}
+          {captain ? `Ask to join ${captain}'s table` : "Ask to join"}
         </button>
       </>
     );
@@ -80,7 +82,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         <p className="mt-1 text-sm text-stone-600">
           {resumeWaiting
             ? "Your table opens as soon as they answer. If it takes long, please ask at the counter."
-            : `Waiting for ${captain ?? "the person who started this order"} to let you in. Your dish will be added once you are in.`}
+            : "Waiting for someone at the table to let you in. Your dish will be added once you are in."}
         </p>
         {visitor && <p className="mt-3 text-sm font-semibold text-text">You are Guest {visitor.guestNumber}</p>}
         <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-3`}>
@@ -106,7 +108,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
-          {captain ? `Ask to join ${captain} again` : "Ask to join again"}
+          {captain ? `Ask to join ${captain}'s table again` : "Ask to join again"}
         </button>
         <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-1`}>
           Not now

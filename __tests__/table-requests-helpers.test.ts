@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedAgo, blockedLeftText, clockTime, endsIn, guestLabel, guestLines, pendingCount, waitingLine } from "@/components/requests/helpers";
+import { askedAgo, blockedLeftText, clockTime, endsIn, guestLabel, guestLines, leftLines, pendingCount, waitingLines } from "@/components/requests/helpers";
 import { nameNoticeFrom } from "@/lib/sessions/name-notice";
 import type { SessionBoard } from "@/lib/actions/session/actions";
 
@@ -66,8 +66,8 @@ describe("who is at the table", () => {
       title: "Pema",
       detail: "Guest 1 · started the order 3:28 pm",
     });
-    // given the table, or back from an idle table: not the one who started it
-    expect(guestLines(guest({ is_captain: true, joined_at: at("15:35") }), now).detail).toBe("Guest 2 · captain since 3:35 pm");
+    // given the table, or back from an idle table: not the one who started it, so "joined" (the badge says Captain)
+    expect(guestLines(guest({ is_captain: true, joined_at: at("15:35") }), now).detail).toBe("Guest 2 · joined 3:35 pm");
   });
 
   it("shows a guest whose name may not be shown as 'Guest 2', with no time when there is none", () => {
@@ -76,8 +76,13 @@ describe("who is at the table", () => {
   });
 
   it("says who is waiting and since when", () => {
-    expect(waitingLine({ guest_number: 4, name: "Sonam", asked_at: new Date(now - 2 * 60_000).toISOString() }, now)).toBe("Sonam · Guest 4 · asked 2 min ago");
-    expect(waitingLine({ guest_number: 4, name: null, asked_at: new Date(now - 5_000).toISOString() }, now)).toBe("Guest 4 · asked just now");
+    expect(waitingLines({ guest_number: 4, name: "Sonam", asked_at: new Date(now - 2 * 60_000).toISOString() }, now)).toEqual({ title: "Sonam", detail: "Guest 4 · asked 2 min ago" });
+    expect(waitingLines({ guest_number: 4, name: null, asked_at: new Date(now - 5_000).toISOString() }, now)).toEqual({ title: "Guest 4", detail: "asked just now" });
+  });
+
+  it("lists someone who was removed with when, so the owner still knows whose dishes they are", () => {
+    expect(leftLines({ guest_number: 3, name: "Sonam", left_at: at("15:30") }, now)).toEqual({ title: "Sonam", detail: "Guest 3 · removed 3:30 pm" });
+    expect(leftLines({ guest_number: 3, name: null, left_at: at("15:30") }, now)).toEqual({ title: "Guest 3", detail: "removed 3:30 pm" });
   });
 
   it("names a guest in the owner's questions only when there is a name to show", () => {

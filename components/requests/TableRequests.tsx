@@ -35,7 +35,7 @@ import { useStaffAlerts } from "@/components/staff/StaffAlerts";
 import { formatElapsed } from "@/lib/utils/ticket-age";
 import { money } from "@/lib/utils/write-off";
 import type { StaffSession } from "@/lib/sessions/service";
-import { askedAgo, blockedLeftText, endsIn, guestLabel, guestLines, pendingCount, waitingLine } from "./helpers";
+import { askedAgo, blockedLeftText, endsIn, guestLabel, guestLines, leftLines, pendingCount, waitingLines } from "./helpers";
 
 const REFRESH_MS = 15_000;
 
@@ -347,19 +347,6 @@ export default function TableRequests({
                   >
                     Allow
                   </Primary>
-                  <Secondary
-                    disabled={busy === card.request_id}
-                    onClick={() =>
-                      setConfirm({
-                        title: `Give Table ${card.table_number} to ${asking(card.request_id)?.name ?? `guest ${card.guest_number}`}?`,
-                        description: "This phone takes over ordering for the table. Use it when the person who started it has left.",
-                        label: "Give the table",
-                        run: () => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "give_table" }), `Table ${card.table_number}: handed to guest ${card.guest_number}`),
-                      })
-                    }
-                  >
-                    Give the table
-                  </Secondary>
                 </Buttons>
                 <Decline
                   disabled={busy === card.request_id}
@@ -433,18 +420,18 @@ export default function TableRequests({
                   );
                 })}
               </ul>
-              {(board?.people?.sessions[s.session_id]?.waiting.length ?? 0) > 0 && (
-                <div className="mb-2 border-t pt-2">
-                  <p className="mb-0.5 text-xs font-medium text-gray-500">Waiting to join</p>
-                  <ul>
-                    {board!.people.sessions[s.session_id].waiting.map((w) => (
-                      <li key={w.guest_number} className="truncate py-0.5 text-sm text-gray-700" title={waitingLine(w, now)}>
-                        {waitingLine(w, now)}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+              {/* removed from the table: their dishes are still on the bill, so the owner still sees who they were */}
+              {/* Who is waiting, and who was removed (their dishes are still on the bill, so the owner still sees who
+                  they were): laid out like the guests above, a small label, then each name with a small grey line */}
+              <PeopleSection
+                label="Waiting to join"
+                people={(board?.people?.sessions[s.session_id]?.waiting ?? []).map((w) => ({ key: w.guest_number, ...waitingLines(w, now) }))}
+              />
+              <PeopleSection
+                label="Left the table"
+                muted
+                people={(board?.people?.sessions[s.session_id]?.left ?? []).map((l) => ({ key: l.guest_number, ...leftLines(l, now) }))}
+              />
               <div className="flex flex-wrap gap-2">
                 {s.can_check_nobody && (
                   <Secondary
@@ -591,6 +578,27 @@ function Card({
   );
 }
 
+// A small section of the table card ("Waiting to join", "Left the table"): the label, then each person as the guests
+// above are shown, the name and under it a small grey line. `muted`: they are not at the table.
+function PeopleSection({ label, people, muted = false }: { label: string; people: Array<{ key: number; title: string; detail: string }>; muted?: boolean }) {
+  if (people.length === 0) return null;
+  return (
+    <div className="mb-2 border-t pt-2">
+      <p className="text-xs font-medium text-gray-500">{label}</p>
+      <ul>
+        {people.map((p) => (
+          <li key={p.key} className="py-1.5">
+            <p className={`truncate text-sm ${muted ? "text-gray-500" : "font-medium text-gray-900"}`} title={p.title}>
+              {p.title}
+            </p>
+            <p className="text-xs text-gray-500">{p.detail}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 // "From Karma's group (2 guests)" on a first order, when the owner may see the name.
 function FromGroup({ who }: { who: { name: string | null; group_size: number } | undefined }) {
   if (!who?.name) return null;
@@ -618,10 +626,10 @@ function JoinAsk({ who, guestNumber }: { who: { name: string | null; captain_nam
       {captain ? (
         <>
           {" "}
-          <span className="font-medium text-gray-900">{captain}</span>&rsquo;s table. {captain} has not answered.
+          <span className="font-medium text-gray-900">{captain}</span>&rsquo;s table. Nobody at the table has answered.
         </>
       ) : (
-        <> and the person ordering has not answered.</>
+        <> and nobody at the table has answered.</>
       )}
     </p>
   );

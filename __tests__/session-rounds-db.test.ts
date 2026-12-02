@@ -128,7 +128,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
   async function guest(captainToken: string, nickname = "Dorji") {
     const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
     if (!joined.ok) throw new Error(joined.reason);
-    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "captain", cookieToken: captainToken } });
+    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "guest", cookieToken: captainToken } });
     if (!decided.ok) throw new Error(decided.reason);
     return joined;
   }
