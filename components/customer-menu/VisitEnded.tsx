@@ -25,7 +25,7 @@ export function VisitEnded({
     if (left.current) return;
     left.current = true;
     const store = browserTabStore();
-    saveLeftNote(store, { tableNumber }); // the restaurant's menu says once that the visit ended
+    saveLeftNote(store, { tableNumber, businessId }); // this restaurant's menu says once that the visit ended
     forgetVisit(store);
     window.location.replace(restaurantMenuPath(businessId));
   };

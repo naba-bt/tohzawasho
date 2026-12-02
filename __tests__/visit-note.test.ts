@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   forgetLeftNote,
   forgetVisit,
+  leftNoteFor,
   loadLeftNote,
   loadVisit,
   restaurantMenuPath,
@@ -63,9 +64,20 @@ describe("the tab's storage", () => {
 
   it("keeps the 'your visit has ended' note for the restaurant's menu until it is closed", () => {
     const store = memoryStore();
-    saveLeftNote(store, { tableNumber: "4" });
-    expect(loadLeftNote(store)).toEqual({ tableNumber: "4" });
+    saveLeftNote(store, { tableNumber: "4", businessId: "biz-a" });
+    expect(loadLeftNote(store)).toEqual({ tableNumber: "4", businessId: "biz-a" });
     forgetLeftNote(store);
+    expect(loadLeftNote(store)).toBeNull();
+  });
+
+  it("shows the note only on the menu of the restaurant whose table the tab left (review of #170)", () => {
+    const note = { tableNumber: "4", businessId: "biz-a" };
+    expect(leftNoteFor(note, "biz-a")).toEqual(note);
+    expect(leftNoteFor(note, "biz-b")).toBeNull(); // the same tab opening another restaurant's menu later
+    expect(leftNoteFor(null, "biz-a")).toBeNull();
+    // a note saved before it carried the restaurant is not shown anywhere
+    const store = memoryStore();
+    store.setItem("tzs-visit-ended", JSON.stringify({ tableNumber: "4" }));
     expect(loadLeftNote(store)).toBeNull();
   });
 

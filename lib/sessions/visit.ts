@@ -8,6 +8,7 @@
 
 import { pool } from "@/lib/db";
 import type { CloseReason } from "@/lib/sessions/service";
+import { isUuid } from "@/lib/utils/uuid";
 
 // The closes after which the group is gone. Not "idle" (the group may still be sitting there and can ask to continue
 // its tab), "draft_ended" or "empty_timeout" (nothing was served), or "declined" (the group gets its list back).
@@ -22,7 +23,6 @@ export const VISIT_ENDING_REASONS: readonly CloseReason[] = [
 
 export type RecordedVisitAnswer = { ended: true; businessId: string; tableNumber: string };
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Whether the visit a tab recorded is over, for the table whose page the tab is on. Only a visit of the same restaurant
@@ -31,7 +31,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * window: a tab reopened days later still leaves.
  */
 export async function readRecordedVisit(visitId: string | null | undefined, scopeTableId: string | null | undefined): Promise<RecordedVisitAnswer | null> {
-  if (!visitId || !scopeTableId || !UUID.test(visitId) || !UUID.test(scopeTableId)) return null;
+  if (!isUuid(visitId) || !isUuid(scopeTableId)) return null;
   const { rows } = await pool.query<{ business_id: string; table_number: string }>(
     `SELECT s.business_id, coalesce(t.table_number, '?') AS table_number
        FROM public.table_sessions s

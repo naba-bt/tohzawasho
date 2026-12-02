@@ -365,6 +365,13 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 - `getPublicMenuData` checks the table first again, so a QR of a switched-off or deleted table fails without loading the menu. An unknown restaurant is still "Restaurant not found".
 - Once a tab learns its visit ended, nothing more is sent from it: every call to the table refuses itself ("visit_ended"), including a tap just before the thank-you covers the screen and a change still waiting its turn. The server would refuse it anyway, since the session is closed.
 - The owner's Close confirmation says that the guests' phones leave the table, and that to order again they scan the QR and the owner accepts again. That warns against an accidental Close.
+- **Only a real "not found" is a 404.** The restaurant's menu page and a table's page call `notFound()` only for "Restaurant not found" or "Table not found or inactive" (`lib/menu/not-found.ts`). Any other failure, such as a database timeout, is thrown: Next then keeps the last good page and retries on the next request, instead of keeping a 404 for 15 minutes. The menu reads use `maybeSingle()`, so a database error is passed on as itself and never read as "not found".
+- **A failed recorded-visit check does not fail the read.** The tab is answered as if it had recorded nothing, and the next read asks again.
+- **The "visit ended" note carries the restaurant id.** It is shown only on that restaurant's menu.
+- **Once the visit ended, only the thank-you is open.** The order sheet, dish sheet, category sheet, status bar and Call waiter are closed.
+- **Table rows are never deleted.** "Delete" archives a table and Replace QR gives the same row a new token, so a tab on a replaced or archived table still learns its visit ended. If a row ever were deleted, its sessions would be deleted with it (ON DELETE CASCADE).
+- Restaurant ids, visit ids and table ids from requests are checked with one shared `isUuid` (`lib/utils/uuid.ts`). The restaurant's menu page checks that the restaurant exists first, like the sold-out endpoint.
+- **Not changed here:** `resolveTableToken` still turns a database error into "no such table", so a table's page can still cache a 404 after a database error while looking up the QR token. It is used in several places, so it is left for a follow-up.
 
 ---
 

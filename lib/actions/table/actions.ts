@@ -19,6 +19,9 @@ import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { query } from "@/lib/db";
+import { isKnownRestaurant } from "@/lib/menu/availability";
+import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
+import { isUuid } from "@/lib/utils/uuid";
 import { sanitizeQrCardStyle, type QrCardStyle } from "@/lib/qr-card/style";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
@@ -489,7 +492,7 @@ export async function getPublicMenuDataByToken(
   token: string,
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
   const ids = await resolveTableToken(token);
-  if (!ids) return { success: false, error: "Table not found or inactive" };
+  if (!ids) return { success: false, error: TABLE_NOT_FOUND };
   return getPublicMenuData(ids.businessId, ids.tableId);
 }
 
@@ -581,14 +584,13 @@ async function buildRestaurantMenu(businessId: string): Promise<Omit<PublicMenuD
       `,
       )
       .eq("id", businessId)
-      .single();
+      .maybeSingle();
 
     // Failures throw instead of returning, so unstable_cache never stores them
-    // (a QR scanned before a table exists must not get a cached "not found").
-    if (businessError || !businessData) {
-      console.error("Business data fetch error:", businessError);
-      throw new Error("Restaurant not found");
-    }
+    // (a QR scanned before a table exists must not get a cached "not found"). A database error is thrown as itself,
+    // never as "Restaurant not found": only that one becomes a 404 page (lib/menu/not-found.ts).
+    if (businessError) throw businessError;
+    if (!businessData) throw new Error(RESTAURANT_NOT_FOUND);
 
     // Get business name from user_profiles using the user_id
     const { data: userProfileData, error: profileError } = await supabase
@@ -745,12 +747,19 @@ export async function getPublicMenuData(
         .eq("id", tableId)
         .eq("business_id", businessId)
         .eq("is_active", true)
-        .single();
+        .maybeSingle();
 
-      if (tableError || !tableData) {
+      // A database error is itself, never "not found" (a 404 page would be kept for 15 minutes).
+      if (tableError) throw tableError;
+      if (!tableData) {
         // No table here: say which is missing. An unknown restaurant is still "Restaurant not found".
-        const { data: restaurant } = await supabase.from("business_information").select("id").eq("id", businessId).single();
-        throw new Error(restaurant ? "Table not found or inactive" : "Restaurant not found");
+        const { data: restaurant, error: restaurantError } = await supabase
+          .from("business_information")
+          .select("id")
+          .eq("id", businessId)
+          .maybeSingle();
+        if (restaurantError) throw restaurantError;
+        throw new Error(restaurant ? TABLE_NOT_FOUND : RESTAURANT_NOT_FOUND);
       }
 
       const menu = await buildRestaurantMenu(businessId);
@@ -782,14 +791,15 @@ export async function getPublicMenuData(
 export async function getPublicRestaurantMenu(
   businessId: string,
 ): Promise<{ success: boolean; data?: Omit<PublicMenuData, "table">; error?: string }> {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(businessId)) {
-    return { success: false, error: "Restaurant not found" };
-  }
+  if (!isUuid(businessId)) return { success: false, error: RESTAURANT_NOT_FOUND };
   const getCachedData = unstable_cache(() => buildRestaurantMenu(businessId), [`public-restaurant-menu-v1-${businessId}`], {
     revalidate: 900, // 15 minutes, like a table's page
     tags: [`menu-${businessId}`],
   });
   try {
+    // The same check as the sold-out endpoint (app/api/r): an id that is not a restaurant costs one small lookup and
+    // never builds the menu. A database error throws and is answered below as an error, not as "not found".
+    if (!(await isKnownRestaurant(businessId))) return { success: false, error: RESTAURANT_NOT_FOUND };
     return { success: true, data: await getCachedData() };
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : "Failed to fetch menu data" };

@@ -8,8 +8,9 @@
 
 export type VisitNote = { tableId: string; visitId: string };
 
-/** Shown once on the restaurant's menu after the tab left a table: "Your visit at Table 1 has ended." */
-export type LeftNote = { tableNumber: string };
+/** Shown once on the restaurant's menu after the tab left a table: "Your visit at Table 1 has ended." Only on THAT
+ *  restaurant's menu: the same tab opening another restaurant's menu later is not told about a table there. */
+export type LeftNote = { tableNumber: string; businessId: string };
 
 const VISIT_KEY = "tzs-visit";
 const LEFT_KEY = "tzs-visit-ended";
@@ -52,7 +53,12 @@ function write(store: Store | null, key: string, value: unknown | null): void {
 
 const isVisitNote = (v: unknown): v is VisitNote =>
   !!v && typeof v === "object" && typeof (v as VisitNote).tableId === "string" && typeof (v as VisitNote).visitId === "string";
-const isLeftNote = (v: unknown): v is LeftNote => !!v && typeof v === "object" && typeof (v as LeftNote).tableNumber === "string";
+const isLeftNote = (v: unknown): v is LeftNote =>
+  !!v && typeof v === "object" && typeof (v as LeftNote).tableNumber === "string" && typeof (v as LeftNote).businessId === "string";
+
+/** The note to show on this restaurant's menu, if the tab left one of this restaurant's tables. */
+export const leftNoteFor = (note: LeftNote | null, businessId: string): LeftNote | null =>
+  note && note.businessId === businessId ? note : null;
 
 export const browserTabStore = (): Store | null => {
   try {

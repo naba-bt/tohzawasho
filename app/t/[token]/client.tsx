@@ -25,7 +25,7 @@ import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
 import { VisitEnded } from "@/components/customer-menu/VisitEnded";
-import { browserTabStore, forgetLeftNote, loadLeftNote, type LeftNote } from "@/components/customer-menu/visitNote";
+import { browserTabStore, forgetLeftNote, leftNoteFor, loadLeftNote, type LeftNote } from "@/components/customer-menu/visitNote";
 import { useOrderList } from "@/components/customer-menu/useOrderList";
 import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
 import { lineToStep } from "@/components/customer-menu/tableSessionApi";
@@ -113,13 +113,15 @@ export default function CustomerMenuClient({
   const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
   const order = orderingEnabled ? tableList : ownList;
   const showList = !viewOnly && hasList(order);
+  // The visit this tab was in is over: only the thank-you is shown, every other sheet and bar is closed.
+  const visitEnded = Boolean(tableList.visitEnded);
   // After a visit ended, the restaurant's menu says so once, until the guest closes it.
   const [leftNote, setLeftNote] = useState<LeftNote | null>(null);
   useEffect(() => {
     if (!viewOnly) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one read of this tab's storage on mount
-    setLeftNote(loadLeftNote(browserTabStore()));
-  }, [viewOnly]);
+    setLeftNote(leftNoteFor(loadLeftNote(browserTabStore()), menuData.restaurant.id));
+  }, [viewOnly, menuData.restaurant.id]);
   const [orderOpen, setOrderOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -767,7 +769,7 @@ export default function CustomerMenuClient({
         {/* A menu without both food and drinks has no Food / Drinks row: the call is a row of its own here. */}
         {waiterCallOn && !hasBothKinds && <CallWaiterRow waiter={waiter} />}
         {/* The popup both open: in the middle of the screen, over a dimmed menu. */}
-        {waiterCallOn && <CallWaiterDialog waiter={waiter} tableNumber={tableNumber} />}
+        {waiterCallOn && !visitEnded && <CallWaiterDialog waiter={waiter} tableNumber={tableNumber} />}
         {orderingPaused && (
           <p
             role="status"
@@ -898,7 +900,7 @@ export default function CustomerMenuClient({
         </footer>
       </div>
 
-      {orderingEnabled && (
+      {orderingEnabled && !visitEnded && (
         <>
           <TableStatusBar order={tableList} />
           <TableGate order={tableList} tableNumber={tableNumber} />
@@ -912,7 +914,7 @@ export default function CustomerMenuClient({
           tableNumber={tableList.visitEnded.tableNumber}
         />
       )}
-      {!viewOnly && (
+      {!viewOnly && !visitEnded && (
         <>
           <OrderBar
             order={order}
@@ -933,8 +935,9 @@ export default function CustomerMenuClient({
           />
         </>
       )}
+      {/* Once the visit ended only the thank-you is open: no other sheet keeps the focus from it (review of #170). */}
       <CategorySheet
-        open={categoriesOpen}
+        open={categoriesOpen && !visitEnded}
         onOpenChange={setCategoriesOpen}
         categories={allSections.map((s) => ({
           id: s.id,
@@ -953,7 +956,7 @@ export default function CustomerMenuClient({
         onPick={pickCategory}
       />
       <MenuItemSheet
-        item={selectedItem}
+        item={visitEnded ? null : selectedItem}
         onClose={() => setSelectedItem(null)}
         returnFocusRef={openerRef}
         ordering={orderingEnabled}

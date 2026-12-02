@@ -930,8 +930,6 @@ suite("customer endpoints (real database)", () => {
     });
   });
 
-  // Plan next-party 3.7: a name is shown to the owner only if the page that took it said the restaurant sees it. The page
-  // says which words it showed in a header (an older server ignores it); the body is unchanged, so a rollback is safe.
   // Plan next-party 3.8 (PR 7): a tab records the visit it was in and sends it with every read of the table; when that
   // visit ended, the answer says so (and nothing else is read), whatever the cookie says now.
   describe("a tab whose visit ended", () => {
@@ -1010,6 +1008,8 @@ suite("customer endpoints (real database)", () => {
     });
   });
 
+  // Plan next-party 3.7: a name is shown to the owner only if the page that took it said the restaurant sees it. The page
+  // says which words it showed in a header (an older server ignores it); the body is unchanged, so a rollback is safe.
   describe("the name notice header", () => {
     const noticeOf = async (nickname: string) =>
       (await db.query(`SELECT name_notice FROM public.table_session_devices WHERE nickname = $1`, [nickname])).rows[0]?.name_notice ?? null;

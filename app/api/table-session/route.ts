@@ -17,7 +17,12 @@ export async function GET(request: NextRequest) {
     const scope = request.headers.get("X-Table-Id") ?? request.nextUrl.searchParams.get("tableId") ?? undefined;
     // The tab's own visit is over (plan next-party 3.8): it leaves for the restaurant's menu, so nothing else at the
     // table is read for it, whatever the cookie (shared by every tab of the browser) says now.
-    const recordedVisit = await readRecordedVisit(request.headers.get("X-Visit-Id"), scope);
+    // If that check itself fails, the read goes on as if the tab had recorded nothing: the next read asks again, and
+    // one failed check must not fail a read the rest of the flow could answer (review of #170).
+    const recordedVisit = await readRecordedVisit(request.headers.get("X-Visit-Id"), scope).catch((error) => {
+      console.error("Error reading the tab's recorded visit:", error);
+      return null;
+    });
     if (recordedVisit) return reply({ ok: true, view: { state: "none" }, recordedVisit });
     const found = await findTableCookie(request);
     const cookie = found?.token;
