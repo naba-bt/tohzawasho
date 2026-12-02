@@ -710,17 +710,23 @@ export async function requestJoin(input: {
        VALUES ($1, $2, $3, $4, 'visitor', $5, $6, $7) RETURNING id`,
       [input.businessId, input.tableId, session.id, hashTableToken(token), nickname, number.rows[0].n, input.nameNotice ?? null],
     );
-    // The same phone asking again (it was removed, or told No): the dishes it put on the shared list are still its own.
-    // Without this they stay with the retired device, whose name is gone, and show as "Guest 3" that nobody can change.
-    // Every row of that device in this session moves. Its unsent rows are the ones that matter. None of its rows is held
-    // by a waiting send any more: a removal withdraws the phone's waiting large order and returns those rows to the list
-    // (removeMember), and a visitor that was told No never had any. Rows of a send that was accepted are history, and
-    // moving them changes nothing anyone sees: sent dishes are order_items, which keep their own added_by_device_id and
-    // are not touched.
+    // The same phone asking again (it was removed, or told No): what it added is still its own, under its new record.
+    //   - Its rows on the shared list. Without this they stay with the retired record and nobody can change them. None
+    //     of them is held by a waiting send any more: a removal withdraws the phone's waiting first or large order and
+    //     returns those rows to the list (removeMember), and a visitor that was told No never had any.
+    //   - The dishes it already sent (order_items.added_by_device_id), so they show under this person, not as a second
+    //     "Sonam (left the table)", and this phone can still take back one that is not started (cancelCustomerLine
+    //     goes by this id). It is the same phone, so this follows the phone and never a name: another guest with the
+    //     same name is never mixed up with it (review of #169). Only that column changes; the order's JSON, totals and
+    //     stations do not use it. The table's open order is locked above (liveSession), before the session.
     if (ended) {
       await db.query(
         `UPDATE public.basket_items SET device_id = $3, updated_at = now() WHERE session_id = $1 AND device_id = $2`,
         [session.id, ended.id, device.rows[0].id],
+      );
+      await db.query(
+        `UPDATE public.order_items SET added_by_device_id = $3 WHERE business_id = $1 AND added_by_device_id = $2`,
+        [input.businessId, ended.id, device.rows[0].id],
       );
     }
     const request = await db.query<{ id: string; expires_at: string }>(

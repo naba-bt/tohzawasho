@@ -250,7 +250,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "withdrawn" | "unpaid_tab" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -307,7 +307,9 @@ export async function decideFirstOrder(
     // screen of the previous build may still send this; it is told the request was already answered.
     if (input.decision === "undo_decline") return { ok: false, reason: "already_answered" };
 
-    if (request.status === "cancelled") return { ok: false, reason: "session_closed" };
+    // Cancelled while the table is still there: the group withdrew it (its sender was removed, removeMember) in the
+    // same moment the owner answered. A closed table's requests are cancelled too, and that is still "session_closed".
+    if (request.status === "cancelled") return { ok: false, reason: locked === "gone" ? "session_closed" : "withdrawn" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
     if (request.expired) return { ok: false, reason: "expired" };

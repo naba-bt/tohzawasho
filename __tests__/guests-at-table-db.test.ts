@@ -226,7 +226,7 @@ suite("who is at the table (real database)", () => {
   // Owner 2026-12-02 (plan next-party 3.9): a removed guest's dishes keep their name while the table is open, so nobody
   // can say an anonymous "Guest 3" ordered them; names are still deleted when the table closes.
   describe("the dishes of someone no longer at the table", () => {
-    it("keep their name, marked as left, also after they ask again; and no name is left once the table closes", async () => {
+    it("keep their name, marked as left, and follow the same phone when it asks again; no name is left once the table closes", async () => {
       const rounds = await import("@/lib/sessions/rounds");
       const tableOrder = await import("@/lib/sessions/table-order");
       const captain = await start("Pema");
@@ -243,8 +243,10 @@ suite("who is at the table (real database)", () => {
       if (!round.ok) throw new Error(round.reason);
       const sonamsLine = async () => {
         const view = (await tableOrder.readTableOrder(captain.token))!;
-        return view.rounds.flatMap((r) => r.lines).find((l) => l.addedBy?.guestNumber === 2)?.addedBy;
+        return view.rounds.flatMap((r) => r.lines).find((l) => l.addedBy?.nickname === "Sonam")?.addedBy;
       };
+      const numberOf = async (deviceId: string) =>
+        (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [deviceId])).rows[0].guest_number as number;
       expect(await sonamsLine()).toEqual({ guestNumber: 2, nickname: "Sonam", left: false });
 
       // removed: her sent dish is still hers, marked as left
@@ -255,11 +257,12 @@ suite("who is at the table (real database)", () => {
       let table = only((await people()).sessions);
       expect(table.left).toEqual([{ guest_number: 2, name: "Sonam", left_at: expect.any(String) }]);
       expect(table.guests.map((g) => g.name)).toEqual(["Pema"]);
-      // she asks again (her old record is retired): still "Sonam", never an anonymous Guest 2
+      // she asks again (her old record is retired): her sent dish follows her phone to its new record, still "Sonam",
+      // never an anonymous guest, and still marked as left while she waits
       const again = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: sonam.token });
       if (!again.ok) throw new Error(again.reason);
       expect(await device(sonam.deviceId)).toMatchObject({ role: "removed", nickname: "Sonam" });
-      expect(await sonamsLine()).toEqual({ guestNumber: 2, nickname: "Sonam", left: true });
+      expect(await sonamsLine()).toEqual({ guestNumber: await numberOf(again.deviceId), nickname: "Sonam", left: true });
       // and on the owner's card she is waiting to join now, not listed twice
       table = only((await people()).sessions);
       expect(table.left).toEqual([]);
@@ -277,16 +280,56 @@ suite("who is at the table (real database)", () => {
       expect(table.left).toEqual([]);
       expect(table.guests.map((g) => g.name)).toEqual(["Pema", "Sonam"]);
 
-      // let in again: her earlier dish is shown as hers, the person at the table now (not a second "Sonam (left the table)")
-      const nowAt = (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [third.deviceId])).rows[0].guest_number;
+      // let in again: her earlier dish is hers, the person at the table now (not a second "Sonam (left the table)"),
+      // because it moved with her phone, not because of her name
+      const nowAt = await numberOf(third.deviceId);
       const view = (await tableOrder.readTableOrder(captain.token))!;
       expect(view.rounds.flatMap((r) => r.lines).filter((l) => l.addedBy?.nickname === "Sonam").map((l) => l.addedBy)).toEqual([
         { guestNumber: nowAt, nickname: "Sonam", left: false },
       ]);
+      expect((await db.query(`SELECT added_by_device_id FROM public.order_items WHERE business_id = $1 AND added_by_device_id IN ($2, $3)`, [BIZ_A, sonam.deviceId, third.deviceId])).rows)
+        .toEqual([{ added_by_device_id: third.deviceId }]);
+      // and it is still hers to take back while it is not started (Hemanth on #169): rights follow the phone
+      const herView = (await tableOrder.readTableOrder(third.token))!;
+      const herLine = herView.rounds.flatMap((r) => r.lines).find((l) => l.addedBy?.nickname === "Sonam")!;
+      expect(herLine.mine).toBe(true);
+      expect(await rounds.cancelMyLine({ cookieToken: third.token, lineId: herLine.id })).toEqual({ ok: true });
 
       // the table closes: every name is deleted, the retired record's too
       await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rows[0].n).toBe(0);
+    });
+  });
+
+  // Hemanth on #169: common names (Sonam, Karma, Pema) are often shared. Dishes follow the phone, never the name.
+  describe("a different guest with the same name", () => {
+    it("is never given the dishes of the one who was removed", async () => {
+      const rounds = await import("@/lib/sessions/rounds");
+      const tableOrder = await import("@/lib/sessions/table-order");
+      const captain = await start("Pema");
+      const firstOrder = await sent(captain.token);
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      const sonam = await ask("Sonam");
+      await allow(sonam.requestId, "captain", captain.token);
+      const added = await basket.addToBasket({ cookieToken: sonam.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 });
+      if (!added.ok) throw new Error(added.reason);
+      const rows = (await basket.readBasket(sonam.token))!.rows.filter((r) => r.mine).map((r) => ({ id: r.id, version: r.version }));
+      const round = await rounds.sendRound({ cookieToken: sonam.token, rows, clientRequestId: "round-key-same-1" });
+      if (!round.ok) throw new Error(round.reason);
+      const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      // another phone, another person, also called Sonam, joins
+      const other = await ask("Sonam");
+      await allow(other.requestId, "captain", captain.token);
+      const otherNumber = (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [other.deviceId])).rows[0].guest_number;
+      expect(otherNumber).not.toBe(2);
+      // the removed Sonam's dish stays hers, marked as left; the new Sonam has none and cannot take it back
+      const view = (await tableOrder.readTableOrder(other.token))!;
+      const line = view.rounds.flatMap((r) => r.lines).find((l) => l.addedBy?.nickname === "Sonam")!;
+      expect(line.addedBy).toEqual({ guestNumber: 2, nickname: "Sonam", left: true });
+      expect(line.mine).toBe(false);
+      expect(await rounds.cancelMyLine({ cookieToken: other.token, lineId: line.id })).toMatchObject({ ok: false });
     });
   });
 
@@ -304,7 +347,8 @@ suite("who is at the table (real database)", () => {
       if (!sentByKarma.ok) throw new Error(sentByKarma.reason);
       const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [karma.deviceId])).rows[0].session_id;
       expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [sessionId])).rows[0].status).toBe("awaiting_staff");
-      expect(await first.listFirstOrderCards(BIZ_A)).toHaveLength(1);
+      const karmasCard = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect(karmasCard).toBeDefined();
 
       // Pema (who joined first) removes Karma
       expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "guest", cookieToken: captain.token } })).toEqual({ ok: true });
@@ -312,6 +356,10 @@ suite("who is at the table (real database)", () => {
       expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [sessionId])).rows[0].status).toBe("draft");
       expect((await db.query(`SELECT status FROM public.order_submissions WHERE id = $1`, [sentByKarma.submissionId])).rows[0].status).toBe("cancelled");
       expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
+      // the owner's Accept, tapped in the same moment on a screen that still showed the card, is told the group changed
+      // it (Hemanth on #169), not that the table closed
+      expect(await first.decideFirstOrder({ requestId: sentByKarma.requestId, ...owner, decision: "accept", expectedTotal: karmasCard.total }))
+        .toEqual({ ok: false, reason: "withdrawn" });
       const list = (await basket.readBasket(captain.token))!;
       expect(list.locked).toBe(false);
       expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, version: 2, addedBy: { guestNumber: 2, nickname: "Karma", left: true } })]);

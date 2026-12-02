@@ -47,6 +47,7 @@ const MESSAGES: Record<string, string> = {
   already_answered: "Someone already answered this.",
   expired: "This request ran out. Ask the table to send it again.",
   session_closed: "The table closed before this was answered.",
+  withdrawn: "The table changed this order before you answered. If they send it again, it shows here.",
   superseded: "A newer party is at this table, so this one cannot continue.",
   too_late: "It is too late for that.",
   revoked: "This table was reset, so nobody can continue the old tab.",
