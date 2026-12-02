@@ -737,10 +737,8 @@ export async function getPublicMenuData(
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
   const getCachedData = unstable_cache(
     async (): Promise<PublicMenuData> => {
-      // The restaurant first (an unknown restaurant is "Restaurant not found"), then the table.
-      const menu = await buildRestaurantMenu(businessId);
       const supabase = supabaseAdmin;
-      // Get table info
+      // The table first, so a QR of a switched-off or deleted table fails without loading the whole menu.
       const { data: tableData, error: tableError } = await supabase
         .from("restaurant_tables")
         .select("id, table_number")
@@ -750,9 +748,12 @@ export async function getPublicMenuData(
         .single();
 
       if (tableError || !tableData) {
-        throw new Error("Table not found or inactive");
+        // No table here: say which is missing. An unknown restaurant is still "Restaurant not found".
+        const { data: restaurant } = await supabase.from("business_information").select("id").eq("id", businessId).single();
+        throw new Error(restaurant ? "Table not found or inactive" : "Restaurant not found");
       }
 
+      const menu = await buildRestaurantMenu(businessId);
       return { ...menu, table: { id: tableData.id, table_number: tableData.table_number } };
     },
     // v2: the cached value is now the menu itself, not a { success, data } wrapper.

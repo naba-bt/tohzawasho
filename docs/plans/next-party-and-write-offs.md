@@ -360,6 +360,12 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 - **Any other entry is a fresh entry.** That covers a tab closed and the link opened again from the history list, a bookmark or a message, a typed link, a photo of the QR code, or a browser whose site data was cleared. A fresh entry is a new visitor, exactly as today: the guest may start an order or ask to join, and a first order still needs the owner's Accept.
 - Proving that a phone is really at the table needs location mode (plan phase 5b). A scan marker on the QR code is not part of this work (D18).
 
+**From the review of PR 7 (#170).**
+- `GET /api/r/<restaurant>/availability` takes any UUID, unlike the table's endpoint, which needs a real token. An id that is not a restaurant is answered 404 before the sold-out list is read. Only "this restaurant exists" is cached (for an hour), so a made-up id costs one small lookup and leaves nothing in the cache.
+- `getPublicMenuData` checks the table first again, so a QR of a switched-off or deleted table fails without loading the menu. An unknown restaurant is still "Restaurant not found".
+- Once a tab learns its visit ended, nothing more is sent from it: every call to the table refuses itself ("visit_ended"), including a tap just before the thank-you covers the screen and a change still waiting its turn. The server would refuse it anyway, since the session is closed.
+- The owner's Close confirmation says that the guests' phones leave the table, and that to order again they scan the QR and the owner accepts again. That warns against an accidental Close.
+
 ---
 
 ## 4. Data model and migrations

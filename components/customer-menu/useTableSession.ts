@@ -152,5 +152,8 @@ export function useTableSession(
     };
   }, [enabled, state, waiting, refresh, tableId]);
 
-  return { snapshot, snapshotRef, refresh, run, visitEnded: snapshot?.visitEnded ?? null };
+  // Read at the moment of a call, not from the last render: a change made in the instant the visit ended is stopped too.
+  const hasEnded = useCallback(() => endedRef.current, []);
+
+  return { snapshot, snapshotRef, refresh, run, hasEnded, visitEnded: snapshot?.visitEnded ?? null };
 }

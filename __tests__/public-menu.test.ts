@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   // What the popular-dishes count query returns: [menu item id, live order lines].
   popularCounts: [] as Array<{ menu_item_id: string; n: number }>,
   popularSql: [] as Array<{ text: string; params: unknown[] }>,
+  // Every table read, in order.
+  reads: [] as string[],
 }));
 
 vi.mock("next/cache", () => ({
@@ -38,6 +40,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/supabase/server", () => {
   const makeClient = () => ({
     from(table: string) {
+      state.reads.push(table);
       const filters: Record<string, unknown> = {};
       let inFilter: [string, unknown[]] | null = null;
       let gteFilter: [string, string] | null = null;
@@ -90,6 +93,7 @@ function seed() {
   state.cacheCalls = [];
   state.popularCounts = [];
   state.popularSql = [];
+  state.reads = [];
   state.tables = {
     business_information: [
       {
@@ -202,6 +206,14 @@ describe("getPublicMenuData", () => {
       success: false,
       error: "Table not found or inactive",
     });
+  });
+
+  it("checks the table before loading the menu, so a switched-off table's QR costs no menu load", async () => {
+    expect(await getPublicMenuData(BUSINESS, "table-off")).toEqual({ success: false, error: "Table not found or inactive" });
+    expect(state.reads[0]).toBe("restaurant_tables");
+    expect(state.reads).not.toContain("menu_categories");
+    expect(state.reads).not.toContain("menu_items");
+    expect(state.popularSql).toHaveLength(0);
   });
 
   it("caches under the key and tags that the owner's edits invalidate", async () => {

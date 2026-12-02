@@ -3,7 +3,7 @@
 // where a phone goes when its visit at a table ended, plan next-party 3.8) asks "which dishes are sold out right now?"
 // and nothing else (item ids only). The page is cached for 15 minutes, so it polls this to show the owner's change.
 import { NextResponse } from "next/server";
-import { getSoldOutItemIds } from "@/lib/menu/availability";
+import { getSoldOutItemIds, isKnownRestaurant } from "@/lib/menu/availability";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,11 @@ export async function GET(_request: Request, { params }: { params: Promise<{ bus
     return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
   }
   try {
+    // Unlike a table token, any UUID can be sent here: one that is not a restaurant is answered "not found" before
+    // the sold-out list is read, so it costs one small lookup and leaves nothing cached.
+    if (!(await isKnownRestaurant(businessId))) {
+      return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
+    }
     return NextResponse.json({ soldOut: await getSoldOutItemIds(businessId) }, { headers: NO_STORE });
   } catch (error) {
     console.error("Error reading the restaurant's sold-out dishes:", error);
