@@ -277,9 +277,63 @@ suite("who is at the table (real database)", () => {
       expect(table.left).toEqual([]);
       expect(table.guests.map((g) => g.name)).toEqual(["Pema", "Sonam"]);
 
+      // let in again: her earlier dish is shown as hers, the person at the table now (not a second "Sonam (left the table)")
+      const nowAt = (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [third.deviceId])).rows[0].guest_number;
+      const view = (await tableOrder.readTableOrder(captain.token))!;
+      expect(view.rounds.flatMap((r) => r.lines).filter((l) => l.addedBy?.nickname === "Sonam").map((l) => l.addedBy)).toEqual([
+        { guestNumber: nowAt, nickname: "Sonam", left: false },
+      ]);
+
       // the table closes: every name is deleted, the retired record's too
       await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rows[0].n).toBe(0);
+    });
+  });
+
+  // Dechen on #169: with D20 a member may send the first order; removing them while it waits must not leave the table
+  // stuck "waiting for staff" (the request was cancelled, the send stayed held, no owner card was left).
+  describe("a member who sent the first order is removed while it waits for the owner", () => {
+    it("the first order is withdrawn: the dishes go back to the list, the table is a draft, and the others can send it", async () => {
+      const captain = await start("Pema");
+      const karma = await ask("Karma");
+      await allow(karma.requestId, "captain", captain.token);
+      const added = await basket.addToBasket({ cookieToken: karma.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 2 });
+      if (!added.ok) throw new Error(added.reason);
+      const rows = (await basket.readBasket(karma.token))!.rows.map((r) => ({ id: r.id, version: r.version }));
+      const sentByKarma = await first.sendFirstOrder({ cookieToken: karma.token, rows, clientRequestId: "req-key-karma-01" });
+      if (!sentByKarma.ok) throw new Error(sentByKarma.reason);
+      const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [karma.deviceId])).rows[0].session_id;
+      expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [sessionId])).rows[0].status).toBe("awaiting_staff");
+      expect(await first.listFirstOrderCards(BIZ_A)).toHaveLength(1);
+
+      // Pema (who joined first) removes Karma
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "guest", cookieToken: captain.token } })).toEqual({ ok: true });
+
+      expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [sessionId])).rows[0].status).toBe("draft");
+      expect((await db.query(`SELECT status FROM public.order_submissions WHERE id = $1`, [sentByKarma.submissionId])).rows[0].status).toBe("cancelled");
+      expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
+      const list = (await basket.readBasket(captain.token))!;
+      expect(list.locked).toBe(false);
+      expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, version: 2, addedBy: { guestNumber: 2, nickname: "Karma", left: true } })]);
+      // not stuck: Pema sends the list, and it reaches the owner
+      const again = await first.sendFirstOrder({ cookieToken: captain.token, rows: list.rows.map((r) => ({ id: r.id, version: r.version })), clientRequestId: "req-key-pema-01" });
+      expect(again.ok).toBe(true);
+      expect(await first.listFirstOrderCards(BIZ_A)).toHaveLength(1);
+    });
+  });
+
+  // Hemanth on #169: a phone that was only waiting and was turned away never joined, so it is not "Left the table".
+  describe("a phone turned away while it waited", () => {
+    it("is not listed as having left the table", async () => {
+      const captain = await start("Pema");
+      await sent(captain.token);
+      const tashi = await ask("Tashi");
+      const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [tashi.deviceId])).rows[0].session_id;
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "guest", cookieToken: captain.token } })).toEqual({ ok: true });
+      const table = only((await people()).sessions);
+      expect(table.left).toEqual([]);
+      expect(table.waiting).toEqual([]);
+      expect((await db.query(`SELECT kind FROM public.table_session_events WHERE device_id = $1 ORDER BY created_at DESC LIMIT 1`, [tashi.deviceId])).rows[0].kind).toBe("turned_away");
     });
   });
 

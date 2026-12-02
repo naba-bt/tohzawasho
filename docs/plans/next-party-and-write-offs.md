@@ -394,6 +394,12 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 - **No "Give the table" on the owner's join card** any more. It was for a squatter holding the table; the owner has Close and "Nobody here?" for a table where nobody really is. The server still accepts the answer for one release (an owner screen of the previous build may send it).
 - **A removed guest's dishes keep their name.** A phone's retired record keeps its name until the table closes, and dishes from someone no longer at the table read "Sonam (left the table)", never "Guest 3", so nobody can say an anonymous guest ordered them. The owner's table card lists them under **Left the table** ("Sonam · Guest 3 · removed 3:30 pm"; a phone that asks again is under Waiting to join instead). Names are still deleted when the table closes, for privacy.
 - After being removed, the button reads **"Ask to join Pema's table again"**.
+
+**From the review of PR 8 (#169).**
+- **Removing the member who sent the first order** while it waits for the owner withdraws it: the dishes go back to the list and the table is a draft again (`returnFirstOrderToDraft`), so the others can send it. Before D20 only the captain could send it and the captain cannot be removed; without this the table stayed "waiting for staff" for good.
+- **A phone turned away while it was waiting** is recorded as `turned_away`, not `removed`: it never joined, so the owner's "Left the table" does not list it.
+- **A removed guest who is let in again** gets a new record. Their earlier dishes are then shown under the person at the table now, not as a second "Sonam (left the table)". The same person is the same name in the session (also for the owner's list): two guests with the same name could be taken for one, an accepted limit without a migration.
+- **A retired record keeps its name until the table closes**, for a removed member and for a visitor whose earlier ask ended: a deliberate privacy trade-off (the name goes at close, not at once). It is shown only to the people at the table and, under the new words, to the owner.
 - **The bar shows what the waiting first order costs** ("Waiting for staff · Nu. 230"), not Nu. 0.
 
 **What does not change.** Later orders follow the restaurant's setting (anyone, or only the captain). The captain keeps the moderation it had on the shared list (removing a friend's unsent dish, undoing another guest's round). Giving the table to a phone that is asking (the owner's join card, after 60 seconds) still removes the old captain: that is for a squatter.

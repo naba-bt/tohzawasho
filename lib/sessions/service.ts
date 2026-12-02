@@ -472,7 +472,10 @@ async function endedVisitor(db: Db, device: DeviceRow): Promise<DeviceRow | null
 
 // The phone's earlier record is retired, but keeps its name until the table closes (017's trigger deletes every name
 // then): the dishes it sent are still shown as that person's, "Sonam (left the table)", never as an anonymous
-// "Guest 3" anyone could say they did not order (plan next-party 3.9).
+// "Guest 3" anyone could say they did not order (plan next-party 3.9). This is intended for every retired record, a
+// removed member's and also a visitor's whose earlier ask ended without getting in: a deliberate trade-off, since the
+// name stays until the table closes instead of going at once. It is only ever shown to the people at the table and
+// (when given under the words that say so, name_notice) to the owner.
 async function retireVisitor(db: Db, device: DeviceRow | null): Promise<void> {
   if (device) await db.query(`UPDATE public.table_session_devices SET role = 'removed' WHERE id = $1`, [device.id]);
 }
@@ -942,10 +945,13 @@ export async function removeMember(input: {
     // visitor again, is told it was removed, and may ask to join again (the captain or owner answers as for anyone).
     // no longer let in: the join time goes too (asked and allowed again, it gets a new one)
     await db.query(`UPDATE public.table_session_devices SET role = 'visitor', admitted_at = NULL WHERE id = $1`, [member.id]);
-    // What this phone was still waiting for is over. A large order of its that the owner has not answered yet is
-    // withdrawn like one nobody answered in time (settleLargeOrders): the send is cancelled and its dishes go back to
-    // the shared list, where the others can keep or remove them (and they are this phone's again if it rejoins).
-    // Cancelling only the request would leave the send held and its dishes locked away, with no card left to answer.
+    // What this phone was still waiting for is over, and a send of its that the owner has not answered yet is
+    // withdrawn, so nothing is left held with no card to answer (the owner's cards need a pending request):
+    //   - a large order, like one nobody answered in time (settleLargeOrders): the send is cancelled and its dishes go
+    //     back to the shared list, where the others can keep or remove them (and they are this phone's again if it rejoins);
+    //   - the table's FIRST order, which anyone at the table may send since D20: like one nobody answered in time, the
+    //     dishes go back to the list and the table is a draft again (returnFirstOrderToDraft), so the others can send it.
+    //     Without this the table stayed "waiting for staff" for good: nobody could send or change the list.
     // The order and the session are locked above (lockSessionOrderFirst), as returning rows needs.
     const withdrawn = await db.query<{ kind: string; submission_id: string | null }>(
       `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
@@ -954,7 +960,12 @@ export async function removeMember(input: {
       [member.id],
     );
     for (const request of withdrawn.rows) {
-      if (request.kind !== "large_order" || !request.submission_id) continue;
+      if (!request.submission_id) continue;
+      if (request.kind === "first_order") {
+        await returnFirstOrderToDraft(db, input.sessionId, request.submission_id);
+        continue;
+      }
+      if (request.kind !== "large_order") continue;
       await returnRowsToList(db, input.sessionId, request.submission_id);
       await db.query(
         `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
@@ -962,7 +973,15 @@ export async function removeMember(input: {
       );
     }
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [input.sessionId]);
-    await audit(db, { businessId: member.business_id, sessionId: input.sessionId, deviceId: member.id, userId, kind: "removed" });
+    // A phone that was at the table was "removed"; one that was only waiting to be let in was "turned_away": it never
+    // joined, so the owner's "Left the table" (readOwnerPeople) does not list it.
+    await audit(db, {
+      businessId: member.business_id,
+      sessionId: input.sessionId,
+      deviceId: member.id,
+      userId,
+      kind: member.role === "member" ? "removed" : "turned_away",
+    });
     return { ok: true } as const;
   });
 }

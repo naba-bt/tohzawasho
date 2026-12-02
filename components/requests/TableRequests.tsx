@@ -420,7 +420,6 @@ export default function TableRequests({
                   );
                 })}
               </ul>
-              {/* removed from the table: their dishes are still on the bill, so the owner still sees who they were */}
               {/* Who is waiting, and who was removed (their dishes are still on the bill, so the owner still sees who
                   they were): laid out like the guests above, a small label, then each name with a small grey line */}
               <PeopleSection

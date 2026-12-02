@@ -158,8 +158,22 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
     [held, sessionId],
   );
 
-  const person = (guest: number | null, name: string | null, role: string | null) =>
-    guest === null ? null : { guestNumber: guest, nickname: name, left: role !== "captain" && role !== "member" };
+  // Someone no longer at the table keeps their name on their dishes, "(left the table)". When the same person is back
+  // (removed, then let in again: a new record under a new guest number), their earlier dishes are shown as theirs, under
+  // the person at the table now, not as a second "Sonam (left the table)". The same person is the same name in this
+  // session, as on the owner's "Left the table" (readOwnerPeople).
+  const atTable = await db.query<{ guest_number: number; nickname: string }>(
+    `SELECT guest_number, nickname FROM public.table_session_devices
+      WHERE session_id = $1 AND role IN ('captain','member') AND nickname IS NOT NULL`,
+    [sessionId],
+  );
+  const backAtTable = new Map(atTable.rows.map((r) => [r.nickname, r.guest_number]));
+  const person = (guest: number | null, name: string | null, role: string | null) => {
+    if (guest === null) return null;
+    if (role === "captain" || role === "member") return { guestNumber: guest, nickname: name, left: false };
+    const back = name ? backAtTable.get(name) : undefined;
+    return back !== undefined ? { guestNumber: back, nickname: name, left: false } : { guestNumber: guest, nickname: name, left: true };
+  };
   const rounds: RoundView[] = submissions.rows.map((s) => {
     const mine = s.actor_device_id === device.id;
     const lines: OrderLineView[] =
