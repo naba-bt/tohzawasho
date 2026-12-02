@@ -247,7 +247,7 @@ suite("write-off records and Transactions (real database)", () => {
       expect(await tabs.writeOffTab({ ...owner, orderId, note: "walked out", expectedTotal: 100 })).toEqual({ ok: false, reason: "bill_changed", tabTotal: 230 });
       expect((await bill(orderId)).payment_status).toBe("pending");
 
-      expect(await tabs.writeOffTab({ ...owner, orderId, note: "walked out", expectedTotal: 230 })).toEqual({ ok: true, tabTotal: 230 });
+      expect(await tabs.writeOffTab({ ...owner, orderId, note: "walked out", expectedTotal: 230 })).toEqual({ ok: true, tabTotal: 230, empty: false });
       expect(await bill(orderId)).toMatchObject({
         payment_status: "written_off",
         write_off_reason: "owner",
@@ -257,6 +257,20 @@ suite("write-off records and Transactions (real database)", () => {
         total: 230,
       });
       expect(await orders.readStationQueue(BIZ_A, "kitchen")).toEqual([]); // it leaves the kitchen's screen
+    });
+
+    it("Write off on a bill with nothing left: cleared at Nu. 0, says so, keeps the reason, and is not a transaction", async () => {
+      const { orderId } = await openTable();
+      const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
+      for (const line of lines) {
+        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        if (!r.ok) throw new Error(r.error);
+      }
+      expect(await tabs.writeOffTab({ ...owner, orderId, note: "everything was cancelled", expectedTotal: 0 })).toEqual({ ok: true, tabTotal: 0, empty: true });
+      expect(await bill(orderId)).toMatchObject({
+        payment_status: "written_off", write_off_reason: "empty", written_off_amount: 0, write_off_note: "everything was cancelled", written_off_by: USER_A,
+      });
+      expect((await tx.readTransactionsPage(BIZ_A, { page: 1, pageSize: 10, sortDir: "desc" })).total).toBe(0);
     });
 
     it("Accept with 'write it off' records the old bill's amount and dishes", async () => {

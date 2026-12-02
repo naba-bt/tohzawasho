@@ -10,7 +10,8 @@ const BLOCK_HOURS = 24;
 export { NOBODY_THERE_MINUTES };
 
 export type WriteOffResult =
-  | { ok: true; tabTotal: number }
+  // `empty`: nothing was left on the bill, so it was cleared at Nu. 0 (kept with the reason, not listed on Transactions)
+  | { ok: true; tabTotal: number; empty: boolean }
   | { ok: false; reason: "not_found" | "not_open" | "busy" }
   // the bill is not the amount the owner was shown any more (a round came in, a dish was cancelled): nothing changed
   | { ok: false; reason: "bill_changed"; tabTotal: number };
@@ -56,7 +57,13 @@ export async function writeOffTab(input: {
     for (const s of open.rows) await closeSession(db, s.id, "unpaid_walkout", { userId: input.userId });
 
     if (order.live_lines === 0) {
-      await writeOffEmptyTab(db, input.businessId, order.table_id);
+      // Nothing to lose: cleared at Nu. 0 as 'empty' (not a transaction, D8). The owner's reason and name are still kept.
+      await writeOffEmptyTab(db, input.businessId, order.table_id, input.userId);
+      await db.query(
+        `UPDATE public.orders SET write_off_note = $3
+          WHERE id = $1 AND business_id = $2 AND payment_status = 'written_off' AND write_off_reason = 'empty'`,
+        [input.orderId, input.businessId, input.note ?? null],
+      );
     } else {
       await db.query(
         `UPDATE public.orders o
@@ -67,7 +74,7 @@ export async function writeOffTab(input: {
         [input.orderId, input.businessId, input.userId, input.note ?? null],
       );
     }
-    return { ok: true, tabTotal: Number(order.total) };
+    return { ok: true, tabTotal: Number(order.total), empty: order.live_lines === 0 };
   });
 }
 

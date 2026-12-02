@@ -62,7 +62,9 @@ export default function WriteOffDialog({
         </div>
 
         <p className="mb-3 text-sm text-muted-foreground">
-          {bill
+          {bill && tab.total <= 0
+            ? "Nothing is on this bill, so it is only closed: there is no loss to list on Transactions. Your reason is still kept."
+            : bill
             ? "The bill is closed as not paid and listed on Transactions as written off. Dishes not served yet leave the kitchen and bar screens. This cannot be undone."
             : "Every dish is cancelled, the table is closed and its phones are signed out. This cannot be undone. To end the guests’ phone access and keep the bill, use Close instead."}
         </p>

@@ -358,7 +358,7 @@ export async function nobodyAtThisTable(data: { tableId: string }): Promise<Sess
 
 // Clear an unpaid bill as a loss (Orders -> Tables, "Write off"; never counted as revenue). The owner says why, and
 // confirms the amount they were shown: a bill that changed since is left alone. An open session over it closes too.
-export async function writeOffUnpaidTab(data: { orderId: string; note: string; expectedTotal: number }): Promise<SessionActionResult<{ tabTotal: number }>> {
+export async function writeOffUnpaidTab(data: { orderId: string; note: string; expectedTotal: number }): Promise<SessionActionResult<{ tabTotal: number; empty: boolean }>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
@@ -376,7 +376,7 @@ export async function writeOffUnpaidTab(data: { orderId: string; note: string; e
     }
     if (!result.ok) return refused(result);
     invalidate(who.businessId);
-    return { success: true, data: { tabTotal: result.tabTotal } };
+    return { success: true, data: { tabTotal: result.tabTotal, empty: result.empty } };
   } catch (error) {
     return unexpected("writing off a tab", error);
   }

@@ -870,8 +870,9 @@ export default function TransactionsTable({
                       </button>
                     </TableHead>
                     <TableHead className="w-1/6">Type</TableHead>
-                    <TableHead className="w-1/6">Method</TableHead>
-                    <TableHead className="w-1/6">Payers</TableHead>
+                    {/* a write-off row shows its table and its reason in these two columns */}
+                    <TableHead className="w-1/6">Method or table</TableHead>
+                    <TableHead className="w-1/6">Payers or reason</TableHead>
                     <TableHead className="w-1/6 text-right whitespace-nowrap">
                       Amount
                     </TableHead>

@@ -363,7 +363,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         [BIZ_A, T1, JSON.stringify(lines)],
       );
       const orderId = inserted.rows[0].id;
-      expect(await tabs.writeOffTab({ ...owner, orderId })).toEqual({ ok: true, tabTotal: 230 });
+      expect(await tabs.writeOffTab({ ...owner, orderId })).toEqual({ ok: true, tabTotal: 230, empty: false });
       const row = (await db.query(`SELECT payment_status, write_off_reason, subtotal, total, items FROM public.orders WHERE id = $1`, [orderId])).rows[0];
       expect(row).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
       expect([Number(row.subtotal), Number(row.total)]).toEqual([200, 230]);

@@ -336,7 +336,9 @@ export default function OrderSummary({
               onPaid();
               return;
             }
-            toast.success(tableNumber ? `Table ${tableNumber}: bill written off` : "Bill written off");
+            // a bill with nothing left on it is only closed: there was nothing to write off, so Transactions does not list it
+            const where = tableNumber ? `Table ${tableNumber}: ` : "";
+            toast.success(called.value.data.empty ? `${where}bill closed. Nothing was on it, so it is not on Transactions` : `${where}bill written off`);
             onPaid();
           }}
         />
