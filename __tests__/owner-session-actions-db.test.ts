@@ -175,7 +175,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
         actions.closeTable({ tableId: T1, reset: true }),
         actions.unblockPhones({ tableId: T1 }),
         actions.nobodyAtThisTable({ tableId: T1 }),
-        actions.writeOffUnpaidTab({ orderId: requestId }),
+        actions.writeOffUnpaidTab({ orderId: requestId, note: "walked out", expectedTotal: 0 }),
       ];
       for (const who of [
         { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "waiter" },
@@ -495,12 +495,27 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect((await db.query(`SELECT status FROM public.table_sessions WHERE status <> 'closed'`)).rows).toEqual([{ status: "draft" }]);
     });
 
-    it("writes off an unpaid tab as a loss, once", async () => {
+    it("writes off an unpaid tab as a loss, once, with the owner's reason and the amount they saw", async () => {
       const { orderId } = await openTable();
-      expect(await actions.writeOffUnpaidTab({ orderId: "nope" })).toMatchObject({ success: false });
-      expect(await actions.writeOffUnpaidTab({ orderId })).toMatchObject({ success: true, data: { tabTotal: 230 } });
-      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [orderId])).rows[0].payment_status).toBe("written_off");
-      expect(await actions.writeOffUnpaidTab({ orderId })).toMatchObject({ success: false, reason: "not_open", error: "That tab is already settled." });
+      const why = { note: "  guests   left without paying ", expectedTotal: 230 };
+      expect(await actions.writeOffUnpaidTab({ orderId: "nope", ...why })).toMatchObject({ success: false });
+      // a reason is required, and the amount must be the one on the screen
+      expect(await actions.writeOffUnpaidTab({ orderId, note: "x", expectedTotal: 230 })).toMatchObject({ success: false, error: expect.stringMatching(/Write why/) });
+      expect(await actions.writeOffUnpaidTab({ orderId, note: "walked out", expectedTotal: Number.NaN })).toMatchObject({ success: false });
+      expect(await actions.writeOffUnpaidTab({ orderId, note: "walked out", expectedTotal: 100 })).toMatchObject({
+        success: false,
+        error: "The bill changed while you were looking: it is now Nu. 230.00. Nothing was written off. Check it and try again.",
+      });
+      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [orderId])).rows[0].payment_status).toBe("pending");
+
+      expect(await actions.writeOffUnpaidTab({ orderId, ...why })).toMatchObject({ success: true, data: { tabTotal: 230 } });
+      const row = (await db.query(`SELECT payment_status, written_off_amount, write_off_note FROM public.orders WHERE id = $1`, [orderId])).rows[0];
+      expect({ ...row, written_off_amount: Number(row.written_off_amount) }).toEqual({
+        payment_status: "written_off",
+        written_off_amount: 230,
+        write_off_note: "guests left without paying",
+      });
+      expect(await actions.writeOffUnpaidTab({ orderId, ...why })).toMatchObject({ success: false, reason: "not_open", error: "That tab is already settled." });
     });
   });
 

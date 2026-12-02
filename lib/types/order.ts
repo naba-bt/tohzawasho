@@ -188,6 +188,37 @@ export interface Payment {
   order?: { total: number };
 }
 
+/** Portions on a bill by where they were when it was written off (orders.write_off_dishes). */
+export interface WriteOffDishes {
+  waiting: number;
+  preparing: number;
+  ready: number;
+  served: number;
+}
+
+/** A bill written off as a loss, as the Transactions page lists it (never revenue). */
+export interface WriteOffRecord {
+  /** The bill (orders.id). */
+  id: string;
+  written_off_at: string;
+  /** When the bill was started, to tell two bills of one table apart ("Table 1 · since 3:30 pm"). */
+  bill_started_at: string;
+  table_number: string | null;
+  /** What was not received: the bill's total when it was written off. */
+  amount: number;
+  /** owner: the owner wrote it off; new_party: written off to seat a new group on a first order; empty: a reset recorded by an older version. */
+  reason: "owner" | "new_party" | "empty";
+  note: string | null;
+  dishes: WriteOffDishes | null;
+  /** "Owner", a staff username, or null when nobody is recorded. */
+  written_off_by: string | null;
+}
+
+/** One row of the Transactions page: a payment, or a write-off. */
+export type TransactionEntry =
+  | { kind: "payment"; payment: Payment }
+  | { kind: "written_off"; writeOff: WriteOffRecord };
+
 export interface ReceiptLineItem {
   line_id?: string;
   item_name: string;
