@@ -273,6 +273,7 @@ export default function TableGridView({
               <OrderSummary
                 order={open.active_order}
                 role={role}
+                tableNumber={open.table_number}
                 onEdit={() => {
                   onOpenTableChange(null);
                   onEditOrder(open.id, open.table_number, open.active_order!);

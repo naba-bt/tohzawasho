@@ -111,9 +111,12 @@ suite("customer endpoints (real database)", () => {
   async function call(
     route: string,
     method: string,
-    opts: { cookie?: string; cookies?: string; tableId?: string; body?: unknown; raw?: string; contentType?: string | null; params?: Record<string, string> } = {},
+    opts: {
+      cookie?: string; cookies?: string; tableId?: string; body?: unknown; raw?: string; contentType?: string | null;
+      params?: Record<string, string>; headers?: Record<string, string>;
+    } = {},
   ) {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(opts.headers ?? {}) };
     if (opts.cookie) headers.cookie = `tzs_table=${opts.cookie}`;
     if (opts.cookies) headers.cookie = opts.cookies;
     if (opts.tableId) headers["X-Table-Id"] = opts.tableId;
@@ -924,6 +927,30 @@ suite("customer endpoints (real database)", () => {
       const line = (await db.query(`SELECT id FROM public.order_items WHERE status = 'pending' LIMIT 1`)).rows[0];
       expect((await call("cancel", "POST", { params: { id: line.id } })).status).toBe(401);
       expect((await call("cancel", "POST", { cookie, params: { id: line.id } })).status).toBe(200);
+    });
+  });
+
+  // Plan next-party 3.7: a name is shown to the owner only if the page that took it said the restaurant sees it. The page
+  // says which words it showed in a header (an older server ignores it); the body is unchanged, so a rollback is safe.
+  describe("the name notice header", () => {
+    const noticeOf = async (nickname: string) =>
+      (await db.query(`SELECT name_notice FROM public.table_session_devices WHERE nickname = $1`, [nickname])).rows[0]?.name_notice ?? null;
+
+    it("is kept with the name on a start and a join, and anything else counts as an older page", async () => {
+      const started = await call("draft", "POST", { body: { nickname: "Pema" }, params: { token: tableToken }, headers: { "X-Name-Notice": "2" } });
+      expect(started.status).toBe(200);
+      expect(await noticeOf("Pema")).toBe(2);
+      expect((await call("join", "POST", { body: { nickname: "Karma" }, params: { token: tableToken }, headers: { "X-Name-Notice": "2" } })).status).toBe(200);
+      expect(await noticeOf("Karma")).toBe(2);
+      expect((await call("join", "POST", { body: { nickname: "Dorji" }, params: { token: tableToken } })).status).toBe(200);
+      expect(await noticeOf("Dorji")).toBeNull();
+      expect((await call("join", "POST", { body: { nickname: "Sonam" }, params: { token: tableToken }, headers: { "X-Name-Notice": "two" } })).status).toBe(200);
+      expect(await noticeOf("Sonam")).toBeNull();
+    });
+
+    it("never goes in the body: the body stays exactly what an older server accepts", async () => {
+      const refused = await call("draft", "POST", { body: { nickname: "Pema", nameNotice: 2 }, params: { token: tableToken } });
+      expect(refused.status).toBe(400);
     });
   });
 

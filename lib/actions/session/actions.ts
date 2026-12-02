@@ -20,10 +20,12 @@ import {
   decideJoinRequest,
   listOwnerRequests,
   readBlockedTables,
+  readOwnerPeople,
   readStaffSessions,
   removeMember,
   unblockTablePhones,
   type BlockedTable,
+  type OwnerPeople,
   type OwnerRequestCard,
   type StaffSession,
 } from "@/lib/sessions/service";
@@ -45,6 +47,7 @@ const MESSAGES: Record<string, string> = {
   already_answered: "Someone already answered this.",
   expired: "This request ran out. Ask the table to send it again.",
   session_closed: "The table closed before this was answered.",
+  withdrawn: "The table changed this order before you answered. If they send it again, it shows here.",
   superseded: "A newer party is at this table, so this one cannot continue.",
   too_late: "It is too late for that.",
   revoked: "This table was reset, so nobody can continue the old tab.",
@@ -109,15 +112,18 @@ export type SessionBoard = {
   sessions: StaffSession[];
   // tables with a phone blocked for the day, to be let back in (their table is closed, so no card has Reset)
   blockedTables: BlockedTable[];
+  // Who is at each table and who is asking (plan next-party 3.7): the only part of the board with names, and only
+  // names given on the screen that says the restaurant sees them. This board is the owner's alone (owner()).
+  people: OwnerPeople;
 };
 
-// Everything the owner is being asked, and which tables are live. No cards carry a name: a join is a guest
-// number, an order is its dishes and total.
+// Everything the owner is being asked, and which tables are live. The cards themselves carry no name (they are the
+// same as the bell's and the other staff reads); the names the owner may see are apart, in `people`.
 export async function getSessionBoard(): Promise<SessionActionResult<SessionBoard>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
-    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables] = await Promise.all([
+    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people] = await Promise.all([
       pool.query<{ on: boolean; paused: boolean }>(
         `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on,
                 coalesce((SELECT ordering_paused FROM public.business_settings WHERE business_id = $1), false) AS paused`,
@@ -129,8 +135,12 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
       listOwnerRequests(who.businessId),
       readStaffSessions(who.businessId),
       readBlockedTables(who.businessId),
+      readOwnerPeople(who.businessId),
     ]);
-    return { success: true, data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables } };
+    return {
+      success: true,
+      data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people },
+    };
   } catch (error) {
     return unexpected("reading the session board", error);
   }
@@ -356,16 +366,27 @@ export async function nobodyAtThisTable(data: { tableId: string }): Promise<Sess
   }
 }
 
-// Clear an unpaid tab as a loss (it is never counted as revenue). An open session over it closes too.
-export async function writeOffUnpaidTab(data: { orderId: string }): Promise<SessionActionResult<{ tabTotal: number }>> {
+// Clear an unpaid bill as a loss (Orders -> Tables, "Write off"; never counted as revenue). The owner says why, and
+// confirms the amount they were shown: a bill that changed since is left alone. An open session over it closes too.
+export async function writeOffUnpaidTab(data: { orderId: string; note: string; expectedTotal: number }): Promise<SessionActionResult<{ tabTotal: number; empty: boolean }>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.orderId)) return { success: false, error: "That tab is not valid." };
-    const result = await writeOffTab({ ...who, orderId: data.orderId });
+    const note = cleanWriteOffNote(data.note);
+    if (!note) {
+      return { success: false, error: `Write why the bill is being written off (${WRITE_OFF_NOTE_MIN} to ${WRITE_OFF_NOTE_MAX} characters).` };
+    }
+    if (typeof data.expectedTotal !== "number" || !Number.isFinite(data.expectedTotal) || data.expectedTotal < 0) {
+      return { success: false, error: "Reload the screen and try again: it did not say which bill was being written off." };
+    }
+    const result = await writeOffTab({ ...who, orderId: data.orderId, note, expectedTotal: data.expectedTotal });
+    if (!result.ok && result.reason === "bill_changed") {
+      return { success: false, error: `The bill changed while you were looking: it is now ${money(result.tabTotal)}. Nothing was written off. Check it and try again.` };
+    }
     if (!result.ok) return refused(result);
     invalidate(who.businessId);
-    return { success: true, data: { tabTotal: result.tabTotal } };
+    return { success: true, data: { tabTotal: result.tabTotal, empty: result.empty } };
   } catch (error) {
     return unexpected("writing off a tab", error);
   }

@@ -2,6 +2,8 @@
 // The customer's side of the table-session endpoints (plan 14.5): one way to call them, the words
 // the screens use for each refusal, and how the shared list is grouped by person. No React in here.
 
+import { NAME_NOTICE_HEADER, NAME_NOTICE_VERSION } from "@/lib/sessions/name-notice";
+
 export type ApiResult = { ok: boolean; status: number; reason?: string } & Record<string, unknown>;
 
 /** How long a request may wait for its answer. A request with no answer would hold the guest's later changes behind it. */
@@ -34,7 +36,12 @@ export async function callApi(
         method,
         cache: "no-store",
         signal: controller.signal,
-        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
+        headers: {
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(tableId ? { "X-Table-Id": tableId } : {}),
+          // the words this page's name screen shows: a name is only shown to the owner if the guest was told (3.7)
+          [NAME_NOTICE_HEADER]: String(NAME_NOTICE_VERSION),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -58,7 +65,8 @@ const WORDS: Record<string, string> = {
   blocked: "We could not add you to this table. Please ask the owner.",
   too_fast: "That was a little fast. Please wait a moment and try again.",
   too_many_drafts: "That was a little fast. Please wait a moment and try again.",
-  too_many_requests: "That was a little fast. Please wait a moment and try again.",
+  // a table-wide limit (asks not let in, waiting asks or orders): waiting a moment does not help, a few minutes does
+  too_many_requests: "This table has had a lot of requests just now. Please wait a few minutes and try again.",
   table_busy: "That was a little fast. Please wait a moment and try again.",
   already_member: "You are already at this table.",
   already_waiting: "You already asked to join. Please wait for an answer.",
@@ -177,13 +185,16 @@ export function lineToStep<T extends { note: string | null }>(own: T[]): T | und
   return own.find((l) => l.note === null) ?? own.at(-1);
 }
 
-export type Person = { guestNumber: number; nickname: string | null };
+/** left: that phone is no longer at the table (it was removed); its dishes stay its own. */
+export type Person = { guestNumber: number; nickname: string | null; left?: boolean };
 
-/** "You (Karma)" for the reader, the nickname for a friend, "Guest 3" when there is none. */
+/** "You (Karma)" for the reader, the nickname for a friend, "Guest 3" when there is none, and "Sonam (left the table)"
+ * for someone who is no longer at the table, so their dishes are still theirs, not an anonymous guest's. */
 export function personName(person: Person, youGuestNumber: number): string {
   const name = person.nickname?.trim();
   if (person.guestNumber === youGuestNumber) return name ? `You (${name})` : "You";
-  return name || `Guest ${person.guestNumber}`;
+  const who = name || `Guest ${person.guestNumber}`;
+  return person.left ? `${who} (left the table)` : who;
 }
 
 /** The first word of the name, for sentences like "Remove Pema's Coke?". */

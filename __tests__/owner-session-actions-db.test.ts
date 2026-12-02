@@ -175,7 +175,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
         actions.closeTable({ tableId: T1, reset: true }),
         actions.unblockPhones({ tableId: T1 }),
         actions.nobodyAtThisTable({ tableId: T1 }),
-        actions.writeOffUnpaidTab({ orderId: requestId }),
+        actions.writeOffUnpaidTab({ orderId: requestId, note: "walked out", expectedTotal: 0 }),
       ];
       for (const who of [
         { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "waiter" },
@@ -202,13 +202,41 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0, expectedOrderId: null, expectedSessionId: null })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
-        .toEqual({ success: true, data: { orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [] } });
+        .toEqual({
+          success: true,
+          data: {
+            orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [],
+            people: { sessions: {}, requests: {} }, // nobody of the other restaurant's tables either
+          },
+        });
       expect(await requestStatus(requestId)).toBe("pending");
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
     });
   });
 
   describe("the board", () => {
+    // Plan next-party 3.7 (D12, D16): the owner sees the names guests gave on the screen that says so, and only in
+    // `people`; the cards stay name-free (they are what the bell and other staff read too).
+    it("shows the owner's names only in `people`, and only names given under the new words", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema", nameNotice: 2 });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, MOMO, MOMO_R, 2);
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      if (!sent.ok) throw new Error(sent.reason);
+      const karma = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Karma", nameNotice: 2 });
+      const dorji = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji" }); // an older page
+      if (!karma.ok || !dorji.ok) throw new Error("join");
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      const { people, ...cards } = board.data;
+      expect(JSON.stringify(cards)).not.toMatch(/Pema|Karma|Dorji/);
+      const table = people.sessions[board.data.sessions[0].session_id];
+      expect(table.guests).toEqual([expect.objectContaining({ guest_number: 1, name: "Pema", is_captain: true, started_order: true })]);
+      expect(table.waiting.map((w) => w.name)).toEqual(["Karma", null]);
+      expect(people.requests[sent.requestId]).toEqual({ name: "Pema", captain_name: "Pema", group_size: 1 });
+      expect(JSON.stringify(people)).not.toContain("Dorji");
+    });
+
     it("lists what the owner is asked, with no name on any card", async () => {
       const { captain } = await askFirstOrder();
       await guest(captain.token, "Dorji");
@@ -495,12 +523,27 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect((await db.query(`SELECT status FROM public.table_sessions WHERE status <> 'closed'`)).rows).toEqual([{ status: "draft" }]);
     });
 
-    it("writes off an unpaid tab as a loss, once", async () => {
+    it("writes off an unpaid tab as a loss, once, with the owner's reason and the amount they saw", async () => {
       const { orderId } = await openTable();
-      expect(await actions.writeOffUnpaidTab({ orderId: "nope" })).toMatchObject({ success: false });
-      expect(await actions.writeOffUnpaidTab({ orderId })).toMatchObject({ success: true, data: { tabTotal: 230 } });
-      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [orderId])).rows[0].payment_status).toBe("written_off");
-      expect(await actions.writeOffUnpaidTab({ orderId })).toMatchObject({ success: false, reason: "not_open", error: "That tab is already settled." });
+      const why = { note: "  guests   left without paying ", expectedTotal: 230 };
+      expect(await actions.writeOffUnpaidTab({ orderId: "nope", ...why })).toMatchObject({ success: false });
+      // a reason is required, and the amount must be the one on the screen
+      expect(await actions.writeOffUnpaidTab({ orderId, note: "x", expectedTotal: 230 })).toMatchObject({ success: false, error: expect.stringMatching(/Write why/) });
+      expect(await actions.writeOffUnpaidTab({ orderId, note: "walked out", expectedTotal: Number.NaN })).toMatchObject({ success: false });
+      expect(await actions.writeOffUnpaidTab({ orderId, note: "walked out", expectedTotal: 100 })).toMatchObject({
+        success: false,
+        error: "The bill changed while you were looking: it is now Nu. 230.00. Nothing was written off. Check it and try again.",
+      });
+      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [orderId])).rows[0].payment_status).toBe("pending");
+
+      expect(await actions.writeOffUnpaidTab({ orderId, ...why })).toMatchObject({ success: true, data: { tabTotal: 230 } });
+      const row = (await db.query(`SELECT payment_status, written_off_amount, write_off_note FROM public.orders WHERE id = $1`, [orderId])).rows[0];
+      expect({ ...row, written_off_amount: Number(row.written_off_amount) }).toEqual({
+        payment_status: "written_off",
+        written_off_amount: 230,
+        write_off_note: "guests left without paying",
+      });
+      expect(await actions.writeOffUnpaidTab({ orderId, ...why })).toMatchObject({ success: false, reason: "not_open", error: "That tab is already settled." });
     });
   });
 

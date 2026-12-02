@@ -12,17 +12,25 @@ import { cn } from "@/lib/utils";
 import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
 import { DISH_ROW_ORDER, statusCounts } from "@/lib/utils/table-status";
 import { useRouter } from "next/navigation";
+import { attempt } from "@/lib/client/stale-build";
+import { UNDO_MS } from "@/lib/utils/undo-window";
+import WriteOffDialog from "@/components/requests/WriteOffDialog";
+import { writeOffUnpaidTab } from "@/lib/actions/session/actions";
 
 interface OrderSummaryProps {
   order: Order;
   role: OrderRole;
+  /** The table's number, for the write-off question ("Write off Table 4's bill?"). */
+  tableNumber?: string;
   onEdit: () => void;
+  /** The bill left the table: paid, or written off. The list is read again. */
   onPaid: () => void;
 }
 
 export default function OrderSummary({
   order,
   role,
+  tableNumber,
   onEdit,
   onPaid,
 }: OrderSummaryProps) {
@@ -30,6 +38,8 @@ export default function OrderSummary({
   const [showPayConfirm, setShowPayConfirm] = useState(false);
   const [showTotals, setShowTotals] = useState(false);
   const [serving, setServing] = useState(false);
+  const [writingOff, setWritingOff] = useState(false);
+  const [writeOffBusy, setWriteOffBusy] = useState(false);
   const openReceiptPage = (paymentId: string) => {
     const returnTo = encodeURIComponent("/owner-dashboard/order");
     router.push(`/receipt/${paymentId}?returnTo=${returnTo}`);
@@ -251,7 +261,53 @@ export default function OrderSummary({
               {unservedCount} item{unservedCount !== 1 ? "s" : ""} not served yet
             </p>
           )}
+          {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setWritingOff(true)}
+              disabled={writeOffBusy}
+              className="mt-2 block w-full py-2 text-center text-sm font-medium text-red-700 underline-offset-2 hover:underline disabled:opacity-40"
+            >
+              Write off this bill
+            </button>
+          )}
         </>
+      )}
+
+      {writingOff && (
+        <WriteOffDialog
+          mode="bill"
+          tableNumber={tableNumber ?? ""}
+          tab={{
+            total: order.total,
+            waiting: order.items.filter((i) => i.status === "pending").reduce((n, i) => n + i.quantity, 0),
+            preparing: order.items.filter((i) => i.status === "preparing").reduce((n, i) => n + i.quantity, 0),
+            ready: readyCount,
+            served: order.items.filter((i) => i.status === "served").reduce((n, i) => n + i.quantity, 0),
+          }}
+          onCancel={() => setWritingOff(false)}
+          onConfirm={async (note) => {
+            setWritingOff(false);
+            setWriteOffBusy(true);
+            // The amount sent is the one the dialog showed: a bill that changed since is not written off.
+            const called = await attempt(() => writeOffUnpaidTab({ orderId: order.id, note, expectedTotal: order.total }));
+            setWriteOffBusy(false);
+            if (!called.ok) {
+              if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
+              return;
+            }
+            if (!called.value.success) {
+              toast.error(called.value.error ?? "The bill was not written off.");
+              onPaid();
+              return;
+            }
+            // a bill with nothing left on it is only closed: there was nothing to write off, so Transactions does not list it
+            const where = tableNumber ? `Table ${tableNumber}: ` : "";
+            toast.success(called.value.data.empty ? `${where}bill closed. Nothing was on it, so it is not on Transactions` : `${where}bill written off`);
+            onPaid();
+          }}
+        />
       )}
 
       {/* Payment dialog — owner only */}

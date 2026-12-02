@@ -30,10 +30,20 @@ describe("explain", () => {
   });
 
   it("says the same thing for every too-fast refusal the server answers with 429", () => {
-    for (const reason of ["too_fast", "too_many_drafts", "too_many_requests", "table_busy"]) {
-      expect(statusFor(reason)).toBe(429);
-      expect(explain(reason)).toBe(explain("too_fast"));
-    }
+    for (const reason of ["too_fast", "too_many_drafts", "too_many_requests", "table_busy"]) expect(statusFor(reason)).toBe(429);
+    for (const reason of ["too_fast", "too_many_drafts", "table_busy"]) expect(explain(reason)).toBe(explain("too_fast"));
+  });
+
+  it("tells a table that has hit its request limit to wait a few minutes, not a moment", () => {
+    expect(explain("too_many_requests")).toBe("This table has had a lot of requests just now. Please wait a few minutes and try again.");
+  });
+});
+
+describe("someone no longer at the table (plan next-party 3.9)", () => {
+  it("keeps their name on their dishes, marked as left, never an anonymous guest", () => {
+    expect(personName({ guestNumber: 3, nickname: "Sonam", left: true }, 1)).toBe("Sonam (left the table)");
+    expect(personName({ guestNumber: 3, nickname: null, left: true }, 1)).toBe("Guest 3 (left the table)");
+    expect(personName({ guestNumber: 3, nickname: "Sonam", left: false }, 1)).toBe("Sonam");
   });
 });
 

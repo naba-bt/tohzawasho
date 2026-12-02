@@ -363,7 +363,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         [BIZ_A, T1, JSON.stringify(lines)],
       );
       const orderId = inserted.rows[0].id;
-      expect(await tabs.writeOffTab({ ...owner, orderId })).toEqual({ ok: true, tabTotal: 230 });
+      expect(await tabs.writeOffTab({ ...owner, orderId })).toEqual({ ok: true, tabTotal: 230, empty: false });
       const row = (await db.query(`SELECT payment_status, write_off_reason, subtotal, total, items FROM public.orders WHERE id = $1`, [orderId])).rows[0];
       expect(row).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
       expect([Number(row.subtotal), Number(row.total)]).toEqual([200, 230]);
@@ -424,15 +424,17 @@ suite("tabs, write-off and session cleanup (real database)", () => {
       const lineStates = async (orderId: string) =>
         (await db.query(`SELECT status, cancel_reason FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [orderId])).rows;
 
-      it("cancels every line (started and served too), writes the tab off at Nu. 0 and empties the queues", async () => {
+      it("cancels every line (started and served too), writes the bill off as the owner's loss with its amount and empties the queues", async () => {
         const { orderId } = await openTable();
         await setDish(orderId, "preparing");
         expect((await orders.readStationQueue(BIZ_A, "kitchen")).length).toBe(1);
         const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
         expect(result).toEqual({ closed: true });
         expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset_started" }]); // it was being made
-        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
+        // the bill itself ends at Nu. 0, and keeps what was thrown away (migration 039, plan next-party 3.6)
+        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
         expect(Number((await order(orderId)).total)).toBe(0);
+        expect(Number((await db.query(`SELECT written_off_amount FROM public.orders WHERE id = $1`, [orderId])).rows[0].written_off_amount)).toBe(230);
         expect(await orders.readStationQueue(BIZ_A, "kitchen")).toEqual([]);
         expect(await orders.readReadyLines(BIZ_A)).toEqual([]);
         expect((await db.query(`SELECT 1 FROM public.orders WHERE payment_status = 'completed'`)).rowCount).toBe(0); // never revenue
@@ -447,7 +449,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         await setDish(orderId, "served");
         await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
         expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset_served" }]);
-        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
+        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
       });
 
       // #100 (F15): the wipe leaves the order at Nu. 0, so what was thrown away is recorded with who and why.
