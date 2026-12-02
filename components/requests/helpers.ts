@@ -51,11 +51,17 @@ export const clockTime = (iso: string, now: number): string => {
 // The main line is the guest's name, or "Guest 2" when there is none to show. The small line under it keeps the guest
 // number (staff still ask "who is Guest 2?") and when they came in: "Guest 1 · started the order 3:28 pm", or
 // "Guest 2 · joined 3:31 pm" for everyone else, a captain the table was given to included (the badge says Captain).
-export function guestLines(g: TableGuest, now: number): { title: string; detail: string | null } {
+// Someone let back in after being removed came "back", and a third line says when they were removed and the guest
+// number they had then: "removed 3:30 pm (was Guest 2)".
+export function guestLines(g: TableGuest, now: number): { title: string; detail: string | null; earlier: string | null } {
   const when = g.joined_at ? clockTime(g.joined_at, now) : null;
-  const came = !when ? null : g.is_captain && g.started_order ? `started the order ${when}` : `joined ${when}`;
+  const wasRemoved = Boolean(g.removed_at);
+  const came = !when ? null : g.is_captain && g.started_order ? `started the order ${when}` : `${wasRemoved ? "back" : "joined"} ${when}`;
   const detail = [g.name ? `Guest ${g.guest_number}` : null, came].filter(Boolean).join(" · ");
-  return { title: g.name ?? `Guest ${g.guest_number}`, detail: detail || null };
+  const earlier = g.removed_at
+    ? `removed ${clockTime(g.removed_at, now)}${g.was_guest ? ` (was Guest ${g.was_guest})` : ""}`
+    : null;
+  return { title: g.name ?? `Guest ${g.guest_number}`, detail: detail || null, earlier };
 }
 
 // Someone waiting to be let in, laid out like a guest: the name, and under it "Guest 4 · asked 2 min ago".

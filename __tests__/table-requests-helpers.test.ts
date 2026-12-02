@@ -61,18 +61,33 @@ describe("who is at the table", () => {
   });
 
   it("puts the name first and keeps the guest number and when they came in underneath", () => {
-    expect(guestLines(guest(), now)).toEqual({ title: "Karma", detail: "Guest 2 · joined 3:31 pm" });
+    expect(guestLines(guest(), now)).toEqual({ title: "Karma", detail: "Guest 2 · joined 3:31 pm", earlier: null });
     expect(guestLines(guest({ guest_number: 1, name: "Pema", is_captain: true, started_order: true, joined_at: at("15:28") }), now)).toEqual({
       title: "Pema",
       detail: "Guest 1 · started the order 3:28 pm",
+      earlier: null,
     });
     // given the table, or back from an idle table: not the one who started it, so "joined" (the badge says Captain)
     expect(guestLines(guest({ is_captain: true, joined_at: at("15:35") }), now).detail).toBe("Guest 2 · joined 3:35 pm");
   });
 
   it("shows a guest whose name may not be shown as 'Guest 2', with no time when there is none", () => {
-    expect(guestLines(guest({ name: null }), now)).toEqual({ title: "Guest 2", detail: "joined 3:31 pm" });
-    expect(guestLines(guest({ name: null, joined_at: null }), now)).toEqual({ title: "Guest 2", detail: null });
+    expect(guestLines(guest({ name: null }), now)).toEqual({ title: "Guest 2", detail: "joined 3:31 pm", earlier: null });
+    expect(guestLines(guest({ name: null, joined_at: null }), now)).toEqual({ title: "Guest 2", detail: null, earlier: null });
+  });
+
+  it("says when someone let back in was removed, and the guest number they had then", () => {
+    expect(guestLines(guest({ guest_number: 3, name: "Sonam", joined_at: at("15:36"), removed_at: at("15:33"), was_guest: 2 }), now)).toEqual({
+      title: "Sonam",
+      detail: "Guest 3 · back 3:36 pm",
+      earlier: "removed 3:33 pm (was Guest 2)",
+    });
+    // no name to show: the same, by number
+    expect(guestLines(guest({ guest_number: 3, name: null, joined_at: at("15:36"), removed_at: at("15:33"), was_guest: 2 }), now)).toEqual({
+      title: "Guest 3",
+      detail: "back 3:36 pm",
+      earlier: "removed 3:33 pm (was Guest 2)",
+    });
   });
 
   it("says who is waiting and since when", () => {

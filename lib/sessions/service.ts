@@ -728,6 +728,15 @@ export async function requestJoin(input: {
         `UPDATE public.order_items SET added_by_device_id = $3 WHERE business_id = $1 AND added_by_device_id = $2`,
         [input.businessId, ended.id, device.rows[0].id],
       );
+      // Which earlier record this one replaces: the owner's card follows it (readOwnerPeople) to say "removed 8:50 pm
+      // (was Guest 2)" on the guest who is back, and not to list them under "Left the table" too. By phone, not name.
+      await audit(db, {
+        businessId: input.businessId,
+        sessionId: session.id,
+        deviceId: device.rows[0].id,
+        kind: "asked_again",
+        detail: { previous_device_id: ended.id },
+      });
     }
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
@@ -1253,6 +1262,9 @@ export type TableGuest = {
   joined_at: string | null;
   /** The captain who started the order (one given the table, or back from an idle table, did not). */
   started_order: boolean;
+  /** Back at the table after being removed (the same phone, let in again): when, and the guest number it had then. */
+  removed_at?: string | null;
+  was_guest?: number | null;
 };
 
 export type WaitingGuest = { guest_number: number; name: string | null; asked_at: string };
@@ -1282,11 +1294,32 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
   const live = `s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)`;
   const shown = (alias: string) => `CASE WHEN ${alias}.name_notice >= $2 THEN ${alias}.nickname END`;
   const [guests, waiting, left, requests] = await Promise.all([
+    // A guest back at the table after being removed says so: the same phone's earlier records are linked by
+    // "asked_again" (requestJoin), and the latest removal among them is shown with the number it had then.
     pool.query<TableGuest & { session_id: string }>(
       `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, (d.id = s.captain_device_id) AS is_captain,
-              d.admitted_at AS joined_at, (d.verified_by = 'draft_start') AS started_order
+              d.admitted_at AS joined_at, (d.verified_by = 'draft_start') AS started_order,
+              back.removed_at, back.was_guest
          FROM public.table_session_devices d
          JOIN public.table_sessions s ON s.id = d.session_id
+         LEFT JOIN LATERAL (
+           WITH RECURSIVE earlier(dev, depth) AS (
+             SELECT (ev.detail->>'previous_device_id')::uuid, 1
+               FROM public.table_session_events ev
+              WHERE ev.device_id = d.id AND ev.session_id = d.session_id AND ev.kind = 'asked_again'
+             UNION ALL
+             SELECT (ev.detail->>'previous_device_id')::uuid, earlier.depth + 1
+               FROM earlier JOIN public.table_session_events ev
+                 ON ev.device_id = earlier.dev AND ev.session_id = d.session_id AND ev.kind = 'asked_again'
+              WHERE earlier.depth < 20
+           )
+           SELECT rm.created_at AS removed_at, p.guest_number AS was_guest
+             FROM earlier
+             JOIN public.table_session_events rm ON rm.device_id = earlier.dev AND rm.session_id = d.session_id AND rm.kind = 'removed'
+             JOIN public.table_session_devices p ON p.id = earlier.dev
+            ORDER BY rm.created_at DESC
+            LIMIT 1
+         ) back ON true
         WHERE ${live} AND d.role IN ('captain','member')
         ORDER BY d.session_id, d.guest_number`,
       [businessId, OWNER_SEES_NAMES_FROM],
@@ -1302,8 +1335,9 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
     ),
     // Removed from the table (the audit row "removed" says when), whatever happened to that record after: a phone that
     // asks again gets a new record and the removed one is retired ('removed'), and its new ask may be told No. It is
-    // listed here unless the same person is back: at the table, or waiting to join (then they are listed there). The
-    // same person is the same name in this session: the phone fills its name in again when it asks again.
+    // listed here unless the same phone is back: at the table (its row then says it was removed) or waiting to join
+    // (then it is listed there). The same phone is followed through the "asked_again" links (requestJoin), never a
+    // name, so another guest with the same name never hides it.
     pool.query<LeftGuest & { session_id: string }>(
       `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, e.left_at
          FROM public.table_session_devices d
@@ -1312,12 +1346,18 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
                         WHERE ev.device_id = d.id AND ev.session_id = d.session_id AND ev.kind = 'removed') e ON e.left_at IS NOT NULL
         WHERE ${live} AND d.role IN ('visitor','removed')
           AND NOT EXISTS (
-            SELECT 1 FROM public.table_session_devices o
-             WHERE o.session_id = d.session_id
-               AND (o.id = d.id OR (d.nickname IS NOT NULL AND o.nickname = d.nickname))
-               AND (o.role IN ('captain','member')
-                    OR EXISTS (SELECT 1 FROM public.table_access_requests r
-                                WHERE r.device_id = o.id AND r.status = 'pending' AND r.expires_at > now())))
+            WITH RECURSIVE later(dev, depth) AS (
+              SELECT d.id, 0
+              UNION ALL
+              SELECT ev.device_id, later.depth + 1
+                FROM later JOIN public.table_session_events ev
+                  ON ev.session_id = d.session_id AND ev.kind = 'asked_again' AND ev.detail->>'previous_device_id' = later.dev::text
+               WHERE later.depth < 20
+            )
+            SELECT 1 FROM later JOIN public.table_session_devices o ON o.id = later.dev
+             WHERE o.role IN ('captain','member')
+                OR EXISTS (SELECT 1 FROM public.table_access_requests r
+                            WHERE r.device_id = o.id AND r.status = 'pending' AND r.expires_at > now()))
         ORDER BY e.left_at`,
       [businessId, OWNER_SEES_NAMES_FROM],
     ),

@@ -279,6 +279,10 @@ suite("who is at the table (real database)", () => {
       table = only((await people()).sessions);
       expect(table.left).toEqual([]);
       expect(table.guests.map((g) => g.name)).toEqual(["Pema", "Sonam"]);
+      // her row on the owner's card says she was removed earlier, and as which guest (followed by phone, two asks back)
+      const removedAt = (await db.query(`SELECT max(created_at) AS at FROM public.table_session_events WHERE device_id = $1 AND kind = 'removed'`, [sonam.deviceId])).rows[0].at;
+      expect(table.guests.find((g) => g.name === "Sonam")).toMatchObject({ removed_at: removedAt, was_guest: 2 });
+      expect(table.guests.find((g) => g.name === "Pema")).toMatchObject({ removed_at: null, was_guest: null });
 
       // let in again: her earlier dish is hers, the person at the table now (not a second "Sonam (left the table)"),
       // because it moved with her phone, not because of her name
@@ -324,6 +328,10 @@ suite("who is at the table (real database)", () => {
       await allow(other.requestId, "captain", captain.token);
       const otherNumber = (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [other.deviceId])).rows[0].guest_number;
       expect(otherNumber).not.toBe(2);
+      // the owner still sees the removed Sonam under "Left the table", and the new Sonam is not "back"
+      const table = only((await people()).sessions);
+      expect(table.left).toEqual([{ guest_number: 2, name: "Sonam", left_at: expect.any(String) }]);
+      expect(table.guests.find((g) => g.guest_number === otherNumber)).toMatchObject({ name: "Sonam", removed_at: null, was_guest: null });
       // the removed Sonam's dish stays hers, marked as left; the new Sonam has none and cannot take it back
       const view = (await tableOrder.readTableOrder(other.token))!;
       const line = view.rounds.flatMap((r) => r.lines).find((l) => l.addedBy?.nickname === "Sonam")!;
@@ -433,8 +441,8 @@ suite("who is at the table (real database)", () => {
       const read = await people();
       const table = only(read.sessions);
       expect(table.guests).toEqual([
-        { guest_number: 1, name: "Pema", is_captain: true, joined_at: expect.any(String), started_order: true },
-        { guest_number: 2, name: "Karma", is_captain: false, joined_at: expect.any(String), started_order: false },
+        { guest_number: 1, name: "Pema", is_captain: true, joined_at: expect.any(String), started_order: true, removed_at: null, was_guest: null },
+        { guest_number: 2, name: "Karma", is_captain: false, joined_at: expect.any(String), started_order: false, removed_at: null, was_guest: null },
       ]);
       expect(table.waiting).toEqual([{ guest_number: 3, name: "Sonam", asked_at: expect.any(String) }]); // named before being let in
       expect(read.requests[request.requestId]).toEqual({ name: "Pema", captain_name: "Pema", group_size: 2 });

@@ -386,7 +386,7 @@ export default function TableRequests({
                   joined_at: null,
                   started_order: false,
                 }))).map((g) => {
-                  const { title, detail } = guestLines(g, now);
+                  const { title, detail, earlier } = guestLines(g, now);
                   return (
                     <li key={g.guest_number} className="flex items-center justify-between gap-3 py-1.5">
                       <div className="min-w-0">
@@ -397,6 +397,7 @@ export default function TableRequests({
                           {g.is_captain && <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-xs text-gray-500">Captain</span>}
                         </p>
                         {detail && <p className="text-xs text-gray-500">{detail}</p>}
+                        {earlier && <p className="text-xs text-gray-500">{earlier}</p>}
                       </div>
                       {!g.is_captain && (
                         <button
