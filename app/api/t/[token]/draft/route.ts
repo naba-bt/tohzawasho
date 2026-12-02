@@ -3,7 +3,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { startDraft } from "@/lib/sessions/service";
-import { failed, issuedTokens, nickname, notFound, readJson, seatedReply, tableCookie, tableFor } from "@/lib/sessions/http";
+import { failed, issuedTokens, nameNoticeOf, nickname, notFound, readJson, seatedReply, tableCookie, tableFor } from "@/lib/sessions/http";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +16,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const result = await startDraft({
       ...table,
       nickname: body.data.nickname,
+      nameNotice: nameNoticeOf(request),
       cookieToken: await tableCookie(request, table.tableId),
       issuedTokens: issuedTokens(request, table.tableId),
     });

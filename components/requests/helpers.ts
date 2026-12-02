@@ -1,13 +1,21 @@
 // The small pure parts of the owner's Requests view, apart from the component so they can be tested.
 
 import type { SessionBoard } from "@/lib/actions/session/actions";
+import type { TableGuest, WaitingGuest } from "@/lib/sessions/service";
 import { formatElapsed } from "@/lib/utils/ticket-age";
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 
 // "ends in 3 min" for a request that runs out, so the owner knows how long it will wait for them.
 export const endsIn = (expiresAt: string, now: number): string => {
   const left = new Date(expiresAt).getTime() - now;
   if (left <= 0) return "ending now";
   return left < 60_000 ? "ends in under a minute" : `ends in ${formatElapsed(left)}`;
+};
+
+// "Asked 2 min ago", or "Asked just now" (not "Asked just now ago").
+export const askedAgo = (askedAt: string, now: number): string => {
+  const ago = formatElapsed(now - new Date(askedAt).getTime());
+  return ago === "just now" ? "Asked just now" : `Asked ${ago} ago`;
 };
 
 // What the badge on the Requests tab counts: everything the owner is being asked, and nothing that is only a table.
@@ -26,3 +34,36 @@ export const blockedLeftText = (blockedUntil: string, now: number): string => {
   const hours = Math.round(minutes / 60);
   return `${hours} hour${hours === 1 ? "" : "s"}`;
 };
+
+// ---------------------------------------------------------------------------
+// Who is at the table (plan next-party 3.7): the words under each name on the owner's table card
+// ---------------------------------------------------------------------------
+
+// "3:31 pm" in Bhutan time, or "just now" within the last minute.
+export const clockTime = (iso: string, now: number): string => {
+  const at = new Date(iso).getTime();
+  if (now - at < 60_000) return "just now";
+  return new Date(at)
+    .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: APP_TIME_ZONE })
+    .toLowerCase();
+};
+
+// The main line is the guest's name, or "Guest 2" when there is none to show. The small line under it keeps the guest
+// number (staff still ask "who is Guest 2?") and when they came in: "Guest 1 · started the order 3:28 pm",
+// "Guest 2 · joined 3:31 pm", "captain since 3:52 pm" for a phone given the table.
+export function guestLines(g: TableGuest, now: number): { title: string; detail: string | null } {
+  const when = g.joined_at ? clockTime(g.joined_at, now) : null;
+  const came = !when ? null : g.is_captain ? (g.started_order ? `started the order ${when}` : `captain since ${when}`) : `joined ${when}`;
+  const detail = [g.name ? `Guest ${g.guest_number}` : null, came].filter(Boolean).join(" · ");
+  return { title: g.name ?? `Guest ${g.guest_number}`, detail: detail || null };
+}
+
+// "Sonam · Guest 4 · asked 2 min ago", or "Guest 4 · asked just now".
+export function waitingLine(w: WaitingGuest, now: number): string {
+  const ago = formatElapsed(now - new Date(w.asked_at).getTime());
+  return [w.name, `Guest ${w.guest_number}`, ago === "just now" ? "asked just now" : `asked ${ago} ago`].filter(Boolean).join(" · ");
+}
+
+// A guest in a question to the owner: "Karma (Guest 2)", or "guest 2" when there is no name to show.
+export const guestLabel = (name: string | null | undefined, guestNumber: number): string =>
+  name ? `${name} (Guest ${guestNumber})` : `guest ${guestNumber}`;

@@ -9,6 +9,7 @@ import { randomBytes } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { resolveTableToken } from "@/lib/actions/table/actions";
 import { devicesByTokens, readMovedTable, resolveMember } from "@/lib/sessions/service";
+import { NAME_NOTICE_HEADER, nameNoticeFrom } from "@/lib/sessions/name-notice";
 import { IDENTITY_COOKIE, TABLE_COOKIE, hashTableToken, isTableToken, newTableToken } from "@/lib/sessions/token";
 
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -69,6 +70,9 @@ export const issuedTokens = (request: NextRequest, tableId: string): string[] =>
 
 export const uuid = z.string().uuid();
 export const nickname = z.string().max(100); // the service trims and enforces the real limit (20)
+
+/** Which words the phone's name screen showed (lib/sessions/name-notice.ts), or null for an older page. */
+export const nameNoticeOf = (request: NextRequest): number | null => nameNoticeFrom(request.headers.get(NAME_NOTICE_HEADER));
 
 const STATUS: Record<number, readonly string[]> = {
   400: [

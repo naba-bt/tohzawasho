@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blockedLeftText, endsIn, pendingCount } from "@/components/requests/helpers";
+import { askedAgo, blockedLeftText, clockTime, endsIn, guestLabel, guestLines, pendingCount, waitingLine } from "@/components/requests/helpers";
+import { nameNoticeFrom } from "@/lib/sessions/name-notice";
 import type { SessionBoard } from "@/lib/actions/session/actions";
 
 const board = (counts: Partial<Record<"firstOrders" | "largeOrders" | "resumes" | "joins" | "sessions", number>>): SessionBoard =>
@@ -43,5 +44,60 @@ describe("how long a request will wait", () => {
     expect(endsIn("2026-11-18T10:00:20Z", now)).toBe("ends in under a minute");
     expect(endsIn("2026-11-18T10:00:00Z", now)).toBe("ending now");
     expect(endsIn("2026-11-18T09:50:00Z", now)).toBe("ending now");
+  });
+});
+
+// Who is at the table (plan next-party 3.7): what the owner reads under each name.
+describe("who is at the table", () => {
+  const now = Date.parse("2026-12-01T09:40:00Z"); // 3:40 pm in Bhutan
+  const at = (bhutanTime: string) => new Date(`2026-12-01T${bhutanTime}:00+06:00`).toISOString();
+  const guest = (over: Partial<Parameters<typeof guestLines>[0]> = {}) => ({
+    guest_number: 2, name: "Karma", is_captain: false, joined_at: at("15:31"), started_order: false, ...over,
+  });
+
+  it("writes times in Bhutan time, and 'just now' within the last minute", () => {
+    expect(clockTime(at("15:31"), now)).toBe("3:31 pm");
+    expect(clockTime(new Date(now - 20_000).toISOString(), now)).toBe("just now");
+  });
+
+  it("puts the name first and keeps the guest number and when they came in underneath", () => {
+    expect(guestLines(guest(), now)).toEqual({ title: "Karma", detail: "Guest 2 · joined 3:31 pm" });
+    expect(guestLines(guest({ guest_number: 1, name: "Pema", is_captain: true, started_order: true, joined_at: at("15:28") }), now)).toEqual({
+      title: "Pema",
+      detail: "Guest 1 · started the order 3:28 pm",
+    });
+    // given the table, or back from an idle table: not the one who started it
+    expect(guestLines(guest({ is_captain: true, joined_at: at("15:35") }), now).detail).toBe("Guest 2 · captain since 3:35 pm");
+  });
+
+  it("shows a guest whose name may not be shown as 'Guest 2', with no time when there is none", () => {
+    expect(guestLines(guest({ name: null }), now)).toEqual({ title: "Guest 2", detail: "joined 3:31 pm" });
+    expect(guestLines(guest({ name: null, joined_at: null }), now)).toEqual({ title: "Guest 2", detail: null });
+  });
+
+  it("says who is waiting and since when", () => {
+    expect(waitingLine({ guest_number: 4, name: "Sonam", asked_at: new Date(now - 2 * 60_000).toISOString() }, now)).toBe("Sonam · Guest 4 · asked 2 min ago");
+    expect(waitingLine({ guest_number: 4, name: null, asked_at: new Date(now - 5_000).toISOString() }, now)).toBe("Guest 4 · asked just now");
+  });
+
+  it("names a guest in the owner's questions only when there is a name to show", () => {
+    expect(guestLabel("Karma", 2)).toBe("Karma (Guest 2)");
+    expect(guestLabel(null, 2)).toBe("guest 2");
+  });
+});
+
+describe("nameNoticeFrom (the X-Name-Notice header)", () => {
+  it("reads a version and ignores anything else", () => {
+    expect(nameNoticeFrom("2")).toBe(2);
+    expect(nameNoticeFrom(" 2 ")).toBe(2);
+    for (const bad of [null, undefined, "", "abc", "0", "-2", "2.5", "999", "2; drop"]) expect(nameNoticeFrom(bad)).toBeNull();
+  });
+});
+
+describe("askedAgo", () => {
+  it("never says 'just now ago'", () => {
+    const now = Date.parse("2026-12-01T09:40:00Z");
+    expect(askedAgo(new Date(now - 10_000).toISOString(), now)).toBe("Asked just now");
+    expect(askedAgo(new Date(now - 3 * 60_000).toISOString(), now)).toBe("Asked 3 min ago");
   });
 });

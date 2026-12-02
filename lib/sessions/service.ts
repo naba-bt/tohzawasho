@@ -18,6 +18,7 @@ import { pool, withTransaction } from "@/lib/db";
 import { cancelTableLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
 import type { TabLines } from "@/lib/utils/write-off";
+import { OWNER_SEES_NAMES_FROM } from "@/lib/sessions/name-notice";
 
 export type CloseReason =
   | "paid"
@@ -526,6 +527,8 @@ export async function startDraft(input: {
   businessId: string;
   tableId: string;
   nickname: string;
+  /** Which words the name screen showed (lib/sessions/name-notice.ts); null for an older page. */
+  nameNotice?: number | null;
   cookieToken?: string;
   issuedTokens?: string[];
 }): Promise<StartDraftResult> {
@@ -573,11 +576,12 @@ export async function startDraft(input: {
     );
     const sessionId = session.rows[0].id;
     const token = newDeviceToken(issued, held);
+    // the captain is let in at once (admitted_at), and keeps the words it gave its name under (name_notice)
     const device = await db.query<{ id: string }>(
       `INSERT INTO public.table_session_devices
-         (business_id, table_id, session_id, token_hash, role, nickname, guest_number, verified_by)
-       VALUES ($1, $2, $3, $4, 'captain', $5, 1, 'draft_start') RETURNING id`,
-      [input.businessId, input.tableId, sessionId, hashTableToken(token), nickname],
+         (business_id, table_id, session_id, token_hash, role, nickname, guest_number, verified_by, admitted_at, name_notice)
+       VALUES ($1, $2, $3, $4, 'captain', $5, 1, 'draft_start', now(), $6) RETURNING id`,
+      [input.businessId, input.tableId, sessionId, hashTableToken(token), nickname, input.nameNotice ?? null],
     );
     await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [sessionId, device.rows[0].id]);
     // a new party at the table: a request to resume the old one is over (its name is cleared with it)
@@ -623,6 +627,8 @@ export async function requestJoin(input: {
   businessId: string;
   tableId: string;
   nickname: string;
+  /** Which words the name screen showed (lib/sessions/name-notice.ts); null for an older page. */
+  nameNotice?: number | null;
   cookieToken?: string;
   issuedTokens?: string[];
 }): Promise<RequestJoinResult> {
@@ -675,12 +681,21 @@ export async function requestJoin(input: {
       [session.id],
     );
     const token = newDeviceToken(issued, held);
+    // a visitor is not let in yet (no admitted_at); its name keeps the words it was given under (name_notice)
     const device = await db.query<{ id: string }>(
       `INSERT INTO public.table_session_devices
-         (business_id, table_id, session_id, token_hash, role, nickname, guest_number)
-       VALUES ($1, $2, $3, $4, 'visitor', $5, $6) RETURNING id`,
-      [input.businessId, input.tableId, session.id, hashTableToken(token), nickname, number.rows[0].n],
+         (business_id, table_id, session_id, token_hash, role, nickname, guest_number, name_notice)
+       VALUES ($1, $2, $3, $4, 'visitor', $5, $6, $7) RETURNING id`,
+      [input.businessId, input.tableId, session.id, hashTableToken(token), nickname, number.rows[0].n, input.nameNotice ?? null],
     );
+    // The same phone asking again (it was removed, or told No): the dishes it put on the shared list are still its own.
+    // Without this they stay with the retired device, whose name is gone, and show as "Guest 3" that nobody can change.
+    if (ended) {
+      await db.query(
+        `UPDATE public.basket_items SET device_id = $3, updated_at = now() WHERE session_id = $1 AND device_id = $2`,
+        [session.id, ended.id, device.rows[0].id],
+      );
+    }
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
          (business_id, table_id, session_id, device_id, kind, payload_hash, status, expires_at)
@@ -784,9 +799,10 @@ export async function decideJoinRequest(input: {
     // A No changes nothing on the phone: it may be a mistake, so it stays a visitor (its name stays, only its
     // own phone reads it back), is told, and may ask again. Only removing someone who was let in keeps them out.
     if (input.decision === "allow") {
+      // let in now (the owner's "joined 3:31 pm"); the name and the words it was given under do not change
       await db.query(
         `UPDATE public.table_session_devices
-            SET role = 'member', verified_by = $2, admitted_by_device = $3
+            SET role = 'member', verified_by = $2, admitted_by_device = $3, admitted_at = now()
           WHERE id = $1`,
         [request.device_id, input.by.kind === "owner" ? "owner" : "captain", answeringDevice?.id ?? null],
       );
@@ -802,7 +818,7 @@ export async function decideJoinRequest(input: {
         );
       }
       await db.query(
-        `UPDATE public.table_session_devices SET role = 'captain', verified_by = 'owner' WHERE id = $1`,
+        `UPDATE public.table_session_devices SET role = 'captain', verified_by = 'owner', admitted_at = now() WHERE id = $1`,
         [request.device_id],
       );
       await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [live.id, request.device_id]);
@@ -879,7 +895,8 @@ export async function removeMember(input: {
 
     // Out of the table, but not shut out of the session: a removal can be a mistake too, so the phone becomes a
     // visitor again, is told it was removed, and may ask to join again (the captain or owner answers as for anyone).
-    await db.query(`UPDATE public.table_session_devices SET role = 'visitor' WHERE id = $1`, [member.id]);
+    // no longer let in: the join time goes too (asked and allowed again, it gets a new one)
+    await db.query(`UPDATE public.table_session_devices SET role = 'visitor', admitted_at = NULL WHERE id = $1`, [member.id]);
     await db.query(
       `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
         WHERE device_id = $1 AND status = 'pending'`,
@@ -1123,6 +1140,91 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
   );
   // a table has one open bill, so this is one small read per live table
   return Promise.all(rows.map(async (row) => ({ ...row, tab: await readTabAtStake(pool, businessId, row.table_id) })));
+}
+
+// ---------------------------------------------------------------------------
+// Who is at each table: for the OWNER's Requests board only (plan next-party 3.7, D12, D16)
+// ---------------------------------------------------------------------------
+//
+// The only staff read that carries a guest's name. Every other staff read (the cards above, the sessions, the alert
+// bell, the stations, the waiters' screens, pushes) keeps its explicit, name-free columns. A name is given only when the
+// guest typed it on the screen that says the restaurant sees it (name_notice, migration 040): a name given under the
+// older words ("your friends see it") is never shown, whatever happened to the phone after. Names are still deleted when
+// the session closes (017's trigger), so a closed table has none to give.
+
+export type TableGuest = {
+  guest_number: number;
+  /** The name the guest gave, or null when it may not be shown (given under the older words, or none). */
+  name: string | null;
+  /** This guest holds the table. */
+  is_captain: boolean;
+  /** When the phone was let in; null for a phone let in before migration 040. */
+  joined_at: string | null;
+  /** The captain who started the order (one given the table, or back from an idle table, did not). */
+  started_order: boolean;
+};
+
+export type WaitingGuest = { guest_number: number; name: string | null; asked_at: string };
+
+export type TablePeople = { guests: TableGuest[]; waiting: WaitingGuest[] };
+
+export type RequestPeople = {
+  /** Who is asking (the phone that sent it). */
+  name: string | null;
+  /** Who holds the table now. */
+  captain_name: string | null;
+  /** How many phones are at the table (captain and members). */
+  group_size: number;
+};
+
+export type OwnerPeople = {
+  /** By session id: the table's guests and who is waiting to join. */
+  sessions: Record<string, TablePeople>;
+  /** By request id (first orders, large orders, joins). */
+  requests: Record<string, RequestPeople>;
+};
+
+export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> {
+  const live = `s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)`;
+  const shown = (alias: string) => `CASE WHEN ${alias}.name_notice >= $2 THEN ${alias}.nickname END`;
+  const [guests, waiting, requests] = await Promise.all([
+    pool.query<TableGuest & { session_id: string }>(
+      `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, (d.id = s.captain_device_id) AS is_captain,
+              d.admitted_at AS joined_at, (d.verified_by = 'draft_start') AS started_order
+         FROM public.table_session_devices d
+         JOIN public.table_sessions s ON s.id = d.session_id
+        WHERE ${live} AND d.role IN ('captain','member')
+        ORDER BY d.session_id, d.guest_number`,
+      [businessId, OWNER_SEES_NAMES_FROM],
+    ),
+    pool.query<WaitingGuest & { session_id: string }>(
+      `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, r.created_at AS asked_at
+         FROM public.table_access_requests r
+         JOIN public.table_session_devices d ON d.id = r.device_id AND d.role = 'visitor'
+         JOIN public.table_sessions s ON s.id = r.session_id
+        WHERE ${live} AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
+        ORDER BY r.created_at`,
+      [businessId, OWNER_SEES_NAMES_FROM],
+    ),
+    pool.query<RequestPeople & { request_id: string }>(
+      `SELECT r.id AS request_id, ${shown("d")} AS name, ${shown("c")} AS captain_name,
+              (SELECT count(*)::int FROM public.table_session_devices m
+                WHERE m.session_id = r.session_id AND m.role IN ('captain','member')) AS group_size
+         FROM public.table_access_requests r
+         JOIN public.table_session_devices d ON d.id = r.device_id
+         JOIN public.table_sessions s ON s.id = r.session_id
+         LEFT JOIN public.table_session_devices c ON c.id = s.captain_device_id
+        WHERE ${live} AND r.kind IN ('join','first_order','large_order') AND r.status = 'pending' AND r.expires_at > now()`,
+      [businessId, OWNER_SEES_NAMES_FROM],
+    ),
+  ]);
+  const sessions: Record<string, TablePeople> = {};
+  const at = (id: string) => (sessions[id] ??= { guests: [], waiting: [] });
+  for (const { session_id, ...g } of guests.rows) at(session_id).guests.push(g);
+  for (const { session_id, ...w } of waiting.rows) at(session_id).waiting.push(w);
+  const byRequest: Record<string, RequestPeople> = {};
+  for (const { request_id, ...r } of requests.rows) byRequest[request_id] = r;
+  return { sessions, requests: byRequest };
 }
 
 export type BlockedTable = {
