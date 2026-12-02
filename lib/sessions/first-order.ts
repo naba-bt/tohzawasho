@@ -55,7 +55,7 @@ export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string;
     )
     .digest("hex");
 
-// The captain's one Send of a new table. Names the exact rows and versions the captain reviewed; takes
+// The table's one first Send (anyone at the table, D20). Names the exact rows and versions the captain reviewed; takes
 // them in one statement and refuses all of it if any row changed or was already taken.
 // `rows[].unitPrice` and `rates`: what the guest was shown (audit F06); a send whose prices or rates are different now is
 // refused with "price_changed". Left out by a page from before this, they are not checked.
@@ -84,7 +84,7 @@ export async function sendFirstOrder(input: {
 
     // the kill switches (7.11); a retry of a send that already happened still gets its first answer
     if (!previous.rows[0] && !(await customerOrderingOn(db, member.session.businessId))) return { ok: false, reason: "not_available" };
-    if (member.device.role !== "captain") return { ok: false, reason: "not_captain" };
+    // anyone at the table may send the first order (plan next-party 3.9, D20); resolveMember returns only those
     if (member.session.status === "awaiting_staff" && !previous.rows[0]) return { ok: false, reason: "already_waiting" };
     if (member.session.status === "open" && !previous.rows[0]) return { ok: false, reason: "table_open" };
 
@@ -250,7 +250,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "withdrawn" | "unpaid_tab" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -307,7 +307,11 @@ export async function decideFirstOrder(
     // screen of the previous build may still send this; it is told the request was already answered.
     if (input.decision === "undo_decline") return { ok: false, reason: "already_answered" };
 
-    if (request.status === "cancelled") return { ok: false, reason: "session_closed" };
+    // Cancelled while the table is still there: the group withdrew it (its sender was removed, removeMember) in the
+    // same moment the owner answered. A closed table's requests are cancelled too, and that is still "session_closed".
+    // "withdrawn" covers EVERY first order cancelled on a live table. Today removeMember is the only path that does
+    // that; whoever adds another should check these words still fit (Dechen, #169).
+    if (request.status === "cancelled") return { ok: false, reason: locked === "gone" ? "session_closed" : "withdrawn" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
     if (request.expired) return { ok: false, reason: "expired" };

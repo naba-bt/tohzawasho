@@ -9,7 +9,8 @@ import { useEffect, useState } from "react";
 import type { RoundView } from "@/lib/sessions/table-order";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
-import { STATUS_WORDS, groupByPerson, personName, shortName } from "./tableSessionApi";
+import { STATUS_WORDS, groupByPerson, shortName } from "./tableSessionApi";
+import { PersonHeading } from "./PersonHeading";
 
 const statusClass: Record<keyof typeof STATUS_WORDS, string> = {
   waiting: "bg-stone-100 text-stone-700",
@@ -75,7 +76,7 @@ export function SentRounds({
       {people.map((group) => (
         <div key={group.person?.guestNumber ?? "earlier"}>
           <h4 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
-            {group.person ? personName(group.person, youGuestNumber) : "Earlier at this table"}
+            {group.person ? <PersonHeading person={group.person} youGuestNumber={youGuestNumber} /> : "Earlier at this table"}
           </h4>
           <ul className="divide-y divide-stone-100">
             {group.lines.map((line) => {

@@ -273,6 +273,21 @@ suite("write-off records and Transactions (real database)", () => {
       expect((await tx.readTransactionsPage(BIZ_A, { page: 1, pageSize: 10, sortDir: "desc" })).total).toBe(0);
     });
 
+    // Hemanth on #167: say "closed" only when the bill was. writeOffEmptyTab reports how many bills it cleared.
+    it("the empty-bill clean-up reports what it cleared, so a write-off never claims a bill it left open", async () => {
+      const pool = (await import("@/lib/db")).pool;
+      expect(await sessions.writeOffEmptyTab(pool, BIZ_A, T1)).toBe(0); // no bill at the table
+      const { orderId } = await openTable();
+      expect(await sessions.writeOffEmptyTab(pool, BIZ_A, T1)).toBe(0); // a bill with dishes is not empty
+      const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
+      for (const line of lines) {
+        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        if (!r.ok) throw new Error(r.error);
+      }
+      expect(await sessions.writeOffEmptyTab(pool, BIZ_A, T1)).toBe(1);
+      expect((await bill(orderId)).payment_status).toBe("written_off");
+    });
+
     it("Accept with 'write it off' records the old bill's amount and dishes", async () => {
       const staff = await orders.placeStaffOrder({
         businessId: BIZ_A, userId: USER_A, tableId: T1, gstRate: 5, serviceChargeRate: 10, specialNote: null,

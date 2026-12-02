@@ -99,7 +99,7 @@ Adopted on the reviewer's recommendation (revision 2). The owner can overrule an
 |---|---|
 | D8 | Bills written off automatically at Nu. 0 (an empty bill cleared by the system) are **not listed** on Transactions. |
 | D9 | "Nobody here?" **keeps** its 24-hour block: it is an explicit owner action for a table where nobody is sitting, not a mistake, and the owner can lift it ("Let it back in"). |
-| D10 | **No limit on declines per group.** Revision 1 proposed closing the group's order on the third Decline; as the reviewer noted, the group could start a fresh order at once, so it limited nothing. Abuse stays limited by what exists today: every first order needs the owner's Accept, and a table allows at most 5 new orders and 5 join asks per 10 minutes (`service.ts:38-41`, `561-566`, `659-667`). |
+| D10 | **No limit on declines per group.** Revision 1 proposed closing the group's order on the third Decline; as the reviewer noted, the group could start a fresh order at once, so it limited nothing. Abuse stays limited by what exists today: every first order needs the owner's Accept, and a table allows at most 5 new orders and 5 join asks that were not let in per 10 minutes (D23; `service.ts:38-41`, `561-566`, `659-667`). |
 | D11 | "Add to the 3:30 bill" is offered on the owner's card **only when that bill has no group ordering by phone** (a waiter took it, or its group's session has ended). A group that is still ordering by phone should be joined instead. |
 | D13 | "Seat the next group" is allowed **while dishes are not served yet**, with a warning that names them. They **stay on the group's bill**; the kitchen keeps making them and the waiter serves them. |
 | D14 | The **"since" time is when the owner accepted the group's first order** (`table_sessions.first_sent_at`), not when the draft started. |
@@ -111,6 +111,17 @@ Adopted on the reviewer's recommendation (revision 3). The owner can overrule an
 | D16 | Names are shown to the **owner only** in this work. Waiters, kitchen and bar keep guest numbers. |
 | D17 | **"Joined" is the time the guest was let in** (`admitted_at`). The time they asked is shown only while they wait. |
 | D18 | **No scan marker on the QR code in this work** (no reprint). A tab that recorded a visit leaves it when the visit ends (3.8); a fresh entry is treated as a new visitor, as today. |
+
+Owner decisions of 2026-12-02, found while testing PR 6 (the table must not depend on one person who does not know they are special; 3.9):
+
+| # | Decision |
+|---|---|
+| D19 | **Anyone at the table lets people in.** A join ask shows on every phone already at the table ("Karma wants to join · No · Allow"); the first tap wins. The owner is still asked after 60 seconds when nobody answers. |
+| D20 | **Anyone at the table sends the first order.** It still goes to the owner for Accept. A table is never stuck because the person who started it has left. |
+| D21 | **Removing goes by join order:** someone at the table may remove anyone who joined **after** them; the owner may remove anyone. A phone still waiting may be turned away by anyone at the table. The captain is not removed this way. |
+| D22 | **Anyone at the table orders later rounds too** ("who can send" stays "anyone"; no screen offers the "only the captain" setting). So the owner needs no way to give the table to a guest already at it: that idea was built and dropped before release. |
+| D23 | **The spam limit counts only asks that were not let in** (still waiting, told No, run out): at most 5 such asks per table in 10 minutes, and 3 waiting at once. Friends the table let in, and the first order, never count, so a group of any size gets in. When the limit is reached the phone says "This table has had a lot of requests just now. Please wait a few minutes and try again." Found while testing: a group of 6 was stuck for 10 minutes. |
+| (dropped) | The captain role passing on by itself when the captain's phone goes quiet: judged confusing for guests and the owner. |
 
 ---
 
@@ -361,6 +372,42 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 
 ---
 
+### 3.9 The shared table (PR 8)
+
+**Why.** The first person to order becomes the "captain" without knowing it, and today three things wait for them: letting friends in, the first order, and (where the restaurant chose it) later orders. People who leave early never hand over, and nobody knows such a flow exists. So the table, not one person, does these things (D19 to D22). Guests never see the word "captain"; phones still say "Pema started this order".
+
+**The flow** (Pema scans first; Karma and Sonam are friends; Dorji is late; Tashi has a photo of the QR):
+
+1. **Pema starts.** "You started the order for Table 1."
+2. **Karma joins.** "Table 1 already has an order. Pema started it." Ask to join. Pema's phone: "Karma wants to join · No · Allow". Allow.
+3. **Sonam joins.** Both Pema's and Karma's phones show the ask. Karma taps Allow; the bar leaves Pema's phone too. Two taps at once: the first wins, the second changes nothing.
+4. **Anyone sends the first order.** Sonam taps Send order. Every phone: "Staff will confirm your table in a moment." The owner Accepts.
+5. **Pema leaves.** Before the first order: Karma or Sonam sends it. After: nothing changes. Nobody does anything.
+6. **Dorji arrives late.** Karma's and Sonam's phones show the ask; Sonam lets him in.
+7. **Tashi, a stranger, asks.** Nobody knows him: someone taps No ("Karma said no"). If nobody answers, the owner is asked after 60 seconds (Allow · Give the table · Decline), as today.
+8. **Phones in pockets.** Nobody sees the ask; the owner is asked after 60 seconds.
+9. **Removing.** Pema (joined first) may remove Karma, Sonam and Dorji; Karma may remove Sonam and Dorji (Sonam too, though the owner let her in); Sonam may remove Dorji; Dorji nobody. The owner anyone. A phone removed and let in again counts as joining then. Each phone's Guests tab shows Remove only next to the people it may remove, and says "Anyone here can let new people in. You can remove people who joined after you."
+10. **Later orders.** Anyone at the table sends them (D22), so nothing depends on Pema after she leaves.
+
+**Found while testing, also in PR 8.**
+- The join button says **"Ask to join Pema's table"**: the name tells a newcomer which group it is (a friend recognises it); it does not mean Pema decides.
+- **No "Give the table" on the owner's join card** any more. It was for a squatter holding the table; the owner has Close and "Nobody here?" for a table where nobody really is. The server still accepts the answer for one release (an owner screen of the previous build may send it).
+- **A removed guest's dishes keep their name.** A phone's retired record keeps its name until the table closes, and dishes from someone no longer at the table read "Sonam (left the table)", never "Guest 3", so nobody can say an anonymous guest ordered them. The owner's table card lists them under **Left the table** ("Sonam · Guest 3 · removed 3:30 pm"; a phone that asks again is under Waiting to join instead). Names are still deleted when the table closes, for privacy.
+- After being removed, the button reads **"Ask to join Pema's table again"**.
+
+**From the review of PR 8 (#169).**
+- **Removing the member who sent the first order** while it waits for the owner withdraws it: the dishes go back to the list and the table is a draft again (`returnFirstOrderToDraft`), so the others can send it. Before D20 only the captain could send it and the captain cannot be removed; without this the table stayed "waiting for staff" for good.
+- **A phone turned away while it was waiting** is recorded as `turned_away`, not `removed`: it never joined, so the owner's "Left the table" does not list it.
+- **A removed guest who is let in again** gets a new record. When the same phone asks again, its sent dishes (`order_items.added_by_device_id`) move to the new record, as its unsent list rows already did. They are then shown under the person at the table now, not as a second "Sonam (left the table)", and that phone can still take back one that is not started. This follows the phone, never the name, so another guest with the same name is never given them. Only that column moves; the order's JSON, totals and stations do not use it.
+- **The owner's card follows the same phone too.** When a phone asks again, an `asked_again` event links its new record to the one it replaces (no migration). A guest let back in shows the removal on their own row: "Sonam · Guest 3 · back 8:52 pm · removed 8:50 pm (was Guest 2)". They are not also listed under "Left the table". Another guest with the same name is a different phone, so it never hides the removed one from that list. A phone removed more than once is listed once, by its latest removal.
+- **The owner's Accept, in the same moment the group withdraws its first order** (its sender was removed), says "The table changed this order before you answered." (`withdrawn`), not that the table closed.
+- **A retired record keeps its name until the table closes**, for a removed member and for a visitor whose earlier ask ended: a deliberate privacy trade-off (the name goes at close, not at once). It is shown only to the people at the table and, under the new words, to the owner.
+- **The bar shows what the waiting first order costs** ("Waiting for staff · Nu. 230"), not Nu. 0.
+
+**What does not change.** Later orders follow the restaurant's setting (anyone, or only the captain). The captain keeps the moderation it had on the shared list (removing a friend's unsent dish, undoing another guest's round). Giving the table to a phone that is asking (the owner's join card, after 60 seconds) still removes the old captain: that is for a squatter.
+
+**Server.** `decideJoinRequest` accepts an answer from any phone at the table (captain or member); "give_table" stays the owner's. `canSend` lets anyone at the table send while the table is a draft. `removeMember` compares join places (`admitted_at`, then guest number; a phone let in before migration 040 counts as the earliest). The member view gives every phone at the table the join asks, and `canRemove` per guest. No migration (it uses 040's `admitted_at`).
+
 ## 4. Data model and migrations
 
 Migrations follow the expand-then-contract rule (CLAUDE.md, plan 14.9): the previous app version must keep working after each one. Numbers are given in the order the PRs are expected to merge; if PR 6 merges before PR 2, the two numbers swap.
@@ -521,6 +568,7 @@ Each PR goes to `development`, is reviewed and merged by the author, and is test
 | 3 | `refactor/bill-not-table` | 6.1 and 6.3 (services, SQL, actions, the answer contract, the sweep) with no other behaviour change | DB: every existing test passes; new tests build two unpaid bills **directly in SQL with the index dropped in the test database** and check each service touches only its own bill; the 6.3 rules including old-style and unknown answers; the sweep closes a settling row inserted in SQL | 3.5 to 4.5 |
 | 4 | `feat/staff-per-bill-views` | 6.2 read side: Tables cards per bill, station labels, realtime handlers, types | Unit: `station-queue` labels and Bulk keys with two bills at one table; order-client reducers. Sim S5 on a test database with two bills | 1.5 to 2 |
 | 5 | `feat/next-group` | Migration 041; 3.2 guest screens, 3.3 owner card and Seat the next group, Add order "Start a new bill", Switch table rule, settling view | DB: the 041 rules (pay one bill closes only its group; write-off closes only its group; move moves only its group; two starting groups refused; all-served check; QR replace and archive close an open and a settling group and leave both bills unpaid); the S42 compatibility check of section 5. Sims S1 to S4, S10, S12 | 3 to 4 |
+| 8 | `feat/shared-table` (after PR 6) | 3.9: anyone at the table lets people in and sends the first order; removing by join order; and the empty write-off message from the review of #167 | DB: a member answers a join, a waiting phone cannot, only the owner gives the table; a member sends the first order; `canRemove` and the server agree for four guests in join order, whoever let them in; a group of eight all get in (D23) while asks that are turned down still hit the limit; a phone without a join time counts as earliest; anyone turns away a waiting phone; `writeOffEmptyTab` reports what it cleared. Unit: send rules, the owner's lines. Sim S15 | 1 |
 | 7 | `feat/visit-ended` | 3.8: `visitId`, the recorded-visit answer, the tab's recorded visit, the thank-you sheet and redirect, the view-only restaurant menu | DB: `recordedVisit.ended` only for the listed reasons and only for a visit of the same restaurant; `idle`, `draft_ended`, `empty_timeout` and `declined` give no `ended`; the answer does not change with the cookie (no cookie, the old phone's cookie, a cookie now in a new visit); no request without a visit id ever gets `ended`. Unit: the tab records a visit only as captain or member, leaves on `ended` before any other call, and follows a new visit after a non-ending close. Sims S13, S14 | 1.5 to 2 |
 
 Total: **15 to 20 days**.
@@ -555,6 +603,7 @@ Scripts like the one in Appendix A (Playwright, owner `owner@tohzawasho.test`, `
 | S11 | Three phones at a table; the owner on Requests; a waiter on Orders | The owner sees "Pema [Captain] · started the order 3:28 pm", "Karma · joined 3:31 pm", a waiting "Sonam"; the waiter's and kitchen's screens and every push and toast show no name; after payment the names are gone. A join asked from a page loaded before the release (no marker) and allowed after it shows "Guest 4 · joined …" with no name |
 | S12 | Replace the QR of a table with an ordering and a settling group | Both groups closed, names gone, both bills still unpaid on Orders → Tables |
 | S13 | A group pays while one phone is on the menu and another is in the background | The open phone shows "Your visit at Table 1 has ended" and moves to the restaurant's menu; Back does not return to the table; the background tab, reloaded, goes to the restaurant's menu too; an idle-closed group is still offered to continue its tab |
+| S15 | The shared table (3.9): Pema, Karma, Sonam at one table, the owner on Requests | Sonam's ask shows on Pema's and Karma's phones and Karma lets her in; Sonam sends the first order; each phone's Guests tab shows Remove only for people who joined after it, and Karma removes Sonam; the owner's join card says "Nobody at the table has answered" |
 | S14 | Same browser, two visits (review of revision 2): a phone pays; the same browser opens the QR in a fresh tab and starts a new order; then the old tab is woken | The fresh tab is not sent away and its first order reaches the owner; the old tab leaves for the restaurant's menu; the new visit's session, list and device are unchanged afterwards (checked in SQL) and the new tab keeps ordering |
 
 ---
@@ -620,6 +669,7 @@ Two points were read from the code, not simulated: P4 (payment closing the other
 | 2026-12-01 | Reviewer (dnamgyal00), adopted | D8, D9, D11, D13, D14; D10 changed from "three declines" to no limit |
 | 2026-12-01 | Owner | D15: when a group's visit ends, its phones leave the table and see the restaurant's view-only menu |
 | 2026-12-01 | Reviewer (dnamgyal00), adopted | D16, D17, D18; the 12-hour "visit ended" window replaced by the tab's recorded visit |
+| 2026-12-02 | Owner | D19 to D23, the shared table (3.9), found while testing PR 6; the automatic hand-over of the captain and the owner's "Give the table" next to a guest were considered and dropped |
 
 ## Appendix C. Review of revision 1 (dnamgyal00, changes requested)
 

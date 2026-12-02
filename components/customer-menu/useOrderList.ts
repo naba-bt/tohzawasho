@@ -222,7 +222,8 @@ export interface OrderList {
     isCaptain: boolean;
     /** The first order waits for the owner, so the list is read-only for now. */
     locked: boolean;
-    members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
+    /** canRemove: this phone may remove that guest (they joined after it, plan next-party 3.9). The server decides. */
+    members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean; canRemove: boolean }>;
     removeMember: (guestNumber: number) => Promise<void>;
     /** Before the first send the table is a draft; then it waits for the owner; then it is open. */
     status: "draft" | "awaiting_staff" | "open";

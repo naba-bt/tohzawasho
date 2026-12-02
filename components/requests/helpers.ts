@@ -1,7 +1,7 @@
 // The small pure parts of the owner's Requests view, apart from the component so they can be tested.
 
 import type { SessionBoard } from "@/lib/actions/session/actions";
-import type { TableGuest, WaitingGuest } from "@/lib/sessions/service";
+import type { LeftGuest, TableGuest, WaitingGuest } from "@/lib/sessions/service";
 import { formatElapsed } from "@/lib/utils/ticket-age";
 import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 
@@ -49,19 +49,33 @@ export const clockTime = (iso: string, now: number): string => {
 };
 
 // The main line is the guest's name, or "Guest 2" when there is none to show. The small line under it keeps the guest
-// number (staff still ask "who is Guest 2?") and when they came in: "Guest 1 · started the order 3:28 pm",
-// "Guest 2 · joined 3:31 pm", "captain since 3:52 pm" for a phone given the table.
-export function guestLines(g: TableGuest, now: number): { title: string; detail: string | null } {
+// number (staff still ask "who is Guest 2?") and when they came in: "Guest 1 · started the order 3:28 pm", or
+// "Guest 2 · joined 3:31 pm" for everyone else, a captain the table was given to included (the badge says Captain).
+// Someone let back in after being removed came "back", and a third line says when they were removed and the guest
+// number they had then: "removed 3:30 pm (was Guest 2)".
+export function guestLines(g: TableGuest, now: number): { title: string; detail: string | null; earlier: string | null } {
   const when = g.joined_at ? clockTime(g.joined_at, now) : null;
-  const came = !when ? null : g.is_captain ? (g.started_order ? `started the order ${when}` : `captain since ${when}`) : `joined ${when}`;
+  const wasRemoved = Boolean(g.removed_at);
+  const came = !when ? null : g.is_captain && g.started_order ? `started the order ${when}` : `${wasRemoved ? "back" : "joined"} ${when}`;
   const detail = [g.name ? `Guest ${g.guest_number}` : null, came].filter(Boolean).join(" · ");
-  return { title: g.name ?? `Guest ${g.guest_number}`, detail: detail || null };
+  const earlier = g.removed_at
+    ? `removed ${clockTime(g.removed_at, now)}${g.was_guest ? ` (was Guest ${g.was_guest})` : ""}`
+    : null;
+  return { title: g.name ?? `Guest ${g.guest_number}`, detail: detail || null, earlier };
 }
 
-// "Sonam · Guest 4 · asked 2 min ago", or "Guest 4 · asked just now".
-export function waitingLine(w: WaitingGuest, now: number): string {
+// Someone waiting to be let in, laid out like a guest: the name, and under it "Guest 4 · asked 2 min ago".
+export function waitingLines(w: WaitingGuest, now: number): { title: string; detail: string } {
   const ago = formatElapsed(now - new Date(w.asked_at).getTime());
-  return [w.name, `Guest ${w.guest_number}`, ago === "just now" ? "asked just now" : `asked ${ago} ago`].filter(Boolean).join(" · ");
+  const asked = ago === "just now" ? "asked just now" : `asked ${ago} ago`;
+  return { title: w.name ?? `Guest ${w.guest_number}`, detail: w.name ? `Guest ${w.guest_number} · ${asked}` : asked };
+}
+
+// Someone who was at the table and was removed (their dishes stay on the bill), laid out like a guest: the name, and
+// under it "Guest 3 · removed 3:30 pm".
+export function leftLines(l: LeftGuest, now: number): { title: string; detail: string } {
+  const removed = `removed ${clockTime(l.left_at, now)}`;
+  return { title: l.name ?? `Guest ${l.guest_number}`, detail: l.name ? `Guest ${l.guest_number} · ${removed}` : removed };
 }
 
 // A guest in a question to the owner: "Karma (Guest 2)", or "guest 2" when there is no name to show.

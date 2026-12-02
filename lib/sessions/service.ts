@@ -37,6 +37,7 @@ export const MAX_NAME_LENGTH = 20;
 export const NOBODY_THERE_MINUTES = 2;
 const JOIN_OWNER_AFTER_SECONDS = 60;
 const MAX_DRAFTS_PER_TABLE = 5;
+// asks to join a table that were not let in, per TABLE_WINDOW_MINUTES (requestJoin); a resume counts every request
 export const MAX_REQUESTS_PER_TABLE = 5;
 export const MAX_OPEN_REQUESTS_PER_TABLE = 3;
 export const TABLE_WINDOW_MINUTES = 10;
@@ -295,10 +296,11 @@ export async function lockSessionOrderFirst(
 // called an empty tab after the order has been locked and reconciled: an order the previous app
 // version created, or changed after its rows were made, still has dishes in its JSON that no line row
 // shows yet, and clearing it would lose the bill.
-export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string, userId?: string | null): Promise<void> {
+// Returns how many bills it cleared: 0 when there was none, or the bill could not be brought up to date just now.
+export async function writeOffEmptyTab(db: Db, businessId: string, tableId: string, userId?: string | null): Promise<number> {
   const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
-  if (!reconciled) return;
-  await db.query(
+  if (!reconciled) return 0;
+  const cleared = await db.query(
     `UPDATE public.orders o
         SET payment_status = 'written_off', written_off_at = now(), write_off_reason = 'empty', written_off_amount = 0,
             written_off_by = coalesce($3::uuid, o.written_off_by),
@@ -308,6 +310,7 @@ export async function writeOffEmptyTab(db: Db, businessId: string, tableId: stri
         AND public.order_lines_fingerprint_json(o.items) = public.order_lines_fingerprint_rows(o.id)`,
     [businessId, tableId, userId ?? null],
   );
+  return cleared.rowCount ?? 0;
 }
 
 // The dishes on ONE bill by where they are, in portions, as the JSON a write-off keeps (orders.write_off_dishes,
@@ -467,8 +470,14 @@ async function endedVisitor(db: Db, device: DeviceRow): Promise<DeviceRow | null
   return rowCount ? null : device;
 }
 
+// The phone's earlier record is retired, but keeps its name until the table closes (017's trigger deletes every name
+// then): the dishes it sent are still shown as that person's, "Sonam (left the table)", never as an anonymous
+// "Guest 3" anyone could say they did not order (plan next-party 3.9). This is intended for every retired record, a
+// removed member's and also a visitor's whose earlier ask ended without getting in: a deliberate trade-off, since the
+// name stays until the table closes instead of going at once. It is only ever shown to the people at the table and
+// (when given under the words that say so, name_notice) to the owner.
 async function retireVisitor(db: Db, device: DeviceRow | null): Promise<void> {
-  if (device) await db.query(`UPDATE public.table_session_devices SET role = 'removed', nickname = NULL WHERE id = $1`, [device.id]);
+  if (device) await db.query(`UPDATE public.table_session_devices SET role = 'removed' WHERE id = $1`, [device.id]);
 }
 
 export type Member = {
@@ -673,10 +682,13 @@ export async function requestJoin(input: {
     const ended = visitor ? await endedVisitor(db, visitor) : null;
     if (visitor && !ended) return { ok: false, reason: "already_waiting" } as const;
 
+    // The spam limit counts only asks to join that were NOT let in (waiting, told No, run out, cancelled): friends the
+    // table said yes to, and the first order, never use it up, so a group of any size gets in (plan next-party 3.9,
+    // owner 2026-12-02). Someone outside asking again and again is still stopped. At most 3 asks wait at once.
     const counts = await db.query<{ recent: number; pending: number }>(
-      `SELECT count(*) FILTER (WHERE created_at > now() - make_interval(mins => $2))::int AS recent,
+      `SELECT count(*) FILTER (WHERE status <> 'approved' AND created_at > now() - make_interval(mins => $2))::int AS recent,
               count(*) FILTER (WHERE status = 'pending' AND expires_at > now())::int AS pending
-         FROM public.table_access_requests WHERE table_id = $1`,
+         FROM public.table_access_requests WHERE table_id = $1 AND kind = 'join'`,
       [input.tableId, TABLE_WINDOW_MINUTES],
     );
     if (counts.rows[0].recent >= MAX_REQUESTS_PER_TABLE || counts.rows[0].pending >= MAX_OPEN_REQUESTS_PER_TABLE) {
@@ -698,18 +710,33 @@ export async function requestJoin(input: {
        VALUES ($1, $2, $3, $4, 'visitor', $5, $6, $7) RETURNING id`,
       [input.businessId, input.tableId, session.id, hashTableToken(token), nickname, number.rows[0].n, input.nameNotice ?? null],
     );
-    // The same phone asking again (it was removed, or told No): the dishes it put on the shared list are still its own.
-    // Without this they stay with the retired device, whose name is gone, and show as "Guest 3" that nobody can change.
-    // Every row of that device in this session moves. Its unsent rows are the ones that matter. None of its rows is held
-    // by a waiting send any more: a removal withdraws the phone's waiting large order and returns those rows to the list
-    // (removeMember), and a visitor that was told No never had any. Rows of a send that was accepted are history, and
-    // moving them changes nothing anyone sees: sent dishes are order_items, which keep their own added_by_device_id and
-    // are not touched.
+    // The same phone asking again (it was removed, or told No): what it added is still its own, under its new record.
+    //   - Its rows on the shared list. Without this they stay with the retired record and nobody can change them. None
+    //     of them is held by a waiting send any more: a removal withdraws the phone's waiting first or large order and
+    //     returns those rows to the list (removeMember), and a visitor that was told No never had any.
+    //   - The dishes it already sent (order_items.added_by_device_id), so they show under this person, not as a second
+    //     "Sonam (left the table)", and this phone can still take back one that is not started (cancelCustomerLine
+    //     goes by this id). It is the same phone, so this follows the phone and never a name: another guest with the
+    //     same name is never mixed up with it (review of #169). Only that column changes; the order's JSON, totals and
+    //     stations do not use it. The table's open order is locked above (liveSession), before the session.
     if (ended) {
       await db.query(
         `UPDATE public.basket_items SET device_id = $3, updated_at = now() WHERE session_id = $1 AND device_id = $2`,
         [session.id, ended.id, device.rows[0].id],
       );
+      await db.query(
+        `UPDATE public.order_items SET added_by_device_id = $3 WHERE business_id = $1 AND added_by_device_id = $2`,
+        [input.businessId, ended.id, device.rows[0].id],
+      );
+      // Which earlier record this one replaces: the owner's card follows it (readOwnerPeople) to say "removed 8:50 pm
+      // (was Guest 2)" on the guest who is back, and not to list them under "Left the table" too. By phone, not name.
+      await audit(db, {
+        businessId: input.businessId,
+        sessionId: session.id,
+        deviceId: device.rows[0].id,
+        kind: "asked_again",
+        detail: { previous_device_id: ended.id },
+      });
     }
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
@@ -733,16 +760,19 @@ export async function requestJoin(input: {
   });
 }
 
+// Who is answering: a phone at the table (the captain or any member, plan next-party 3.9), or the owner.
 export type Answerer =
-  | { kind: "captain"; cookieToken: string }
+  | { kind: "guest"; cookieToken: string }
   | { kind: "owner"; userId: string; businessId: string };
 
 export type DecideResult =
   | { ok: true; decision: "allow" | "decline" | "give_table" }
   | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" | "busy" };
 
-// "Allow", "Decline", and for the owner "Give the table to this phone". The first answer wins; an
-// answer to an expired or already answered request changes nothing and says so.
+// "Allow", "Decline", and for the owner "Give the table to this phone". Anyone already at the table may Allow or
+// Decline (plan next-party 3.9, D19): the table, not one person, lets people in, so nobody waits for a captain who
+// has left. Giving the table stays the owner's. The first answer wins; an answer to an expired or already answered
+// request changes nothing and says so.
 export async function decideJoinRequest(input: {
   requestId: string;
   decision: "allow" | "decline" | "give_table";
@@ -775,9 +805,11 @@ export async function decideJoinRequest(input: {
     } else {
       if (input.decision === "give_table") return { ok: false, reason: "not_allowed" } as const;
       answeringDevice = await deviceByToken(db, input.by.cookieToken);
-      const isCaptain =
-        answeringDevice?.role === "captain" && answeringDevice.session_id === request.session_id && !answeringDevice.blocked;
-      if (!isCaptain) return { ok: false, reason: "not_allowed" } as const;
+      const atTheTable =
+        (answeringDevice?.role === "captain" || answeringDevice?.role === "member") &&
+        answeringDevice.session_id === request.session_id &&
+        !answeringDevice.blocked;
+      if (!atTheTable) return { ok: false, reason: "not_allowed" } as const;
     }
 
     if (request.status === "cancelled") return { ok: false, reason: "session_closed" } as const;
@@ -814,7 +846,8 @@ export async function decideJoinRequest(input: {
     // A No changes nothing on the phone: it may be a mistake, so it stays a visitor (its name stays, only its
     // own phone reads it back), is told, and may ask again. Only removing someone who was let in keeps them out.
     if (input.decision === "allow") {
-      // let in now (the owner's "joined 3:31 pm"); the name and the words it was given under do not change
+      // let in now (the owner's "joined 3:31 pm"); the name and the words it was given under do not change.
+      // verified_by 'captain' means "let in by someone at the table" (whoever it was is admitted_by_device).
       await db.query(
         `UPDATE public.table_session_devices
             SET role = 'member', verified_by = $2, admitted_by_device = $3, admitted_at = now()
@@ -855,13 +888,25 @@ export async function decideJoinRequest(input: {
 // Removing a member (plan 7.3)
 // ---------------------------------------------------------------------------
 
+// Who joined first: the earlier join time, then the lower guest number. A phone let in before join times were kept
+// (migration 040) has none and counts as the earliest: it was there before anyone let in since.
+type JoinPlace = { admitted_at: string | null; guest_number: number };
+const joinKey = (p: JoinPlace) => (p.admitted_at ? new Date(p.admitted_at).getTime() : Number.NEGATIVE_INFINITY);
+export function joinedBefore(a: JoinPlace | undefined, b: JoinPlace): boolean {
+  if (!a) return false;
+  const ka = joinKey(a);
+  const kb = joinKey(b);
+  return ka < kb || (ka === kb && a.guest_number < b.guest_number);
+}
+
 export type RemoveResult =
   | { ok: true }
   | { ok: false; reason: "not_found" | "not_allowed" | "busy" };
 
-// The captain removes a member they admitted themselves; a member admitted by the owner or by an
-// earlier captain can be removed only by the owner, so a newcomer cannot push out the people who
-// were there first. The removed phone is told, and may ask to join this session again like anyone else.
+// Who may remove whom (plan next-party 3.9, D21): someone at the table may remove anyone who JOINED AFTER them, so
+// the people who were there first can never be pushed out by a newcomer; the owner may remove anyone. A phone still
+// waiting to be let in may be removed by anyone at the table (it is a No). The captain is never removed this way
+// (the owner gives the table instead). The removed phone is told, and may ask to join this session again.
 export async function removeMember(input: {
   sessionId: string;
   guestNumber: number;
@@ -877,10 +922,10 @@ export async function removeMember(input: {
       id: string;
       business_id: string;
       role: string;
-      verified_by: string | null;
-      admitted_by_device: string | null;
+      admitted_at: string | null;
+      guest_number: number;
     }>(
-      `SELECT d.id, d.business_id, d.role, d.verified_by, d.admitted_by_device
+      `SELECT d.id, d.business_id, d.role, d.admitted_at, d.guest_number
          FROM public.table_session_devices d
          JOIN public.table_sessions s ON s.id = d.session_id AND s.status <> 'closed'
         WHERE d.session_id = $1 AND d.guest_number = $2
@@ -898,24 +943,30 @@ export async function removeMember(input: {
       if (input.by.businessId !== member.business_id) return { ok: false, reason: "not_found" } as const;
       userId = input.by.userId;
     } else {
-      const captain = await deviceByToken(db, input.by.cookieToken);
-      const allowed =
-        captain?.role === "captain" &&
-        captain.session_id === input.sessionId &&
-        !captain.blocked &&
-        member.admitted_by_device === captain.id &&
-        member.verified_by === "captain";
-      if (!allowed) return { ok: false, reason: "not_allowed" } as const;
+      const remover = await deviceByToken(db, input.by.cookieToken);
+      const atTheTable =
+        (remover?.role === "captain" || remover?.role === "member") && remover.session_id === input.sessionId && !remover.blocked;
+      if (!remover || !atTheTable) return { ok: false, reason: "not_allowed" } as const;
+      if (member.role === "member") {
+        const order = await db.query<{ admitted_at: string | null; guest_number: number }>(
+          `SELECT admitted_at, guest_number FROM public.table_session_devices WHERE id = $1`,
+          [remover.id],
+        );
+        if (!joinedBefore(order.rows[0], member)) return { ok: false, reason: "not_allowed" } as const;
+      }
     }
 
     // Out of the table, but not shut out of the session: a removal can be a mistake too, so the phone becomes a
     // visitor again, is told it was removed, and may ask to join again (the captain or owner answers as for anyone).
     // no longer let in: the join time goes too (asked and allowed again, it gets a new one)
     await db.query(`UPDATE public.table_session_devices SET role = 'visitor', admitted_at = NULL WHERE id = $1`, [member.id]);
-    // What this phone was still waiting for is over. A large order of its that the owner has not answered yet is
-    // withdrawn like one nobody answered in time (settleLargeOrders): the send is cancelled and its dishes go back to
-    // the shared list, where the others can keep or remove them (and they are this phone's again if it rejoins).
-    // Cancelling only the request would leave the send held and its dishes locked away, with no card left to answer.
+    // What this phone was still waiting for is over, and a send of its that the owner has not answered yet is
+    // withdrawn, so nothing is left held with no card to answer (the owner's cards need a pending request):
+    //   - a large order, like one nobody answered in time (settleLargeOrders): the send is cancelled and its dishes go
+    //     back to the shared list, where the others can keep or remove them (and they are this phone's again if it rejoins);
+    //   - the table's FIRST order, which anyone at the table may send since D20: like one nobody answered in time, the
+    //     dishes go back to the list and the table is a draft again (returnFirstOrderToDraft), so the others can send it.
+    //     Without this the table stayed "waiting for staff" for good: nobody could send or change the list.
     // The order and the session are locked above (lockSessionOrderFirst), as returning rows needs.
     const withdrawn = await db.query<{ kind: string; submission_id: string | null }>(
       `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
@@ -924,7 +975,12 @@ export async function removeMember(input: {
       [member.id],
     );
     for (const request of withdrawn.rows) {
-      if (request.kind !== "large_order" || !request.submission_id) continue;
+      if (!request.submission_id) continue;
+      if (request.kind === "first_order") {
+        await returnFirstOrderToDraft(db, input.sessionId, request.submission_id);
+        continue;
+      }
+      if (request.kind !== "large_order") continue;
       await returnRowsToList(db, input.sessionId, request.submission_id);
       await db.query(
         `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
@@ -932,7 +988,15 @@ export async function removeMember(input: {
       );
     }
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [input.sessionId]);
-    await audit(db, { businessId: member.business_id, sessionId: input.sessionId, deviceId: member.id, userId, kind: "removed" });
+    // A phone that was at the table was "removed"; one that was only waiting to be let in was "turned_away": it never
+    // joined, so the owner's "Left the table" (readOwnerPeople) does not list it.
+    await audit(db, {
+      businessId: member.business_id,
+      sessionId: input.sessionId,
+      deviceId: member.id,
+      userId,
+      kind: member.role === "member" ? "removed" : "turned_away",
+    });
     return { ok: true } as const;
   });
 }
@@ -964,8 +1028,9 @@ export type MemberView =
       tableNumber: string;
       // canSend: whether this phone may press Send now (see lib/sessions/send-rules.ts); the screen shows the button from it
       you: { guestNumber: number; nickname: string | null; isCaptain: boolean; canSend: boolean };
-      members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
-      // join requests only the captain's own phone sees (names are for the people at the table)
+      // canRemove: this phone may remove that guest (it joined after this phone, and is not the captain)
+      members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean; canRemove: boolean }>;
+      // join requests every phone at the table sees and may answer (plan next-party 3.9; names are for the people at the table)
       joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
       // While the table is a draft again: why its last first order did not go ahead (the owner declined it, or
       // nobody answered in time), so every phone can say so until the next Send. Null otherwise.
@@ -1055,19 +1120,20 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     };
   }
 
-  const members = await pool.query<{ guest_number: number; nickname: string | null; role: string }>(
-    `SELECT guest_number, nickname, role FROM public.table_session_devices
+  const members = await pool.query<{ guest_number: number; nickname: string | null; role: string; admitted_at: string | null }>(
+    `SELECT guest_number, nickname, role, admitted_at FROM public.table_session_devices
       WHERE session_id = $1 AND role IN ('captain','member') ORDER BY guest_number`,
     [device.session_id],
   );
   const isCaptain = device.role === "captain";
+  const me = members.rows.find((m) => m.guest_number === device.guest_number);
   const chosen = await pool.query<{ who_can_send: WhoCanSend }>(
     `SELECT bs.who_can_send FROM public.table_sessions s
        JOIN public.business_settings bs ON bs.business_id = s.business_id WHERE s.id = $1`,
     [device.session_id],
   );
   const sendsNow = canSend({ status: session.status, isCaptain, whoCanSend: chosen.rows[0]?.who_can_send ?? "anyone" });
-  const joinRequests = isCaptain
+  const joinRequests = device.role === "captain" || device.role === "member"
     ? await pool.query<{ id: string; guest_number: number; nickname: string | null; created_at: string }>(
         `SELECT r.id, d.guest_number, d.nickname, r.created_at
            FROM public.table_access_requests r
@@ -1093,7 +1159,12 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
     tableId: session.table_id,
     tableNumber: session.table_number,
     you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain, canSend: sendsNow },
-    members: members.rows.map((m) => ({ guestNumber: m.guest_number, nickname: m.nickname, isCaptain: m.role === "captain" })),
+    members: members.rows.map((m) => ({
+      guestNumber: m.guest_number,
+      nickname: m.nickname,
+      isCaptain: m.role === "captain",
+      canRemove: m.role === "member" && m.guest_number !== device.guest_number && joinedBefore(me, m),
+    })),
     joinRequests: joinRequests.rows.map((r) => ({
       requestId: r.id,
       guestNumber: r.guest_number,
@@ -1191,11 +1262,17 @@ export type TableGuest = {
   joined_at: string | null;
   /** The captain who started the order (one given the table, or back from an idle table, did not). */
   started_order: boolean;
+  /** Back at the table after being removed (the same phone, let in again): when, and the guest number it had then. */
+  removed_at?: string | null;
+  was_guest?: number | null;
 };
 
 export type WaitingGuest = { guest_number: number; name: string | null; asked_at: string };
 
-export type TablePeople = { guests: TableGuest[]; waiting: WaitingGuest[] };
+/** Someone who was at the table and was removed (and has not asked again): their dishes stay on the bill. */
+export type LeftGuest = { guest_number: number; name: string | null; left_at: string };
+
+export type TablePeople = { guests: TableGuest[]; waiting: WaitingGuest[]; left: LeftGuest[] };
 
 export type RequestPeople = {
   /** Who is asking (the phone that sent it). */
@@ -1207,7 +1284,7 @@ export type RequestPeople = {
 };
 
 export type OwnerPeople = {
-  /** By session id: the table's guests and who is waiting to join. */
+  /** By session id: the table's guests, who is waiting to join, and who was removed. */
   sessions: Record<string, TablePeople>;
   /** By request id (first orders, large orders, joins). */
   requests: Record<string, RequestPeople>;
@@ -1216,12 +1293,33 @@ export type OwnerPeople = {
 export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> {
   const live = `s.business_id = $1 AND s.status IN ('awaiting_staff','open') AND NOT public.table_session_expired(s)`;
   const shown = (alias: string) => `CASE WHEN ${alias}.name_notice >= $2 THEN ${alias}.nickname END`;
-  const [guests, waiting, requests] = await Promise.all([
+  const [guests, waiting, left, requests] = await Promise.all([
+    // A guest back at the table after being removed says so: the same phone's earlier records are linked by
+    // "asked_again" (requestJoin), and the latest removal among them is shown with the number it had then.
     pool.query<TableGuest & { session_id: string }>(
       `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, (d.id = s.captain_device_id) AS is_captain,
-              d.admitted_at AS joined_at, (d.verified_by = 'draft_start') AS started_order
+              d.admitted_at AS joined_at, (d.verified_by = 'draft_start') AS started_order,
+              back.removed_at, back.was_guest
          FROM public.table_session_devices d
          JOIN public.table_sessions s ON s.id = d.session_id
+         LEFT JOIN LATERAL (
+           WITH RECURSIVE earlier(dev, depth) AS (
+             SELECT (ev.detail->>'previous_device_id')::uuid, 1
+               FROM public.table_session_events ev
+              WHERE ev.device_id = d.id AND ev.session_id = d.session_id AND ev.kind = 'asked_again'
+             UNION ALL
+             SELECT (ev.detail->>'previous_device_id')::uuid, earlier.depth + 1
+               FROM earlier JOIN public.table_session_events ev
+                 ON ev.device_id = earlier.dev AND ev.session_id = d.session_id AND ev.kind = 'asked_again'
+              WHERE earlier.depth < 20
+           )
+           SELECT rm.created_at AS removed_at, p.guest_number AS was_guest
+             FROM earlier
+             JOIN public.table_session_events rm ON rm.device_id = earlier.dev AND rm.session_id = d.session_id AND rm.kind = 'removed'
+             JOIN public.table_session_devices p ON p.id = earlier.dev
+            ORDER BY rm.created_at DESC
+            LIMIT 1
+         ) back ON true
         WHERE ${live} AND d.role IN ('captain','member')
         ORDER BY d.session_id, d.guest_number`,
       [businessId, OWNER_SEES_NAMES_FROM],
@@ -1233,6 +1331,37 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
          JOIN public.table_sessions s ON s.id = r.session_id
         WHERE ${live} AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
         ORDER BY r.created_at`,
+      [businessId, OWNER_SEES_NAMES_FROM],
+    ),
+    // Removed from the table (the audit row "removed" says when), whatever happened to that record after: a phone that
+    // asks again gets a new record and the removed one is retired ('removed'), and its new ask may be told No. It is
+    // listed here unless the same phone is back: at the table (its row then says it was removed) or waiting to join
+    // (then it is listed there). A phone removed more than once is listed once, by its latest removal. The same phone is followed through the "asked_again" links (requestJoin), never a
+    // name, so another guest with the same name never hides it.
+    pool.query<LeftGuest & { session_id: string }>(
+      `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, e.left_at
+         FROM public.table_session_devices d
+         JOIN public.table_sessions s ON s.id = d.session_id
+         JOIN LATERAL (SELECT max(ev.created_at) AS left_at FROM public.table_session_events ev
+                        WHERE ev.device_id = d.id AND ev.session_id = d.session_id AND ev.kind = 'removed') e ON e.left_at IS NOT NULL
+        WHERE ${live} AND d.role IN ('visitor','removed')
+          AND NOT EXISTS (
+            WITH RECURSIVE later(dev, depth) AS (
+              SELECT d.id, 0
+              UNION ALL
+              SELECT ev.device_id, later.depth + 1
+                FROM later JOIN public.table_session_events ev
+                  ON ev.session_id = d.session_id AND ev.kind = 'asked_again' AND ev.detail->>'previous_device_id' = later.dev::text
+               WHERE later.depth < 20
+            )
+            SELECT 1 FROM later JOIN public.table_session_devices o ON o.id = later.dev
+             WHERE o.role IN ('captain','member')
+                OR EXISTS (SELECT 1 FROM public.table_access_requests r
+                            WHERE r.device_id = o.id AND r.status = 'pending' AND r.expires_at > now())
+                -- removed again later: that later removal is the one listed, so one phone is one row (Dechen, #169)
+                OR (later.depth > 0 AND EXISTS (SELECT 1 FROM public.table_session_events rm
+                                                 WHERE rm.device_id = o.id AND rm.session_id = d.session_id AND rm.kind = 'removed')))
+        ORDER BY e.left_at`,
       [businessId, OWNER_SEES_NAMES_FROM],
     ),
     pool.query<RequestPeople & { request_id: string }>(
@@ -1248,9 +1377,10 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
     ),
   ]);
   const sessions: Record<string, TablePeople> = {};
-  const at = (id: string) => (sessions[id] ??= { guests: [], waiting: [] });
+  const at = (id: string) => (sessions[id] ??= { guests: [], waiting: [], left: [] });
   for (const { session_id, ...g } of guests.rows) at(session_id).guests.push(g);
   for (const { session_id, ...w } of waiting.rows) at(session_id).waiting.push(w);
+  for (const { session_id, ...l } of left.rows) at(session_id).left.push(l);
   const byRequest: Record<string, RequestPeople> = {};
   for (const { request_id, ...r } of requests.rows) byRequest[request_id] = r;
   return { sessions, requests: byRequest };

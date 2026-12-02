@@ -105,7 +105,7 @@ suite("shared list and first order (real database)", () => {
   async function guestJoins(captainToken: string, nickname = "Dorji") {
     const j = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
     if (!j.ok) throw new Error(j.reason);
-    const d = await sessions.decideJoinRequest({ requestId: j.requestId, decision: "allow", by: { kind: "captain", cookieToken: captainToken } });
+    const d = await sessions.decideJoinRequest({ requestId: j.requestId, decision: "allow", by: { kind: "guest", cookieToken: captainToken } });
     if (!d.ok) throw new Error(d.reason);
     return j;
   }
@@ -208,11 +208,14 @@ suite("shared list and first order (real database)", () => {
   });
 
   describe("sending the first order", () => {
-    it("is the captain's alone, and needs a list", async () => {
+    it("anyone at the table may send it (plan next-party 3.9, D20), and it needs a list", async () => {
       const captain = await captainStarts();
       const dorji = await guestJoins(captain.token);
       const row = await add(captain.token);
-      expect(await send(dorji.token, [{ id: row, version: 1 }])).toEqual({ ok: false, reason: "not_captain" });
+      // Dorji sends it, Pema's dish included: the table is never stuck waiting for the person who started it
+      const byGuest = await send(dorji.token, [{ id: row, version: 1 }]);
+      expect(byGuest.ok).toBe(true);
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
       expect(await send(captain.token, [])).toEqual({ ok: false, reason: "nothing_to_send" });
       expect(await send(captain.token, [{ id: row, version: 1 }], "short")).toEqual({ ok: false, reason: "bad_request_id" });
       expect(await send(undefined, [{ id: row, version: 1 }])).toEqual({ ok: false, reason: "not_a_member" });

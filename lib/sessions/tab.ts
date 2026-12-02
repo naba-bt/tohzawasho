@@ -58,7 +58,8 @@ export async function writeOffTab(input: {
 
     if (order.live_lines === 0) {
       // Nothing to lose: cleared at Nu. 0 as 'empty' (not a transaction, D8). The owner's reason and name are still kept.
-      await writeOffEmptyTab(db, input.businessId, order.table_id, input.userId);
+      // Nothing cleared: the bill could not be brought up to date just now. Say so, never "closed" (Hemanth, #167).
+      if ((await writeOffEmptyTab(db, input.businessId, order.table_id, input.userId)) === 0) return { ok: false, reason: "busy" };
       await db.query(
         `UPDATE public.orders SET write_off_note = $3
           WHERE id = $1 AND business_id = $2 AND payment_status = 'written_off' AND write_off_reason = 'empty'`,

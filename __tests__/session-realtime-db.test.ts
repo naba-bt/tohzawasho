@@ -142,7 +142,7 @@ suite("session change signals and the member's order view (real database)", () =
   async function guest(captainToken: string, nickname = "Dorji") {
     const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
     if (!joined.ok) throw new Error(joined.reason);
-    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "captain", cookieToken: captainToken } });
+    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "guest", cookieToken: captainToken } });
     if (!decided.ok) throw new Error(decided.reason);
     return joined;
   }
@@ -272,9 +272,9 @@ suite("session change signals and the member's order view (real database)", () =
       const asked = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji" });
       if (!asked.ok) throw new Error(asked.reason);
       expect(await stream.streamTarget(asked.token)).toBeNull(); // still only asking
-      await sessions.decideJoinRequest({ requestId: asked.requestId, decision: "allow", by: { kind: "captain", cookieToken: captain.token } });
+      await sessions.decideJoinRequest({ requestId: asked.requestId, decision: "allow", by: { kind: "guest", cookieToken: captain.token } });
       expect(await stream.streamTarget(asked.token)).toMatchObject({ tableId: T1 });
-      await sessions.removeMember({ sessionId: captain.sessionId, guestNumber: 2, by: { kind: "captain", cookieToken: captain.token } });
+      await sessions.removeMember({ sessionId: captain.sessionId, guestNumber: 2, by: { kind: "guest", cookieToken: captain.token } });
       expect(await stream.streamTarget(asked.token)).toBeNull();
 
       await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'owner_closed', closed_at = now()`);

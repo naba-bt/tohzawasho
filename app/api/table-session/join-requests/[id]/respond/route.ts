@@ -16,7 +16,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const cookieToken = await tableCookie(request);
     if (!cookieToken) return reply({ ok: false, reason: "not_a_member" }, 401);
     return fromResult(
-      await decideJoinRequest({ requestId: requestId.data, decision: body.data.decision, by: { kind: "captain", cookieToken } }),
+      await decideJoinRequest({ requestId: requestId.data, decision: body.data.decision, by: { kind: "guest", cookieToken } }),
     );
   } catch (error) {
     return failed(error);
