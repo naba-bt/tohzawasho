@@ -690,6 +690,11 @@ export async function requestJoin(input: {
     );
     // The same phone asking again (it was removed, or told No): the dishes it put on the shared list are still its own.
     // Without this they stay with the retired device, whose name is gone, and show as "Guest 3" that nobody can change.
+    // Every row of that device in this session moves. Its unsent rows are the ones that matter. None of its rows is held
+    // by a waiting send any more: a removal withdraws the phone's waiting large order and returns those rows to the list
+    // (removeMember), and a visitor that was told No never had any. Rows of a send that was accepted are history, and
+    // moving them changes nothing anyone sees: sent dishes are order_items, which keep their own added_by_device_id and
+    // are not touched.
     if (ended) {
       await db.query(
         `UPDATE public.basket_items SET device_id = $3, updated_at = now() WHERE session_id = $1 AND device_id = $2`,
@@ -897,11 +902,25 @@ export async function removeMember(input: {
     // visitor again, is told it was removed, and may ask to join again (the captain or owner answers as for anyone).
     // no longer let in: the join time goes too (asked and allowed again, it gets a new one)
     await db.query(`UPDATE public.table_session_devices SET role = 'visitor', admitted_at = NULL WHERE id = $1`, [member.id]);
-    await db.query(
+    // What this phone was still waiting for is over. A large order of its that the owner has not answered yet is
+    // withdrawn like one nobody answered in time (settleLargeOrders): the send is cancelled and its dishes go back to
+    // the shared list, where the others can keep or remove them (and they are this phone's again if it rejoins).
+    // Cancelling only the request would leave the send held and its dishes locked away, with no card left to answer.
+    // The order and the session are locked above (lockSessionOrderFirst), as returning rows needs.
+    const withdrawn = await db.query<{ kind: string; submission_id: string | null }>(
       `UPDATE public.table_access_requests SET status = 'cancelled', decided_at = now()
-        WHERE device_id = $1 AND status = 'pending'`,
+        WHERE device_id = $1 AND status = 'pending'
+        RETURNING kind, submission_id`,
       [member.id],
     );
+    for (const request of withdrawn.rows) {
+      if (request.kind !== "large_order" || !request.submission_id) continue;
+      await returnRowsToList(db, input.sessionId, request.submission_id);
+      await db.query(
+        `UPDATE public.order_submissions SET status = 'cancelled', decided_at = now() WHERE id = $1 AND status = 'held'`,
+        [request.submission_id],
+      );
+    }
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [input.sessionId]);
     await audit(db, { businessId: member.business_id, sessionId: input.sessionId, deviceId: member.id, userId, kind: "removed" });
     return { ok: true } as const;

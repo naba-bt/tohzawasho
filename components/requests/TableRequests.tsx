@@ -413,7 +413,8 @@ export default function TableRequests({
                       </div>
                       {!g.is_captain && (
                         <button
-                          className="shrink-0 text-sm text-red-600 underline disabled:opacity-40"
+                          // a text link, with a tap area a thumb can hit (40px) on a phone
+                          className="-mr-2 inline-flex min-h-10 shrink-0 items-center px-2 text-sm text-red-600 underline disabled:opacity-40"
                           disabled={busy === s.session_id}
                           onClick={() =>
                             setConfirm({

@@ -19,6 +19,8 @@ const CAT = "66666666-0000-0000-0000-000000000001";
 const MOMO = "44444444-1111-0000-0000-000000000001";
 const MOMO_R = "55555555-1111-0000-0000-000000000001";
 const NEW_WORDS = 2;
+// for the exploratory runs; quiet unless TEST_LOG is set
+const log = (...a: unknown[]) => { if (process.env.TEST_LOG) console.log(...a); };
 
 suite("who is at the table (real database)", () => {
   let dbName = "";
@@ -218,6 +220,43 @@ suite("who is at the table (real database)", () => {
       expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, mine: true, addedBy: { guestNumber: 3, nickname: "Sonam" } })]);
       expect((await db.query(`SELECT count(*)::int AS n FROM public.basket_items WHERE device_id = $1`, [sonam.deviceId])).rows[0].n).toBe(0);
       expect(await basket.updateBasketRow({ cookieToken: again.token, rowId: list.rows[0].id, delta: 1 })).toMatchObject({ ok: true, quantity: 3 });
+    });
+  });
+
+  describe("a guest who is removed while a send of theirs waits for the owner", () => {
+    it("the send is withdrawn: its dishes go back to the list, and are theirs again when they rejoin", async () => {
+      const rounds = await import("@/lib/sessions/rounds");
+      const captain = await start("Pema");
+      const firstOrder = await sent(captain.token);
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      const sonam = await ask("Sonam");
+      await allow(sonam.requestId, "captain", captain.token);
+
+      // Sonam sends a large order: it waits for the owner, its rows held by the send
+      await db.query(`UPDATE public.business_settings SET large_order_value = 50 WHERE business_id = $1`, [BIZ_A]);
+      const added = await basket.addToBasket({ cookieToken: sonam.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 2 });
+      if (!added.ok) throw new Error(added.reason);
+      const rows = (await basket.readBasket(sonam.token))!.rows.map((r) => ({ id: r.id, version: r.version }));
+      const round = await rounds.sendRound({ cookieToken: sonam.token, rows, clientRequestId: "round-key-0001" });
+      if (!round.ok || round.status !== "waiting") throw new Error(`expected a waiting round: ${JSON.stringify(round)}`);
+      expect(await rounds.listLargeOrderCards(BIZ_A)).toHaveLength(1);
+
+      // the owner removes her: the waiting send is withdrawn, not left held with no card to answer
+      const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await rounds.listLargeOrderCards(BIZ_A)).toEqual([]);
+      expect((await db.query(`SELECT status FROM public.order_submissions WHERE id = $1`, [round.submissionId])).rows[0].status).toBe("cancelled");
+      const back = (await basket.readBasket(captain.token))!.rows;
+      log("the list after the removal:", back);
+      expect(back).toEqual([expect.objectContaining({ quantity: 2, mine: false, version: 2 })]); // back, and an old send of them is refused
+
+      // she asks again and is let in: the dishes are hers again
+      const again = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: sonam.token });
+      if (!again.ok) throw new Error(again.reason);
+      await allow(again.requestId, "captain", captain.token);
+      const list = (await basket.readBasket(again.token))!;
+      expect(list.rows).toEqual([expect.objectContaining({ quantity: 2, mine: true, addedBy: { guestNumber: 3, nickname: "Sonam" } })]);
     });
   });
 
