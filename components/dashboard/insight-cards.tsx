@@ -18,6 +18,7 @@ export function BusiestHoursCard({ hours, isToday }: { hours: PeakHoursAnalytics
           <Clock className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
           Busiest hours
         </CardTitle>
+        <p className="text-sm text-muted-foreground">When orders are placed. Practice and empty bills are left out.</p>
       </CardHeader>
       <CardContent>
         {top.length === 0 ? (

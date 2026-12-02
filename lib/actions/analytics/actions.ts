@@ -435,8 +435,8 @@ export async function getPeakHoursAnalytics(
         const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
-    // Aggregate by hour of creation in Postgres (see migrations/20260421_peak_hours_rpc.sql).
-    // The hour is bucketed in the restaurant's time zone, not the server's (Vercel runs in UTC).
+    // Aggregate by hour of creation in Postgres (db/local/041_peak_hours_real_orders.sql): real orders only, no practice
+    // or empty ones. The hour is bucketed in the restaurant's time zone, not the server's.
     const { data: rows, error: rpcError } = await supabase.rpc("get_peak_hours", {
       p_business_id: businessId,
       p_start: startDate.toISOString(),
@@ -446,12 +446,12 @@ export async function getPeakHoursAnalytics(
 
     if (rpcError) throw rpcError;
 
+    // The function also returns a revenue column for the previous app version; nothing here shows it.
     const analytics: PeakHoursAnalytics[] = (
-      (rows ?? []) as Array<{ hour: number; order_count: number; revenue: number }>
+      (rows ?? []) as Array<{ hour: number; order_count: number }>
     ).map((row) => ({
       hour: Number(row.hour),
       order_count: Number(row.order_count),
-      revenue: Number(row.revenue),
     }));
 
             return { success: true, analytics };
