@@ -2,6 +2,8 @@
 // The customer's side of the table-session endpoints (plan 14.5): one way to call them, the words
 // the screens use for each refusal, and how the shared list is grouped by person. No React in here.
 
+import { NAME_NOTICE_HEADER, NAME_NOTICE_VERSION } from "@/lib/sessions/name-notice";
+
 export type ApiResult = { ok: boolean; status: number; reason?: string } & Record<string, unknown>;
 
 /** How long a request may wait for its answer. A request with no answer would hold the guest's later changes behind it. */
@@ -34,7 +36,12 @@ export async function callApi(
         method,
         cache: "no-store",
         signal: controller.signal,
-        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
+        headers: {
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(tableId ? { "X-Table-Id": tableId } : {}),
+          // the words this page's name screen shows: a name is only shown to the owner if the guest was told (3.7)
+          [NAME_NOTICE_HEADER]: String(NAME_NOTICE_VERSION),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;

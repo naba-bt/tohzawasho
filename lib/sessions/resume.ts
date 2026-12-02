@@ -167,6 +167,8 @@ export type RequestResumeResult =
 export async function requestResume(input: {
   cookieToken: string | undefined;
   nickname: string;
+  /** Which words the name screen showed (lib/sessions/name-notice.ts); null for an older page. */
+  nameNotice?: number | null;
   tableId?: string;
 }): Promise<RequestResumeResult> {
   const nickname = cleanName(input.nickname);
@@ -235,12 +237,12 @@ export async function requestResume(input: {
 
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
-         (business_id, table_id, session_id, device_id, kind, payload_hash, nickname, status, expires_at)
-       VALUES ($1, $2, $3, $4, 'resume', $5, $6, 'pending',
+         (business_id, table_id, session_id, device_id, kind, payload_hash, nickname, name_notice, status, expires_at)
+       VALUES ($1, $2, $3, $4, 'resume', $5, $6, $7, 'pending',
                now() + make_interval(mins => coalesce(
                  (SELECT request_expiry_minutes FROM public.business_settings WHERE business_id = $1), 5)))
        RETURNING id, expires_at`,
-      [businessId, device.table_id, old.id, device.id, tabHash(device.table_id, tab.rows[0].id), nickname],
+      [businessId, device.table_id, old.id, device.id, tabHash(device.table_id, tab.rows[0].id), nickname, input.nameNotice ?? null],
     );
     await audit(db, { businessId, sessionId: old.id, deviceId: device.id, kind: "resume_requested" });
     return { ok: true, requestId: request.rows[0].id, expiresAt: request.rows[0].expires_at, replayed: false };
@@ -356,9 +358,9 @@ export async function decideResume(input: {
     const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; status: string; expired: boolean; payload_hash: string;
-      nickname: string | null;
+      nickname: string | null; name_notice: number | null;
     }>(
-      `SELECT id, session_id, device_id, status, (expires_at <= now()) AS expired, payload_hash, nickname
+      `SELECT id, session_id, device_id, status, (expires_at <= now()) AS expired, payload_hash, nickname, name_notice
          FROM public.table_access_requests WHERE id = $1 AND business_id = $2 FOR UPDATE`,
       [input.requestId, input.businessId],
     );
@@ -426,9 +428,10 @@ export async function decideResume(input: {
     await db.query(
       `UPDATE public.table_session_devices
           SET session_id = $2, role = 'captain', verified_by = 'owner', admitted_by_device = NULL,
-              nickname = $3, guest_number = 1, blocked_until = NULL, last_seen_at = now()
+              nickname = $3, name_notice = $4, guest_number = 1, blocked_until = NULL, last_seen_at = now(),
+              admitted_at = now()
         WHERE id = $1`,
-      [request.device_id, sessionId, request.nickname],
+      [request.device_id, sessionId, request.nickname, request.name_notice],
     );
     await db.query(
       `UPDATE public.table_access_requests SET status = 'approved', decided_at = now(), decided_by = $2 WHERE id = $1`,

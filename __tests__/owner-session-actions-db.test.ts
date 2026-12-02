@@ -202,13 +202,41 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0, expectedOrderId: null, expectedSessionId: null })).toMatchObject({ success: false, reason: "not_found" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
-        .toEqual({ success: true, data: { orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [] } });
+        .toEqual({
+          success: true,
+          data: {
+            orderingEnabled: false, orderingPaused: false, firstOrders: [], largeOrders: [], resumes: [], joins: [], sessions: [], blockedTables: [],
+            people: { sessions: {}, requests: {} }, // nobody of the other restaurant's tables either
+          },
+        });
       expect(await requestStatus(requestId)).toBe("pending");
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
     });
   });
 
   describe("the board", () => {
+    // Plan next-party 3.7 (D12, D16): the owner sees the names guests gave on the screen that says so, and only in
+    // `people`; the cards stay name-free (they are what the bell and other staff read too).
+    it("shows the owner's names only in `people`, and only names given under the new words", async () => {
+      const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema", nameNotice: 2 });
+      if (!started.ok) throw new Error(started.reason);
+      await add(started.token, MOMO, MOMO_R, 2);
+      const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
+      if (!sent.ok) throw new Error(sent.reason);
+      const karma = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Karma", nameNotice: 2 });
+      const dorji = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji" }); // an older page
+      if (!karma.ok || !dorji.ok) throw new Error("join");
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      const { people, ...cards } = board.data;
+      expect(JSON.stringify(cards)).not.toMatch(/Pema|Karma|Dorji/);
+      const table = people.sessions[board.data.sessions[0].session_id];
+      expect(table.guests).toEqual([expect.objectContaining({ guest_number: 1, name: "Pema", is_captain: true, started_order: true })]);
+      expect(table.waiting.map((w) => w.name)).toEqual(["Karma", null]);
+      expect(people.requests[sent.requestId]).toEqual({ name: "Pema", captain_name: "Pema", group_size: 1 });
+      expect(JSON.stringify(people)).not.toContain("Dorji");
+    });
+
     it("lists what the owner is asked, with no name on any card", async () => {
       const { captain } = await askFirstOrder();
       await guest(captain.token, "Dorji");

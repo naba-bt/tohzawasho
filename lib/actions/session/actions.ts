@@ -20,10 +20,12 @@ import {
   decideJoinRequest,
   listOwnerRequests,
   readBlockedTables,
+  readOwnerPeople,
   readStaffSessions,
   removeMember,
   unblockTablePhones,
   type BlockedTable,
+  type OwnerPeople,
   type OwnerRequestCard,
   type StaffSession,
 } from "@/lib/sessions/service";
@@ -109,15 +111,18 @@ export type SessionBoard = {
   sessions: StaffSession[];
   // tables with a phone blocked for the day, to be let back in (their table is closed, so no card has Reset)
   blockedTables: BlockedTable[];
+  // Who is at each table and who is asking (plan next-party 3.7): the only part of the board with names, and only
+  // names given on the screen that says the restaurant sees them. This board is the owner's alone (owner()).
+  people: OwnerPeople;
 };
 
-// Everything the owner is being asked, and which tables are live. No cards carry a name: a join is a guest
-// number, an order is its dishes and total.
+// Everything the owner is being asked, and which tables are live. The cards themselves carry no name (they are the
+// same as the bell's and the other staff reads); the names the owner may see are apart, in `people`.
 export async function getSessionBoard(): Promise<SessionActionResult<SessionBoard>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
-    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables] = await Promise.all([
+    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people] = await Promise.all([
       pool.query<{ on: boolean; paused: boolean }>(
         `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on,
                 coalesce((SELECT ordering_paused FROM public.business_settings WHERE business_id = $1), false) AS paused`,
@@ -129,8 +134,12 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
       listOwnerRequests(who.businessId),
       readStaffSessions(who.businessId),
       readBlockedTables(who.businessId),
+      readOwnerPeople(who.businessId),
     ]);
-    return { success: true, data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables } };
+    return {
+      success: true,
+      data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people },
+    };
   } catch (error) {
     return unexpected("reading the session board", error);
   }

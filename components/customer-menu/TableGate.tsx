@@ -48,7 +48,9 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
           {order.canResume
             ? "Your table was closed after a while. The owner will confirm in a moment. "
             : ""}
-          Your friends see it next to your dishes. It is deleted when the table closes.
+          {/* The guest is told who sees the name (plan next-party 3.7): the version of these words is sent with every
+              request (lib/sessions/name-notice.ts), so the owner only ever sees a name given under them. */}
+          Your friends and the restaurant see it while you are at the table. It is deleted when the table closes.
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
