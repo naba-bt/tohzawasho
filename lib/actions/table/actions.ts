@@ -557,198 +557,203 @@ async function getPopularItemIds(
   return popular;
 }
 
+// The restaurant's menu as guests see it, without a table: what the table's page and the restaurant's own menu page
+// (shown after a visit ended, plan next-party 3.8) are both built from. Throws when the restaurant is not found.
+async function buildRestaurantMenu(businessId: string): Promise<Omit<PublicMenuData, "table">> {
+  try {
+    // Use admin client so RLS doesn't filter rows for unauthenticated visitors
+    const supabase = supabaseAdmin;
+
+    // Get restaurant info
+    const { data: businessData, error: businessError } = await supabase
+      .from("business_information")
+      .select(
+        `
+        id,
+        user_id,
+        business_type,
+        location,
+        description,
+        logo_url,
+        cover_photo_url,
+        gst_rate,
+        service_charge_rate
+      `,
+      )
+      .eq("id", businessId)
+      .single();
+
+    // Failures throw instead of returning, so unstable_cache never stores them
+    // (a QR scanned before a table exists must not get a cached "not found").
+    if (businessError || !businessData) {
+      console.error("Business data fetch error:", businessError);
+      throw new Error("Restaurant not found");
+    }
+
+    // Get business name from user_profiles using the user_id
+    const { data: userProfileData, error: profileError } = await supabase
+      .from("user_profiles")
+      .select("business_name")
+      .eq("id", businessData.user_id)
+      .single();
+
+    if (profileError || !userProfileData) {
+      console.error("User profile fetch error:", profileError);
+    }
+
+    const businessName = userProfileData?.business_name || "Restaurant";
+
+    // Get categories with proper ordering (no nested ordering)
+    const { data: categories, error: menuError } = await supabase
+      .from("menu_categories")
+      .select(
+        `
+        id,
+        name,
+        description,
+        kind,
+        display_order
+      `,
+      )
+      .eq("business_id", businessId)
+      .eq("is_active", true)
+      .order("display_order", { ascending: true });
+
+    if (menuError) throw menuError;
+
+    // Get menu items separately with proper ordering
+    const { data: menuItems, error: itemsError } = await supabase
+      .from("menu_items")
+      .select(
+        `
+        id,
+        category_id,
+        name,
+        description,
+        image_url,
+        is_available,
+        is_vegetarian,
+        display_order
+      `,
+      )
+      .in(
+        "category_id",
+        (categories || []).map((cat) => cat.id),
+      )
+      .eq("is_hidden", false) // a hidden dish is not on the guest menu
+      .order("display_order", { ascending: true });
+
+    if (itemsError) throw itemsError;
+
+    // Get item sizes separately with proper ordering
+    const { data: itemSizes, error: sizesError } = await supabase
+      .from("menu_item_sizes")
+      .select(
+        `
+        id,
+        item_id,
+        size_name,
+        price,
+        display_order
+      `,
+      )
+      .in(
+        "item_id",
+        (menuItems || []).map((item) => item.id),
+      )
+      .order("display_order", { ascending: true });
+
+    if (sizesError) throw sizesError;
+
+    const popularIds = await getPopularItemIds(businessId, categories || [], menuItems || []);
+
+    // Whether the platform has switched ordering from phones on for this restaurant (off by default;
+    // only a super admin changes it). When off, the menu is view-only for guests.
+    const { data: settingsRows } = await supabase
+      .from("business_settings")
+      .select("customer_ordering_enabled")
+      .eq("business_id", businessId);
+    const orderingEnabled = Boolean(
+      (settingsRows as Array<{ customer_ordering_enabled?: boolean }> | null)?.[0]
+        ?.customer_ordering_enabled,
+    );
+
+    // Organize data into the expected structure
+    const organizedCategories = (categories || []).map((category) => ({
+      id: category.id,
+      name: category.name,
+      description: category.description,
+      kind: category.kind === "drink" ? ("drink" as const) : ("food" as const),
+      items: (menuItems || [])
+        .filter((item) => item.category_id === category.id)
+        .map((item) => ({
+          id: item.id,
+          name: item.name,
+          description: item.description,
+          image_url: item.image_url,
+          is_available: item.is_available,
+          is_vegetarian: item.is_vegetarian,
+          is_popular: popularIds.has(item.id),
+          sizes: (itemSizes || [])
+            .filter((size) => size.item_id === item.id)
+            .map((size) => ({
+              id: size.id,
+              size_name: size.size_name,
+              price: size.price,
+            })),
+        })),
+    }));
+
+    const publicMenuData: Omit<PublicMenuData, "table"> = {
+      restaurant: {
+        id: businessData.id,
+        business_name: businessName,
+        business_type: businessData.business_type,
+        location: businessData.location,
+        description: businessData.description,
+        logo_url: businessData.logo_url,
+        cover_photo_url: businessData.cover_photo_url,
+        // Shown on the customer's order summary; the bill uses the same rates.
+        gst_rate: Number(businessData.gst_rate ?? 0),
+        service_charge_rate: Number(businessData.service_charge_rate ?? 0),
+        ordering_enabled: orderingEnabled,
+      },
+      menu: {
+        categories: organizedCategories,
+      },
+    };
+
+    return publicMenuData;
+  } catch (error) {
+    console.error("Error fetching public menu data:", error);
+    throw error;
+  }
+}
+
 // PUBLIC: Get menu data for customers scanning QR codes - FIXED ORDERING
 export async function getPublicMenuData(
   businessId: string,
   tableId: string,
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
   const getCachedData = unstable_cache(
-    async () => {
-      try {
-        // Use admin client so RLS doesn't filter rows for unauthenticated visitors
-        const supabase = supabaseAdmin;
+    async (): Promise<PublicMenuData> => {
+      // The restaurant first (an unknown restaurant is "Restaurant not found"), then the table.
+      const menu = await buildRestaurantMenu(businessId);
+      const supabase = supabaseAdmin;
+      // Get table info
+      const { data: tableData, error: tableError } = await supabase
+        .from("restaurant_tables")
+        .select("id, table_number")
+        .eq("id", tableId)
+        .eq("business_id", businessId)
+        .eq("is_active", true)
+        .single();
 
-        // Get restaurant info
-        const { data: businessData, error: businessError } = await supabase
-          .from("business_information")
-          .select(
-            `
-            id,
-            user_id,
-            business_type,
-            location,
-            description,
-            logo_url,
-            cover_photo_url,
-            gst_rate,
-            service_charge_rate
-          `,
-          )
-          .eq("id", businessId)
-          .single();
-
-        // Failures throw instead of returning, so unstable_cache never stores them
-        // (a QR scanned before a table exists must not get a cached "not found").
-        if (businessError || !businessData) {
-          console.error("Business data fetch error:", businessError);
-          throw new Error("Restaurant not found");
-        }
-
-        // Get business name from user_profiles using the user_id
-        const { data: userProfileData, error: profileError } = await supabase
-          .from("user_profiles")
-          .select("business_name")
-          .eq("id", businessData.user_id)
-          .single();
-
-        if (profileError || !userProfileData) {
-          console.error("User profile fetch error:", profileError);
-        }
-
-        const businessName = userProfileData?.business_name || "Restaurant";
-
-        // Get table info
-        const { data: tableData, error: tableError } = await supabase
-          .from("restaurant_tables")
-          .select("id, table_number")
-          .eq("id", tableId)
-          .eq("business_id", businessId)
-          .eq("is_active", true)
-          .single();
-
-        if (tableError || !tableData) {
-          throw new Error("Table not found or inactive");
-        }
-
-        // Get categories with proper ordering (no nested ordering)
-        const { data: categories, error: menuError } = await supabase
-          .from("menu_categories")
-          .select(
-            `
-            id,
-            name,
-            description,
-            kind,
-            display_order
-          `,
-          )
-          .eq("business_id", businessId)
-          .eq("is_active", true)
-          .order("display_order", { ascending: true });
-
-        if (menuError) throw menuError;
-
-        // Get menu items separately with proper ordering
-        const { data: menuItems, error: itemsError } = await supabase
-          .from("menu_items")
-          .select(
-            `
-            id,
-            category_id,
-            name,
-            description,
-            image_url,
-            is_available,
-            is_vegetarian,
-            display_order
-          `,
-          )
-          .in(
-            "category_id",
-            (categories || []).map((cat) => cat.id),
-          )
-          .eq("is_hidden", false) // a hidden dish is not on the guest menu
-          .order("display_order", { ascending: true });
-
-        if (itemsError) throw itemsError;
-
-        // Get item sizes separately with proper ordering
-        const { data: itemSizes, error: sizesError } = await supabase
-          .from("menu_item_sizes")
-          .select(
-            `
-            id,
-            item_id,
-            size_name,
-            price,
-            display_order
-          `,
-          )
-          .in(
-            "item_id",
-            (menuItems || []).map((item) => item.id),
-          )
-          .order("display_order", { ascending: true });
-
-        if (sizesError) throw sizesError;
-
-        const popularIds = await getPopularItemIds(businessId, categories || [], menuItems || []);
-
-        // Whether the platform has switched ordering from phones on for this restaurant (off by default;
-        // only a super admin changes it). When off, the menu is view-only for guests.
-        const { data: settingsRows } = await supabase
-          .from("business_settings")
-          .select("customer_ordering_enabled")
-          .eq("business_id", businessId);
-        const orderingEnabled = Boolean(
-          (settingsRows as Array<{ customer_ordering_enabled?: boolean }> | null)?.[0]
-            ?.customer_ordering_enabled,
-        );
-
-        // Organize data into the expected structure
-        const organizedCategories = (categories || []).map((category) => ({
-          id: category.id,
-          name: category.name,
-          description: category.description,
-          kind: category.kind === "drink" ? ("drink" as const) : ("food" as const),
-          items: (menuItems || [])
-            .filter((item) => item.category_id === category.id)
-            .map((item) => ({
-              id: item.id,
-              name: item.name,
-              description: item.description,
-              image_url: item.image_url,
-              is_available: item.is_available,
-              is_vegetarian: item.is_vegetarian,
-              is_popular: popularIds.has(item.id),
-              sizes: (itemSizes || [])
-                .filter((size) => size.item_id === item.id)
-                .map((size) => ({
-                  id: size.id,
-                  size_name: size.size_name,
-                  price: size.price,
-                })),
-            })),
-        }));
-
-        const publicMenuData: PublicMenuData = {
-          restaurant: {
-            id: businessData.id,
-            business_name: businessName,
-            business_type: businessData.business_type,
-            location: businessData.location,
-            description: businessData.description,
-            logo_url: businessData.logo_url,
-            cover_photo_url: businessData.cover_photo_url,
-            // Shown on the customer's order summary; the bill uses the same rates.
-            gst_rate: Number(businessData.gst_rate ?? 0),
-            service_charge_rate: Number(businessData.service_charge_rate ?? 0),
-            ordering_enabled: orderingEnabled,
-          },
-          table: {
-            id: tableData.id,
-            table_number: tableData.table_number,
-          },
-          menu: {
-            categories: organizedCategories,
-          },
-        };
-
-        return publicMenuData;
-      } catch (error) {
-        console.error("Error fetching public menu data:", error);
-        throw error;
+      if (tableError || !tableData) {
+        throw new Error("Table not found or inactive");
       }
+
+      return { ...menu, table: { id: tableData.id, table_number: tableData.table_number } };
     },
     // v2: the cached value is now the menu itself, not a { success, data } wrapper.
     // v3: carries the GST and service charge rates for the order summary.
@@ -768,6 +773,25 @@ export async function getPublicMenuData(
       error:
         error instanceof Error ? error.message : "Failed to fetch menu data",
     };
+  }
+}
+
+// PUBLIC: the restaurant's menu without a table, view only (plan next-party 3.8): where a phone goes when its visit
+// ended. The same menu as a table's page, cached the same way and dropped by every menu edit.
+export async function getPublicRestaurantMenu(
+  businessId: string,
+): Promise<{ success: boolean; data?: Omit<PublicMenuData, "table">; error?: string }> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(businessId)) {
+    return { success: false, error: "Restaurant not found" };
+  }
+  const getCachedData = unstable_cache(() => buildRestaurantMenu(businessId), [`public-restaurant-menu-v1-${businessId}`], {
+    revalidate: 900, // 15 minutes, like a table's page
+    tags: [`menu-${businessId}`],
+  });
+  try {
+    return { success: true, data: await getCachedData() };
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : "Failed to fetch menu data" };
   }
 }
 

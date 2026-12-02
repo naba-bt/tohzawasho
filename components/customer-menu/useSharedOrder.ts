@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import type { BasketRow } from "@/lib/sessions/basket";
+import type { RecordedVisitAnswer } from "@/lib/sessions/visit";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
 import {
@@ -48,6 +49,8 @@ export type SharedOrder = OrderList & {
   canResume: boolean;
   /** This table's own resume request is waiting for the owner. */
   resumeWaiting: boolean;
+  /** The visit this tab was in ended (paid, written off, closed): the screen thanks the guests and leaves the table. */
+  visitEnded: RecordedVisitAnswer | null;
   submitName: (name: string) => Promise<void>;
   closeGate: () => void;
   reopenWaiting: () => void;
@@ -117,7 +120,7 @@ export function useSharedOrder(
   // The same rows as `overlay`, readable straight away by a second tap that comes before the next render.
   const overlayRef = useRef<{ base: SessionSnapshot | null; rows: BasketRow[] } | null>(null);
 
-  const { snapshot, snapshotRef, refresh, run } = useTableSession(enabled, tableId, (before, after) => {
+  const { snapshot, snapshotRef, refresh, run, visitEnded } = useTableSession(enabled, tableId, (before, after) => {
     const was = before?.view.state;
     const is = after.view.state;
     if (after.view.state === "member" && was !== "member" && was !== undefined) {
@@ -571,5 +574,6 @@ export function useSharedOrder(
     respondToJoin,
     removeMember,
     snapshot,
+    visitEnded,
   };
 }

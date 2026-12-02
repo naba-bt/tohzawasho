@@ -14,7 +14,9 @@ import type { ElsewhereOrder } from "@/lib/sessions/elsewhere";
 import type { ResumeOffer } from "@/lib/sessions/resume";
 import type { MemberView } from "@/lib/sessions/service";
 import type { TableOrderView } from "@/lib/sessions/table-order";
-import { callApi } from "./tableSessionApi";
+import type { RecordedVisitAnswer } from "@/lib/sessions/visit";
+import { callApi, REQUEST_TIMEOUT_MS } from "./tableSessionApi";
+import { browserTabStore, loadVisit, saveVisit, visitToRecord, visitToSend } from "./visitNote";
 
 export type SessionSnapshot = {
   view: MemberView;
@@ -25,6 +27,8 @@ export type SessionSnapshot = {
   resume: ResumeOffer | null;
   /** Only for a browser that is at no table here: the other tables where this phone already has an order (a notice, never a block). */
   elsewhere: ElsewhereOrder[];
+  /** The visit this tab recorded is over (plan next-party 3.8): the screen thanks the guests and leaves the table. */
+  visitEnded?: RecordedVisitAnswer;
 };
 
 // A signal can be missed (a phone asleep, a dropped connection), so a member asks again now and then.
@@ -38,6 +42,9 @@ export function useTableSession(
   onApplied?: (before: SessionSnapshot | null, after: SessionSnapshot) => void,
 ) {
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
+  // Set once the visit this tab recorded is over (plan next-party 3.8): from then on nothing at the table is read or
+  // changed by this tab.
+  const endedRef = useRef(false);
   const snapshotRef = useRef<SessionSnapshot | null>(null);
   const inflight = useRef(0);
   // Moves on every change starting or ending, so an answer that was asked for before a change is told apart.
@@ -51,10 +58,26 @@ export function useTableSession(
   });
 
   const refresh = useCallback(async (): Promise<SessionSnapshot | null> => {
+    if (endedRef.current) return snapshotRef.current;
     if (inflight.current > 0) return snapshotRef.current; // the last change asks again when it is done
     const ticket = ++asked.current;
     const mark = epoch.current;
-    const result = await callApi("/api/table-session", "GET", undefined, tableId);
+    // The visit this tab was in at this table, so the server can say whether it is over (never the cookie's).
+    const visit = visitToSend(loadVisit(browserTabStore()), tableId);
+    const result = await callApi("/api/table-session", "GET", undefined, tableId, REQUEST_TIMEOUT_MS, visit ? { "X-Visit-Id": visit } : undefined);
+    const ended = result.ok ? (result.recordedVisit as RecordedVisitAnswer | undefined) : undefined;
+    if (ended?.ended) {
+      // Before anything else at the table is used: the guests are thanked, and nothing of this answer is applied
+      // (onApplied is not called, so no dish waiting to be added is added).
+      endedRef.current = true;
+      const left: SessionSnapshot = {
+        ...(snapshotRef.current ?? { view: { state: "none" }, basket: null, order: null, resume: null, elsewhere: [] }),
+        visitEnded: ended,
+      };
+      snapshotRef.current = left;
+      setSnapshot(left);
+      return left;
+    }
     if (!result.ok || !result.view) return snapshotRef.current;
     if (ticket !== asked.current || inflight.current > 0 || epoch.current !== mark) return snapshotRef.current;
     const next: SessionSnapshot = {
@@ -64,6 +87,9 @@ export function useTableSession(
       resume: (result.resume as ResumeOffer | undefined) ?? null,
       elsewhere: (result.elsewhere as ElsewhereOrder[] | undefined) ?? [],
     };
+    // Let in at this table: this is the visit the tab is in now.
+    const record = visitToRecord(next.view as { state: string; tableId?: string; visitId?: string }, tableId);
+    if (record) saveVisit(browserTabStore(), record);
     const before = snapshotRef.current;
     snapshotRef.current = next;
     setSnapshot(next);
@@ -126,5 +152,5 @@ export function useTableSession(
     };
   }, [enabled, state, waiting, refresh, tableId]);
 
-  return { snapshot, snapshotRef, refresh, run };
+  return { snapshot, snapshotRef, refresh, run, visitEnded: snapshot?.visitEnded ?? null };
 }

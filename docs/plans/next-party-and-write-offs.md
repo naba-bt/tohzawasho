@@ -318,6 +318,7 @@ The other cards use the names too:
 | `paid` (the bill was paid) | **Yes** | The normal end |
 | `unpaid_walkout` (the bill was written off) | **Yes** | The owner cleared the bill |
 | `owner_reset` (Cancel and write off) | **Yes** | The owner ended the table |
+| `owner_closed` (the owner's Close) | **Yes** | It signs every phone out of the table (added while building PR 7: the owner's Close is still there until PR 5) |
 | `table_replaced` (QR replaced or table archived) | **Yes** | The old link no longer belongs to a table |
 | `nobody_there` | **Yes** | Nobody was there |
 | `idle` | **No** | The group may still be sitting there and can ask to continue the tab for 6 hours (resume, plan 7.4) |
@@ -344,8 +345,8 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 **The restaurant's menu** (`/menu/<restaurant>`, new; `/menu/*` is already a public route in `proxy.ts`):
 - The same menu screen as a table, built from the same component the owner's preview already uses without a table (`app/menu-preview/page.tsx` renders `CustomerMenuClient` with no token).
 - **No table**: no table number in the header, no Add to order, no shared list, no Call waiter, no join or name screens.
-- Sold-out labels as on a table (a no-store read by restaurant instead of by table).
-- After a visit ended, a quiet line at the top, until it is closed: "To order again, scan the QR code on your table."
+- Sold-out labels as on a table (a no-store read by restaurant instead of by table: `GET /api/r/<restaurant>/availability`, public like `/api/t/<token>/availability`; not under `/api/restaurant`, which `proxy.ts` keeps for owners).
+- After a visit ended, a quiet line at the top, until it is closed: "Your visit at Table 1 has ended. To order again, scan the QR code on your table." (The leaving tab leaves this note in its own `sessionStorage`, so the page itself stays cached for everyone.)
 - Cached like the table's page; the restaurant id in the address is the one the old `/menu/<restaurant>/<table>` links already use.
 
 **What the server adds.** The member view (`readMemberView`, `service.ts:954`):

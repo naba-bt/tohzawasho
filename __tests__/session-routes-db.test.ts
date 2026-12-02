@@ -932,6 +932,84 @@ suite("customer endpoints (real database)", () => {
 
   // Plan next-party 3.7: a name is shown to the owner only if the page that took it said the restaurant sees it. The page
   // says which words it showed in a header (an older server ignores it); the body is unchanged, so a rollback is safe.
+  // Plan next-party 3.8 (PR 7): a tab records the visit it was in and sends it with every read of the table; when that
+  // visit ended, the answer says so (and nothing else is read), whatever the cookie says now.
+  describe("a tab whose visit ended", () => {
+    const visit = (cookie: string | undefined, visitId?: string, tableId = T1) =>
+      call("state", "GET", { cookie, tableId, headers: visitId ? { "X-Visit-Id": visitId } : {} });
+    const close = (sessionId: string, reason: string) =>
+      db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = $2, closed_at = now() WHERE id = $1`, [sessionId, reason]);
+
+    it("the member view carries the visit; once it ended for a reason that ends a visit, the tab is told so", async () => {
+      const { cookie } = await captainWithList();
+      const seen = await visit(cookie);
+      const visitId = seen.json.view.visitId as string;
+      expect(seen.json.view).toMatchObject({ state: "member", visitId: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+      expect(seen.json).not.toHaveProperty("recordedVisit");
+      // while the visit is live, sending it changes nothing
+      expect((await visit(cookie, visitId)).json).toMatchObject({ view: { state: "member" } });
+
+      for (const reason of ["paid", "unpaid_walkout", "owner_reset", "owner_closed", "table_replaced", "nobody_there"]) {
+        await close(visitId, reason);
+        const answer = await visit(cookie, visitId);
+        expect(answer.json).toEqual({ ok: true, view: { state: "none" }, recordedVisit: { ended: true, businessId: BIZ_A, tableNumber: "T1" } });
+        expect(answer.cacheControl).toBe("no-store");
+      }
+      // without the tab's visit, the same browser is a fresh entry, as before
+      expect((await visit(cookie)).json).not.toHaveProperty("recordedVisit");
+    });
+
+    it("a close that does not end the visit is not an ending (the group may still be there)", async () => {
+      const { cookie } = await captainWithList();
+      const visitId = (await visit(cookie)).json.view.visitId as string;
+      for (const reason of ["idle", "draft_ended", "empty_timeout", "declined"]) {
+        await close(visitId, reason);
+        expect((await visit(cookie, visitId)).json).not.toHaveProperty("recordedVisit");
+      }
+    });
+
+    it("the same browser, two visits: the old tab leaves its visit, and the new visit is not read for it", async () => {
+      const { cookie } = await captainWithList();
+      const oldVisit = (await visit(cookie)).json.view.visitId as string;
+      await close(oldVisit, "paid");
+      // a fresh tab of the same browser starts a new visit (the cookie now belongs to it)
+      const fresh = await call("draft", "POST", { cookie, body: { nickname: "Pema again" }, params: { token: tableToken } });
+      expect(fresh.status).toBe(200);
+      const cookieNow = fresh.cookie ?? cookie;
+      const newVisit = (await visit(cookieNow)).json.view.visitId as string;
+      expect(newVisit).not.toBe(oldVisit);
+      // the old tab, sending its own visit, is told it ended, and learns nothing of the new one
+      const oldTab = await visit(cookieNow, oldVisit);
+      expect(oldTab.json).toEqual({ ok: true, view: { state: "none" }, recordedVisit: { ended: true, businessId: BIZ_A, tableNumber: "T1" } });
+      expect(oldTab.text).not.toContain("Pema again");
+      // the new tab carries on
+      expect((await visit(cookieNow, newVisit)).json).toMatchObject({ view: { state: "member", visitId: newVisit } });
+      expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [newVisit])).rows[0].status).toBe("draft");
+    });
+
+    it("only a visit of the same restaurant is answered, and junk is not looked up", async () => {
+      const visits = await import("@/lib/sessions/visit");
+      const { cookie } = await captainWithList();
+      const visitId = (await visit(cookie)).json.view.visitId as string;
+      await close(visitId, "paid");
+      const BIZ_B = "22222222-0000-0000-0000-00000000000b";
+      const USER_B = "11111111-0000-0000-0000-00000000000b";
+      const TB = "33333333-1111-0000-0000-0000000000b1";
+      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, 'b@example.test', 'x')`, [USER_B]);
+      await db.query(
+        `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login) VALUES ($1, 'Cafe b', '17000002', 'restaurant-owner', 'approved', false)`,
+        [USER_B],
+      );
+      await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location) VALUES ($1, $2, 'cafe', 'Paro')`, [BIZ_B, USER_B]);
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'B1')`, [TB, BIZ_B]);
+      expect(await visits.readRecordedVisit(visitId, TB)).toBeNull(); // another restaurant's table in the address
+      expect(await visits.readRecordedVisit(visitId, T1)).toEqual({ ended: true, businessId: BIZ_A, tableNumber: "T1" });
+      expect(await visits.readRecordedVisit("not-a-visit", T1)).toBeNull();
+      expect(await visits.readRecordedVisit(visitId, "x")).toBeNull();
+      expect(await visits.readRecordedVisit(undefined, T1)).toBeNull();
+    });
+  });
+
   describe("the name notice header", () => {
     const noticeOf = async (nickname: string) =>
       (await db.query(`SELECT name_notice FROM public.table_session_devices WHERE nickname = $1`, [nickname])).rows[0]?.name_notice ?? null;

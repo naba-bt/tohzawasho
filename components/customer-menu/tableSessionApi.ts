@@ -15,6 +15,8 @@ export async function callApi(
   body?: unknown,
   tableId?: string,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
+  /** More headers for this one request (the tab's recorded visit on a read of the table, plan next-party 3.8). */
+  extraHeaders?: Record<string, string>,
 ): Promise<ApiResult> {
   // The answer is waited for only so long (audit F12): a connection that stays open and never answers must not
   // freeze the screen. The caller is told "timeout", which, like a dropped connection, means nothing was decided:
@@ -41,6 +43,7 @@ export async function callApi(
           ...(tableId ? { "X-Table-Id": tableId } : {}),
           // the words this page's name screen shows: a name is only shown to the owner if the guest was told (3.7)
           [NAME_NOTICE_HEADER]: String(NAME_NOTICE_VERSION),
+          ...(extraHeaders ?? {}),
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
