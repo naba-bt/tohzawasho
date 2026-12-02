@@ -309,6 +309,8 @@ export async function decideFirstOrder(
 
     // Cancelled while the table is still there: the group withdrew it (its sender was removed, removeMember) in the
     // same moment the owner answered. A closed table's requests are cancelled too, and that is still "session_closed".
+    // "withdrawn" covers EVERY first order cancelled on a live table. Today removeMember is the only path that does
+    // that; whoever adds another should check these words still fit (Dechen, #169).
     if (request.status === "cancelled") return { ok: false, reason: locked === "gone" ? "session_closed" : "withdrawn" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };

@@ -1336,7 +1336,7 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
     // Removed from the table (the audit row "removed" says when), whatever happened to that record after: a phone that
     // asks again gets a new record and the removed one is retired ('removed'), and its new ask may be told No. It is
     // listed here unless the same phone is back: at the table (its row then says it was removed) or waiting to join
-    // (then it is listed there). The same phone is followed through the "asked_again" links (requestJoin), never a
+    // (then it is listed there). A phone removed more than once is listed once, by its latest removal. The same phone is followed through the "asked_again" links (requestJoin), never a
     // name, so another guest with the same name never hides it.
     pool.query<LeftGuest & { session_id: string }>(
       `SELECT d.session_id, d.guest_number, ${shown("d")} AS name, e.left_at
@@ -1357,7 +1357,10 @@ export async function readOwnerPeople(businessId: string): Promise<OwnerPeople> 
             SELECT 1 FROM later JOIN public.table_session_devices o ON o.id = later.dev
              WHERE o.role IN ('captain','member')
                 OR EXISTS (SELECT 1 FROM public.table_access_requests r
-                            WHERE r.device_id = o.id AND r.status = 'pending' AND r.expires_at > now()))
+                            WHERE r.device_id = o.id AND r.status = 'pending' AND r.expires_at > now())
+                -- removed again later: that later removal is the one listed, so one phone is one row (Dechen, #169)
+                OR (later.depth > 0 AND EXISTS (SELECT 1 FROM public.table_session_events rm
+                                                 WHERE rm.device_id = o.id AND rm.session_id = d.session_id AND rm.kind = 'removed')))
         ORDER BY e.left_at`,
       [businessId, OWNER_SEES_NAMES_FROM],
     ),

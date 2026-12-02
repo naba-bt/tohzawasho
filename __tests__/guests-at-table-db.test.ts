@@ -378,6 +378,38 @@ suite("who is at the table (real database)", () => {
     });
   });
 
+  // Dechen on #169: a phone removed twice, the second time after it was let back in, is one person: one row.
+  describe("a phone removed, let back in, removed again and then told No", () => {
+    it("is listed once under 'Left the table', by its latest removal", async () => {
+      const captain = await start("Pema");
+      const firstOrder = await sent(captain.token);
+      const card = (await first.listFirstOrderCards(BIZ_A))[0];
+      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      const sonam = await ask("Sonam");
+      await allow(sonam.requestId, "captain", captain.token);
+      const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
+      const numberOf = async (deviceId: string) =>
+        (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [deviceId])).rows[0].guest_number as number;
+
+      // removed, asks again, let in
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      const second = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: sonam.token });
+      if (!second.ok) throw new Error(second.reason);
+      await allow(second.requestId, "captain", captain.token);
+      const secondNumber = await numberOf(second.deviceId);
+      // removed again, asks once more, told No
+      expect(await sessions.removeMember({ sessionId, guestNumber: secondNumber, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      const third = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: second.token });
+      if (!third.ok) throw new Error(third.reason);
+      expect((await sessions.decideJoinRequest({ requestId: third.requestId, decision: "decline", by: { kind: "guest", cookieToken: captain.token } })).ok).toBe(true);
+
+      const table = only((await people()).sessions);
+      expect(table.left).toEqual([{ guest_number: secondNumber, name: "Sonam", left_at: expect.any(String) }]);
+      expect(table.guests.map((g) => g.name)).toEqual(["Pema"]);
+      expect(table.waiting).toEqual([]);
+    });
+  });
+
   // Hemanth on #169: a phone that was only waiting and was turned away never joined, so it is not "Left the table".
   describe("a phone turned away while it waited", () => {
     it("is not listed as having left the table", async () => {
