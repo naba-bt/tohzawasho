@@ -365,16 +365,27 @@ export async function nobodyAtThisTable(data: { tableId: string }): Promise<Sess
   }
 }
 
-// Clear an unpaid tab as a loss (it is never counted as revenue). An open session over it closes too.
-export async function writeOffUnpaidTab(data: { orderId: string }): Promise<SessionActionResult<{ tabTotal: number }>> {
+// Clear an unpaid bill as a loss (Orders -> Tables, "Write off"; never counted as revenue). The owner says why, and
+// confirms the amount they were shown: a bill that changed since is left alone. An open session over it closes too.
+export async function writeOffUnpaidTab(data: { orderId: string; note: string; expectedTotal: number }): Promise<SessionActionResult<{ tabTotal: number; empty: boolean }>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.orderId)) return { success: false, error: "That tab is not valid." };
-    const result = await writeOffTab({ ...who, orderId: data.orderId });
+    const note = cleanWriteOffNote(data.note);
+    if (!note) {
+      return { success: false, error: `Write why the bill is being written off (${WRITE_OFF_NOTE_MIN} to ${WRITE_OFF_NOTE_MAX} characters).` };
+    }
+    if (typeof data.expectedTotal !== "number" || !Number.isFinite(data.expectedTotal) || data.expectedTotal < 0) {
+      return { success: false, error: "Reload the screen and try again: it did not say which bill was being written off." };
+    }
+    const result = await writeOffTab({ ...who, orderId: data.orderId, note, expectedTotal: data.expectedTotal });
+    if (!result.ok && result.reason === "bill_changed") {
+      return { success: false, error: `The bill changed while you were looking: it is now ${money(result.tabTotal)}. Nothing was written off. Check it and try again.` };
+    }
     if (!result.ok) return refused(result);
     invalidate(who.businessId);
-    return { success: true, data: { tabTotal: result.tabTotal } };
+    return { success: true, data: { tabTotal: result.tabTotal, empty: result.empty } };
   } catch (error) {
     return unexpected("writing off a tab", error);
   }

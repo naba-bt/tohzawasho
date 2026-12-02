@@ -1,5 +1,5 @@
 import { getPaymentHistory } from "@/lib/actions/payment/actions";
-import { Payment } from "@/lib/types/order";
+import type { TransactionEntry } from "@/lib/types/order";
 import { Receipt } from "lucide-react";
 import { redirect } from "next/navigation";
 import TransactionsTable from "@/components/order/TransactionsTable";
@@ -24,12 +24,13 @@ export default async function TransactionsPage({
     search: query.search,
     bank: query.bank,
     date: query.date,
+    type: query.type,
     sortDir: query.sortDir,
   });
-  const payments: Payment[] = result.success ? (result.payments ?? []) : [];
+  const entries: TransactionEntry[] = result.success ? (result.entries ?? []) : [];
 
   // A page past the end (rows deleted, or a stale link) goes back to the last page.
-  if (result.success && query.page > 1 && payments.length === 0) {
+  if (result.success && query.page > 1 && entries.length === 0) {
     const lastPage = Math.max(
       1,
       Math.ceil((result.total ?? 0) / TRANSACTIONS_PAGE_SIZE),
@@ -42,7 +43,7 @@ export default async function TransactionsPage({
     <PageShell>
       <PageHeader
         title="Transactions"
-        description="Every payment recorded for your restaurant, newest first."
+        description="Every payment and write-off for your restaurant, newest first."
         actions={
           <span className="text-sm text-muted-foreground">
             {result.allTotal ?? 0}{" "}
@@ -58,14 +59,14 @@ export default async function TransactionsPage({
         </div>
       )}
 
-      {/* Empty state — no payments at all */}
+      {/* Empty state: no payments or write-offs at all */}
       {result.success && (result.allTotal ?? 0) === 0 && (
         <div className="flex flex-col items-center justify-center rounded-xl border border-dashed px-4 py-16 text-center">
           <Receipt className="mb-4 h-10 w-10 text-muted-foreground" />
           <h2 className="font-semibold">No transactions yet</h2>
           <p className="mt-1 max-w-sm text-sm text-muted-foreground">
             Payments appear here as soon as an order is marked as paid on the
-            Orders page.
+            Orders page. Bills you write off appear here too.
           </p>
         </div>
       )}
@@ -73,10 +74,11 @@ export default async function TransactionsPage({
       {/* Table with search/filter/sort, driven by the URL */}
       {result.success && (result.allTotal ?? 0) > 0 && (
         <TransactionsTable
-          payments={payments}
+          entries={entries}
           total={result.total ?? 0}
           allTotal={result.allTotal ?? 0}
-          filteredAmount={result.filteredAmount}
+          received={result.received ?? 0}
+          writtenOff={result.writtenOff ?? 0}
           query={query}
         />
       )}
