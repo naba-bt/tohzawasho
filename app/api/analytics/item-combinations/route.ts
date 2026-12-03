@@ -1,4 +1,5 @@
 // app/api/analytics/item-combinations/route.ts
+import { parseCombinationLimit, parseCombinationSize } from "@/lib/analytics/combinations";
 import { getItemCombinations } from "@/lib/actions/analytics/actions";
 import { AnalyticsTimeRange } from "@/lib/types/order";
 import { NextRequest, NextResponse } from "next/server";
@@ -7,7 +8,15 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const timeRangeString = searchParams.get("timeRange");
-    const limit = Number(searchParams.get("limit")) || 10;
+    const limit = parseCombinationLimit(searchParams.get("limit"), 10);
+    const size = parseCombinationSize(searchParams.get("size"));
+
+    if (limit === null || size === null) {
+      return NextResponse.json(
+        { success: false, error: "limit must be a whole number from 1 to 50 and size must be 2 or 3" },
+        { status: 400 },
+      );
+    }
 
     if (!timeRangeString) {
       return NextResponse.json(
@@ -30,7 +39,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const result = await getItemCombinations(timeRange, limit);
+    const result = await getItemCombinations(timeRange, limit, size);
 
     if (!result.success) {
       return NextResponse.json(
@@ -42,7 +51,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       success: true,
       combinations: result.combinations,
-      message: `Found ${result.combinations?.length || 0} popular item combinations`,
+      combinationSize: size,
+      message: `Found ${result.combinations?.length || 0} popular combinations`,
     });
   } catch (error) {
     console.error("Item combinations analytics GET error:", error);

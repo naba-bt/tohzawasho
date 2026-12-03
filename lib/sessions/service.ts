@@ -1024,6 +1024,8 @@ export type MemberView =
   | {
       state: "member";
       status: "draft" | "awaiting_staff" | "open";
+      // this visit (the session's id): the tab records it, and asks later whether it ended (lib/sessions/visit.ts, 3.8)
+      visitId: string;
       tableId: string;
       tableNumber: string;
       // canSend: whether this phone may press Send now (see lib/sessions/send-rules.ts); the screen shows the button from it
@@ -1156,6 +1158,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   return {
     state: "member",
     status: session.status,
+    visitId: device.session_id,
     tableId: session.table_id,
     tableNumber: session.table_number,
     you: { guestNumber: device.guest_number ?? 0, nickname: device.nickname, isCaptain, canSend: sendsNow },
