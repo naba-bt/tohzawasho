@@ -293,8 +293,7 @@ export interface MenuItemAnalytics {
 
 export interface PeakHoursAnalytics {
   hour: number; // 0-23
-  order_count: number;
-  revenue: number;
+  order_count: number; // orders placed in that hour: real orders, no practice or empty ones
 }
 
 export interface ItemCombinationAnalytics {
