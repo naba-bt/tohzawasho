@@ -108,18 +108,21 @@ suite("get_peak_hours (real database)", () => {
     expect(await peak()).toEqual([{ hour: 10, order_count: 3, revenue: 100 }]);
   });
 
-  it("leaves out practice orders and empty bills, but keeps a reset bill that had dishes", async () => {
+  it("leaves out practice orders and empty bills, but keeps a reset bill and any bill a person wrote off", async () => {
     await order({ at: "2026-12-01T04:10:00Z" }); // 10:10, a real order
     await order({ at: "2026-12-01T04:30:00Z", table: T_PRACTICE, status: "pending" }); // a practice order
     await order({ at: "2026-12-01T04:35:00Z", status: "written_off", reason: "empty", amount: 0, total: 0 }); // cleared at Nu. 0
     await order({ at: "2026-12-01T04:36:00Z", table: T2, status: "written_off", reason: "empty", amount: null, total: 0 }); // an old one, no amount
     await order({ at: "2026-12-01T05:10:00Z", table: T2, status: "written_off", reason: "empty", amount: 50, total: 0 }); // 11:10, reset after dishes
+    // A person's write-off the previous app version wrote without an amount (after a rollback): still an order.
+    await order({ at: "2026-12-01T06:10:00Z", table: T2, status: "written_off", reason: "owner", amount: null, total: 70 }); // 12:10
 
     const practice = await db.query(`SELECT is_test FROM public.orders WHERE table_id = $1`, [T_PRACTICE]);
     expect(practice.rows).toEqual([{ is_test: true }]);
     expect(await peak()).toEqual([
       { hour: 10, order_count: 1, revenue: 100 },
       { hour: 11, order_count: 1, revenue: 0 },
+      { hour: 12, order_count: 1, revenue: 0 },
     ]);
   });
 

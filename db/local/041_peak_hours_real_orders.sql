@@ -7,8 +7,10 @@
 --
 -- What it counts now: orders, by the hour they were created, in the restaurant's time zone (p_tz), except
 --   - practice orders,
---   - written-off bills with no amount (write_off_reason 'empty' and nothing thrown away). A bill a person wrote off,
---     or one the owner reset after dishes were ordered, keeps written_off_amount above 0 and is still an order.
+--   - written-off bills cleared empty: write_off_reason 'empty' and nothing thrown away (no amount). A bill a person
+--     wrote off ('owner', 'new_party') is always an order, even when the previous app version wrote it without an
+--     amount (written_off_amount is only set by the new code). One the owner reset after dishes were ordered keeps
+--     written_off_amount above 0 and is still an order.
 -- Unpaid orders are counted: the card shows when people order, not when they pay.
 --
 -- revenue keeps its place in the result, so the previous app version keeps working, but is now only the total of
@@ -39,7 +41,7 @@ AS $$
     AND o.created_at >= p_start
     AND o.created_at <= p_end
     AND NOT o.is_test
-    AND NOT (o.payment_status = 'written_off' AND coalesce(o.written_off_amount, 0) = 0)
+    AND NOT (o.payment_status = 'written_off' AND o.write_off_reason = 'empty' AND coalesce(o.written_off_amount, 0) = 0)
   GROUP BY 1
   ORDER BY 1;
 $$;
