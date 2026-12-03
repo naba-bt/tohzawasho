@@ -24,6 +24,8 @@ import { SCOPE_WORDS } from "@/components/customer-menu/tableSessionApi";
 import VegMark from "@/components/customer-menu/VegMark";
 import { TableGate } from "@/components/customer-menu/TableGate";
 import { TableStatusBar } from "@/components/customer-menu/TableStatusBar";
+import { VisitEnded } from "@/components/customer-menu/VisitEnded";
+import { browserTabStore, forgetLeftNote, leftNoteFor, loadLeftNote, type LeftNote } from "@/components/customer-menu/visitNote";
 import { useOrderList } from "@/components/customer-menu/useOrderList";
 import { useSharedOrder } from "@/components/customer-menu/useSharedOrder";
 import { lineToStep } from "@/components/customer-menu/tableSessionApi";
@@ -41,6 +43,11 @@ interface CustomerMenuClientProps {
   menuData: PublicMenuData;
   /** The table's public token. When given, the menu checks for sold-out dishes while it is open. */
   token?: string;
+  /**
+   * The restaurant's own menu, at no table (plan next-party 3.8): where a phone goes when its visit ended. The dishes
+   * and prices only: no table, no adding, no list, no call for a waiter. It checks sold-out dishes by restaurant.
+   */
+  viewOnly?: boolean;
 }
 
 type View = "photos" | "list" | "text";
@@ -70,6 +77,7 @@ const GROUP_ROW_H = 44;
 export default function CustomerMenuClient({
   menuData,
   token,
+  viewOnly = false,
 }: CustomerMenuClientProps) {
   const transformed = useMemo(
     () => transformDatabaseToCustomerMenu(menuData),
@@ -79,7 +87,7 @@ export default function CustomerMenuClient({
 
   // The live answer wins over the cached page: the dishes that are sold out (listed last), and whether ordering
   // from the phone is on and paused.
-  const { soldOutIds, ordering: liveOrdering } = useLiveMenu(token);
+  const { soldOutIds, ordering: liveOrdering } = useLiveMenu(token, viewOnly ? menuData.restaurant.id : undefined);
   const menuItems = useMemo(
     () => withLiveAvailability(transformed.menuItems, soldOutIds),
     [transformed.menuItems, soldOutIds],
@@ -96,15 +104,24 @@ export default function CustomerMenuClient({
   // Where the platform has switched ordering from phones on for this restaurant, the list is the table's shared
   // one (the server keeps it). Where it has not, nothing can be ordered from the phone: the guest still builds
   // "Your picks", a list kept on this phone to show the waiter, and a notice says plainly that ordering is not here.
-  const orderingEnabled = liveOrdering ? liveOrdering.enabled : menuData.restaurant.ordering_enabled === true;
+  const orderingEnabled = !viewOnly && (liveOrdering ? liveOrdering.enabled : menuData.restaurant.ordering_enabled === true);
   const orderingPaused = orderingEnabled && liveOrdering?.paused === true;
   // "Call a waiter": the owner's switch, learned from the live poll (the cached page does not carry it).
-  const waiterCallOn = liveOrdering?.waiterCall === true;
+  const waiterCallOn = !viewOnly && liveOrdering?.waiterCall === true;
   const waiter = useWaiterCall(token ?? "", waiterCallOn && !!token);
   const ownList = useOrderList(token, menuItems);
   const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
   const order = orderingEnabled ? tableList : ownList;
-  const showList = hasList(order);
+  const showList = !viewOnly && hasList(order);
+  // The visit this tab was in is over: only the thank-you is shown, every other sheet and bar is closed.
+  const visitEnded = Boolean(tableList.visitEnded);
+  // After a visit ended, the restaurant's menu says so once, until the guest closes it.
+  const [leftNote, setLeftNote] = useState<LeftNote | null>(null);
+  useEffect(() => {
+    if (!viewOnly) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one read of this tab's storage on mount
+    setLeftNote(leftNoteFor(loadLeftNote(browserTabStore()), menuData.restaurant.id));
+  }, [viewOnly, menuData.restaurant.id]);
   const [orderOpen, setOrderOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
 
@@ -446,6 +463,7 @@ export default function CustomerMenuClient({
     onAdd: addOne,
     onChange: changeQty,
     prioritizeImage: dishIndex++ < 4,
+    viewOnly,
   });
 
   const renderDishes = (items: MenuItem[]) =>
@@ -520,9 +538,11 @@ export default function CustomerMenuClient({
                 <h1 className="line-clamp-2 break-words text-lg font-bold leading-[1.2] tracking-[-0.01em] text-text">
                   {restaurant.name}
                 </h1>
-                <p className="mt-0.5 text-[0.8125rem] leading-tight text-stone-500">
-                  Table {tableNumber}
-                </p>
+                {!viewOnly && (
+                  <p className="mt-0.5 text-[0.8125rem] leading-tight text-stone-500">
+                    Table {tableNumber}
+                  </p>
+                )}
               </div>
 
               {/* The tools sit close together at the right edge, leaving the name all the room. */}
@@ -749,7 +769,7 @@ export default function CustomerMenuClient({
         {/* A menu without both food and drinks has no Food / Drinks row: the call is a row of its own here. */}
         {waiterCallOn && !hasBothKinds && <CallWaiterRow waiter={waiter} />}
         {/* The popup both open: in the middle of the screen, over a dimmed menu. */}
-        {waiterCallOn && <CallWaiterDialog waiter={waiter} tableNumber={tableNumber} />}
+        {waiterCallOn && !visitEnded && <CallWaiterDialog waiter={waiter} tableNumber={tableNumber} />}
         {orderingPaused && (
           <p
             role="status"
@@ -757,6 +777,27 @@ export default function CustomerMenuClient({
           >
             Ordering is paused, please ask the owner. You can still look at the menu.
           </p>
+        )}
+        {leftNote && (
+          <div
+            role="status"
+            className="font-menu mx-4 mt-3 flex items-start gap-3 rounded-2xl bg-copper-50 px-4 py-3 text-sm text-copper-900"
+          >
+            <p className="min-w-0 flex-1">
+              Your visit at Table {leftNote.tableNumber} has ended. To order again, scan the QR code on your table.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                forgetLeftNote(browserTabStore());
+                setLeftNote(null);
+              }}
+              aria-label="Close"
+              className={cn("-mr-1 -mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full text-copper-800 hover:bg-copper-100", focusRing)}
+            >
+              <X className="size-4" aria-hidden />
+            </button>
+          </div>
         )}
         <main className={cn("px-4", showList ? "pb-24" : "pb-6")}>
           {isSearching ? (
@@ -859,31 +900,44 @@ export default function CustomerMenuClient({
         </footer>
       </div>
 
-      {orderingEnabled && (
+      {orderingEnabled && !visitEnded && (
         <>
           <TableStatusBar order={tableList} />
           <TableGate order={tableList} tableNumber={tableNumber} />
         </>
       )}
-      <OrderBar
-        order={order}
-        orderingEnabled={orderingEnabled}
-        gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
-        serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
-        onOpen={() => setOrderOpen(true)}
-      />
-      <OrderSheet
-        order={order}
-        tableNumber={tableNumber}
-        orderingEnabled={orderingEnabled}
-        gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
-        serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
-        open={orderOpen}
-        onOpenChange={setOrderOpen}
-        afterPicksNote={waiterCallOn ? <CallWaiterButton waiter={waiter} /> : null}
-      />
+      {/* The visit this tab was in is over: thank the guests and leave the table (plan next-party 3.8). */}
+      {tableList.visitEnded && (
+        <VisitEnded
+          restaurantName={restaurant.name}
+          businessId={tableList.visitEnded.businessId}
+          tableNumber={tableList.visitEnded.tableNumber}
+        />
+      )}
+      {!viewOnly && !visitEnded && (
+        <>
+          <OrderBar
+            order={order}
+            orderingEnabled={orderingEnabled}
+            gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
+            serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
+            onOpen={() => setOrderOpen(true)}
+          />
+          <OrderSheet
+            order={order}
+            tableNumber={tableNumber}
+            orderingEnabled={orderingEnabled}
+            gstRate={order.rates?.gst ?? menuData.restaurant.gst_rate}
+            serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
+            open={orderOpen}
+            onOpenChange={setOrderOpen}
+            afterPicksNote={waiterCallOn ? <CallWaiterButton waiter={waiter} /> : null}
+          />
+        </>
+      )}
+      {/* Once the visit ended only the thank-you is open: no other sheet keeps the focus from it (review of #170). */}
       <CategorySheet
-        open={categoriesOpen}
+        open={categoriesOpen && !visitEnded}
         onOpenChange={setCategoriesOpen}
         categories={allSections.map((s) => ({
           id: s.id,
@@ -902,10 +956,11 @@ export default function CustomerMenuClient({
         onPick={pickCategory}
       />
       <MenuItemSheet
-        item={selectedItem}
+        item={visitEnded ? null : selectedItem}
         onClose={() => setSelectedItem(null)}
         returnFocusRef={openerRef}
         ordering={orderingEnabled}
+        viewOnly={viewOnly}
         onAdd={(item, size, qty, note) => order.add(item.id, size, qty, note)}
       />
     </div>
