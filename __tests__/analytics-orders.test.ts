@@ -116,6 +116,23 @@ describe("analytics order reads", () => {
     expect(combos.combinations).toHaveLength(1);
   });
 
+  it("reads pairs by default, and triples when asked for size 3", async () => {
+    state.orders = [
+      order([
+        { id: "tea", name: "Tea", qty: 1, subtotal: 50 },
+        { id: "momo", name: "Momo", qty: 1, subtotal: 150 },
+        { id: "soup", name: "Soup", qty: 1, subtotal: 80 },
+      ]),
+    ];
+    const pairs = await getItemCombinations(range);
+    const triples = await getItemCombinations(range, 10, 3);
+
+    expect(pairs.combinations).toHaveLength(3);
+    expect(triples.combinations).toHaveLength(1);
+    expect(triples.combinations?.[0].items.map((i) => i.name)).toEqual(["Momo", "Soup", "Tea"]);
+    expect(triples.combinations?.[0]).toMatchObject({ combination_count: 1, percentage: 100 });
+  });
+
   it("lists a dish that sold nothing as a low performer, and not as a best seller", async () => {
     const menu = await getMenuItemAnalytics(range);
 
