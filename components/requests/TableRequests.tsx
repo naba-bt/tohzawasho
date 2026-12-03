@@ -207,15 +207,17 @@ export default function TableRequests({
           {sorted.map((item) => {
             if (item.kind === "first") {
               const card = item.card;
-              const hasTab = card.unpaid_tab_total !== null;
+              // The table's unpaid bill, named in the answer (plan next-party 6.3), so Accept can only land on THAT bill.
+              // One at most until PR 5; the oldest is offered.
+              const tab = card.unpaid_bills[0] ?? null;
               return (
                 <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <FromGroup who={asking(card.request_id)} />
                   <Lines lines={card.lines} />
-                  {hasTab ? (
+                  {tab ? (
                     <>
                       <p className="mb-2 rounded bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
-                        This table has an unpaid bill of {money(card.unpaid_tab_total!)}. Choose where this order goes.
+                        This table has an unpaid bill of {money(tab.total)}. Choose where this order goes.
                       </p>
                       <Buttons>
                         <Primary
@@ -223,24 +225,36 @@ export default function TableRequests({
                           onClick={() =>
                             answer(
                               card.request_id,
-                              () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total_if_continued ?? card.total, unpaidTab: "continue" }),
+                              () =>
+                                answerFirstOrder({
+                                  requestId: card.request_id,
+                                  decision: "accept",
+                                  expectedTotal: tab.total_if_continued,
+                                  bill: { kind: "continue", orderId: tab.order_id },
+                                }),
                               `Table ${card.table_number}: added to the tab`,
                             )
                           }
                         >
-                          Add to that bill · +{money(card.total_if_continued ?? card.total)}
+                          Add to that bill · +{money(tab.total_if_continued)}
                         </Primary>
                         <Secondary
                           disabled={busy === card.request_id}
                           onClick={() =>
                             setConfirm({
                               title: `Write off the unpaid bill at Table ${card.table_number}?`,
-                              description: `The ${money(card.unpaid_tab_total!)} bill is cleared as a loss and this order starts a new bill. This cannot be undone.`,
+                              description: `The ${money(tab.total)} bill is cleared as a loss and this order starts a new bill. This cannot be undone.`,
                               label: "Write off and accept",
                               run: () =>
                                 answer(
                                   card.request_id,
-                                  () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total, unpaidTab: "write_off" }),
+                                  () =>
+                                    answerFirstOrder({
+                                      requestId: card.request_id,
+                                      decision: "accept",
+                                      expectedTotal: card.total,
+                                      bill: { kind: "write_off_then_new", orderId: tab.order_id },
+                                    }),
                                   `Table ${card.table_number}: accepted on a new tab`,
                                 ),
                             })

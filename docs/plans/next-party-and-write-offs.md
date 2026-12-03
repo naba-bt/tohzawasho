@@ -47,7 +47,7 @@ Related plan: [customer-self-service-ordering.md](customer-self-service-ordering
 | 2 | Write-offs keep their amount, reason and author, and are listed on the Transactions page; any bill can be written off from the Tables screen | PR 2 | 039 (expand) |
 | 3 | Every service, query and trigger finds a group's bill by the bill, not by the table; every answer names its bill | PR 3 | none (code only) |
 | 4 | The staff screens show one card, ticket and label per bill ("T1 · 3:30") | PR 4 | none (code only) |
-| 5 | Two bills at one table: the new group's start screen, the owner's "Accept as a new bill", "Seat the next group", the staff "Start a new bill" | PR 5 | 041 (drops the one-bill rule) |
+| 5 | Two bills at one table: the new group's question ("New at Table 1?"), the owner's first-order card over a bill (D25, D26), "Seat the next group" and "Seat as a new group", the staff "Who is this order for?" | PR 5 | 041 (drops the one-bill rule) |
 | 6 | The owner sees each table's guests by name, the captain and when each joined | PR 6 | 040 (expand) |
 | 7 | When a visit ends, its phones' tabs become the restaurant's view-only menu, with no table | PR 7 | none |
 
@@ -123,6 +123,21 @@ Owner decisions of 2026-12-02, found while testing PR 6 (the table must not depe
 | D23 | **The spam limit counts only asks that were not let in** (still waiting, told No, run out): at most 5 such asks per table in 10 minutes, and 3 waiting at once. Friends the table let in, and the first order, never count, so a group of any size gets in. When the limit is reached the phone says "This table has had a lot of requests just now. Please wait a few minutes and try again." Found while testing: a group of 6 was stuck for 10 minutes. |
 | (dropped) | The captain role passing on by itself when the captain's phone goes quiet: judged confusing for guests and the owner. |
 
+Owner decisions of 2026-12-03, from a click-through of every screen (both groups' phones, the owner, the waiter, the kitchen) in six scenarios. They make the screens of PR 4 and PR 5 simpler; sections 3.2 to 3.4 are updated to match:
+
+| # | Decision |
+|---|---|
+| D24 | **The new group is asked one yes/no question**: "**New at Table 1?** The group before you has finished eating." with **Yes, start our own order** (primary) and **No, join Pema's table**. |
+| D25 | **When the earlier bill belongs to a group that ordered by phone, the owner's first-order card is the normal one**: "Accept · Nu. 345.00" and Decline, plus one line: "A new bill. Pema's group (since 3:30 pm, Nu. 230.00) stops ordering and pays its own bill." There is no choice to make (D11), so there is no "Accept as a new bill" button to learn. |
+| D26 | **When the earlier bill has no phones** (D11), the card asks about people, not bills: "This table already has a bill from 3:30 pm (Nu. 230.00), taken by a waiter. **Is this the same group?**" with **Same group: add to that bill** and **New group: separate bill**. The new order's total is in the card, not on the buttons. |
+| D27 | **The owner's join card gains "Seat as a new group"**, next to Allow and Decline. It is for a group that has left the table (to pay at the counter) while the app still counts it as eating, usually because a dish was not tapped Served, so the next group could only ask to join. One confirmation names the dishes not served yet (D13); the earlier group becomes settling, and the phone that asked starts its own order as its captain ("You can start your own order"). Without it, the owner would have to decline, and the new group would read "The restaurant said no". |
+| D28 | **The owner's table card has one main button, "Seat the next group"**; "Nobody here?" and "Cancel and write off" move into a "⋯" menu. The Requests section "Tables ordering" is renamed "**At the tables**" (a settling group is not ordering). |
+| D29 | **Every bill shows its start time on every staff screen, whether the table has one bill or several**: "Table 1 · 3:30" on the Orders → Tables cards, Add order, the kitchen and bar tickets and Bulk groups. One rule everywhere (this replaces "the time only when a table has two bills" in 3.4). The time is the "since" time of 3.1. |
+| D30 | **Add order on a table that has a bill asks "Who is this order for?"**: one button per bill ("The 3:30 group · Nu. 230.00") and **A new group: new bill**. Asked only when the table has a bill. |
+| D31 | **A restaurant without waiters loses nothing**: everything on the Tables tab (payment, Add order and its question, Switch table) is the owner's as well. A settling group's phone that taps + reads "Your order is closed. **Please ask the staff** if you'd like anything else. They add it to your bill." (not "a waiter"). |
+
+The click-through is a private page of the owner's ("Next group at the same table"); its screens follow D24 to D31.
+
 ---
 
 ## 3. Design
@@ -143,7 +158,7 @@ The group's phone scans the QR and taps Add on a dish. It is asked for a name as
 |---|---|
 | Nobody, or only bills with no ordering group | It starts its own order, as today ("Your name for this table" → Continue) |
 | An ordering group whose dishes are **not all served**, or who still has dishes in Our order, or who is waiting for the owner | Today's screen: "Table 1 already has an order. Pema started this order." → **Ask to join Pema** (D2) |
-| An ordering group whose dishes are **all served** | "**Table 1: are you a new group?** The people here before you have finished eating." Two buttons: **Start a new order** (primary) and **Join Pema's table** (secondary) |
+| An ordering group whose dishes are **all served** | "**New at Table 1?** The group before you has finished eating." Two buttons: **Yes, start our own order** (primary) and **No, join Pema's table** (D24) |
 
 "All served" is decided on the server, from the older group's own bill, at the moment the phone asks:
 - its bill has at least one served dish;
@@ -153,47 +168,60 @@ The group's phone scans the QR and taps Add on a dish. It is asked for a name as
 
 The phone learns only "all served: yes or no" (no dishes, no amount); the captain's name is already shown on this screen today (decision of 2026-11-23).
 
-"Start a new order" starts a **draft** next to the older group. The older group keeps ordering if it wants to, until the owner accepts the new group's first order (3.3). The new group's first order always goes through the owner's Accept, so a wrong tap costs nothing.
+"Yes, start our own order" starts a **draft** next to the older group. The older group keeps ordering if it wants to, until the owner accepts the new group's first order (3.3). The new group's first order always goes through the owner's Accept, so a wrong tap costs nothing.
 
 ### 3.3 The owner's Requests screen
 
-**A first order from a table that already has a bill** (replaces the card in P3/P5):
+**A first order from a table that already has a bill** (replaces the card in P3/P5). Two cases (D25, D26):
 
 ```
+The earlier bill is a phone group's (the usual case, D25)
 ┌───────────────────────────────────────────────┐
-│ Table 1 · New group                First order │
+│ Table 1                            First order │
 │ From Karma's group (2 guests) · asked 1 min ago│
 │ 1 × Ema Datshi                       Nu. 200.00│
-│ ┌───────────────────────────────────────────┐ │
-│ │ The group here since 3:30 pm has an unpaid│ │
-│ │ bill of Nu. 230.00. It stays open until   │ │
-│ │ they pay.                                 │ │
-│ └───────────────────────────────────────────┘ │
-│ [   Accept as a new bill · Nu. 230.00       ] │
-│ [   Add to the 3:30 bill · Nu. 230.00       ] │  ← only under D11
+│ A new bill. Pema's group (since 3:30 pm,       │
+│ Nu. 230.00) stops ordering and pays its own.   │
+│ [          Accept · Nu. 230.00              ] │
+│                   Decline                      │
+└───────────────────────────────────────────────┘
+
+The earlier bill has no phones (a waiter took it, D11 and D26)
+┌───────────────────────────────────────────────┐
+│ Table 1                            First order │
+│ From Karma's group (2 guests) · Nu. 230.00     │
+│ 1 × Ema Datshi                       Nu. 200.00│
+│ This table already has a bill from 3:30 pm     │
+│ (Nu. 230.00), taken by a waiter.               │
+│ Is this the same group?                        │
+│ [     Same group: add to that bill          ] │
+│ [     New group: separate bill              ] │
 │                   Decline                      │
 └───────────────────────────────────────────────┘
 ```
 
-- **Accept as a new bill**: the new group's dishes go on a new bill. If the older group is still ordering, it becomes **settling** in the same transaction (its phones stop sending; its bill and any dishes still being made are untouched).
-- The amount on each button is the new order's total at the rates of the bill it goes on. The older bill's amount is in the sentence above, never on a button (fixes P5).
-- **"Write it off" leaves this card in PR 5**, when "Accept as a new bill" arrives. Until then it stays, bound to the bill it names (6.3). Writing off a bill is then done on that bill's own card (3.6), with a reason.
+- **Accept** (D25) and **New group: separate bill** (D26): the new group's dishes go on a new bill. If the older group is still ordering, it becomes **settling** in the same transaction (its phones stop sending; its bill and any dishes still being made are untouched).
+- **Same group: add to that bill**: the dishes go on the bill the card named (6.3).
+- The new order's total is shown once, at the rates of the bill it goes on. The older bill's amount is in the sentence, never on a button (fixes P5).
+- **"Write it off" leaves this card in PR 5**, when the D25 and D26 cards arrive. Until then it stays, bound to the bill it names (6.3). Writing off a bill is then done on that bill's own card (3.6), with a reason.
 
-**The "Tables ordering" card** shows the group's time, bill and guests (3.7), and loses Close:
+**The "At the tables" card** (the section was "Tables ordering", D28) shows the group's time, bill and guests (3.7), and loses Close. Its one main button is **Seat the next group**; **Nobody here?** and **Cancel and write off** are in a **⋯** menu (D28):
 
 - **Seat the next group** opens a confirmation: "Table 1's group (since 3:30 pm) stops ordering from their phones. Their bill stays open; take payment at the counter as usual. The next group can scan and start a new order." When dishes are not served yet it adds, in bold: "**2 dishes are still being made for this group (1 × Ema Datshi, 1 × Suja). They stay on their bill.**" (D13). The session becomes settling.
-- A settling group is shown under its table as "**Paying** · since 3:30 pm · Nu. 230.00" with its guests and only **Cancel and write off this bill**. It disappears when the bill is paid or written off.
+- A settling group is shown under its table as "**Paying** · since 3:30 pm · Nu. 230.00" with its guests and only **⋯ → Cancel and write off this bill**. It disappears when the bill is paid or written off.
+- **The join card gains Seat as a new group** (D27): Allow · **Seat as a new group** · Decline. Its confirmation: "Seat Sonam as a new group? Pema's group stops ordering from their phones and pays its own bill." plus the D13 sentence naming the dishes not served yet. The earlier group becomes settling and the asking phone becomes the captain of a new draft group, in one transaction (the same checks as "Seat the next group" and `startDraft`).
 - Every write-off on this card acts on **that group's bill only**, never on another group's bill at the same table.
 
-**What the older group's phones see when they are settling**: the bill and the dishes, read-only, with "Your order is closed. Pay at the counter when you are ready." If they want one more dish, a waiter adds it to their bill (3.4). Every endpoint that changes something (the shared list, Send, join answers, removing a member) refuses a settling group with `reason: "settling"`; the reads keep working.
+**What the older group's phones see when they are settling**: the bill and the dishes, read-only, with "Your order is closed. Pay at the counter when you're ready." A tap on + says "Your order is closed. Please ask the staff if you'd like anything else. They add it to your bill." The owner or a waiter adds it to their bill (3.4, D31). Every endpoint that changes something (the shared list, Send, join answers, removing a member) refuses a settling group with `reason: "settling"`; the reads keep working.
 
 A settling session ends when its bill is paid or written off, when the table's QR is replaced or the table archived, or after `session_idle_minutes` (120 by default) even if its phones never ask again (the expiry sweep, 6.1). Its names are cleared then, as for every close.
 
 ### 3.4 The staff screens (Orders → Tables, Add order, kitchen and bar, receipts)
 
 - **Orders → Tables**: one card **per bill**. A table with two bills shows two cards next to each other: "Table 1 · since 3:30 pm" and "Table 1 · since 4:30 pm". The occupied count stays "tables occupied" (a table with two bills counts once).
-- **Add order on a table that has a bill**: the panel asks "**Add to the 3:30 bill**" or "**Start a new bill**". Today it can only edit the one bill ("This table already has an active order. Use edit instead.").
-- **Kitchen and bar**: a ticket's table label gets the time **only when its table has two or more open bills**: "T1 · 3:30" and "T1 · 4:30". With one bill nothing changes ("T1"), so the screens stay as simple as they are. A Bulk group lists the two bills separately ("T1 · 3:30 ×1, T1 · 4:30 ×2") and never merges their notes.
+- **Add order on a table that has a bill** asks "**Who is this order for?**": one button per bill ("The 3:30 group · Nu. 230.00") and "**A new group: new bill**" (D30). Today it can only edit the one bill ("This table already has an active order. Use edit instead.").
+- **Every label carries the bill's start time, on every staff screen, with one bill or several** (D29): "T1 · 3:30" on cards, tickets and Add order. A Bulk group lists the bills separately ("T1 · 3:30 ×1, T1 · 4:30 ×2") and never merges their notes.
+- **No waiter needed** (D31): every action on the Tables tab is the owner's as well.
 - **Moving a bill to another table** ("Switch table"): allowed into a table that already has bills. Refused, in plain words, only when **both** tables have an ordering group: "Table 2 has a group ordering from their phones. Move this bill after one of the groups has finished." The bill's own group moves with it (and only that group).
 - **Receipt**: unchanged. A receipt is already per bill and carries its own order reference (`app/receipt/[paymentId]/page.tsx:99-120`).
 - **Names**: none of these screens show guest names (3.7 is the owner's Requests screen only).
@@ -568,6 +596,18 @@ Rules, checked under the locks:
 4. **An answer of a kind this build does not know** (for example `{ kind: "new" }` arriving at R2 after a rollback from R3) is refused with nothing changed.
 5. `closeTable` (reset) already sends `expectedOrderId`; from PR 3 it must equal the group's own bill (`session.order_id`), not "the table's smallest bill id".
 
+**Done in PR 3a** (`refactor/bill-answers`):
+- **`groupBill(session)`** is the one place that says which bill a group's dishes go on:
+  - its own bill (`table_sessions.order_id`), while it is unpaid at this table;
+  - for an ordering group from before bills were linked, the table's one unpaid bill, and `"unknown"` (nothing is placed) when there are several;
+  - none (`null`) for a group whose first order is not accepted yet.
+- Rounds and large orders are placed on that bill, and the group's link follows a new bill.
+- **`placeAcceptedCustomerLines`** takes `billId` (or `null` for a new bill), and answers `bill_gone` when the named bill is no longer unpaid at the table.
+- **`ratesFor(orderId)`** reads by bill. The large-order card reads the group's bill, one card per request.
+- **The first-order card** lists `unpaid_bills` (id, since, total, what Accept costs on it), oldest first. `unpaid_tab_total` and `total_if_continued` are kept for one release and filled from the oldest bill.
+- **Accept** takes `bill: { kind: "continue" | "write_off_then_new", orderId }`. The rules 1 to 4 above are enforced and answered `table_changed` ("This table has changed. Look at it again.") with nothing changed. The owner's card sends the bill.
+- **One deliberate change.** A group's first order is quoted at the restaurant's rates, not at the rates of a waiter's bill already at the table. Until the owner answers, the group has no bill of its own. The owner's card still shows what Accept costs on that bill.
+
 ---
 
 ## 7. Pull requests
@@ -579,7 +619,7 @@ Each PR goes to `development`, is reviewed and merged by the author, and is test
 | 1 | `fix/decline-confirm` | 3.5: confirmation dialogs on every Decline; a first-order Decline returns the group to draft without a block; the phone's message; P5 labels; `TableGate` wording | DB: decline → draft, list back and unlocked, no `blocked_until`, an old Send refused (version), a second and third decline behave the same; `undo_decline` answers "already answered". Unit: member view `lastFirstOrder`. Sim S6 | 1.5 to 2 |
 | 2 | `feat/write-off-records` | Migration 039 + backfill; amount/note/dishes in every write-off; Write off on the Tables bill card; Transactions type filter, rows, totals, SQL union | DB: each path records the right amount before lines are cancelled; backfill from `table_reset` events; empty write-offs not listed; paging and totals with both kinds; another restaurant's write-offs never listed. Sims S8, S9 | 2.5 to 3 |
 | 6 | `feat/guests-at-table` | Migration 040; 3.7: owner-only names, captain, join times on Requests; the name-screen wording | DB: `admitted_at` set on start, Allow (captain and owner), give_table and resume, never on a visitor; `name_notice` set only when the name arrives with the marker, never by Allow or give_table; a join asked without the marker and allowed later shows no name but a join time; an old guest given the table shows no name; a new waiting visitor shows a name; a resume request's marker is copied with its name; the owner read returns names and a waiter, kitchen or bar read never does (T24 test updated, not removed); names gone after close. Sim S11 | 2 to 2.5 |
-| 3 | `refactor/bill-not-table` | 6.1 and 6.3 (services, SQL, actions, the answer contract, the sweep) with no other behaviour change | DB: every existing test passes; new tests build two unpaid bills **directly in SQL with the index dropped in the test database** and check each service touches only its own bill; the 6.3 rules including old-style and unknown answers; the sweep closes a settling row inserted in SQL | 3.5 to 4.5 |
+| 3 | `refactor/bill-answers` (3a), then 3b | Split in two for review (owner, 2026-12-02). **3a**: every answer and placement names its bill: `groupBill`, `placeAcceptedCustomerLines(billId)`, rounds and large orders on the group's own bill, `ratesFor` by bill, the first-order card's `unpaid_bills` and the 6.3 answer contract (with the owner's card sending the bill). **3b**: the locks, write-offs, reset (6.3 rule 5), the sweep, the status classification, resume, the staff session list and the order actions. Both ship in R2. Was: 6.1 and 6.3 (services, SQL, actions, the answer contract, the sweep) with no other behaviour change | DB: every existing test passes; new tests build two unpaid bills **directly in SQL with the index dropped in the test database** and check each service touches only its own bill; the 6.3 rules including old-style and unknown answers; the sweep closes a settling row inserted in SQL | 3.5 to 4.5 |
 | 4 | `feat/staff-per-bill-views` | 6.2 read side: Tables cards per bill, station labels, realtime handlers, types | Unit: `station-queue` labels and Bulk keys with two bills at one table; order-client reducers. Sim S5 on a test database with two bills | 1.5 to 2 |
 | 5 | `feat/next-group` | Migration 041; 3.2 guest screens, 3.3 owner card and Seat the next group, Add order "Start a new bill", Switch table rule, settling view | DB: the 041 rules (pay one bill closes only its group; write-off closes only its group; move moves only its group; two starting groups refused; all-served check; QR replace and archive close an open and a settling group and leave both bills unpaid); the S42 compatibility check of section 5. Sims S1 to S4, S10, S12 | 3 to 4 |
 | 8 | `feat/shared-table` (after PR 6) | 3.9: anyone at the table lets people in and sends the first order; removing by join order; and the empty write-off message from the review of #167 | DB: a member answers a join, a waiting phone cannot, only the owner gives the table; a member sends the first order; `canRemove` and the server agree for four guests in join order, whoever let them in; a group of eight all get in (D23) while asks that are turned down still hit the limit; a phone without a join time counts as earliest; anyone turns away a waiting phone; `writeOffEmptyTab` reports what it cleared. Unit: send rules, the owner's lines. Sim S15 | 1 |
@@ -605,7 +645,7 @@ Scripts like the one in Appendix A (Playwright, owner `owner@tohzawasho.test`, `
 
 | # | Flow | Expected |
 |---|---|---|
-| S1 | Group 1 orders, is served; group 2 scans | "Are you a new group?" → Start a new order → owner "Accept as a new bill" → two cards "since 3:30" and "since 4:30"; group 1's phones read "Your order is closed. Pay at the counter" |
+| S1 | Group 1 orders, is served; group 2 scans | "New at Table P1?" → Yes, start our own order → owner Accept (D25) → two cards "T1 · 3:30" and "T1 · 4:30"; group 1's phones read "Your order is closed. Pay at the counter" |
 | S2 | Group 1 still has a dish being prepared; group 2 scans | Only "Ask to join Pema" |
 | S3 | Owner taps "Seat the next group" on group 1 with one dish still being made | The warning names the dish; group 1 settling; the dish stays on its bill and in the kitchen; the next phone that scans starts a new order with no join question |
 | S4 | Group 1 pays while group 2 is ordering | Group 2's session, bill and kitchen tickets untouched; group 1's card and phones end |
