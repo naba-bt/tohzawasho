@@ -105,10 +105,12 @@ fi
 # the release just deployed, the one it replaced (the next failed deploy rolls back to it), and every tag
 # a container of this app still uses.
 docker image prune -f >/dev/null || true
-keep=$({ printf '%s\n' "$TAG" "$PREV"; docker ps -a --format '{{.Image}}' | sed -n 's/^tohzawasho-app://p'; } | sed '/^$/d')
-docker image ls tohzawasho-app --format '{{.Tag}}' | grep -vx -e latest -e '<none>' | tail -n +4 \
-  | grep -vxF -f <(printf '%s\n' "$keep") \
-  | xargs -r -I{} docker rmi "tohzawasho-app:{}" >/dev/null 2>&1 || true
+# If the keep-list cannot be built (docker ps failing), remove nothing: pruning is best effort and never fails the deploy.
+if keep=$({ printf '%s\n' "$TAG" "$PREV"; docker ps -a --format '{{.Image}}' | sed -n 's/^tohzawasho-app://p'; } | sed '/^$/d'); then
+  docker image ls tohzawasho-app --format '{{.Tag}}' | grep -vx -e latest -e '<none>' | tail -n +4 \
+    | grep -vxF -f <(printf '%s\n' "$keep") \
+    | xargs -r -I{} docker rmi "tohzawasho-app:{}" >/dev/null 2>&1 || true
+fi
 
 # Prepare the resized menu photos so the first customers after a deploy do not wait for them. Best effort:
 # a failure or timeout here never fails the deploy.
