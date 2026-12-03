@@ -45,7 +45,10 @@ export interface TableWithOrder {
   qr_code_url?: string;
   created_at: string;
   updated_at: string;
+  /** The oldest unpaid bill at the table (kept for the screens of this build; PR 4 shows every bill). */
   active_order?: Order | null;
+  /** Every unpaid bill at the table, oldest first (plan next-party 6.1). One today; two once PR 5 seats a next group. */
+  active_orders?: Order[];
 }
 
 // DTOs for API requests

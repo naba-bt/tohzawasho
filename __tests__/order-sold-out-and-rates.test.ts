@@ -82,6 +82,8 @@ vi.mock("@/lib/supabase/server", () => {
           filters.push((row) => (value === null ? row[name] == null : row[name] === value));
           return query;
         },
+        // keeps the list form (awaited below), like the real client; the tests have at most a few rows
+        limit: () => query,
         single: async () => respond(true, true),
         maybeSingle: async () => respond(true, false),
         // Awaiting the builder itself returns the list, like the real client.

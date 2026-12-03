@@ -212,7 +212,8 @@ export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate:
 // Our order as a member sees it (unsent rows only). Prices come from the menu now, so a price change
 // shows before sending. Nothing for a browser that is not admitted.
 export async function readBasket(cookieToken: string | undefined): Promise<BasketView | null> {
-  const member = await withTransaction((db) => resolveMember(db, cookieToken));
+  // a paying group (settling, PR 5) may still read its list
+  const member = await withTransaction((db) => resolveMember(db, cookieToken, { settling: "read" }));
   if (!member) return null;
   const { rows } = await pool.query<{
     id: string; version: number; menu_item_id: string; size_id: string; item_name: string; size_name: string;
