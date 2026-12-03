@@ -582,6 +582,23 @@ export default function OrderClient({
           }),
         ),
       );
+
+      // A table left with no bill (paid, written off, cancelled, or moved away) cannot be opened, so its unread
+      // count and notes could never be cleared: drop them with the bill.
+      const freed = [
+        ...(updatedOrder.payment_status !== "pending" ? [updatedOrder.table_id] : []),
+        ...(previousTableId && previousTableId !== updatedOrder.table_id ? [previousTableId] : []),
+      ];
+      if (freed.length > 0) {
+        const drop = <T,>(prev: Record<string, T>) => {
+          if (!freed.some((id) => id in prev)) return prev;
+          const next = { ...prev };
+          for (const id of freed) delete next[id];
+          return next;
+        };
+        setUnreadCounts(drop);
+        setTableNotifications(drop);
+      }
     },
     [role, pushNotification],
   );

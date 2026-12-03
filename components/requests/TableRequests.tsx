@@ -11,12 +11,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import WriteOffDialog from "./WriteOffDialog";
+import CancelOrderDialog, { cancelOutcome } from "./CancelOrderDialog";
 import {
   answerFirstOrder,
   answerJoin,
   answerLargeOrder,
   answerResume,
+  cancelOrder,
   closeTable,
   nobodyAtThisTable,
   removeGuest,
@@ -60,8 +61,8 @@ export default function TableRequests({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
-  // The table whose bill the owner is about to cancel and write off (the dialog shows the amount and asks why)
-  const [writeOff, setWriteOff] = useState<StaffSession | null>(null);
+  // The group whose order the owner is about to cancel (the dialog says what is cancelled and what stays charged)
+  const [cancelling, setCancelling] = useState<StaffSession | null>(null);
   const [now, setNow] = useState(() => Date.now());
   // Only the newest answer may change the screen: an answer's reload and a stream's reload can overlap, and
   // the older one finishing last would bring back a request that was just answered, and ring for it.
@@ -125,15 +126,15 @@ export default function TableRequests({
   }, [count, visible, onState]);
 
   // One answer: lock the card's buttons, ask the server, say what happened, and load the board again either way.
-  // `done` is the message for a success, or a function that says it its own way.
-  const answer = async <T,>(id: string, ask: () => Promise<SessionActionResult<T>>, done: string | (() => void)) => {
+  // `done` is the message for a success, or a function that says it its own way (from what the server returned).
+  const answer = async <T,>(id: string, ask: () => Promise<SessionActionResult<T>>, done: string | ((data: T) => void)) => {
     primeAudioContext();
     setBusy(id);
     try {
       const result = await ask();
       if (!result.success) toast.error(result.error);
       else if (typeof done === "string") toast.success(done);
-      else done();
+      else done(result.data);
     } catch (error) {
       // An old build is told by the update banner; anything else is told here.
       if (!noteIfStale(error)) toast.error("Something went wrong. Try again.");
@@ -145,6 +146,11 @@ export default function TableRequests({
 
   // Who sent a request and who holds its table, when the owner may see their names (null otherwise).
   const asking = (requestId: string) => board?.people?.requests[requestId];
+
+  // The groups seated at the tables. A group whose first order is still waiting for the owner is not seated yet: it is
+  // only the "First order" card above (Accept or Decline), and comes here once accepted. A first order that ran out
+  // goes back to the guests' list, so such a group is never left with no card at all.
+  const seated = useMemo(() => (board?.sessions ?? []).filter((s) => s.status !== "awaiting_staff"), [board]);
 
   const sorted = useMemo(() => {
     if (!board) return [];
@@ -382,14 +388,14 @@ export default function TableRequests({
 
       <section aria-label="Tables ordering">
         <h2 className="mb-2 text-lg font-semibold">Tables ordering</h2>
-        {board && board.sessions.length === 0 && <p className="py-4 text-center text-gray-400">No table is ordering from their phones</p>}
+        {board && seated.length === 0 && <p className="py-4 text-center text-gray-400">No table is ordering from their phones</p>}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {board?.sessions.map((s) => (
+          {seated.map((s) => (
             <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
               <header className="mb-2 flex items-baseline justify-between">
                 <span className="text-lg font-bold">Table {s.table_number}</span>
-                <span className={`text-sm font-medium ${s.status === "open" ? "text-copper-900" : "text-primary-ink"}`}>
-                  {s.status === "open" ? "Ordering" : "Waiting for you"}
+                <span className="text-sm tabular-nums text-gray-600">
+                  {s.status === "settling" ? "Paying" : `Bill ${money(s.tab.total)}`}
                 </span>
               </header>
               <ul className="mb-2 divide-y">
@@ -453,7 +459,8 @@ export default function TableRequests({
                     onClick={() =>
                       setConfirm({
                         title: `Nobody at Table ${s.table_number}?`,
-                        description: "The order that was just accepted is cancelled, the table is closed and that phone is blocked for a day. Use it when no one is there.",
+                        description:
+                          "The order is cancelled and the table closed. That phone cannot order here for 24 hours.",
                         label: "Nobody is here",
                         run: () => answer(s.session_id, () => nobodyAtThisTable({ tableId: s.table_id }), `Table ${s.table_number}: order taken back`),
                       })
@@ -462,21 +469,25 @@ export default function TableRequests({
                     Nobody here?
                   </Secondary>
                 )}
+                {/* The guests changed their mind: the dishes nobody has started are cancelled; what the kitchen started
+                    stays on the bill and is charged (not charging it is the bill's Write off, on Orders -> Tables). */}
+                <Secondary disabled={busy === s.session_id} onClick={() => setCancelling(s)}>
+                  Cancel order
+                </Secondary>
                 <Secondary
                   disabled={busy === s.session_id}
                   onClick={() =>
                     setConfirm({
-                      title: `Close Table ${s.table_number}?`,
-                      description: "The phones at this table are signed out of it. The bill is not changed; take payment as usual.",
-                      label: "Close the table",
-                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id }), `Table ${s.table_number} closed`),
+                      title: `Stop phone orders at Table ${s.table_number}?`,
+                      description:
+                        "Phones can no longer order here. Nothing is cancelled: the bill stays and is paid as usual.",
+                      label: "Stop phone orders",
+                      cancel: "Keep ordering",
+                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id }), `Table ${s.table_number}: phone orders stopped`),
                     })
                   }
                 >
-                  Close
-                </Secondary>
-                <Secondary disabled={busy === s.session_id} onClick={() => setWriteOff(s)}>
-                  Cancel and write off unpaid bill
+                  Stop phone orders
                 </Secondary>
               </div>
             </article>
@@ -494,21 +505,20 @@ export default function TableRequests({
                   <span className="text-lg font-bold">Table {b.table_number}</span>
                 </header>
                 <p className="mb-2 text-sm text-gray-600">
-                  A phone here cannot order for another {blockedLeftText(b.blocked_until, now)}. The guest sees &ldquo;We could not
-                  add you to this table&rdquo;.
+                  A phone is blocked here for another {blockedLeftText(b.blocked_until, now)}. It ends by itself.
                 </p>
                 <Secondary
                   disabled={busy === b.table_id}
                   onClick={() =>
                     setConfirm({
                       title: `Let the phone back in at Table ${b.table_number}?`,
-                      description: "That phone can order from this table again. Use it when the block was a mistake or the guest is really there. Nothing else at the table changes.",
+                      description: "That phone can order at this table again.",
                       label: "Let it back in",
                       run: () => answer(b.table_id, () => unblockPhones({ tableId: b.table_id }), `Table ${b.table_number}: phone let back in`),
                     })
                   }
                 >
-                  Let it back in
+                  Let it back in now
                 </Secondary>
               </article>
             ))}
@@ -516,20 +526,20 @@ export default function TableRequests({
         </section>
       )}
 
-      {writeOff && (
-        <WriteOffDialog
-          tableNumber={writeOff.table_number}
-          tab={writeOff.tab}
-          onCancel={() => setWriteOff(null)}
-          onConfirm={(note) => {
-            const s = writeOff;
-            setWriteOff(null);
-            // What is sent is the bill the dialog showed: its amount, the bill itself and its table session. The
-            // server refuses if any is different by now, so a late or repeated tap cannot hit another party's bill.
+      {cancelling && (
+        <CancelOrderDialog
+          tableNumber={cancelling.table_number}
+          tab={cancelling.tab}
+          onCancel={() => setCancelling(null)}
+          onConfirm={() => {
+            const s = cancelling;
+            setCancelling(null);
+            // The bill the dialog showed is sent: if another bill took its place by now, nothing is cancelled. What was
+            // started is decided on the server, and the message says what it actually did.
             void answer(
               s.session_id,
-              () => closeTable({ tableId: s.table_id, reset: true, note, expectedTotal: s.tab.total, expectedOrderId: s.tab.orderId, expectedSessionId: s.session_id }),
-              `Table ${s.table_number}: bill written off`,
+              () => cancelOrder({ sessionId: s.session_id, expectedOrderId: s.tab.orderId }),
+              (done) => toast.success(cancelOutcome(s.table_number, done)),
             );
           }}
         />

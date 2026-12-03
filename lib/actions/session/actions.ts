@@ -29,7 +29,7 @@ import {
   type OwnerRequestCard,
   type StaffSession,
 } from "@/lib/sessions/service";
-import { nobodyAtTable, writeOffTab } from "@/lib/sessions/tab";
+import { cancelGroupOrder, nobodyAtTable, writeOffTab } from "@/lib/sessions/tab";
 import { cleanWriteOffNote, money, WRITE_OFF_NOTE_MAX, WRITE_OFF_NOTE_MIN } from "@/lib/utils/write-off";
 
 export type SessionActionResult<T = object> =
@@ -281,7 +281,8 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
   }
 }
 
-// Close the table's session, or reset it. A reset also lets blocked phones back, takes away every
+// Close the table's session (the owner's "Stop phone orders"), or reset it. The owner's screen no longer offers the
+// reset (its "Cancel order" is `cancelOrder`); it stays for a screen of the previous build. A reset also lets blocked phones back, takes away every
 // earlier party's right to continue the old tab (plan 7.4) and wipes the table's orders; a close leaves
 // all of that as it is. A reset is "cancel and write off the unpaid bill", so it needs the owner's reason and
 // the bill they were shown when they confirmed: its amount, the bill itself and the table session it belongs to.
@@ -359,6 +360,35 @@ export async function unblockPhones(data: { tableId: string }): Promise<SessionA
     return { success: true, data: result };
   } catch (error) {
     return unexpected("letting a blocked phone back in", error);
+  }
+}
+
+// "Cancel order" on a phone group's card (plan next-party D33): the dishes nobody has started are cancelled; anything
+// being made, ready or served stays on the bill and is charged. When nothing is left the table closes. `expectedOrderId`
+// is the group's bill as the screen showed it (null: none yet); a different bill by now changes nothing.
+export async function cancelOrder(data: {
+  sessionId: string;
+  expectedOrderId: string | null;
+}): Promise<SessionActionResult<{ cancelled: number; kept: { dishes: number; total: number }; closed: boolean }>> {
+  try {
+    const who = await owner();
+    if ("error" in who) return { success: false, error: who.error };
+    if (!isId(data?.sessionId)) return { success: false, error: "That table is not valid." };
+    if (data.expectedOrderId !== null && !isId(data.expectedOrderId)) {
+      return { success: false, error: "Reload the screen and try again: it did not say which bill." };
+    }
+    const result = await cancelGroupOrder({ ...who, sessionId: data.sessionId, expectedOrderId: data.expectedOrderId });
+    if (!result.ok && result.reason === "changed") {
+      return { success: false, reason: "changed", error: "This table has a different bill now. Nothing was cancelled. Look at it again." };
+    }
+    if (!result.ok && result.reason === "no_session") {
+      return { success: false, reason: "no_session", error: "This table is no longer ordering. Nothing was cancelled." };
+    }
+    if (!result.ok) return refused(result);
+    invalidate(who.businessId);
+    return { success: true, data: { cancelled: result.cancelled, kept: result.kept, closed: result.closed } };
+  } catch (error) {
+    return unexpected("cancelling an order", error);
   }
 }
 

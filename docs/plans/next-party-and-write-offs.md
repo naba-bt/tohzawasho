@@ -135,6 +135,10 @@ Owner decisions of 2026-12-03, from a click-through of every screen (both groups
 | D29 | **Every bill shows its start time on every staff screen, whether the table has one bill or several**: "Table 1 · 3:30" on the Orders → Tables cards, Add order, the kitchen and bar tickets and Bulk groups. One rule everywhere (this replaces "the time only when a table has two bills" in 3.4). The time is the "since" time of 3.1. |
 | D30 | **Add order on a table that has a bill asks "Who is this order for?"**: one button per bill ("The 3:30 group · Nu. 230.00") and **A new group: new bill**. Asked only when the table has a bill. |
 | D31 | **A restaurant without waiters loses nothing**: everything on the Tables tab (payment, Add order and its question, Switch table) is the owner's as well. A settling group's phone that taps + reads "Your order is closed. **Please ask the staff** if you'd like anything else. They add it to your bill." (not "a waiter"). |
+| D32 | **A group whose first order waits for the owner is only its "First order" card** (Accept or Decline). It appears under "Tables ordering" once accepted, so the owner never sees the same table twice with two sets of buttons. A first order that runs out goes back to the guests' list, so no waiting group is left without a card. The table card shows the group's bill ("Bill Nu. 230.00"). |
+| D33 | **"Cancel and write off unpaid bill" becomes "Cancel order", and it only cancels what nobody has started.** A dish being made, ready or served stays on the bill and is charged, the same rule as Remove on the bill's card: once the kitchen has started, the guests pay for it. When nothing is left the table closes and the empty bill is cleared at Nu. 0 (never a loss); when something is left the table stays open so the bill can be paid. It never asks for a reason and never writes money off: not charging food that was made is **Write off this bill** on Orders → Tables, with a reason, and listed on Transactions. What was started is decided on the server under the locks, so a dish the kitchen starts a moment before the tap simply stays on the bill and the owner is told. The old Reset (`closeTable` with `reset`) stays on the server, unchanged, for a screen of the previous build; nothing on the new screen calls it. D28's "⋯ → Cancel and write off" is this Cancel order. |
+| D34 | **"Close" becomes "Stop phone orders"** until PR 5 replaces it with Seat the next group (D3). Its dialog says that nothing is cancelled, that the bill stays to be paid, and when to use it (the guests are leaving, or a new group sits down). |
+| D35 | **The "Nobody here?" block ends by itself after 24 hours, and the screens say so**; "Let it back in now" on Blocked phones lifts it sooner. |
 
 The click-through is a private page of the owner's ("Next group at the same table"); its screens follow D24 to D31.
 
@@ -693,6 +697,10 @@ None are open. Revision 1's questions became D8 to D11, D13 and D14; revision 2'
 - **The dashboard's peak-hours chart counts unpaid and written-off bills as revenue.** The `get_peak_hours` function (`db/local/008_main_performance.sql:5-26`, called at `lib/actions/analytics/actions.ts:440`) has no `payment_status` filter. A separate small fix (it is wrong today, with or without this plan).
 - `orders.created_at` defaults to a timestamp without a zone (`001_schema.sql:186`). This plan avoids it; a later migration could fix the default.
 - Location mode (plan phase 5b) is still not built; nothing here depends on it.
+- **The kitchen's and bar's "cancelled by the owner" notices need a proper design** (owner, 2026-12-03, from testing). Today each cancelled table is a full-width red banner with its own **Got it** (`components/station/StationScreen.tsx:355-377`), stacked above the queues, so a busy evening pushes the New, Preparing and Ready columns off the screen. A dismissed notice is only remembered in that browser tab, so a reload brings them all back. Each one also says "Stop making" even when nothing was started. To decide in its own PR:
+  - only dishes that were **being made** call for "Stop making"; a dish nobody started simply leaves the New column, with at most a quiet line;
+  - one compact "Cancelled" panel listing the tables, one **Got it** for all, rather than one banner each;
+  - a dismissal that survives a reload.
 
 ---
 
@@ -737,6 +745,8 @@ Two points were read from the code, not simulated: P4 (payment closing the other
 | 2026-12-01 | Owner | D15: when a group's visit ends, its phones leave the table and see the restaurant's view-only menu |
 | 2026-12-01 | Reviewer (dnamgyal00), adopted | D16, D17, D18; the 12-hour "visit ended" window replaced by the tab's recorded visit |
 | 2026-12-02 | Owner | D19 to D23, the shared table (3.9), found while testing PR 6; the automatic hand-over of the captain and the owner's "Give the table" next to a guest were considered and dropped |
+| 2026-12-03 | Owner | D24 to D31, from the walk-through of the next-group screens |
+| 2026-12-03 | Owner | D32 to D35, from testing PR 3b: a waiting group shown twice, "Close" read as "cancel", an unstarted order written off as a loss |
 
 ## Appendix C. Review of revision 1 (dnamgyal00, changes requested)
 
