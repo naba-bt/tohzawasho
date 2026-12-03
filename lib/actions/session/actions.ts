@@ -47,6 +47,7 @@ const MESSAGES: Record<string, string> = {
   already_answered: "Someone already answered this.",
   expired: "This request ran out. Ask the table to send it again.",
   session_closed: "The table closed before this was answered.",
+  table_changed: "This table has changed. Look at it again.",
   withdrawn: "The table changed this order before you answered. If they send it again, it shows here.",
   superseded: "A newer party is at this table, so this one cannot continue.",
   too_late: "It is too late for that.",
@@ -147,13 +148,15 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
 }
 
 // Accept or decline a table's first order. Accept names the total on the card in front of the owner, and when
-// the table has an unpaid tab, what to do with it. Decline gives the group its list back as a draft; the owner's
+// the table has an unpaid bill, which bill and what to do with it (plan next-party 6.3: `bill`; `unpaidTab` is the
+// answer of an owner screen from before bills were named). Decline gives the group its list back as a draft; the owner's
 // screen asks first, so there is no undo. "undo_decline" is kept for one release for owner screens of the previous
 // build and is always answered "already answered".
 export async function answerFirstOrder(data: {
   requestId: string;
   decision: "accept" | "decline" | "undo_decline";
   expectedTotal?: number;
+  bill?: { kind: string; orderId: string };
   unpaidTab?: "continue" | "write_off";
 }): Promise<SessionActionResult<{ decision: string; orderId?: string }>> {
   try {
@@ -167,7 +170,16 @@ export async function answerFirstOrder(data: {
       if (data.unpaidTab !== undefined && data.unpaidTab !== "continue" && data.unpaidTab !== "write_off") {
         return { success: false, error: "Choose what to do with the unpaid tab." };
       }
-      result = await decideFirstOrder({ ...base, decision: "accept", expectedTotal: data.expectedTotal, unpaidTab: data.unpaidTab });
+      // The bill's shape is checked here; its kind is checked by the service, which refuses a kind it does not know
+      // with nothing changed (an answer from a later build after a rollback).
+      let bill: { kind: string; orderId: string } | undefined;
+      if (data.bill !== undefined) {
+        if (typeof data.bill?.kind !== "string" || data.bill.kind.length > 40 || !isId(data.bill.orderId)) {
+          return { success: false, error: "Choose what to do with the unpaid bill." };
+        }
+        bill = { kind: data.bill.kind, orderId: data.bill.orderId };
+      }
+      result = await decideFirstOrder({ ...base, decision: "accept", expectedTotal: data.expectedTotal, bill, unpaidTab: data.unpaidTab });
     } else if (data.decision === "decline" || data.decision === "undo_decline") {
       result = await decideFirstOrder({ ...base, decision: data.decision });
     } else {

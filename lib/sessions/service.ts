@@ -482,8 +482,52 @@ async function retireVisitor(db: Db, device: DeviceRow | null): Promise<void> {
 
 export type Member = {
   device: { id: string; role: "captain" | "member"; guestNumber: number };
-  session: { id: string; businessId: string; tableId: string; status: "draft" | "awaiting_staff" | "open" };
+  session: {
+    id: string;
+    businessId: string;
+    tableId: string;
+    status: "draft" | "awaiting_staff" | "open";
+    /** The group's own bill (table_sessions.order_id), set when its first order is accepted; null before that. */
+    orderId: string | null;
+  };
 };
+
+// THE GROUP'S BILL (plan next-party 6.1, PR 3). A group's dishes go on its own bill, table_sessions.order_id, never on
+// "the table's unpaid bill": once a table can hold two groups' bills (PR 5), that would be someone else's.
+//   - Its own bill, while it is unpaid at this table (a table move takes the bill and its group together).
+//   - An ordering group from before migration 021 has no link: then the table's one unpaid bill, but only when there is
+//     exactly one. With several, which one is its bill cannot be known, and nothing is placed ("unknown").
+//   - A group whose first order is not accepted yet has no bill (null): it is not "the table's" bill either. Which bill
+//     its first order goes on is the owner's answer (6.3), so until then it is quoted at the restaurant's rates.
+//   - Its bill was paid or written off (that closes the group, so this is rare): null, a new bill.
+// Callers that place dishes hold the table's bills locked already (lockSessionOrderFirst), so this reads what they hold.
+export type GroupBill = string | null | "unknown";
+
+export async function groupBill(
+  db: Db,
+  session: { id: string; businessId: string; tableId: string; status: string; orderId: string | null },
+): Promise<GroupBill> {
+  if (session.orderId) {
+    const own = await db.query(
+      `SELECT 1 FROM public.orders WHERE id = $1 AND business_id = $2 AND table_id = $3 AND payment_status = 'pending'`,
+      [session.orderId, session.businessId, session.tableId],
+    );
+    return own.rowCount ? session.orderId : null;
+  }
+  if (session.status !== "open") return null;
+  const atTable = await db.query<{ id: string }>(
+    `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id LIMIT 2`,
+    [session.businessId, session.tableId],
+  );
+  if (atTable.rows.length > 1) return "unknown";
+  return atTable.rows[0]?.id ?? null;
+}
+
+// After dishes were placed on a NEW bill for a group that is already ordering (its earlier bill was gone), the group's
+// link follows the bill it is on now, so its next round, its rates and a later resume all find it.
+export async function linkGroupBill(db: Db, sessionId: string, orderId: string): Promise<void> {
+  await db.query(`UPDATE public.table_sessions SET order_id = $2 WHERE id = $1 AND order_id IS DISTINCT FROM $2`, [sessionId, orderId]);
+}
 
 // What every customer endpoint does first (plan 7.8): the cookie must belong to an admitted member of a
 // live session that has not run out. An expired session is closed here, names and all.
@@ -497,8 +541,8 @@ export async function resolveMember(db: Db, cookieToken: string | undefined): Pr
   if (locked === "gone" || locked === "busy") return null;
   await settleSession(db, device.session_id);
   await settleLargeOrders(db, device.session_id);
-  const { rows } = await db.query<SessionRow>(
-    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, public.table_session_expired(s) AS expired
+  const { rows } = await db.query<SessionRow & { order_id: string | null }>(
+    `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, s.order_id, public.table_session_expired(s) AS expired
        FROM public.table_sessions s WHERE s.id = $1 FOR UPDATE`,
     [device.session_id],
   );
@@ -510,7 +554,13 @@ export async function resolveMember(db: Db, cookieToken: string | undefined): Pr
   }
   return {
     device: { id: device.id, role: device.role, guestNumber: device.guest_number ?? 0 },
-    session: { id: session.id, businessId: session.business_id, tableId: session.table_id, status: session.status as Member["session"]["status"] },
+    session: {
+      id: session.id,
+      businessId: session.business_id,
+      tableId: session.table_id,
+      status: session.status as Member["session"]["status"],
+      orderId: session.order_id,
+    },
   };
 }
 

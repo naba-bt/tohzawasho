@@ -463,10 +463,14 @@ async function insertLines(
 // Customer orders: the lines of an accepted submission (plan 7.2, 8.2)
 // ---------------------------------------------------------------------------
 
-// What the owner's Accept does to the orders: the held submission's lines become the table's order.
+// What the owner's Accept (or a round the table's rules let through) does to the orders: the held submission's lines
+// go on ONE named bill, or on a new one. Never on "the table's unpaid bill" (plan next-party 6.1): the caller says which
+// bill, the group's own (groupBill) or the one the owner's answer named (6.3).
 // Runs inside the caller's transaction, so Accept, the order and the session change together.
-// A table that already has an unpaid tab (a staff order, or an earlier party's) is not silently added
-// to: the owner has to choose to continue it (plan 7.4), so the answer is "unpaid_tab" with the sum.
+//   - `billId` given: that bill, locked, must still be an unpaid bill of this restaurant at this table, or nothing is
+//     placed ("bill_gone").
+//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 041),
+//     a bill created at this very moment by someone else makes this "unpaid_tab" with that bill's total.
 export async function placeAcceptedCustomerLines(
   client: PoolClient,
   input: {
@@ -476,25 +480,23 @@ export async function placeAcceptedCustomerLines(
     // the owner who accepted it; null when the table's own rules let it through (a later round)
     decidedBy: string | null;
     lines: Array<NewLine & { addedByDeviceId: string }>;
-    continueExistingTab: boolean;
+    billId: string | null;
   },
 ): Promise<
   | { ok: true; order: Order; appended: boolean }
   | { ok: false; code: "unpaid_tab"; tabTotal: number }
+  | { ok: false; code: "bill_gone" }
   | ServiceError
 > {
-  const existing = await client.query<{ id: string; total: number }>(
-    `SELECT id, total FROM public.orders
-      WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' FOR UPDATE`,
-    [input.businessId, input.tableId],
-  );
-
   let orderId: string;
   let appended = false;
-  if (existing.rows[0]) {
-    if (!input.continueExistingTab) {
-      return { ok: false, code: "unpaid_tab", tabTotal: Number(existing.rows[0].total) };
-    }
+  if (input.billId) {
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM public.orders
+        WHERE id = $1 AND business_id = $2 AND table_id = $3 AND payment_status = 'pending' FOR UPDATE`,
+      [input.billId, input.businessId, input.tableId],
+    );
+    if (!existing.rows[0]) return { ok: false, code: "bill_gone" };
     orderId = existing.rows[0].id;
     const conflict = await syncFromLegacyWriter(client, orderId);
     if (conflict) return conflict;
@@ -521,7 +523,7 @@ export async function placeAcceptedCustomerLines(
       await client.query("ROLLBACK TO SAVEPOINT place_customer_order");
       const raced = await client.query<{ total: number }>(
         `SELECT total FROM public.orders
-          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id LIMIT 1`,
         [input.businessId, input.tableId],
       );
       return { ok: false, code: "unpaid_tab", tabTotal: Number(raced.rows[0]?.total ?? 0) };

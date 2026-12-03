@@ -4,7 +4,7 @@
 
 import { pool, withTransaction } from "@/lib/db";
 import { ratesFor, type Rates } from "@/lib/sessions/rates";
-import { resolveMember, audit, type Db } from "@/lib/sessions/service";
+import { resolveMember, audit, groupBill, type Db } from "@/lib/sessions/service";
 
 export const MAX_ROWS_IN_LIST = 30;
 export const MAX_QUANTITY = 20;
@@ -232,9 +232,10 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       ORDER BY b.created_at, b.id`,
     [member.session.id],
   );
-  // The same rates a send uses (not the restaurant's current ones when the table has a running tab), so the total shown
-  // here is the amount the tab grows by.
-  const rates = await ratesFor(pool, member.session.businessId, member.session.tableId);
+  // The same rates a send uses (its own bill's, not the restaurant's current ones, when the group's bill is running),
+  // so the total shown here is the amount the bill grows by.
+  const bill = await groupBill(pool, member.session);
+  const rates = await ratesFor(pool, member.session.businessId, bill === "unknown" ? null : bill);
   const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
   const locked = member.session.status === "awaiting_staff";
   return {
