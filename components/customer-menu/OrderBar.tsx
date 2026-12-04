@@ -1,9 +1,9 @@
 // components/customer-menu/OrderBar.tsx
 // The bar that stays at the bottom once a dish is picked, and the sheet it opens. It is "Your order"
-// where guests can send orders from their phones, and "Your picks" (a list to show the server)
+// where guests can send orders from their phones, and "Your picks" (a list to show the waiter)
 // where the restaurant hasn't turned that on.
 // On the table's shared list the sheet also sends the order and shows what was sent, line by line; on a
-// phone's own list it is a tidy list to show the server.
+// phone's own list it is a tidy list to show the waiter.
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
@@ -17,12 +17,21 @@ import { MAX_NOTE, MAX_QTY, type OrderList, type PricedLine } from "./useOrderLi
 import { AwaitingStaff, SentRounds } from "./OrderSent";
 import { itemsThisRound, SCOPE_WORDS, whoSendsWords, groupByPerson, personName, shortName } from "./tableSessionApi";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
+import { PersonHeading } from "./PersonHeading";
 
 /** What the guest's list is called: an order only where it can be sent from the phone. */
 export function listTitle(orderingEnabled: boolean, shared = false) {
   if (shared) return "Our order";
   return orderingEnabled ? "Your order" : "Your picks";
 }
+
+/**
+ * What a guest reads where the restaurant has no ordering from phones, so nobody thinks a dish added here is an order:
+ * one short line under the list, in Your picks. (The menu itself has no banner: the bar already says "Your picks".)
+ */
+export const NO_ORDERING_NOTICE = {
+  list: "This is not an order. Show this list to your waiter.",
+};
 
 /** The bar and the sheet are there while there is a list to send or an order that was sent. */
 export function hasList(order: OrderList): boolean {
@@ -58,9 +67,16 @@ export function OrderBar({
         : order.count === 1
           ? "1 item"
           : `${order.count} items`;
-  // The same total as the order sheet (taxes included), so the two never disagree.
+  // The same total as the order sheet (taxes included), so the two never disagree. While the first order waits for the
+  // owner there is no bill yet, so it is what that order costs (not Nu. 0, which read as if nothing was sent).
+  const waitingFirst = (order.shared?.rounds ?? [])
+    .filter((r) => r.state === "waiting_owner" && r.waitingFor === "first_order")
+    .flatMap((r) => r.lines)
+    .reduce((sum, l) => sum + l.subtotal, 0);
   const total = sentOnly
-    ? (order.shared?.sentTotal ?? 0)
+    ? order.shared?.status === "awaiting_staff" && waitingFirst > 0
+      ? computeReceiptTotals(waitingFirst, gstRate, serviceChargeRate).total
+      : (order.shared?.sentTotal ?? 0)
     : computeReceiptTotals(order.total, gstRate, serviceChargeRate).total;
   // One slim button, the whole width: the count, what it does and the total in one tap target.
   // It stays clear of the dishes' + buttons because the page ends with room for it.
@@ -112,10 +128,13 @@ export function OrderSheet({
   serviceChargeRate = 0,
   open,
   onOpenChange,
+  afterPicksNote,
 }: {
   order: OrderList;
   tableNumber: string;
   orderingEnabled?: boolean;
+  /** Under "show this list to your waiter" on a phone's own list: the Call a waiter button, when calls are on. */
+  afterPicksNote?: React.ReactNode;
   /** The restaurant's rates in percent; a charge at 0 isn't shown. */
   gstRate?: number;
   serviceChargeRate?: number;
@@ -403,7 +422,7 @@ export function OrderSheet({
                             {personName(m, shared.youGuestNumber)}
                             {m.isCaptain && <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-600">holds the table</span>}
                           </span>
-                          {shared.isCaptain && !m.isCaptain && (
+                          {m.canRemove && (
                             <button
                               type="button"
                               onClick={() => setRemovingGuest(m.guestNumber)}
@@ -417,19 +436,22 @@ export function OrderSheet({
                     </li>
                   ))}
                 </ul>
-                {!shared.isCaptain && (
-                  <p className="mt-2 text-[0.8125rem] text-stone-500">
-                    {captain ? shortName(captain) : "The person who started this order"} holds the table and can remove people.
-                  </p>
-                )}
+                <p className="mt-2 text-[0.8125rem] text-stone-500">
+                  Anyone here can let new people in. You can remove people who joined after you.
+                </p>
               </section>
             )}
             {onOrders && awaiting && <AwaitingStaff tableNumber={tableNumber} />}
+            {onOrders && shared?.notice && (
+              <p role="status" className="mt-2 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
+                {shared.notice}
+              </p>
+            )}
             {onOrders && showList && groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
               <section key={group.person?.guestNumber ?? "own"} aria-label={group.person && order.shared ? personName(group.person, order.shared.youGuestNumber) : undefined}>
                 {order.shared && group.person && (
                   <h3 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
-                    {personName(group.person, order.shared.youGuestNumber)}
+                    <PersonHeading person={group.person} youGuestNumber={order.shared.youGuestNumber} />
                   </h3>
                 )}
                 <ul className="divide-y divide-stone-100">
@@ -558,9 +580,10 @@ export function OrderSheet({
             )}
             {!shared && (
               <p className="mt-2.5 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
-                Show this list to your server to place the order.
+                {NO_ORDERING_NOTICE.list}
               </p>
             )}
+            {!shared && afterPicksNote}
             {shared && showList && shared.canSend && (
               <>
                 {shared.sendChoice && (

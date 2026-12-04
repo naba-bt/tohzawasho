@@ -105,7 +105,7 @@ suite("shared list and first order (real database)", () => {
   async function guestJoins(captainToken: string, nickname = "Dorji") {
     const j = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
     if (!j.ok) throw new Error(j.reason);
-    const d = await sessions.decideJoinRequest({ requestId: j.requestId, decision: "allow", by: { kind: "captain", cookieToken: captainToken } });
+    const d = await sessions.decideJoinRequest({ requestId: j.requestId, decision: "allow", by: { kind: "guest", cookieToken: captainToken } });
     if (!d.ok) throw new Error(d.reason);
     return j;
   }
@@ -208,11 +208,14 @@ suite("shared list and first order (real database)", () => {
   });
 
   describe("sending the first order", () => {
-    it("is the captain's alone, and needs a list", async () => {
+    it("anyone at the table may send it (plan next-party 3.9, D20), and it needs a list", async () => {
       const captain = await captainStarts();
       const dorji = await guestJoins(captain.token);
       const row = await add(captain.token);
-      expect(await send(dorji.token, [{ id: row, version: 1 }])).toEqual({ ok: false, reason: "not_captain" });
+      // Dorji sends it, Pema's dish included: the table is never stuck waiting for the person who started it
+      const byGuest = await send(dorji.token, [{ id: row, version: 1 }]);
+      expect(byGuest.ok).toBe(true);
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
       expect(await send(captain.token, [])).toEqual({ ok: false, reason: "nothing_to_send" });
       expect(await send(captain.token, [{ id: row, version: 1 }], "short")).toEqual({ ok: false, reason: "bad_request_id" });
       expect(await send(undefined, [{ id: row, version: 1 }])).toEqual({ ok: false, reason: "not_a_member" });
@@ -533,49 +536,89 @@ suite("shared list and first order (real database)", () => {
     });
   });
 
-  describe("the owner's Decline", () => {
-    it("blocks the captain's browser, keeps the table for the undo window, then closes it and clears the names", async () => {
+  describe("the owner's Decline (plan next-party 3.5)", () => {
+    it("gives the group its list back as a draft: same captain and members, rows unlocked with a new version, no phone blocked", async () => {
       const { captain, request } = await sentFirstOrder();
+      const friend = await guestJoins(captain.token);
+      expect((await basket.readBasket(captain.token))!).toMatchObject({ locked: true, rows: [] }); // held while the owner decides
+
       const declined = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
       expect(declined).toEqual({ ok: true, decision: "decline" });
       expect(await count("orders")).toBe(0);
+      expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
 
-      // inside the window: the session is still there, the captain is blocked
-      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
+      expect((await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows).toEqual([{ status: "draft", close_reason: null }]);
+      expect((await db.query(`SELECT status FROM public.table_access_requests WHERE id = $1`, [request.requestId])).rows[0].status).toBe("declined");
+      expect((await db.query(`SELECT status FROM public.order_submissions WHERE id = $1`, [request.submissionId])).rows[0].status).toBe("rejected");
+      expect((await db.query(`SELECT 1 FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rowCount).toBe(0);
+
+      const list = (await basket.readBasket(captain.token))!;
+      expect(list.locked).toBe(false);
+      expect(list.rows).toHaveLength(2);
+      expect(list.rows.every((r) => r.version === 2)).toBe(true);
+
+      // every phone at the table is told why, and stays at the table
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ state: "member", status: "draft", you: { isCaptain: true }, lastFirstOrder: "declined" });
+      expect(await sessions.readMemberView(friend.token)).toMatchObject({ state: "member", status: "draft", you: { isCaptain: false }, lastFirstOrder: "declined" });
+      expect(await add(captain.token, MOMO, MOMO_L, 1)).toBeTruthy(); // and the list takes new dishes
+    });
+
+    it("an old Send of the declined rows is refused; the rows sent again are a new first order, and the note goes", async () => {
+      const { captain, request } = await sentFirstOrder();
+      await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
+      // the first send's key, with what it named: withdrawn, not replayed as "sent"
+      const back = await rowsOf(captain.token);
+      expect(await send(captain.token, back.map((r) => ({ ...r, version: 1 })), "req-key-0002")).toEqual({ ok: false, reason: "list_changed" });
+      expect(await send(captain.token, back, "req-key-0001")).toEqual({ ok: false, reason: "request_withdrawn" });
+
+      const again = await send(captain.token, back, "req-key-0003");
+      expect(again.ok).toBe(true);
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ status: "awaiting_staff", lastFirstOrder: null });
+      expect((await first.listFirstOrderCards(BIZ_A)).map((c) => c.request_id)).toEqual([(again as { requestId: string }).requestId]);
+    });
+
+    it("a second and a third decline behave the same, and the group can still be accepted after them", async () => {
+      const { captain, request } = await sentFirstOrder();
+      let requestId = request.requestId;
+      for (const key of ["req-key-0002", "req-key-0003"]) {
+        expect(await first.decideFirstOrder({ requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
+        const r = await send(captain.token, await rowsOf(captain.token), key);
+        if (!r.ok) throw new Error(r.reason);
+        requestId = r.requestId;
+      }
+      expect(await first.decideFirstOrder({ requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
+      expect((await db.query(`SELECT 1 FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rowCount).toBe(0);
+      const last = await send(captain.token, await rowsOf(captain.token), "req-key-0004");
+      if (!last.ok) throw new Error(last.reason);
+      expect((await accept(last.requestId)).ok).toBe(true);
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ status: "open" });
+    });
+
+    it("says why a draft is a draft again: declined or ran out, and nothing for a fresh draft", async () => {
+      const captain = await captainStarts();
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ status: "draft", lastFirstOrder: null });
+      await add(captain.token);
+      const r = await send(captain.token, await rowsOf(captain.token));
+      if (!r.ok) throw new Error(r.reason);
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second'`);
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ status: "draft", lastFirstOrder: "expired" });
+    });
+
+    it("undo_decline from an owner screen of the previous build is told it was already answered, and changes nothing", async () => {
+      const { captain, request } = await sentFirstOrder();
+      await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
+      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "undo_decline" })).toEqual({ ok: false, reason: "already_answered" });
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ status: "draft", lastFirstOrder: "declined" });
+      expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
+      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 1 })).toEqual({ ok: false, reason: "already_answered" });
+    });
+
+    it("a session the previous build declined (still awaiting, request declined) closes once its undo window passed", async () => {
+      const { captain, request } = await sentFirstOrder();
+      // what the previous build left behind: the request declined, the session still waiting
+      await db.query(`UPDATE public.table_access_requests SET status = 'declined', decided_at = now() - interval '11 seconds' WHERE id = $1`, [request.requestId]);
       expect(await sessions.readMemberView(captain.token)).toEqual({ state: "none" });
-      expect(await basket.addToBasket({ cookieToken: captain.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 })).toEqual({ ok: false, reason: "not_a_member" });
-
-      await db.query(`UPDATE public.table_access_requests SET decided_at = now() - interval '11 seconds' WHERE kind = 'first_order'`);
-      const again = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema", cookieToken: captain.token });
-      expect(again).toEqual({ ok: false, reason: "blocked" });
-      expect((await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows[0]).toMatchObject({ status: "awaiting_staff" });
-      // the next read after the window closes it
-      expect(await sessions.tableHasLiveSession(T1)).toBe(true);
-      const fresh = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Karma" });
-      expect(fresh).toEqual({ ok: false, reason: "no_session" });
       expect((await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows[0]).toEqual({ status: "closed", close_reason: "declined" });
-      expect((await db.query(`SELECT 1 FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rowCount).toBe(0);
-      expect((await db.query(`SELECT 1 FROM public.basket_items`)).rowCount).toBe(0);
-    });
-
-    it("can be undone within the window, which unblocks the captain and puts the question back", async () => {
-      const { captain, request } = await sentFirstOrder();
-      await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "undo_decline" })).toEqual({ ok: true, decision: "undo_decline" });
-
-      expect(await sessions.readMemberView(captain.token)).toMatchObject({ state: "member", status: "awaiting_staff" });
-      expect((await first.listFirstOrderCards(BIZ_A)).map((c) => c.request_id)).toEqual([request.requestId]);
-      expect((await accept(request.requestId)).ok).toBe(true);
-    });
-
-    it("cannot be undone once the window has passed, and the owner's Reset lifts the block", async () => {
-      const { captain, request } = await sentFirstOrder();
-      await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
-      await db.query(`UPDATE public.table_access_requests SET decided_at = now() - interval '11 seconds' WHERE kind = 'first_order'`);
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "undo_decline" })).toEqual({ ok: false, reason: "undo_over" });
-
-      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
-      expect((await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema", cookieToken: captain.token })).ok).toBe(true);
     });
   });
 });

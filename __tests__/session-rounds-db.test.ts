@@ -128,7 +128,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
   async function guest(captainToken: string, nickname = "Dorji") {
     const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
     if (!joined.ok) throw new Error(joined.reason);
-    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "captain", cookieToken: captainToken } });
+    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "guest", cookieToken: captainToken } });
     if (!decided.ok) throw new Error(decided.reason);
     return joined;
   }
@@ -667,13 +667,14 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(view.total).toBe(40);
     });
 
-    it("the rule itself: a pending tab's rates win, a paid or written-off one is not a tab any more", async () => {
+    it("the rule itself: the group's pending bill's rates win, a paid or written-off one is not a bill any more", async () => {
       const { orderId } = await openTable();
       const { ratesFor } = await import("@/lib/sessions/rates");
       await db.query(`UPDATE public.business_information SET gst_rate = 0, service_charge_rate = 0 WHERE id = $1`, [BIZ_A]);
-      expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 5, service: 10 }); // the pending tab's
+      expect(await ratesFor(db, BIZ_A, orderId)).toEqual({ gst: 5, service: 10 }); // the pending bill's
+      expect(await ratesFor(db, BIZ_A, null)).toEqual({ gst: 0, service: 0 }); // no bill yet: the restaurant's
       await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
-      expect(await ratesFor(db, BIZ_A, T1)).toEqual({ gst: 0, service: 0 }); // the restaurant's now
+      expect(await ratesFor(db, BIZ_A, orderId)).toEqual({ gst: 0, service: 0 }); // the restaurant's now
     });
   });
 

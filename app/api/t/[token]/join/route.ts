@@ -3,7 +3,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { requestJoin } from "@/lib/sessions/service";
-import { failed, fromResult, nickname, notFound, readJson, tableCookie, tableFor } from "@/lib/sessions/http";
+import { failed, issuedTokens, nameNoticeOf, nickname, notFound, readJson, seatedReply, tableCookie, tableFor } from "@/lib/sessions/http";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +13,14 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const body = await readJson(request, z.object({ nickname }).strict());
   if (!body.ok) return body.response;
   try {
-    return fromResult(await requestJoin({ ...table, nickname: body.data.nickname, cookieToken: await tableCookie(request, table.tableId) }), request.headers.has("X-Table-Id") ? table.tableId : undefined);
+    const result = await requestJoin({
+      ...table,
+      nickname: body.data.nickname,
+      nameNotice: nameNoticeOf(request),
+      cookieToken: await tableCookie(request, table.tableId),
+      issuedTokens: issuedTokens(request, table.tableId),
+    });
+    return seatedReply(request, table.tableId, result);
   } catch (error) {
     return failed(error);
   }

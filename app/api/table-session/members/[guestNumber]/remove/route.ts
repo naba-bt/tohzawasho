@@ -15,7 +15,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const member = await memberOf(cookieToken);
     if (!member || !cookieToken) return reply({ ok: false, reason: "not_a_member" }, 401);
     return fromResult(
-      await removeMember({ sessionId: member.session.id, guestNumber: guestNumber.data, by: { kind: "captain", cookieToken } }),
+      await removeMember({ sessionId: member.session.id, guestNumber: guestNumber.data, by: { kind: "guest", cookieToken } }),
     );
   } catch (error) {
     return failed(error);

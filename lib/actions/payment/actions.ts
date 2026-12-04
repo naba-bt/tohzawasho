@@ -11,17 +11,16 @@ import {
   PaymentParticipant,
   ReceiptData,
   RecordPaymentDTO,
+  type TransactionEntry,
 } from "@/lib/types/order";
+import { readPaymentsByIds, readTransactionsPage, readWriteOffsByIds } from "@/lib/orders/transactions";
 import {
   buildPaidByLines,
   computeReceiptTotals,
   normalizeReceiptItems,
 } from "@/lib/utils/receipt";
 import { mergeReceiptLines } from "@/lib/utils/group-lines";
-import {
-  matchesPaymentSearch,
-  zonedDayRange,
-} from "@/lib/utils/transactions-query";
+import type { TransactionsType } from "@/lib/utils/transactions-query";
 import { revalidatePath, revalidateTag } from "next/cache";
 
 
@@ -313,195 +312,64 @@ export async function updatePaymentParticipant(
 }
 
 // ---------------------------------------------------------------------------
-// Get payment / transaction history for the current business
+// Transactions: payments and write-offs for the current business (owner only)
 // ---------------------------------------------------------------------------
 export async function getPaymentHistory(
   options: {
     page?: number;
     pageSize?: number;
-    search?: string; // journal or phone number, on the payment or any payer
-    bank?: string; // some payer used this method
+    search?: string; // journal or phone number (payment or any payer), a write-off's reason, a table number
+    bank?: string; // some payer used this method; hides write-offs
     date?: string; // "YYYY-MM-DD" in Bhutan time
+    type?: TransactionsType;
     sortDir?: "asc" | "desc";
   } = {},
 ): Promise<{
   success: boolean;
-  payments?: Payment[];
-  /** Payments matching the filters. */
+  entries?: TransactionEntry[];
+  /** Rows matching the filters. */
   total?: number;
-  /** Every payment, ignoring the filters. */
+  /** Every row, ignoring the filters. */
   allTotal?: number;
-  /** Sum of the matching payments' amounts; only set while filters are active. */
-  filteredAmount?: number;
+  /** What the matching payments brought in. */
+  received?: number;
+  /** What the matching write-offs did not bring in. */
+  writtenOff?: number;
   error?: string;
 }> {
   try {
-    const {
-      page = 1,
-      pageSize = 10,
-      search,
-      bank,
-      date,
-      sortDir = "desc",
-    } = options;
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Who wrote a bill off, and why, is the owner's record: the page is owner-only, and so is this read.
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+    const { page = 1, pageSize = 10, search, bank, date, type = "all", sortDir = "desc" } = options;
 
-    const supabase = await createSupabaseServerClient();
-    const from = (page - 1) * pageSize;
-    const to = from + pageSize - 1;
-    const searchTerm = search?.trim() ?? "";
-    const hasBank = !!bank && bank !== "all";
-    const hasDate = !!date;
-    const isFiltered = !!searchTerm || hasBank || hasDate;
-    const ascending = sortDir === "asc";
+    const listed = await readTransactionsPage(businessId, { page, pageSize, search, bank, date, type, sortDir });
+    const paymentIds = listed.rows.filter((r) => r.kind === "payment").map((r) => r.id);
+    const writeOffIds = listed.rows.filter((r) => r.kind === "written_off").map((r) => r.id);
+    const [payments, writeOffs] = await Promise.all([
+      readPaymentsByIds(businessId, paymentIds),
+      readWriteOffsByIds(businessId, writeOffIds),
+    ]);
+    const paymentById = new Map(payments.map((payment) => [payment.id, normalizePayment(payment)]));
+    const writeOffById = new Map(writeOffs.map((w) => [w.id, w]));
 
-    // Filters the database can apply itself (everything except the text search,
-    // which also looks inside each payer and so is matched in code below).
-    const filtered = (
-      columns: string,
-      countOptions?: { count: "exact"; head?: boolean },
-    ) => {
-      let query = supabase
-        .from("payments")
-        .select(columns, countOptions)
-        .eq("business_id", businessId);
-      if (hasBank) {
-        // A JSON string: an array here would be sent as a Postgres array literal.
-        query = query.contains(
-          "participants_json",
-          JSON.stringify([{ bank_name: bank }]),
-        );
+    const entries: TransactionEntry[] = listed.rows.flatMap((row): TransactionEntry[] => {
+      if (row.kind === "payment") {
+        const payment = paymentById.get(row.id);
+        return payment ? [{ kind: "payment", payment }] : [];
       }
-      if (hasDate) {
-        const { start, end } = zonedDayRange(date!);
-        query = query.gte("created_at", start).lte("created_at", end);
-      }
-      return query;
-    };
-
-    const amountOf = (row: {
-      total_amount?: number | null;
-      order?: { total?: number | null } | { total?: number | null }[] | null;
-    }) => {
-      const order = Array.isArray(row.order) ? row.order[0] : row.order;
-      return Number(row.total_amount ?? order?.total ?? 0);
-    };
-
-    let pageRows: Record<string, unknown>[];
-    let total: number;
-    let filteredAmount: number | undefined;
-
-    if (searchTerm) {
-      // Text search: scan the (small) light columns of the matching payments,
-      // keep the matches in order, then load only the requested page in full.
-      const { data: scan, error: scanError } = await filtered(
-        "id, journal_number, phone_number, participants_json, total_amount, order:orders(total)",
-      )
-        .order("created_at", { ascending })
-        .limit(5000);
-      if (scanError) throw scanError;
-
-      const matches = ((scan ?? []) as unknown as (Parameters<
-        typeof matchesPaymentSearch
-      >[0] &
-        Parameters<typeof amountOf>[0] & { id: string })[]).filter((row) =>
-        matchesPaymentSearch(row, searchTerm),
-      );
-      total = matches.length;
-      filteredAmount = matches.reduce((sum, row) => sum + amountOf(row), 0);
-
-      const pageIds = matches.slice(from, to + 1).map((row) => row.id);
-      if (pageIds.length === 0) {
-        pageRows = [];
-      } else {
-        const { data, error } = await supabase
-          .from("payments")
-          .select("*, order:orders(total)")
-          .eq("business_id", businessId)
-          .in("id", pageIds);
-        if (error) throw error;
-        const byId = new Map(
-          (data ?? []).map((row) => [row.id as string, row]),
-        );
-        pageRows = pageIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
-      }
-    } else {
-      const { data, error, count } = await filtered("*, order:orders(total)", {
-        count: "exact",
-      })
-        .order("created_at", { ascending })
-        .range(from, to);
-      if (error?.code === "PGRST103") {
-        // The page is past the last row (a stale link, or rows were deleted):
-        // return an empty page with the real count so the caller can step back.
-        const { count: matching, error: countError } = await filtered("id", {
-          count: "exact",
-          head: true,
-        });
-        if (countError) throw countError;
-        pageRows = [];
-        total = matching ?? 0;
-      } else {
-        if (error) throw error;
-        pageRows = (data ?? []) as unknown as Record<string, unknown>[];
-        total = count ?? 0;
-      }
-
-      if (isFiltered) {
-        const { data: amounts, error: amountError } = await filtered(
-          "total_amount, order:orders(total)",
-        ).limit(5000);
-        if (amountError) throw amountError;
-        filteredAmount = ((amounts ?? []) as unknown as Parameters<
-          typeof amountOf
-        >[0][]).reduce((sum, row) => sum + amountOf(row), 0);
-      }
-    }
-
-    let allTotal = total;
-    if (isFiltered) {
-      const { count, error } = await supabase
-        .from("payments")
-        .select("id", { count: "exact", head: true })
-        .eq("business_id", businessId);
-      if (error) throw error;
-      allTotal = count ?? 0;
-    }
-
-    const normalized = pageRows.map((payment) => {
-      const participants = (
-        (payment.participants_json as PaymentParticipant[] | null) ?? []
-      ).map((participant, index) => ({
-        ...participant,
-        participant_id:
-          participant.participant_id ||
-          `participant-${index + 1}-${payment.id}`,
-        person_index: participant.person_index || index + 1,
-        selected_items: participant.selected_items || [],
-      }));
-
-      const normalizedMode =
-        payment.payment_mode === "split_bill" ? "split_bill" : "pay_all";
-      const normalizedStrategy =
-        normalizedMode === "split_bill"
-          ? payment.split_strategy || "equal"
-          : "none";
-
-      return {
-        ...payment,
-        payment_mode: normalizedMode,
-        split_strategy: normalizedStrategy,
-        participants,
-      };
+      const writeOff = writeOffById.get(row.id);
+      return writeOff ? [{ kind: "written_off", writeOff }] : [];
     });
 
     return {
       success: true,
-      payments: normalized as unknown as Payment[],
-      total,
-      allTotal,
-      filteredAmount,
+      entries,
+      total: listed.total,
+      allTotal: listed.allTotal,
+      received: listed.received,
+      writtenOff: listed.writtenOff,
     };
   } catch (error) {
     console.error("Error fetching payment history:", error);
@@ -513,6 +381,27 @@ export async function getPaymentHistory(
           : "Failed to fetch payment history",
     };
   }
+}
+
+// A payment row as the page shows it: every payer with an id and a number, and the mode and split filled in for
+// rows written before those columns existed.
+function normalizePayment(payment: Payment & Record<string, unknown>): Payment {
+  const participants = (
+    (payment.participants_json as PaymentParticipant[] | null) ?? []
+  ).map((participant, index) => ({
+    ...participant,
+    participant_id:
+      participant.participant_id || `participant-${index + 1}-${payment.id}`,
+    person_index: participant.person_index || index + 1,
+    selected_items: participant.selected_items || [],
+  }));
+  const mode = payment.payment_mode === "split_bill" ? "split_bill" : "pay_all";
+  return {
+    ...payment,
+    payment_mode: mode,
+    split_strategy: mode === "split_bill" ? payment.split_strategy || "equal" : "none",
+    participants,
+  } as Payment;
 }
 
 // ---------------------------------------------------------------------------

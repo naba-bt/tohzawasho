@@ -125,7 +125,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
   async function guest(captainToken: string, nickname = "Dorji") {
     const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname });
     if (!joined.ok) throw new Error(joined.reason);
-    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "captain", cookieToken: captainToken } });
+    const decided = await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "guest", cookieToken: captainToken } });
     if (!decided.ok) throw new Error(decided.reason);
     return joined;
   }
@@ -681,7 +681,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
         expect(await resume.readResumeOffer(t.captain.token)).toEqual({ state: "none" });
       });
 
-      it("a reset with NO live session (everyone idle-closed) takes resume back from all of them, cancels pending requests and wipes the tab", async () => {
+      it("a reset with NO live session (everyone idle-closed) takes resume back from all of them and cancels pending requests; the bill is left for its own write-off", async () => {
         const t = await openTable();
         const guestJoin = await guest(t.captain.token, "Dorji");
         await idleLock();
@@ -694,8 +694,8 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
           expect(await resume.requestResume({ cookieToken: token, nickname: "Pema" })).toEqual({ ok: false, reason: "not_eligible" });
         }
         expect((await db.query(`SELECT count(*)::int AS n FROM public.table_sessions WHERE resume_revoked_at IS NOT NULL`)).rows[0].n).toBe(1);
-        // the reset also wiped the unpaid tab, so there is nothing left to continue
-        expect((await db.query(`SELECT payment_status FROM public.orders WHERE table_id = $1`, [T1])).rows).toEqual([{ payment_status: "written_off" }]);
+        // a Reset wipes a live group's own bill only (plan next-party 6.1): this one is written off on its own card
+        expect((await db.query(`SELECT payment_status FROM public.orders WHERE table_id = $1`, [T1])).rows).toEqual([{ payment_status: "pending" }]);
       });
 
       it("a QR change with NO live session (everyone idle-closed) takes resume back from all of them and cancels pending requests", async () => {
@@ -755,7 +755,10 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
         const sent = await first.sendFirstOrder({ cookieToken: stranger.token, rows: await rowsOf(stranger.token), clientRequestId: key() });
         if (!sent.ok) throw new Error(sent.reason);
         expect(await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "decline" })).toMatchObject({ ok: true });
-        await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'declined', closed_at = now() WHERE status = 'awaiting_staff'`);
+        // A decline gives the stranger its list back as a draft (plan next-party 3.5); it never ordered, and when it
+        // leaves its draft ends. Either way it does not end the earlier party's right to continue its tab.
+        expect((await db.query(`SELECT status FROM public.table_sessions WHERE id = $1`, [stranger.sessionId])).rows[0].status).toBe("draft");
+        await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'draft_ended', closed_at = now() WHERE id = $1`, [stranger.sessionId]);
         expect(await resume.readResumeOffer(t.captain.token)).toMatchObject({ state: "can_resume" });
       });
 
@@ -816,7 +819,7 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
     }
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     // the Accept stops right after it has locked the old order and the session
-    const ACCEPT_HOLDS_ORDER = "SELECT business_id, table_id, status FROM public.table_sessions";
+    const ACCEPT_HOLDS_ORDER = "SELECT business_id, table_id, status, order_id FROM public.table_sessions";
     const RESUME_READ_REQUEST = "SELECT table_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'resume'";
 
     // an old party idle-closed with a resume request waiting, and a NEW party whose first order waits for the owner

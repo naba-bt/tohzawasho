@@ -16,13 +16,13 @@ import { formatPrice, priceSummary } from "./price";
 export interface DishProps {
   item: MenuItem;
   qty: number;
-  /** False where the restaurant has no ordering from phones: the menu is only to look at, so no + or counter. */
-  canOrder: boolean;
   onSelect: (item: MenuItem) => void;
   onAdd: (item: MenuItem) => void;
   onChange: (item: MenuItem, qty: number) => void;
   /** Passed on to the counter: "Your quantity" on the table's shared list. */
   quantityLabel?: string;
+  /** The restaurant's menu without a table (plan next-party 3.8): the dish is shown, nothing can be added. */
+  viewOnly?: boolean;
   prioritizeImage?: boolean;
 }
 
@@ -130,10 +130,10 @@ export function PriceText({ item, available }: { item: MenuItem; available: bool
 }
 
 export function dishControl(
-  { item, qty, canOrder, onSelect, onAdd, onChange, quantityLabel }: DishProps,
+  { item, qty, onSelect, onAdd, onChange, quantityLabel, viewOnly }: DishProps,
   className?: string,
 ) {
-  if (!canOrder || item.isAvailable === false) return null;
+  if (item.isAvailable === false || viewOnly) return null;
   return (
     <AddControl
       name={item.name}

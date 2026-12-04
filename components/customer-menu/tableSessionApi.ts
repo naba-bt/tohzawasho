@@ -2,6 +2,8 @@
 // The customer's side of the table-session endpoints (plan 14.5): one way to call them, the words
 // the screens use for each refusal, and how the shared list is grouped by person. No React in here.
 
+import { NAME_NOTICE_HEADER, NAME_NOTICE_VERSION } from "@/lib/sessions/name-notice";
+
 export type ApiResult = { ok: boolean; status: number; reason?: string } & Record<string, unknown>;
 
 /** How long a request may wait for its answer. A request with no answer would hold the guest's later changes behind it. */
@@ -13,6 +15,8 @@ export async function callApi(
   body?: unknown,
   tableId?: string,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
+  /** More headers for this one request (the tab's recorded visit on a read of the table, plan next-party 3.8). */
+  extraHeaders?: Record<string, string>,
 ): Promise<ApiResult> {
   // The answer is waited for only so long (audit F12): a connection that stays open and never answers must not
   // freeze the screen. The caller is told "timeout", which, like a dropped connection, means nothing was decided:
@@ -34,7 +38,13 @@ export async function callApi(
         method,
         cache: "no-store",
         signal: controller.signal,
-        headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(tableId ? { "X-Table-Id": tableId } : {}) },
+        headers: {
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(tableId ? { "X-Table-Id": tableId } : {}),
+          // the words this page's name screen shows: a name is only shown to the owner if the guest was told (3.7)
+          [NAME_NOTICE_HEADER]: String(NAME_NOTICE_VERSION),
+          ...(extraHeaders ?? {}),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const json = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -58,7 +68,8 @@ const WORDS: Record<string, string> = {
   blocked: "We could not add you to this table. Please ask the owner.",
   too_fast: "That was a little fast. Please wait a moment and try again.",
   too_many_drafts: "That was a little fast. Please wait a moment and try again.",
-  too_many_requests: "That was a little fast. Please wait a moment and try again.",
+  // a table-wide limit (asks not let in, waiting asks or orders): waiting a moment does not help, a few minutes does
+  too_many_requests: "This table has had a lot of requests just now. Please wait a few minutes and try again.",
   table_busy: "That was a little fast. Please wait a moment and try again.",
   already_member: "You are already at this table.",
   already_waiting: "You already asked to join. Please wait for an answer.",
@@ -66,6 +77,7 @@ const WORDS: Record<string, string> = {
   not_a_member: "This order was closed. Tap Add to start again.",
   expired: "This order timed out. Tap Add to start again.",
   session_closed: "This order was closed. Tap Add to start again.",
+  visit_ended: "Your visit at this table has ended.",
   list_locked: "The owner is confirming your table. The list opens again after they answer.",
   bad_quantity: "Please pick between 1 and 20.",
   note_too_long: "That note is too long.",
@@ -119,6 +131,16 @@ export const takeBackWords = (reason: string | undefined): string =>
   (reason && TAKE_BACK_WORDS[reason]) || explain(reason);
 
 /**
+ * Why the table's first order did not go ahead, said on every phone at the table until the next Send (plan next-party
+ * 3.5). A decline is the restaurant's choice and the guests can simply send again; they are not sent to the counter.
+ */
+export function firstOrderNotice(last: "declined" | "expired" | null | undefined): string | null {
+  if (last === "declined") return "The restaurant didn't accept this order. Check your list and send it again.";
+  if (last === "expired") return "We couldn't confirm your table in time. Send your order again.";
+  return null;
+}
+
+/**
  * Said under the list to a phone that may not press Send (audit F13): who does, and what happens to its dishes.
  * `firstOrder` is the table's first send (the owner then confirms it); after that it is the restaurant's choice.
  */
@@ -167,13 +189,16 @@ export function lineToStep<T extends { note: string | null }>(own: T[]): T | und
   return own.find((l) => l.note === null) ?? own.at(-1);
 }
 
-export type Person = { guestNumber: number; nickname: string | null };
+/** left: that phone is no longer at the table (it was removed); its dishes stay its own. */
+export type Person = { guestNumber: number; nickname: string | null; left?: boolean };
 
-/** "You (Karma)" for the reader, the nickname for a friend, "Guest 3" when there is none. */
+/** "You (Karma)" for the reader, the nickname for a friend, "Guest 3" when there is none, and "Sonam (left the table)"
+ * for someone who is no longer at the table, so their dishes are still theirs, not an anonymous guest's. */
 export function personName(person: Person, youGuestNumber: number): string {
   const name = person.nickname?.trim();
   if (person.guestNumber === youGuestNumber) return name ? `You (${name})` : "You";
-  return name || `Guest ${person.guestNumber}`;
+  const who = name || `Guest ${person.guestNumber}`;
+  return person.left ? `${who} (left the table)` : who;
 }
 
 /** The first word of the name, for sentences like "Remove Pema's Coke?". */

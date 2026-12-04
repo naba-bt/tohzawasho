@@ -3,6 +3,7 @@
 
 import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DEFAULT_COMBINATION_SIZE, type CombinationSize } from "@/lib/analytics/combinations";
 import { BestSellersCard, LowPerformersCard } from "@/components/dashboard/dish-lists";
 import { describeLoaded, periodName } from "@/components/dashboard/format";
 import { BusiestHoursCard, CombinationsCard } from "@/components/dashboard/insight-cards";
@@ -39,6 +40,7 @@ function fromServer(data: DashboardAnalytics): LoadedAnalytics {
     menuItems: data.menuItems,
     peakHours: data.peakHours,
     combinations: data.combinations,
+    combinationSize: data.combinationSize,
   };
 }
 
@@ -60,6 +62,12 @@ export default function DashboardClient({
   );
   const [loading, setLoading] = useState(initialData === null);
   const [error, setError] = useState<string | null>(null);
+  // How many dishes a combination holds (2 or 3). It rides on every request, so a period change or a live
+  // refresh never brings back the other size.
+  const [combinationSize, setCombinationSize] = useState<CombinationSize>(DEFAULT_COMBINATION_SIZE);
+  const sizeRef = useRef<CombinationSize>(DEFAULT_COMBINATION_SIZE);
+  // Which size `loaded.combinations` holds.
+  const loadedSizeRef = useRef<CombinationSize>(initialData?.combinationSize ?? DEFAULT_COMBINATION_SIZE);
 
   // The current choice, readable from timers and listeners that outlive a render.
   const selectionRef = useRef<Selection | null>({ period: "daily", range: null });
@@ -72,6 +80,7 @@ export default function DashboardClient({
     const selection = selectionRef.current;
     if (!selection) return;
     const key = selectionKey(selection);
+    const size = sizeRef.current;
     const seq = ++requestSeqRef.current;
 
     if (!silent) {
@@ -85,7 +94,7 @@ export default function DashboardClient({
           ? { start_date: selection.range.start, end_date: selection.range.end }
           : { period: selection.period, include_current: true };
       const timeRange = encodeURIComponent(JSON.stringify(requestBody));
-      const response = await fetch(`/api/analytics/dashboard?timeRange=${timeRange}&limit=5`);
+      const response = await fetch(`/api/analytics/dashboard?timeRange=${timeRange}&limit=5&size=${size}`);
       const dashboard = await response.json();
       if (seq !== requestSeqRef.current) return;
       if (!response.ok || !dashboard.success) {
@@ -103,8 +112,10 @@ export default function DashboardClient({
         },
         peakHours: dashboard.peakHours || [],
         combinations: dashboard.combinations || [],
+        combinationSize: size,
       });
       loadedKeyRef.current = key;
+      loadedSizeRef.current = size;
       setLoading(false);
       setError(null);
     } catch (err) {
@@ -113,7 +124,7 @@ export default function DashboardClient({
       setLoading(false);
       // A quiet live refresh keeps the numbers on screen. Only say something when the screen holds
       // a different period from the one chosen.
-      if (!silent || loadedKeyRef.current !== key) {
+      if (!silent || loadedKeyRef.current !== key || loadedSizeRef.current !== size) {
         setError("We could not load these numbers. Check your connection and try again.");
       }
     }
@@ -133,7 +144,7 @@ export default function DashboardClient({
     const selection: Selection | null =
       nextPeriod === "custom" ? (nextRange ? { period: nextPeriod, range: nextRange } : null) : { period: nextPeriod, range: null };
     selectionRef.current = selection;
-    if (selection && loadedKeyRef.current !== selectionKey(selection)) {
+    if (selection && (loadedKeyRef.current !== selectionKey(selection) || loadedSizeRef.current !== sizeRef.current)) {
       void fetchAnalytics(false);
       return;
     }
@@ -142,6 +153,16 @@ export default function DashboardClient({
     requestSeqRef.current++;
     setLoading(false);
     setError(null);
+  };
+
+  // Switching between pairs and triples. Only the combinations card changes, so the page stays as it is (a quiet
+  // refresh) while the card says it is loading; the newest request wins, so quick taps never show a stale list.
+  const chooseSize = (next: CombinationSize) => {
+    // Custom dates not chosen yet: there is nothing to load the new size for, so keep the one on screen.
+    if (next === sizeRef.current || !selectionRef.current) return;
+    sizeRef.current = next;
+    setCombinationSize(next);
+    void fetchAnalytics(true);
   };
 
   // Live updates. They refresh through fetchAnalytics, which always reads the choice made right now, so a
@@ -177,6 +198,8 @@ export default function DashboardClient({
         scheduleRefresh(REALTIME_REFRESH_DELAY_MS);
       }
     },
+    // The live connection came back: a payment may have been missed.
+    onResync: () => scheduleRefresh(REALTIME_REFRESH_DELAY_MS),
   });
 
   // Live updates via SSE. The client list lives in server memory, so this only
@@ -309,7 +332,12 @@ export default function DashboardClient({
             <BestSellersCard dishes={loaded.menuItems.best_sellers} isToday={isToday} />
             <BusiestHoursCard hours={loaded.peakHours} isToday={isToday} />
             <LowPerformersCard dishes={loaded.menuItems.worst_sellers} isToday={isToday} />
-            <CombinationsCard combinations={loaded.combinations} />
+            <CombinationsCard
+              combinations={loaded.combinations}
+              size={combinationSize}
+              loadedSize={loaded.combinationSize}
+              onSizeChange={chooseSize}
+            />
           </div>
         </div>
       ) : (

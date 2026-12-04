@@ -3,7 +3,7 @@
 //
 // Plan phase 6 replaces the storage with the table's shared list ("Our order", plan 8.1) once the
 // customer endpoints exist; the screens only use the functions returned here, so they stay as they
-// are. Until then the list is something to show the server, and nothing is sent anywhere.
+// are. Until then the list is something to show the waiter, and nothing is sent anywhere.
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -222,7 +222,8 @@ export interface OrderList {
     isCaptain: boolean;
     /** The first order waits for the owner, so the list is read-only for now. */
     locked: boolean;
-    members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean }>;
+    /** canRemove: this phone may remove that guest (they joined after it, plan next-party 3.9). The server decides. */
+    members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean; canRemove: boolean }>;
     removeMember: (guestNumber: number) => Promise<void>;
     /** Before the first send the table is a draft; then it waits for the owner; then it is open. */
     status: "draft" | "awaiting_staff" | "open";
@@ -236,6 +237,8 @@ export interface OrderList {
     dishFor: (menuItemId: string) => { image: string; kind: "food" | "drink"; sized: boolean } | null;
     /** Whether this phone may press Send now. The server decides (who_can_send, the first order); the screen shows the button from it. */
     canSend: boolean;
+    /** Why the table's last first order did not go ahead (declined, or no answer in time), until the next Send. */
+    notice: string | null;
     sending: boolean;
     sendError: string | null;
     /** Some dishes cannot be ordered: how many could be sent and how many are left out. The guest decides. */

@@ -4,7 +4,7 @@
 
 import { pool, withTransaction } from "@/lib/db";
 import { ratesFor, type Rates } from "@/lib/sessions/rates";
-import { resolveMember, audit, type Db } from "@/lib/sessions/service";
+import { resolveMember, audit, groupBill, type Db } from "@/lib/sessions/service";
 
 export const MAX_ROWS_IN_LIST = 30;
 export const MAX_QUANTITY = 20;
@@ -212,16 +212,17 @@ export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate:
 // Our order as a member sees it (unsent rows only). Prices come from the menu now, so a price change
 // shows before sending. Nothing for a browser that is not admitted.
 export async function readBasket(cookieToken: string | undefined): Promise<BasketView | null> {
-  const member = await withTransaction((db) => resolveMember(db, cookieToken));
+  // a paying group (settling, PR 5) may still read its list
+  const member = await withTransaction((db) => resolveMember(db, cookieToken, { settling: "read" }));
   if (!member) return null;
   const { rows } = await pool.query<{
     id: string; version: number; menu_item_id: string; size_id: string; item_name: string; size_name: string;
     unit_price: number; quantity: number; note: string | null; guest_number: number; nickname: string | null;
-    device_id: string; available: boolean;
+    device_id: string; role: string; available: boolean;
   }>(
     `SELECT b.id, b.version, b.menu_item_id, b.size_id, coalesce(mi.name, '?') AS item_name,
             coalesce(sz.size_name, '?') AS size_name, coalesce(sz.price, 0) AS unit_price, b.quantity, b.note,
-            d.guest_number, d.nickname, b.device_id,
+            d.guest_number, d.nickname, b.device_id, d.role,
             (mi.id IS NOT NULL AND sz.id IS NOT NULL AND coalesce(mi.is_available, true) AND NOT coalesce(mi.is_hidden, false) AND coalesce(mc.is_active, true)) AS available
        FROM public.basket_items b
        JOIN public.table_session_devices d ON d.id = b.device_id
@@ -232,9 +233,10 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       ORDER BY b.created_at, b.id`,
     [member.session.id],
   );
-  // The same rates a send uses (not the restaurant's current ones when the table has a running tab), so the total shown
-  // here is the amount the tab grows by.
-  const rates = await ratesFor(pool, member.session.businessId, member.session.tableId);
+  // The same rates a send uses (its own bill's, not the restaurant's current ones, when the group's bill is running),
+  // so the total shown here is the amount the bill grows by.
+  const bill = await groupBill(pool, member.session);
+  const rates = await ratesFor(pool, member.session.businessId, bill === "unknown" ? null : bill);
   const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
   const locked = member.session.status === "awaiting_staff";
   return {
@@ -249,7 +251,8 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       unitPrice: Number(r.unit_price),
       quantity: r.quantity,
       note: r.note,
-      addedBy: { guestNumber: r.guest_number, nickname: r.nickname },
+      // left: that phone is no longer at the table (removed), so the screen says "Sonam (left the table)"
+      addedBy: { guestNumber: r.guest_number, nickname: r.nickname, left: r.role !== "captain" && r.role !== "member" },
       mine: r.device_id === member.device.id,
       canEdit: !locked && (r.device_id === member.device.id || member.device.role === "captain"),
       available: r.available,
