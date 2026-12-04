@@ -46,3 +46,20 @@ describe("asking for a place at the table (retest RT01)", () => {
     expect(placeNow(undefined, "t1")).toBeNull();
   });
 });
+
+describe("starting a group beside the one that has finished eating (plan next-party 3.2)", () => {
+  it("sends newGroup only with the start, and only when the guest answered Yes", async () => {
+    const yes = api();
+    await askForPlace(yes.post, "abc", "draft", "Karma", true);
+    expect(yes.calls[1]).toEqual(["/api/t/abc/draft", "POST", { nickname: "Karma", newGroup: true }]);
+
+    const plain = api();
+    await askForPlace(plain.post, "abc", "draft", "Karma");
+    expect(plain.calls[1]).toEqual(["/api/t/abc/draft", "POST", { nickname: "Karma" }]);
+
+    // asking to join never carries it
+    const join = api();
+    await askForPlace(join.post, "abc", "join", "Karma", true);
+    expect(join.calls[1]).toEqual(["/api/t/abc/join", "POST", { nickname: "Karma" }]);
+  });
+});

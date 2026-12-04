@@ -33,6 +33,8 @@ type ActivePanel = {
   tableId: string;
   tableNumber: string;
   existingOrder?: Order;
+  /** A new group's order on a bill of its own, at a table that has a bill. */
+  newBill?: boolean;
 } | null;
 
 export type OrderPageInitialData = {
@@ -728,6 +730,7 @@ export default function OrderClient({
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
             existingOrder={activePanel.existingOrder}
+            newBill={activePanel.newBill}
             canEditMenu={role === "restaurant-owner"}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
@@ -749,8 +752,8 @@ export default function OrderClient({
                 onTableOpen={handleTableOpen}
                 onDismissTableNotification={dismissTableNotification}
                 onClearTableNotifications={clearTableNotifications}
-                onAddOrder={(tableId, tableNumber) =>
-                  setActivePanel({ mode: "add", tableId, tableNumber })
+                onAddOrder={(tableId, tableNumber, newBill) =>
+                  setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
                 }
                 onEditOrder={(tableId, tableNumber, order) =>
                   setActivePanel({
@@ -775,8 +778,8 @@ export default function OrderClient({
                 onTableOpen={handleTableOpen}
                 onDismissTableNotification={dismissTableNotification}
                 onClearTableNotifications={clearTableNotifications}
-                onAddOrder={(tableId, tableNumber) =>
-                  setActivePanel({ mode: "add", tableId, tableNumber })
+                onAddOrder={(tableId, tableNumber, newBill) =>
+                  setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
                 }
                 onEditOrder={(tableId, tableNumber, order) =>
                   setActivePanel({

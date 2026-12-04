@@ -227,6 +227,8 @@ export interface OrderList {
     removeMember: (guestNumber: number) => Promise<void>;
     /** Before the first send the table is a draft; then it waits for the owner; then it is open. */
     status: "draft" | "awaiting_staff" | "open";
+    /** The group has stopped ordering and is paying: the bill is read only here (plan next-party 3.3). */
+    paying: boolean;
     /** What this party has sent, round by round, with each line's status. */
     rounds: RoundView[];
     /** What has been sent so far, taxes included, or null before the table has an order. */
