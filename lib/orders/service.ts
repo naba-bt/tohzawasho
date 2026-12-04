@@ -471,8 +471,7 @@ async function insertLines(
 // Runs inside the caller's transaction, so Accept, the order and the session change together.
 //   - `billId` given: that bill, locked, must still be an unpaid bill of this restaurant at this table, or nothing is
 //     placed ("bill_gone").
-//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 042),
-//     a bill created at this very moment by someone else makes this "unpaid_tab" with that bill's total.
+//   - `billId` null: a new bill, beside any others at the table (migration 044 lets a table hold several).
 export async function placeAcceptedCustomerLines(
   client: PoolClient,
   input: {
@@ -486,7 +485,6 @@ export async function placeAcceptedCustomerLines(
   },
 ): Promise<
   | { ok: true; order: Order; appended: boolean }
-  | { ok: false; code: "unpaid_tab"; tabTotal: number }
   | { ok: false; code: "bill_gone" }
   | ServiceError
 > {
@@ -508,28 +506,14 @@ export async function placeAcceptedCustomerLines(
       `SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`,
       [input.businessId],
     );
-    try {
-      // A savepoint, so a staff order created at this very moment (the one-open-order index) does not
-      // poison the transaction: the answer is then the same as for any unpaid tab.
-      await client.query("SAVEPOINT place_customer_order");
-      const inserted = await client.query<{ id: string }>(
-        `INSERT INTO public.orders
-           (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
-         VALUES ($1, $2, '[]'::jsonb, NULL, 0, $3, $4, 0, 'pending')
-         RETURNING id`,
-        [input.businessId, input.tableId, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0],
-      );
-      orderId = inserted.rows[0].id;
-    } catch (error) {
-      if ((error as { code?: string }).code !== "23505") throw error;
-      await client.query("ROLLBACK TO SAVEPOINT place_customer_order");
-      const raced = await client.query<{ total: number }>(
-        `SELECT total FROM public.orders
-          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id LIMIT 1`,
-        [input.businessId, input.tableId],
-      );
-      return { ok: false, code: "unpaid_tab", tabTotal: Number(raced.rows[0]?.total ?? 0) };
-    }
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO public.orders
+         (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+       VALUES ($1, $2, '[]'::jsonb, NULL, 0, $3, $4, 0, 'pending')
+       RETURNING id`,
+      [input.businessId, input.tableId, rates.rows[0]?.gst_rate ?? 0, rates.rows[0]?.service_charge_rate ?? 0],
+    );
+    orderId = inserted.rows[0].id;
   }
 
   await client.query(
@@ -767,6 +751,12 @@ export async function placeStaffOrder(input: {
   gstRate: number;
   serviceChargeRate: number;
   clientRequestId: string;
+  /**
+   * A bill for a group of its own beside the bills already at the table (plan next-party 3.4, D30: "A new group: new
+   * bill"). Without it, a table that has a bill refuses ("use edit instead"), as before migration 044 made that the
+   * database's job.
+   */
+  newBill?: boolean;
 }): Promise<{ ok: true; order: Order; replayed: boolean } | ServiceError> {
   const payloadHash = hashPlacement({
     tableId: input.tableId,
@@ -797,35 +787,31 @@ export async function placeStaffOrder(input: {
         return { ok: true as const, order: rows[0], replayed: true };
       }
 
-      let orderId: string;
-      try {
-        // A savepoint, so the unique-index violation below does not poison the whole transaction.
-        await client.query("SAVEPOINT place_order");
-        const inserted = await client.query<{ id: string }>(
-          `INSERT INTO public.orders
-             (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
-           VALUES ($1, $2, '[]'::jsonb, $3, 0, $4, $5, 0, 'pending')
-           RETURNING id`,
-          [
-            input.businessId,
-            input.tableId,
-            input.specialNote,
-            input.gstRate,
-            input.serviceChargeRate,
-          ],
+      // Without `newBill`, a table that already has a bill refuses. Two staff placing at once must not both win, so the
+      // table row is locked first (FOR NO KEY UPDATE: it excludes another placement, a start or a resume at this table,
+      // but not the foreign key of an order insert) and the check is made under it.
+      if (!input.newBill) {
+        await client.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR NO KEY UPDATE`, [input.tableId, input.businessId]);
+        const has = await client.query(
+          `SELECT 1 FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' LIMIT 1`,
+          [input.businessId, input.tableId],
         );
-        orderId = inserted.rows[0].id;
-      } catch (error) {
-        if ((error as { code?: string }).code === "23505") {
-          await client.query("ROLLBACK TO SAVEPOINT place_order");
+        if (has.rowCount) {
           return {
             ok: false as const,
             code: "conflict" as const,
             error: "This table already has an active order. Use edit instead.",
           };
         }
-        throw error;
       }
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO public.orders
+           (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, '[]'::jsonb, $3, 0, $4, $5, 0, 'pending')
+         RETURNING id`,
+        [input.businessId, input.tableId, input.specialNote, input.gstRate, input.serviceChargeRate],
+      );
+      const orderId: string = inserted.rows[0].id;
 
       const submissionId = await insertSubmission(client, {
         businessId: input.businessId,

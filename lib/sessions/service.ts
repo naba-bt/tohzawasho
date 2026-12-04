@@ -19,6 +19,7 @@ import { cancelBillLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
 import type { TabLines } from "@/lib/utils/write-off";
 import { OWNER_SEES_NAMES_FROM } from "@/lib/sessions/name-notice";
+import { dishesNotServed, groupAllServed, settleGroup, type DishNotServed } from "@/lib/sessions/next-group";
 
 export type CloseReason =
   | "paid"
@@ -45,7 +46,7 @@ export const TABLE_WINDOW_MINUTES = 10;
 export type Db = Pick<PoolClient, "query">;
 
 // STATUSES (plan next-party 6.1). draft, awaiting_staff and open are a group that is ORDERING; "settling" (migration
-// 042, PR 5) is a group that has finished ordering and is paying, with its phones and its bill still there. This build
+// 044, PR 5) is a group that has finished ordering and is paying, with its phones and its bill still there. This build
 // never creates it, but must handle it (a rollback from PR 5 leaves such rows): every read and lock that means "still
 // there" includes it (status <> 'closed'); the questions "is a group ordering here?" (liveSession, the table's start
 // screen, resume) leave it out; and nothing a settling group's phone asks to change is done (resolveMember).
@@ -205,10 +206,12 @@ export async function returnFirstOrderToDraft(db: Db, sessionId: string, submiss
   );
 }
 
-// The group ORDERING at a table (draft, awaiting_staff or open; never a settling one, see STATUSES), with whether its
-// time has run out. With `lock`, every unpaid bill at the table is locked first: the callers decide for the whole
-// table (a new group, a join, a resume, the owner's Reset), so they hold every bill a group there could touch.
-export async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
+// The groups ORDERING at a table (draft, awaiting_staff or open; never a settling one, see STATUSES), with whether their
+// time has run out. Since migration 044 a table can have two: one STARTING (draft or awaiting_staff) and one ORDERING
+// (open), the starting one first. With `lock`, every unpaid bill at the table is locked first: the callers decide for the
+// whole table (a new group, a join, a resume, the owner's Reset), so they hold every bill a group there could touch;
+// then the sessions, starting group first (the order decideFirstOrder takes them in).
+export async function liveSessions(db: Db, tableId: string, lock = false): Promise<SessionRow[]> {
   if (lock) await lockTableOrders(db, tableId); // order before session
   const select = () =>
     db.query<SessionRow>(
@@ -216,15 +219,22 @@ export async function liveSession(db: Db, tableId: string, lock = false): Promis
               public.table_session_expired(s) AS expired
          FROM public.table_sessions s
         WHERE s.table_id = $1 AND s.status IN ('draft','awaiting_staff','open')
+        ORDER BY (s.status = 'open'), s.id
         ${lock ? "FOR UPDATE" : ""}`,
       [tableId],
     );
-  const first = (await select()).rows[0] ?? null;
-  if (first?.status === "awaiting_staff") {
-    await settleSession(db, first.id);
-    return (await select()).rows[0] ?? null;
+  const rows = (await select()).rows;
+  if (rows[0]?.status === "awaiting_staff") {
+    await settleSession(db, rows[0].id);
+    return (await select()).rows;
   }
-  return first;
+  return rows;
+}
+
+// The group a NEWCOMER meets at a table: the one starting if there is one, else the one ordering. (A phone that asks to
+// join joins this group; a resume and the owner's table-wide actions are refused or aimed by it.)
+export async function liveSession(db: Db, tableId: string, lock = false): Promise<SessionRow | null> {
+  return (await liveSessions(db, tableId, lock))[0] ?? null;
 }
 
 // LOCK ORDER. Everything that needs both a table's open order and its session takes the ORDER first,
@@ -641,12 +651,22 @@ export type StartDraftResult =
       // with "session_exists": the name the person who started that order gave, so the phone can say
       // "ask to join Pema" (a name is for the people at the table, and a phone that wants to join is about to be one)
       captainName?: string | null;
+      // with "session_exists" over a group that is ORDERING (not one starting): has it finished eating (plan next-party
+      // 3.2)? The phone then asks "New at Table 1?" and, on Yes, starts again with `newGroup: true`. Nothing else about
+      // the group is told (no dishes, no amount).
+      allServed?: boolean;
     };
 
 export async function startDraft(input: {
   businessId: string;
   tableId: string;
   nickname: string;
+  /**
+   * The phone answered Yes to "New at Table 1?" (the group before it has finished eating): start a group of its own
+   * beside it. Honoured only if the server finds the group before it all served at this moment (groupAllServed); else
+   * the answer is "session_exists" as for any phone.
+   */
+  newGroup?: boolean;
   /** Which words the name screen showed (lib/sessions/name-notice.ts); null for an older page. */
   nameNotice?: number | null;
   cookieToken?: string;
@@ -670,16 +690,34 @@ export async function startDraft(input: {
     // here the two would wait for each other (order lock vs table lock).
     await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [input.tableId]);
 
-    const live = await closeIfExpired(db, await liveSession(db, input.tableId, true));
+    // The groups here: one starting (draft or waiting for the owner) and one ordering at most (migration 044). An
+    // expired one is closed first.
+    const groups: SessionRow[] = [];
+    for (const group of await liveSessions(db, input.tableId, true)) {
+      const still = await closeIfExpired(db, group);
+      if (still) groups.push(still);
+    }
+    const starting = groups.find((g) => g.status !== "open") ?? null;
+    const ordering = groups.find((g) => g.status === "open") ?? null;
     // Read after the lock: an earlier try of this same request, or another tab's, may have been running until now.
     const issued = input.issuedTokens ?? [];
     const held = await devicesByTokens(db, issued);
     if (held.some((d) => d.blocked)) return { ok: false, reason: "blocked" } as const;
-    if (live) {
+    if (starting || ordering) {
       // The phone asking may be the one already at this table (it did not get the answer that said so).
-      const seated = [...held, known].some((d) => d?.session_id === live.id && (d.role === "captain" || d.role === "member"));
+      const seated = [...held, known].some(
+        (d) => d && (d.session_id === starting?.id || d.session_id === ordering?.id) && (d.role === "captain" || d.role === "member"),
+      );
       if (seated) return { ok: false, reason: "already_member" } as const;
-      return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, live.captain_device_id) } as const;
+      // A group is starting: a newcomer joins it. Only when nobody is starting and the group ordering has finished
+      // eating, and the phone said Yes, does it start a group of its own beside it (plan 3.2, D24).
+      if (starting) {
+        return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, starting.captain_device_id) } as const;
+      }
+      const allServed = await groupAllServed(db, ordering!);
+      if (!(input.newGroup && allServed)) {
+        return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, ordering!.captain_device_id), allServed } as const;
+      }
     }
 
     const recent = await db.query<{ n: number }>(
@@ -867,16 +905,18 @@ export type Answerer =
   | { kind: "owner"; userId: string; businessId: string };
 
 export type DecideResult =
-  | { ok: true; decision: "allow" | "decline" | "give_table" }
+  | { ok: true; decision: "allow" | "decline" | "give_table" | "seat_new"; /** with "seat_new": the new group the phone is captain of */ sessionId?: string }
   | { ok: false; reason: "not_found" | "not_allowed" | "already_answered" | "expired" | "session_closed" | "busy" };
 
-// "Allow", "Decline", and for the owner "Give the table to this phone". Anyone already at the table may Allow or
+// "Allow", "Decline", and for the owner "Give the table to this phone" and "Seat as a new group" (plan next-party 3.3,
+// D27: the group at the table has left to pay while the app still counts it as eating, so the phone that asked starts a
+// group of its own, and the earlier group stops ordering and pays its own bill). Anyone already at the table may Allow or
 // Decline (plan next-party 3.9, D19): the table, not one person, lets people in, so nobody waits for a captain who
 // has left. Giving the table stays the owner's. The first answer wins; an answer to an expired or already answered
 // request changes nothing and says so.
 export async function decideJoinRequest(input: {
   requestId: string;
-  decision: "allow" | "decline" | "give_table";
+  decision: "allow" | "decline" | "give_table" | "seat_new";
   by: Answerer;
 }): Promise<DecideResult> {
   return withTransaction(async (db) => {
@@ -904,7 +944,7 @@ export async function decideJoinRequest(input: {
       if (input.by.businessId !== request.business_id) return { ok: false, reason: "not_found" } as const;
       userId = input.by.userId;
     } else {
-      if (input.decision === "give_table") return { ok: false, reason: "not_allowed" } as const;
+      if (input.decision === "give_table" || input.decision === "seat_new") return { ok: false, reason: "not_allowed" } as const;
       answeringDevice = await deviceByToken(db, input.by.cookieToken);
       const atTheTable =
         (answeringDevice?.role === "captain" || answeringDevice?.role === "member") &&
@@ -933,9 +973,20 @@ export async function decideJoinRequest(input: {
     }
     // a group that is paying (settling, PR 5) has finished ordering: nobody new is let in (STATUSES)
     if (live.status === "settling") return { ok: false, reason: "session_closed" } as const;
+    // "Seat as a new group" is for a group that is ORDERING (it is the one that is asked to stop), and only when nobody is
+    // starting at the table already (one group starting per table): else there is nothing to seat the phone into.
+    if (input.decision === "seat_new") {
+      if (live.status !== "open") return { ok: false, reason: "not_allowed" } as const;
+      const starting = await db.query(
+        `SELECT 1 FROM public.table_sessions WHERE table_id = $1 AND status IN ('draft','awaiting_staff') LIMIT 1`,
+        [live.table_id],
+      );
+      if (starting.rowCount) return { ok: false, reason: "not_allowed" } as const;
+    }
 
     // First answer wins.
     const status = input.decision === "decline" ? "declined" : "approved";
+    let seatedIn: string | undefined;
     const decided = await db.query(
       `UPDATE public.table_access_requests
           SET status = $2, decided_at = now(), decided_by = $3, decided_by_device = $4
@@ -957,6 +1008,26 @@ export async function decideJoinRequest(input: {
           WHERE id = $1`,
         [request.device_id, input.by.kind === "owner" ? "owner" : "captain", answeringDevice?.id ?? null],
       );
+    } else if (input.decision === "seat_new") {
+      // The earlier group stops ordering and pays its own bill (its waiting requests are let go), and the phone that
+      // asked becomes the captain of a new group at the same table, in the same transaction. The new group starts as any
+      // does: a draft, and its first order goes through the owner's Accept.
+      await settleGroup(db, live.id, { userId });
+      const created = await db.query<{ id: string }>(
+        `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode, captain_device_id)
+         VALUES ($1, $2, 'draft', 'staff_accept', $3) RETURNING id`,
+        [live.business_id, live.table_id, request.device_id],
+      );
+      seatedIn = created.rows[0].id;
+      await db.query(
+        `UPDATE public.table_session_devices
+            SET session_id = $2, role = 'captain', verified_by = 'owner', admitted_at = now(), guest_number = 1
+          WHERE id = $1`,
+        [request.device_id, seatedIn],
+      );
+      // a new party at the table: a request to resume the old one is over
+      await db.query(`SELECT public.cancel_table_resume_requests($1)`, [live.table_id]);
+      await audit(db, { businessId: request.business_id, sessionId: seatedIn, deviceId: request.device_id, userId, kind: "draft_started", detail: { seated_new_group: true, after: live.id } });
     } else if (input.decision === "give_table") {
       // The owner gives the table to this phone: it becomes the captain, the old captain is removed
       // and blocked (it is the squatter in the case this answer exists for).
@@ -975,15 +1046,15 @@ export async function decideJoinRequest(input: {
       await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [live.id, request.device_id]);
       await audit(db, { businessId: request.business_id, sessionId: live.id, userId, kind: "captain_changed" });
     }
-    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [live.id]);
+    if (input.decision !== "seat_new") await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [live.id]);
     await audit(db, {
       businessId: request.business_id,
       sessionId: live.id,
       deviceId: request.device_id,
       userId,
-      kind: input.decision === "decline" ? "declined" : input.decision === "allow" ? "joined" : "table_given",
+      kind: input.decision === "decline" ? "declined" : input.decision === "allow" ? "joined" : input.decision === "seat_new" ? "seated_as_new_group" : "table_given",
     });
-    return { ok: true, decision: input.decision } as const;
+    return { ok: true, decision: input.decision, ...(seatedIn ? { sessionId: seatedIn } : {}) } as const;
   });
 }
 
@@ -1334,13 +1405,16 @@ export type StaffSession = {
   // What is on THIS GROUP's open bill (not the table's): the owner's write-off dialog shows it, so nothing is thrown
   // away unseen, and Reset is bound to it (plan next-party 6.3 rule 5)
   tab: TabAtStake;
+  // The dishes of this group's bill that are not served yet (waiting, being made, ready), for the "Seat the next group"
+  // confirmation (plan next-party 3.3, D13): they stay on the bill and in the kitchen when the group stops ordering.
+  not_served: DishNotServed[];
 };
 
 // Live sessions for the owner's tables screen: every group that is ordering or paying (settling, PR 5), each with
 // ITS OWN bill (plan next-party 6.1), so a table with two groups is two entries with two bills. A draft is not shown
 // to staff (nothing in it is theirs to see yet), and only guest numbers are.
 export async function readStaffSessions(businessId: string): Promise<StaffSession[]> {
-  const { rows } = await pool.query<Omit<StaffSession, "tab"> & { order_id: string | null }>(
+  const { rows } = await pool.query<Omit<StaffSession, "tab" | "not_served"> & { order_id: string | null }>(
     `SELECT s.id AS session_id, s.table_id, coalesce(t.table_number, '?') AS table_number, s.status, s.order_id,
             s.first_sent_at AS since,
             coalesce((SELECT array_agg(d.guest_number ORDER BY d.guest_number)
@@ -1356,10 +1430,10 @@ export async function readStaffSessions(businessId: string): Promise<StaffSessio
   );
   // one small read per live group, of its own bill
   return Promise.all(
-    rows.map(async ({ order_id, ...row }) => ({
-      ...row,
-      tab: await readBillAtStake(pool, businessId, await billOfGroup(pool, row.session_id, { business_id: businessId, table_id: row.table_id, status: row.status, order_id })),
-    })),
+    rows.map(async ({ order_id, ...row }) => {
+      const bill = await billOfGroup(pool, row.session_id, { business_id: businessId, table_id: row.table_id, status: row.status, order_id });
+      return { ...row, tab: await readBillAtStake(pool, businessId, bill), not_served: await dishesNotServed(pool, businessId, bill) };
+    }),
   );
 }
 
@@ -1573,14 +1647,37 @@ export async function closeTableSession(input: {
   expectedTotal?: number;
   expectedOrderId?: string | null;
   expectedSessionId?: string | null;
+  /**
+   * The group the owner means (plan next-party 3.3): a table can hold a group starting and a group ordering at once, so
+   * the card names its group. Without it, the table must have one group; with two, nothing is changed and `changed`
+   * says so (the owner's screen then reads the table again).
+   */
+  sessionId?: string;
 }): Promise<{ closed: boolean; busy?: boolean; changed?: { total: number; replaced: boolean } }> {
   return withTransaction(async (db) => {
-    const session = await liveSession(db, input.tableId, true);
+    let session: SessionRow | null;
+    if (input.sessionId) {
+      await lockTableOrders(db, input.tableId); // order before session
+      session =
+        (
+          await db.query<SessionRow>(
+            `SELECT s.id, s.business_id, s.table_id, s.status, s.captain_device_id, s.order_id, public.table_session_expired(s) AS expired
+               FROM public.table_sessions s
+              WHERE s.id = $1 AND s.table_id = $2 AND s.status IN ('draft','awaiting_staff','open') FOR UPDATE`,
+            [input.sessionId, input.tableId],
+          )
+        ).rows[0] ?? null;
+    } else {
+      const groups = await liveSessions(db, input.tableId, true);
+      if (groups.length > 1) return { closed: false, changed: { total: 0, replaced: true } };
+      session = groups[0] ?? null;
+    }
     const mine = session && session.business_id === input.businessId ? session : null;
     // THE GROUP's bill (plan next-party 6.1 and 6.3 rule 5), never "the table's" bills: at a table with two groups the
     // other one's bill is not this group's to wipe. A group with no bill yet (its first order is waiting) has none.
     const bill = mine ? await billOfGroup(db, mine.id, mine) : null;
     const reset = input.reason === "owner_reset";
+    let closed = false;
     if (reset) {
       // the table's orders are already locked by liveSession (order before session)
       const tab = await readBillAtStake(db, input.businessId, bill);
@@ -1602,6 +1699,9 @@ export async function closeTableSession(input: {
         });
         if (!wiped.ok) return { closed: false, busy: true };
       }
+      // The group is closed BEFORE its bill is written off: writing a bill off also ends the group whose bill it is
+      // (migration 044), with the reason "unpaid_walkout", and a reset ends it as "owner_reset".
+      if (mine) closed = await closeSession(db, mine.id, input.reason, { userId: input.userId });
       // The bill is written off as the owner's loss with what it held before the dishes were cancelled: the amount,
       // the reason and the dishes (plan next-party 3.6). A bill with nothing on it is cleared at Nu. 0 below instead.
       if (tab.orderId && tab.total > 0) {
@@ -1628,11 +1728,10 @@ export async function closeTableSession(input: {
         detail: { tableId: input.tableId, orderId: tab.orderId, note: input.note ?? null, amount: tab.total, dishes: { waiting: tab.waiting, preparing: tab.preparing, ready: tab.ready, served: tab.served } },
       });
     }
-    let closed = false;
-    if (mine) {
+    if (mine && !reset) {
       closed = await closeSession(db, mine.id, input.reason, { userId: input.userId });
       // a group that was ordering and has nothing live on its bill does not leave that bill behind
-      if (closed && mine.status === "open" && !reset) await writeOffEmptyBill(db, input.businessId, bill);
+      if (closed && mine.status === "open") await writeOffEmptyBill(db, input.businessId, bill);
     }
     if (reset) {
       // the wipe left the group's bill empty, so it is written off (a bill with something on it was written off above)
