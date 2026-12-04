@@ -1,10 +1,10 @@
 "use client";
 
-// Writing off a bill: the owner sees what is thrown away, the amount and the food already made, and must say why before
-// the button works. The reason, the amount, the dishes and who did it are recorded and listed on Transactions.
-// Two places use it: "Cancel and write off unpaid bill" on Requests (`reset`: every dish is cancelled and the table
-// closed) and "Write off this bill" on Orders -> Tables (`bill`: the bill is closed unpaid and keeps its dishes).
-// The screen only asks; the server checks the reason again and refuses if the bill is not the one that was shown.
+// "Write off this bill" on Orders -> Tables: the owner sees what is thrown away, the amount and the food already made,
+// and must say why before the button works. The bill is closed unpaid and keeps its dishes; the reason, the amount, the
+// dishes and who did it are recorded and listed on Transactions. (Requests' "Cancel order" never writes money off: it
+// has its own dialog, CancelOrderDialog.) The screen only asks; the server checks the reason again and refuses if the
+// bill is not the one that was shown.
 
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/shadcn-button";
@@ -14,27 +14,25 @@ import { cleanWriteOffNote, foodAlreadyMade, foodSummary, money, WRITE_OFF_NOTE_
 export default function WriteOffDialog({
   tableNumber,
   tab,
-  mode = "reset",
   onCancel,
   onConfirm,
 }: {
   tableNumber: string;
   tab: { total: number } & TabLines;
-  mode?: "reset" | "bill";
   onCancel: () => void;
   onConfirm: (note: string) => void;
 }) {
-  const bill = mode === "bill";
   const [reason, setReason] = useState("");
   const titleId = useId();
 
   const note = cleanWriteOffNote(reason);
   const summary = foodSummary(tab);
+  // The shared dialog closes on Escape and puts the focus in the reason box (autoFocus below).
   return (
     <Dialog open onOpenChange={(next) => !next && onCancel()}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>{bill ? `Write off Table ${tableNumber}'s bill?` : `Cancel Table ${tableNumber} and write off its bill?`}</DialogTitle>
+          <DialogTitle>{`Write off Table ${tableNumber}'s bill?`}</DialogTitle>
           <DialogDescription className="sr-only">Write off the unpaid bill of Table {tableNumber}</DialogDescription>
         </DialogHeader>
 
@@ -45,21 +43,13 @@ export default function WriteOffDialog({
             <p className="font-semibold">There is nothing on this bill yet</p>
           )}
           {summary && <p className="mt-0.5">On the bill: {summary}.</p>}
-          {foodAlreadyMade(tab) && (
-            <p className="mt-1 font-semibold">
-              {bill
-                ? "Food has already been made for this table."
-                : "Food has already been made for this table. The kitchen and the bar are told to stop."}
-            </p>
-          )}
+          {foodAlreadyMade(tab) && <p className="mt-1 font-semibold">Food has already been made for this table.</p>}
         </div>
 
         <p className="text-sm text-muted-foreground">
-          {bill && tab.total <= 0
+          {tab.total <= 0
             ? "Nothing is on this bill, so it is only closed: there is no loss to list on Transactions. Your reason is still kept."
-            : bill
-            ? "The bill is closed as not paid and listed on Transactions as written off. Dishes not served yet leave the kitchen and bar screens. This cannot be undone."
-            : "Every dish is cancelled, the table is closed and its phones are signed out. This cannot be undone. To end the guests’ phone access and keep the bill, use Close instead."}
+            : "The bill is closed as not paid and listed on Transactions as written off. Dishes not served yet leave the kitchen and bar screens. This cannot be undone."}
         </p>
 
         <div>
@@ -84,7 +74,7 @@ export default function WriteOffDialog({
             Keep the bill
           </Button>
           <Button variant="destructive" disabled={!note} onClick={() => note && onConfirm(note)}>
-            {bill ? "Write off" : "Cancel and write off"}
+            Write off
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askedAgo, blockedLeftText, clockTime, endsIn, guestLabel, guestLines, leftLines, pendingCount, waitingLines } from "@/components/requests/helpers";
+import { askedAgo, blockedLeftText, clockTime, endsIn, guestLabel, guestLines, leftLines, notServedSentence, pendingCount, waitingLines } from "@/components/requests/helpers";
 import { nameNoticeFrom } from "@/lib/sessions/name-notice";
 import type { SessionBoard } from "@/lib/actions/session/actions";
 
@@ -119,5 +119,26 @@ describe("askedAgo", () => {
     const now = Date.parse("2026-12-01T09:40:00Z");
     expect(askedAgo(new Date(now - 10_000).toISOString(), now)).toBe("Asked just now");
     expect(askedAgo(new Date(now - 3 * 60_000).toISOString(), now)).toBe("Asked 3 min ago");
+  });
+});
+
+describe("notServedSentence (the owner's confirmation when a group stops ordering)", () => {
+  it("says nothing when everything is served", () => {
+    expect(notServedSentence([])).toBe("");
+  });
+
+  it("names one dish in the singular", () => {
+    expect(notServedSentence([{ item_name: "Ema Datshi", size_name: "Regular", quantity: 1 }])).toBe(
+      "1 dish is still being made for this group (1 × Ema Datshi). They stay on their bill.",
+    );
+  });
+
+  it("counts portions, names sizes other than Regular, and lists each dish", () => {
+    expect(
+      notServedSentence([
+        { item_name: "Ema Datshi", size_name: "Regular", quantity: 1 },
+        { item_name: "Pork Momo", size_name: "Large", quantity: 2 },
+      ]),
+    ).toBe("3 dishes are still being made for this group (1 × Ema Datshi, 2 × Pork Momo (Large)). They stay on their bill.");
   });
 });

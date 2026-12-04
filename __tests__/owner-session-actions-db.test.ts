@@ -176,6 +176,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
         actions.unblockPhones({ tableId: T1 }),
         actions.nobodyAtThisTable({ tableId: T1 }),
         actions.writeOffUnpaidTab({ orderId: requestId, note: "walked out", expectedTotal: 0 }),
+        actions.cancelOrder({ sessionId: requestId, expectedOrderId: null }),
       ];
       for (const who of [
         { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "waiter" },
@@ -200,6 +201,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       cache.tags.length = 0;
       expect(await actions.closeTable({ tableId: T1 })).toMatchObject({ success: false, reason: "not_found" });
       expect(await actions.closeTable({ tableId: T1, reset: true, note: "Guests left without paying", expectedTotal: 0, expectedOrderId: null, expectedSessionId: null })).toMatchObject({ success: false, reason: "not_found" });
+      expect(await actions.cancelOrder({ sessionId, expectedOrderId: null })).toMatchObject({ success: false, reason: "no_session" });
       expect(cache.tags).toEqual([]); // nothing changed, nothing to drop
       expect((await actions.getSessionBoard()))
         .toEqual({
@@ -521,6 +523,26 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       );
       expect(await actions.unblockPhones({ tableId: T1 })).toEqual({ success: true, data: { unblocked: 1 } });
       expect((await db.query(`SELECT status FROM public.table_sessions WHERE status <> 'closed'`)).rows).toEqual([{ status: "draft" }]);
+    });
+
+    // Plan next-party D33: "Cancel order" takes off the dishes nobody started, never writes money off, needs no reason.
+    it("cancels a group's order: refuses what does not name a real bill, then cancels and drops the caches", async () => {
+      const { orderId } = await openTable();
+      const board = await actions.getSessionBoard();
+      if (!board.success) throw new Error(board.error);
+      const sessionId = board.data.sessions[0].session_id;
+      expect(await actions.cancelOrder({ sessionId: "nope", expectedOrderId: orderId })).toMatchObject({ success: false });
+      expect(await actions.cancelOrder({ sessionId, expectedOrderId: "not-an-id" })).toMatchObject({ success: false, error: expect.stringMatching(/reload/i) });
+      expect(await actions.cancelOrder({ sessionId, expectedOrderId: null })).toMatchObject({ success: false, reason: "changed" });
+      expect((await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [orderId])).rows[0].payment_status).toBe("pending");
+      cache.tags.length = 0;
+      expect(await actions.cancelOrder({ sessionId, expectedOrderId: orderId })).toEqual({
+        success: true,
+        data: { cancelled: 1, kept: { dishes: 0, total: 0 }, closed: true },
+      });
+      expect(cache.tags.length).toBeGreaterThan(0);
+      const row = (await db.query(`SELECT payment_status, write_off_reason FROM public.orders WHERE id = $1`, [orderId])).rows[0];
+      expect(row).toEqual({ payment_status: "written_off", write_off_reason: "empty" }); // never listed as a loss
     });
 
     it("writes off an unpaid tab as a loss, once, with the owner's reason and the amount they saw", async () => {

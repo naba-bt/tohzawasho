@@ -29,36 +29,15 @@ import {
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { compareTableNumbers } from "@/lib/utils/table-sort";
-import { tableRank } from "@/lib/utils/table-status";
-
-// Mirrors the sort applied by getTablesWithOrderStatus on the server so that
-// realtime updates keep the list in the correct order without a full refetch.
-// Occupied tables first (oldest order at top), then empty tables by number.
-function sortTables(tables: TableWithOrder[]): TableWithOrder[] {
-  return [...tables].sort((a, b) => {
-    const aOrder = a.active_order;
-    const bOrder = b.active_order;
-    if (aOrder && bOrder) {
-      // ready to serve first, then not started, preparing, all served; the oldest order first within each
-      const byNeed = tableRank(aOrder.items) - tableRank(bOrder.items);
-      if (byNeed !== 0) return byNeed;
-      return (
-        new Date(aOrder.created_at).getTime() -
-        new Date(bOrder.created_at).getTime()
-      );
-    }
-    if (aOrder) return -1;
-    if (bOrder) return 1;
-    return compareTableNumbers(a.table_number, b.table_number);
-  });
-}
+import { applyOrderChange, billName, billsOf, findBill, sortTables } from "@/lib/utils/table-bills";
 
 type ActivePanel = {
   mode: "add";
   tableId: string;
   tableNumber: string;
   existingOrder?: Order;
+  /** A new group's order on a bill of its own, at a table that has a bill. */
+  newBill?: boolean;
 } | null;
 
 export type OrderPageInitialData = {
@@ -234,10 +213,16 @@ export default function OrderClient({
 
   // ── Realtime callbacks ────────────────────────────────────────────────────
 
+  // "1", or "1 · 3:30 pm" when the table holds more than this bill, so a message names the bill it is about.
+  const tableName = (table: TableWithOrder | undefined, order: Order) => {
+    const number = table?.table_number ?? "?";
+    return table && billsOf(table).some((b) => b.id !== order.id) ? billName(number, order.since) : number;
+  };
+
   const handleOrderInsert = useCallback(
     (newOrder: Order) => {
       const table = tablesRef.current.find((t) => t.id === newOrder.table_id);
-      const tableNum = table?.table_number ?? "?";
+      const tableNum = tableName(table, newOrder);
 
       // An order placed from this device: the user already knows, so no badge or sound.
       const selfCreate = suppressInsertRef.current;
@@ -254,16 +239,11 @@ export default function OrderClient({
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
           tableId: newOrder.table_id,
+          billId: newOrder.id,
         });
       }
 
-      setTables((prev) =>
-        sortTables(
-          prev.map((t) =>
-            t.id === newOrder.table_id ? { ...t, active_order: newOrder } : t,
-          ),
-        ),
-      );
+      setTables((prev) => sortTables(applyOrderChange(prev, newOrder)));
     },
     [pushNotification],
   );
@@ -271,18 +251,14 @@ export default function OrderClient({
   const handleOrderUpdate = useCallback(
     (updatedOrder: Order) => {
       // Read current state from ref (pure — no side effects inside setter).
-      // For table switches, we locate by order id first so we can clear the
-      // old table and avoid treating the move as a brand-new order.
+      // The bill is found by its id, wherever it is now, so a move to another table is not taken for a new order.
       const targetTable = tablesRef.current.find(
         (t) => t.id === updatedOrder.table_id,
       );
-      const previousTable = tablesRef.current.find(
-        (t) => t.active_order?.id === updatedOrder.id,
-      );
-      const previousTableId = previousTable?.id ?? null;
-      const previousTableNum = previousTable?.table_number ?? "?";
-      const tableNum = targetTable?.table_number ?? "?";
-      const existingOrder = previousTable?.active_order;
+      const previous = findBill(tablesRef.current, updatedOrder.id);
+      const previousTableNum = previous ? tableName(previous.table, previous.bill) : "?";
+      const tableNum = tableName(targetTable, updatedOrder);
+      const existingOrder = previous?.bill;
 
       // If this UPDATE was triggered by THIS device's edit, skip add/cancel
       // detection for it — the editor already knows what they changed.
@@ -312,6 +288,7 @@ export default function OrderClient({
           variant: "info" as const,
           sound: "new-order" as const,
           tableId: updatedOrder.table_id,
+          billId: updatedOrder.id,
         });
       }
 
@@ -405,6 +382,7 @@ export default function OrderClient({
             message: `Table ${tableNum}: ${addedItems.join(", ")} added to order`,
             variant: "info" as const,
             tableId: updatedOrder.table_id,
+            billId: updatedOrder.id,
           });
         }
 
@@ -418,6 +396,7 @@ export default function OrderClient({
             message: `Table ${tableNum}: reordered ${itemNames}`,
             variant: "info" as const,
             tableId: updatedOrder.table_id,
+            billId: updatedOrder.id,
           });
         }
 
@@ -431,6 +410,7 @@ export default function OrderClient({
             message: `Table ${tableNum}: quantity updated (${changeText})`,
             variant: "info" as const,
             tableId: updatedOrder.table_id,
+            billId: updatedOrder.id,
           });
         }
 
@@ -444,6 +424,7 @@ export default function OrderClient({
             message: `Table ${tableNum}: ${itemNames} cancelled`,
             variant: "warning" as const,
             tableId: updatedOrder.table_id,
+            billId: updatedOrder.id,
           });
         }
       }
@@ -460,6 +441,7 @@ export default function OrderClient({
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
           tableId: updatedOrder.table_id,
+          billId: updatedOrder.id,
         });
       }
 
@@ -501,6 +483,7 @@ export default function OrderClient({
             variant: "success" as const,
             sound: "item-ready" as const,
             tableId: updatedOrder.table_id,
+            billId: updatedOrder.id,
           });
         }
       }
@@ -517,34 +500,13 @@ export default function OrderClient({
           variant: "success" as const,
           sound: "payment" as const,
           tableId: updatedOrder.table_id,
+          billId: updatedOrder.id,
         });
       }
 
-      // Remove paid orders from the active view, otherwise update in place
-      setTables((prev) =>
-        sortTables(
-          prev.map((t) => {
-            // Clear source table if this order moved to a different table.
-            if (
-              previousTableId &&
-              previousTableId !== updatedOrder.table_id &&
-              t.id === previousTableId
-            ) {
-              return { ...t, active_order: null };
-            }
-
-            if (t.id !== updatedOrder.table_id) return t;
-            return {
-              ...t,
-              // paid or written off (a reset, a walkout, an empty tab): the table is free again
-              active_order:
-                updatedOrder.payment_status !== "pending"
-                  ? null
-                  : updatedOrder,
-            };
-          }),
-        ),
-      );
+      // A paid or written-off bill leaves the screen, a moved bill goes to its new table, any other change updates the
+      // bill in place. Other bills at the same table are left as they are.
+      setTables((prev) => sortTables(applyOrderChange(prev, updatedOrder)));
     },
     [role, pushNotification],
   );
@@ -695,6 +657,7 @@ export default function OrderClient({
               tableId={activePanel.tableId}
               tableNumber={activePanel.tableNumber}
               existingOrder={activePanel.existingOrder}
+              newBill={activePanel.newBill}
               canEditMenu={role === "restaurant-owner"}
               onBack={() => setActivePanel(null)}
               onOrderPlaced={handleOrderPlaced}
@@ -724,8 +687,8 @@ export default function OrderClient({
                   tables={shownTables}
                   allTables={tables}
                   role={role}
-                  onAddOrder={(tableId, tableNumber) =>
-                    setActivePanel({ mode: "add", tableId, tableNumber })
+                  onAddOrder={(tableId, tableNumber, newBill) =>
+                    setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
                   }
                   onEditOrder={(tableId, tableNumber, order) =>
                     setActivePanel({
@@ -756,8 +719,8 @@ export default function OrderClient({
                   serveList={showServeList}
                   hasAside={!activePanel && view === "tables" && showAside}
                   onOpenTableChange={setOpenTableId}
-                  onAddOrder={(tableId, tableNumber) =>
-                    setActivePanel({ mode: "add", tableId, tableNumber })
+                  onAddOrder={(tableId, tableNumber, newBill) =>
+                    setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
                   }
                   onEditOrder={(tableId, tableNumber, order) =>
                     setActivePanel({

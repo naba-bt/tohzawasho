@@ -7,6 +7,7 @@ import { Check, X } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { DishImage } from "./DishCard";
+import KindIcon from "./KindIcon";
 import { sheetHandleClass, useDragToClose } from "./useDragToClose";
 
 export interface CategoryEntry {
@@ -98,6 +99,7 @@ export default function CategorySheet({
                         : "border-transparent text-stone-400",
                     )}
                   >
+                    <KindIcon kind={value} className="size-4 shrink-0" />
                     {label}
                     <span className="text-xs font-medium tabular-nums text-stone-400">
                       {n}

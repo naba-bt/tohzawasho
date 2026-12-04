@@ -1,3 +1,4 @@
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 import type { LoadedAnalytics, DateRange, TimePeriod } from "./types";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -18,6 +19,13 @@ export function formatCurrency(amount: number): string {
 
 export function formatWholeNumber(value: number): string {
   return new Intl.NumberFormat("en-IN", { maximumFractionDigits: 0 }).format(Math.round(value));
+}
+
+/** A moment as the restaurant's calendar day: "3 Dec 2026". */
+export function formatCalendarDay(iso: string): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: APP_TIME_ZONE, day: "numeric", month: "short", year: "numeric" }).format(
+    new Date(iso),
+  );
 }
 
 export function formatHour12(hour: number): string {

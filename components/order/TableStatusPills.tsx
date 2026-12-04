@@ -1,6 +1,7 @@
 import type { OrderItemDetail } from "@/lib/types/order";
 import { statusPills } from "@/lib/utils/table-status";
 import { cn } from "@/lib/utils";
+import { billClock } from "@/lib/utils/table-bills";
 
 // One soft chip per state, from the status colours in tailwind.config.ts. Preparing is the brand copper.
 const TONE = {
@@ -12,17 +13,22 @@ const TONE = {
 } as const;
 
 // What needs doing at this table, in a line of coloured pills ("2 ready to serve", "1 preparing", ...).
+// `since` is when the bill began (its first dish): said at the end of the line as "since 1:24 pm", so two groups'
+// bills at one table can be told apart (plan next-party D29). `plain`: a quiet line of dots and words, for a card that
+// already has a lot on it.
 export default function TableStatusPills({
   items,
   className,
+  since,
   plain = false,
 }: {
   items: OrderItemDetail[];
   className?: string;
-  /** A quiet line of dots and words, for a card that already has a lot on it. */
+  since?: string | null;
   plain?: boolean;
 }) {
   const pills = statusPills(items);
+  const clock = billClock(since);
   if (pills.length === 0) return null;
   if (plain) {
     return (
@@ -50,6 +56,7 @@ export default function TableStatusPills({
           {p.text}
         </span>
       ))}
+      {clock && <span className="ml-auto self-center text-xs text-muted-foreground">since {clock}</span>}
     </div>
   );
 }

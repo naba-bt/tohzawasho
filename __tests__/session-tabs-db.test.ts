@@ -443,13 +443,17 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect((await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Next" })).ok).toBe(true);
       });
 
-      it("also wipes a tab with no live session over it, a served line included", async () => {
+      // Plan next-party 6.1: a Reset wipes THE GROUP's bill only. With no group live at the table there is no group's
+      // bill, so nothing is wiped: once a table can hold a paying group (PR 5), "the table's bill" may be theirs. A bill
+      // nobody is ordering over is written off on its own card (Orders -> Tables, Write off). The owner's screen only
+      // offers Reset on a live group's card, so this is a server rule, not a screen change.
+      it("leaves a bill with no live session over it alone (it is written off on its own card)", async () => {
         const { orderId } = await openTable();
         await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
         await setDish(orderId, "served");
         await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
-        expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset_served" }]);
-        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
+        expect((await lineStates(orderId)).map((l) => l.status)).toEqual(["served"]);
+        expect(await order(orderId)).toMatchObject({ payment_status: "pending" });
       });
 
       // #100 (F15): the wipe leaves the order at Nu. 0, so what was thrown away is recorded with who and why.
@@ -588,7 +592,9 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect(await namesLeft()).toBe(0);
       });
 
-      it("a draft someone started at the target table is closed, since the tab arrives there", async () => {
+      // Migration 044 (next-party PR 5): the target may have groups of its own, so a bill that arrives closes none of
+      // them. A group starting there stays, beside the moved group.
+      it("a draft someone started at the target table stays: the tab's group arrives beside it", async () => {
         const { orderId } = await openTable();
         const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T2, nickname: "Stranger" });
         if (!stranger.ok) throw new Error("draft");
@@ -596,9 +602,9 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const rows = (await db.query(`SELECT table_id, status, close_reason FROM public.table_sessions ORDER BY created_at`)).rows;
         expect(rows).toEqual([
           { table_id: T2, status: "open", close_reason: null },
-          { table_id: T2, status: "closed", close_reason: "owner_reset" },
+          { table_id: T2, status: "draft", close_reason: null },
         ]);
-        expect(await sessions.readMemberView(stranger.token)).toEqual({ state: "none" });
+        expect((await sessions.readMemberView(stranger.token)).state).not.toBe("none");
       });
     });
 
@@ -761,7 +767,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const { orderId } = await openTable();
         await idle();
         const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
-        const parked = parkedClient("SELECT table_id FROM public.table_sessions");
+        const parked = parkedClient("SELECT table_id, order_id FROM public.table_sessions");
         await parked.client.connect();
         let payer: pg.Client | undefined;
         try {

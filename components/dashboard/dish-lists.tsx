@@ -1,8 +1,10 @@
 import { ChevronDown, TrendingDown, TrendingUp } from "lucide-react";
+import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DISH_RANKING_SIZE } from "@/lib/analytics/dish-ranking";
-import type { MenuItemAnalytics } from "@/lib/types/order";
-import { formatCurrency } from "./format";
+import type { DashboardMenuItems, MenuItemAnalytics } from "@/lib/types/order";
+import { formatCalendarDay, formatCurrency } from "./format";
+import { SegmentedControl } from "./segmented-control";
 
 function Empty({ children }: { children: string }) {
   return <p className="py-2 text-sm text-muted-foreground">{children}</p>;
@@ -26,26 +28,59 @@ function RankedList({ dishes }: { dishes: MenuItemAnalytics[] }) {
   );
 }
 
-export function BestSellersCard({ dishes, isToday }: { dishes: MenuItemAnalytics[]; isToday: boolean }) {
-  const sold = dishes.filter((d) => d.total_quantity_sold > 0);
+type KindFilter = "all" | "food" | "drink";
+
+const KIND_OPTIONS: readonly { value: KindFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "food", label: "Food" },
+  { value: "drink", label: "Drinks" },
+];
+
+// All, Food and Drinks arrive together in every response, so the choice is only a view of what is loaded: it
+// survives a change of dates and a live refresh, and a quick switch can never show a late answer.
+export function BestSellersCard({ menuItems, isToday }: { menuItems: DashboardMenuItems; isToday: boolean }) {
+  const [kind, setKind] = useState<KindFilter>("all");
+  const lists: Record<KindFilter, MenuItemAnalytics[]> = {
+    all: menuItems.best_sellers,
+    food: menuItems.best_sellers_food,
+    drink: menuItems.best_sellers_drink,
+  };
+  const sold = lists[kind].filter((d) => d.total_quantity_sold > 0);
+  const { since, covers_period: covers } = menuItems.kind_record;
+  const noun = kind === "food" ? "food" : "drinks";
+
+  // Food and Drinks count only lines that recorded their kind when they were placed. Earlier sales are under All,
+  // and the card says from when Food and Drinks start so an empty list is never read as "none sold".
+  const sinceNote = since
+    ? `Food and Drinks include sales from ${formatCalendarDay(since)}. Earlier sales are in All.`
+    : "Food and Drinks count only orders placed from now on. Earlier sales are in All.";
+  const emptyText =
+    kind === "all"
+      ? isToday
+        ? "No orders yet today. Orders appear here as tables order."
+        : "No dishes were sold in this period."
+      : covers
+        ? isToday
+          ? `No ${noun} sold yet today.`
+          : `No ${noun} sold in this period.`
+        : since
+          ? `No ${noun} recorded in this period. ${sinceNote}`
+          : sinceNote;
+
   return (
     <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-          <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
-          Best sellers
-        </CardTitle>
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
+            <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
+            Best sellers
+          </CardTitle>
+          <SegmentedControl label="Best sellers: show" options={KIND_OPTIONS} value={kind} onChange={setKind} />
+        </div>
       </CardHeader>
-      <CardContent>
-        {sold.length === 0 ? (
-          <Empty>
-            {isToday
-              ? "No orders yet today. Orders appear here as tables order."
-              : "No dishes were sold in this period."}
-          </Empty>
-        ) : (
-          <RankedList dishes={sold} />
-        )}
+      <CardContent className="space-y-3">
+        {sold.length === 0 ? <Empty>{emptyText}</Empty> : <RankedList dishes={sold} />}
+        {kind !== "all" && sold.length > 0 && !covers && <p className="text-xs text-muted-foreground">{sinceNote}</p>}
       </CardContent>
     </Card>
   );

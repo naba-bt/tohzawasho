@@ -23,6 +23,8 @@ interface OrderSummaryProps {
   /** The table's number, for the write-off question ("Write off Table 4's bill?"). */
   tableNumber?: string;
   onEdit: () => void;
+  /** Another group sat down at this table: a new order on a bill of its own (plan next-party 3.4, D30). */
+  onNewGroup?: () => void;
   /** The bill left the table: paid, or written off. The list is read again. */
   onPaid: () => void;
 }
@@ -32,6 +34,7 @@ export default function OrderSummary({
   role,
   tableNumber,
   onEdit,
+  onNewGroup,
   onPaid,
 }: OrderSummaryProps) {
   const router = useRouter();
@@ -261,6 +264,15 @@ export default function OrderSummary({
               {unservedCount} item{unservedCount !== 1 ? "s" : ""} not served yet
             </p>
           )}
+          {onNewGroup && (
+            <button
+              type="button"
+              onClick={onNewGroup}
+              className="mt-2 block w-full py-2 text-center text-sm font-medium text-primary-ink underline-offset-2 hover:underline"
+            >
+              A new group: new bill
+            </button>
+          )}
           {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
           {isOwner && (
             <button
@@ -277,7 +289,6 @@ export default function OrderSummary({
 
       {writingOff && (
         <WriteOffDialog
-          mode="bill"
           tableNumber={tableNumber ?? ""}
           tab={{
             total: order.total,

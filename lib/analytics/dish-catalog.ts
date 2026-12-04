@@ -18,3 +18,16 @@ export async function readMenuDishes(businessId: string): Promise<MenuDish[]> {
   );
   return rows;
 }
+
+/**
+ * When the first order line with a recorded kind (food or drink) was placed, as an ISO time, or null when there is
+ * none yet. Lines placed before that carry no kind, so Food and Drinks cannot count them (migration 042's partial
+ * index makes this an index probe). The pool hands timestamps back as ISO strings.
+ */
+export async function readKindSince(businessId: string): Promise<string | null> {
+  const { rows } = await pool.query<{ since: string | null }>(
+    `SELECT min(placed_at) AS since FROM public.order_items WHERE business_id = $1 AND kind_at_order IS NOT NULL`,
+    [businessId],
+  );
+  return rows[0]?.since ?? null;
+}

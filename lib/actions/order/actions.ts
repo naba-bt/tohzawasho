@@ -31,6 +31,10 @@ import {
   type NewLine,
 } from "@/lib/orders/service";
 import { randomUUID } from "node:crypto";
+import { readBillSince } from "@/lib/orders/bill-since";
+import { pool } from "@/lib/db";
+import { billMoveBlocked } from "@/lib/sessions/next-group";
+import { byBillAge } from "@/lib/utils/table-bills";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -233,15 +237,18 @@ export async function getTablesWithOrderStatus(): Promise<{
             .in("table_id", tableIds);
           if (ordersError) throw ordersError;
           activeOrders = (orders || []) as Order[];
+          // each bill's "since" time, for the card's label (plan next-party 3.1, D29)
+          const since = await readBillSince(businessId, activeOrders.map((o) => o.id));
+          activeOrders = activeOrders.map((o) => ({ ...o, since: since.get(o.id) ?? null }));
         }
 
-        const tablesWithOrders: TableWithOrder[] = (tables || []).map(
-          (table) => ({
-            ...table,
-            active_order:
-              activeOrders.find((o) => o.table_id === table.id) ?? null,
-          }),
-        );
+        // Every unpaid bill per table, oldest first (plan next-party 6.1): `active_order` is the oldest, so a table
+        // with two bills never shows whichever one the database happened to return first.
+        const byAge = byBillAge;
+        const tablesWithOrders: TableWithOrder[] = (tables || []).map((table) => {
+          const bills = activeOrders.filter((o) => o.table_id === table.id).sort(byAge);
+          return { ...table, active_orders: bills, active_order: bills[0] ?? null };
+        });
 
         // Sort: occupied tables first (oldest order first), then empty tables by table_number
         tablesWithOrders.sort((a, b) => {
@@ -346,39 +353,6 @@ export async function getOrder(orderId: string): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// Get active order for a specific table
-// ---------------------------------------------------------------------------
-
-export async function getActiveOrderForTable(tableId: string): Promise<{
-  success: boolean;
-  order?: Order | null;
-  error?: string;
-}> {
-  try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
-
-    const supabase = await createSupabaseServerClient();
-    const { data: order, error } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("business_id", businessId)
-      .eq("table_id", tableId)
-      .eq("payment_status", "pending")
-      .maybeSingle();
-
-    if (error) throw error;
-    return { success: true, order: order as Order | null };
-  } catch (error) {
-    console.error("Error fetching active order for table:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch order",
-    };
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Create a new order
 // ---------------------------------------------------------------------------
 
@@ -442,17 +416,24 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (tableError || !tableData)
       return { success: false, error: "Invalid table" };
 
-    const { data: existingOrder } = await supabase
-      .from("orders")
-      .select("id")
-      .eq("table_id", data.table_id)
-      .eq("payment_status", "pending")
-      .maybeSingle();
-    if (existingOrder) {
-      return {
-        success: false,
-        error: "This table already has an active order. Use edit instead.",
-      };
+    // Any unpaid bill at the table, however many (plan next-party 6.1): with two, a "single row" read errors, and an
+    // ignored error read as "no bill". A table that has one is edited instead, unless the order is for a group of its own
+    // ("A new group: new bill", D30, `new_bill`). The service checks again under the table's lock.
+    if (data.new_bill !== true) {
+      const { data: existingOrders, error: existingError } = await supabase
+        .from("orders")
+        .select("id")
+        .eq("business_id", businessId)
+        .eq("table_id", data.table_id)
+        .eq("payment_status", "pending")
+        .limit(1);
+      if (existingError) throw existingError;
+      if (existingOrders && existingOrders.length > 0) {
+        return {
+          success: false,
+          error: "This table already has an active order. Use edit instead.",
+        };
+      }
     }
 
     const built = await buildOrderItems(supabase, businessId, data.items);
@@ -473,6 +454,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       gstRate: rates.gstRate,
       serviceChargeRate: rates.serviceChargeRate,
       clientRequestId,
+      newBill: data.new_bill === true,
     });
     if (!placed.ok) return { success: false, error: placed.error };
     const order = placed.order;
@@ -659,7 +641,7 @@ export async function switchOrderTable(
 
     const { data: targetTable, error: tableError } = await supabase
       .from("restaurant_tables")
-      .select("id, is_active")
+      .select("id, is_active, table_number")
       .eq("id", targetTableId)
       .eq("business_id", businessId)
       .single();
@@ -672,20 +654,12 @@ export async function switchOrderTable(
       return { success: false, error: "Target table is inactive" };
     }
 
-    const { data: targetActiveOrder } = await supabase
-      .from("orders")
-      .select("id")
-      .eq("business_id", businessId)
-      .eq("table_id", targetTableId)
-      .eq("payment_status", "pending")
-      .maybeSingle();
-
-    if (targetActiveOrder) {
-      return {
-        success: false,
-        error: "Target table is already occupied",
-      };
-    }
+    // A bill may move to a table that already has bills (plan next-party 3.4): the bill's own group moves with it, and
+    // nothing else at the target is touched. It is refused, in plain words, only when the bill's group is ORDERING by
+    // phone and the target already has a group ordering (migration 044 allows one ordering group per table; the update
+    // below would fail on that and is caught the same way).
+    const groupOrdering = `Table ${targetTable.table_number} has a group ordering from their phones. Move this bill after one of the groups has finished.`;
+    if (await billMoveBlocked(pool, businessId, orderId, targetTableId)) return { success: false, error: groupOrdering };
 
     const { data: updatedOrder, error: updateError } = await supabase
       .from("orders")
@@ -700,12 +674,9 @@ export async function switchOrderTable(
       .single();
 
     if (updateError) {
-      // Unique index violations (if present) are surfaced as a graceful conflict.
+      // A group ordering at the target at this very moment (the unique index of migration 044) is the same answer.
       if (updateError.code === "23505") {
-        return {
-          success: false,
-          error: "Target table is already occupied",
-        };
+        return { success: false, error: groupOrdering };
       }
       throw updateError;
     }

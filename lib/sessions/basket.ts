@@ -4,7 +4,7 @@
 
 import { pool, withTransaction } from "@/lib/db";
 import { ratesFor, type Rates } from "@/lib/sessions/rates";
-import { resolveMember, audit, type Db } from "@/lib/sessions/service";
+import { resolveMember, audit, groupBill, type Db } from "@/lib/sessions/service";
 
 export const MAX_ROWS_IN_LIST = 30;
 export const MAX_QUANTITY = 20;
@@ -212,7 +212,8 @@ export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate:
 // Our order as a member sees it (unsent rows only). Prices come from the menu now, so a price change
 // shows before sending. Nothing for a browser that is not admitted.
 export async function readBasket(cookieToken: string | undefined): Promise<BasketView | null> {
-  const member = await withTransaction((db) => resolveMember(db, cookieToken));
+  // a paying group (settling, PR 5) may still read its list
+  const member = await withTransaction((db) => resolveMember(db, cookieToken, { settling: "read" }));
   if (!member) return null;
   const { rows } = await pool.query<{
     id: string; version: number; menu_item_id: string; size_id: string; item_name: string; size_name: string;
@@ -232,9 +233,10 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       ORDER BY b.created_at, b.id`,
     [member.session.id],
   );
-  // The same rates a send uses (not the restaurant's current ones when the table has a running tab), so the total shown
-  // here is the amount the tab grows by.
-  const rates = await ratesFor(pool, member.session.businessId, member.session.tableId);
+  // The same rates a send uses (its own bill's, not the restaurant's current ones, when the group's bill is running),
+  // so the total shown here is the amount the bill grows by.
+  const bill = await groupBill(pool, member.session);
+  const rates = await ratesFor(pool, member.session.businessId, bill === "unknown" ? null : bill);
   const subtotal = rows.reduce((sum, r) => sum + Number(r.unit_price) * r.quantity, 0);
   const locked = member.session.status === "awaiting_staff";
   return {

@@ -22,13 +22,15 @@ import {
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { statusCounts } from "@/lib/utils/table-status";
+import { billsOf, tableCards } from "@/lib/utils/table-bills";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
   /** Every table, for the empty ones an order can move to when a filter hides some. Defaults to `tables`. */
   allTables?: TableWithOrder[];
   role: OrderRole;
-  onAddOrder: (tableId: string, tableNumber: string) => void;
+  onAddOrder: (tableId: string, tableNumber: string, newBill?: boolean) => void;
+
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
@@ -47,14 +49,16 @@ export default function TableAccordionList({
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
     currentTableNumber: string;
-    availableTables: Array<{ id: string; table_number: string }>;
+    availableTables: Array<{ id: string; table_number: string; hasBill?: boolean }>;
   } | null>(null);
 
-  // Auto-collapse a table that just had its order cleared (e.g. after payment)
+  // One card per bill (plan next-party 3.4); a table with no bill is one card of its own.
+  const cards = tableCards(tables);
+
+  // Auto-collapse a card whose bill is gone (e.g. after payment)
   useEffect(() => {
     if (!openTable) return;
-    const t = tables.find((t) => t.id === openTable);
-    if (t && !t.active_order) setOpenTable(undefined);
+    if (!tableCards(tables).some((c) => c.key === openTable)) setOpenTable(undefined);
   }, [tables, openTable]);
 
   if (tables.length === 0) {
@@ -88,18 +92,20 @@ export default function TableAccordionList({
       }}
       className="space-y-3"
     >
-        {tables.map((table) => {
-        const hasOrder = !!table.active_order;
+        {cards.map(({ key, table, bill }) => {
+        const hasOrder = !!bill;
         // something ready to serve: the card is outlined in green so it is seen at a glance
-        const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
+        const hasReady = hasOrder && statusCounts(bill!.items).ready > 0;
         const availableTargetTables = allTables
-          .filter((t) => !t.active_order && t.id !== table.id)
-          .map((t) => ({ id: t.id, table_number: t.table_number }));
+          .filter((t) => t.id !== table.id)
+          .map((t) => ({ id: t.id, table_number: t.table_number, hasBill: billsOf(t).length > 0 }))
+          .sort((a, b) => Number(a.hasBill) - Number(b.hasBill));
+
 
         return (
           <AccordionItem
-            key={table.id}
-            value={table.id}
+            key={key}
+            value={key}
             className={cn(
               "border rounded-xl overflow-hidden transition-shadow",
               hasOrder && "border-primary/40 shadow-sm",
@@ -141,7 +147,7 @@ export default function TableAccordionList({
                           e.stopPropagation();
                           if (availableTargetTables.length === 0) return;
                           setSwitchDialog({
-                            orderId: table.active_order!.id,
+                            orderId: bill!.id,
                             currentTableNumber: table.table_number,
                             availableTables: availableTargetTables,
                           });
@@ -152,7 +158,7 @@ export default function TableAccordionList({
                           e.stopPropagation();
                           if (availableTargetTables.length === 0) return;
                           setSwitchDialog({
-                            orderId: table.active_order!.id,
+                            orderId: bill!.id,
                             currentTableNumber: table.table_number,
                             availableTables: availableTargetTables,
                           });
@@ -174,7 +180,7 @@ export default function TableAccordionList({
                   {hasOrder ? (
                     !isStationRole(role) && (
                       <span className="text-sm font-semibold tabular-nums">
-                        Nu. {table.active_order!.total.toFixed(2)}
+                        Nu. {bill!.total.toFixed(2)}
                       </span>
                     )
                   ) : (
@@ -183,25 +189,27 @@ export default function TableAccordionList({
                 </div>
                 {/* What needs doing at this table */}
                 {hasOrder && (
-                  <TableStatusPills items={table.active_order!.items} className="basis-full pl-[22px]" />
+                  <TableStatusPills items={bill!.items} since={bill!.since} className="basis-full pl-[22px]" />
                 )}
               </div>
             </AccordionTrigger>
 
             <AccordionContent>
+
               {hasOrder ? (
                 /* ── Order summary view ── */
                 <OrderSummary
-                  order={table.active_order!}
+                  order={bill!}
                   role={role}
                   tableNumber={table.table_number}
                   onEdit={() =>
                     onEditOrder(
                       table.id,
                       table.table_number,
-                      table.active_order!,
+                      bill!,
                     )
                   }
+                  onNewGroup={() => onAddOrder(table.id, table.table_number, true)}
                   onPaid={onTablePaid}
                 />
               ) : (

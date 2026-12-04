@@ -138,7 +138,8 @@ step fails, note what you saw and the time, and do not switch a feature on for r
     either;
   - leave a call unanswered for 20 minutes: the phone's button says **No answer yet**, and its popup says "Nobody has answered yet. Call again, or wave to the
     staff." with **Call again**;
-  - a table with an order and an open call: **Cancel and write off unpaid bill** on the Requests tab ends the call too.
+  - a table with an order nobody has started and an open call: **Cancel order** on the Requests tab closes the table and
+    ends the call too.
 - *Money, bills, receipts, analytics:* take a payment, open Transactions and the receipt, and check the analytics
   dashboard counts only the real payment.
 - *Anything about the idle lock or sessions:* leave a table idle past the limit (set *session idle minutes* low in the
@@ -146,7 +147,7 @@ step fails, note what you saw and the time, and do not switch a feature on for r
 
 ## Keeping it tidy
 
-- Close the tables when you finish (the Tables screen, *Close*).
+- Close the tables when you finish (the Requests tab, *Stop phone orders*, or *Cancel order*).
 - The test restaurant's payments are real rows for it alone. They do not affect any other restaurant's reports.
 - If its data gets messy, run the seed script again (it adds what is missing), or archive tables from the Tables screen.
 - If a login is ever lost, reset the password the normal way (the *Forgot password* link); do not edit the database.

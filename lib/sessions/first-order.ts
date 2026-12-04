@@ -16,7 +16,8 @@ import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
 import type { Rates } from "@/lib/sessions/rates";
-import { audit, BILL_DISHES_SQL, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, returnFirstOrderToDraft, settleSession } from "@/lib/sessions/service";
+import { audit, BILL_DISHES_SQL, customerOrderingOn, groupBill, lockSessionOrderFirst, lockTableOrders, resolveMember, returnFirstOrderToDraft, settleSession } from "@/lib/sessions/service";
+import { settleGroup } from "@/lib/sessions/next-group";
 
 export type BadLine = { rowId: string; reason: "unavailable" };
 
@@ -124,9 +125,12 @@ export async function sendFirstOrder(input: {
     }
     if (bad.length > 0) return { ok: false, reason: "bad_lines", badLines: bad };
 
+    // Quoted at the rates of the group's own bill (groupBill): a group whose first order is not accepted has none yet, so
+    // the restaurant's. Never "the table's unpaid bill", which may be another group's (plan next-party 6.1).
+    const bill = await groupBill(db, member.session);
     const moved = await quoteChange(db, {
       businessId: member.session.businessId,
-      tableId: member.session.tableId,
+      orderId: bill === "unknown" ? null : bill,
       rows: input.rows.map((r) => byId.get(r.id)!),
       reviewed: input.rows as ReviewedRow[],
       reviewedRates: input.rates,
@@ -177,28 +181,60 @@ export type FirstOrderCard = {
   expires_at: string;
   lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number }>;
   total: number;
-  // an unpaid tab already on this table: Accept needs the owner's choice to continue it
+  /**
+   * The unpaid bills already at this table, oldest first (plan next-party 6.1, 6.3). Accept over one needs the owner's
+   * choice, and the answer names the bill it is about (`orderId`), so it can never land on another one. A table can hold
+   * several since migration 044 (PR 5).
+   */
+  unpaid_bills: UnpaidBill[];
+  /** The oldest unpaid bill's total, or null. Kept for an owner screen of the previous build; read `unpaid_bills`. */
   unpaid_tab_total: number | null;
-  // What Accept costs if the owner continues that tab: its dishes are billed at the TAB's own rates, which
-  // can differ from `total` (the restaurant's current rates, what a fresh order or a write-off would use).
-  // Null when there is no unpaid tab. The total the owner sends back with Accept is the one for their choice.
+  /** What Accept costs if added to the oldest bill, or null. Kept like `unpaid_tab_total`. */
   total_if_continued: number | null;
+};
+
+export type UnpaidBill = {
+  order_id: string;
+  /** When its first dish was placed. */
+  since: string | null;
+  total: number;
+  // What Accept costs if the owner adds this order to that bill: the dishes are billed at the BILL's own rates, which
+  // can differ from the card's `total` (the restaurant's current rates, what a new bill or a write-off would use).
+  total_if_continued: number;
+  /**
+   * The group that holds this bill by phone, if any (plan next-party 3.3): an ordering group (D25: Accept starts a new
+   * bill and that group stops ordering and pays its own) or one already paying. Null for a bill a waiter took (D26: the
+   * owner is asked whether it is the same group). The group's captain's name, when it may be shown, is in
+   * readOwnerPeople under this session id.
+   */
+  group: { session_id: string; status: "open" | "settling" } | null;
 };
 
 export async function listFirstOrderCards(businessId: string): Promise<FirstOrderCard[]> {
   const requests = await pool.query<{
     request_id: string; table_id: string; table_number: string; asked_at: string; expires_at: string;
-    submission_id: string; unpaid_tab_total: number | null; gst_rate: number; service_charge_rate: number;
-    tab_gst_rate: number | null; tab_service_charge_rate: number | null;
+    submission_id: string; gst_rate: number; service_charge_rate: number;
+    bills: Array<{
+      order_id: string; since: string | null; total: number; gst_rate: number; service_charge_rate: number;
+      group_session_id: string | null; group_status: "open" | "settling" | null;
+    }>;
   }>(
+    // Every unpaid bill at the table the group is at now, as one list. Scalar subqueries "the table's bill" would make
+    // Postgres fail, and the whole board with it, the moment a table holds two (plan next-party 6.1).
     `SELECT r.id AS request_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
             r.created_at AS asked_at, r.expires_at, r.submission_id,
-            (SELECT o.total FROM public.orders o
-              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS unpaid_tab_total,
-            (SELECT o.gst_rate FROM public.orders o
-              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS tab_gst_rate,
-            (SELECT o.service_charge_rate FROM public.orders o
-              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS tab_service_charge_rate,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                      'order_id', o.id, 'since', f.since, 'total', o.total,
+                      'gst_rate', o.gst_rate, 'service_charge_rate', o.service_charge_rate,
+                      'group_session_id', g.id, 'group_status', g.status)
+                    ORDER BY f.since NULLS LAST, o.id), '[]'::jsonb)
+               FROM public.orders o
+               LEFT JOIN LATERAL (SELECT min(i.placed_at) AS since FROM public.order_items i
+                                   WHERE i.order_id = o.id AND i.business_id = o.business_id) f ON true
+               LEFT JOIN LATERAL (SELECT gs.id, gs.status FROM public.table_sessions gs
+                                   WHERE gs.order_id = o.id AND gs.business_id = o.business_id AND gs.status IN ('open','settling')
+                                   ORDER BY gs.id LIMIT 1) g ON true
+              WHERE o.business_id = r.business_id AND o.table_id = s.table_id AND o.payment_status = 'pending') AS bills,
             bi.gst_rate, bi.service_charge_rate
        FROM public.table_access_requests r
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status = 'awaiting_staff'
@@ -221,6 +257,13 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
       [r.submission_id],
     );
     const subtotal = lines.rows.reduce((sum, l) => sum + Number(l.unit_price) * l.quantity, 0);
+    const bills: UnpaidBill[] = (r.bills ?? []).map((b) => ({
+      order_id: b.order_id,
+      since: b.since,
+      total: Number(b.total),
+      total_if_continued: totalWithCharges(subtotal, Number(b.gst_rate ?? r.gst_rate), Number(b.service_charge_rate ?? r.service_charge_rate)),
+      group: b.group_session_id && b.group_status ? { session_id: b.group_session_id, status: b.group_status } : null,
+    }));
     cards.push({
       request_id: r.request_id,
       kind: "first_order",
@@ -230,11 +273,9 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
       expires_at: r.expires_at,
       lines: lines.rows.map((l) => ({ ...l, unit_price: Number(l.unit_price) })),
       total: totalWithCharges(subtotal, r.gst_rate, r.service_charge_rate),
-      unpaid_tab_total: r.unpaid_tab_total === null ? null : Number(r.unpaid_tab_total),
-      total_if_continued:
-        r.unpaid_tab_total === null
-          ? null
-          : totalWithCharges(subtotal, Number(r.tab_gst_rate ?? r.gst_rate), Number(r.tab_service_charge_rate ?? r.service_charge_rate)),
+      unpaid_bills: bills,
+      unpaid_tab_total: bills[0]?.total ?? null,
+      total_if_continued: bills[0]?.total_if_continued ?? null,
     });
   }
   return cards;
@@ -250,7 +291,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "withdrawn" | "unpaid_tab" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "withdrawn" | "unpaid_tab" | "table_changed" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -267,8 +308,16 @@ export async function decideFirstOrder(
         // The total the owner saw on the card. Required: Accept refuses if the menu prices have moved
         // since, so the owner never accepts a different total than the one in front of them.
         expectedTotal: number;
-        // Accept over an unpaid tab (plan 7.4) needs the owner's choice: carry on with that tab, or write
-        // it off (it is closed as written_off, "new_party") and start this party on a fresh order.
+        // Accept over an unpaid bill, and the answer NAMES it (plan next-party 6.3):
+        //   new                 (PR 5) a new bill for this group; the bills already at the table stay as they are, and
+        //                       a group still ordering at the table stops ordering and pays its own (D25, D26);
+        //   continue            add this order to that bill (a bill no group holds: D26 "same group");
+        //   write_off_then_new  write off that one bill ("new_party") and start this group on a new bill. Kept for an
+        //                       owner screen of the previous build; this build's card does not offer it.
+        // A kind this build does not know is refused with nothing changed.
+        bill?: { kind: string; orderId?: string };
+        // The answer of an owner screen from before bills were named: accepted only when the table has exactly one
+        // unpaid bill, and then bound to it (6.3 rule 3). Otherwise refused with nothing changed.
         unpaidTab?: "continue" | "write_off";
       }
     | { decision: "decline" | "undo_decline" }
@@ -377,6 +426,44 @@ export async function decideFirstOrder(
       });
     }
     if (unavailable.length > 0) return { ok: false, reason: "dishes_unavailable", unavailable };
+    if (input.decision !== "accept") return { ok: false, reason: "already_answered" };
+
+    // Which bill (plan next-party 6.3). The unpaid bills at the table the group is at now, locked above
+    // (lockSessionOrderFirst). The answer must name one of them; it is never "the table's bill".
+    const tableNow = locked === "gone" ? request.table_id : locked.table_id;
+    type BillRow = { id: string; total: number; gst_rate: number; service_charge_rate: number };
+    const bills = (
+      await db.query<BillRow>(
+        `SELECT id, total, gst_rate, service_charge_rate FROM public.orders
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
+        [input.businessId, tableNow],
+      )
+    ).rows;
+    let choice: { kind: "new" } | { kind: "continue" | "write_off_then_new"; bill: BillRow };
+    if (input.bill?.kind === "new") {
+      choice = { kind: "new" };
+    } else if (input.bill !== undefined) {
+      const named = bills.find((b) => b.id === input.bill?.orderId);
+      const known = input.bill.kind === "continue" || input.bill.kind === "write_off_then_new";
+      if (!known || !named) return { ok: false, reason: "table_changed" };
+      // a bill a group holds by phone is that group's: this group's order is never added to it
+      if (input.bill.kind === "continue") {
+        const held = await db.query(
+          `SELECT 1 FROM public.table_sessions WHERE order_id = $1 AND business_id = $2 AND status IN ('open','settling') LIMIT 1`,
+          [named.id, input.businessId],
+        );
+        if (held.rowCount) return { ok: false, reason: "table_changed" };
+      }
+      choice = { kind: input.bill.kind as "continue" | "write_off_then_new", bill: named };
+    } else if (input.unpaidTab !== undefined) {
+      if (bills.length !== 1) return { ok: false, reason: "table_changed" };
+      choice = { kind: input.unpaidTab === "continue" ? "continue" : "write_off_then_new", bill: bills[0] };
+    } else if (bills.length > 0) {
+      // Accept over an unpaid bill without a choice: the owner is asked (the card shows the choices).
+      return { ok: false, reason: "unpaid_tab", tabTotal: Number(bills[0].total) };
+    } else {
+      choice = { kind: "new" };
+    }
 
     // The rates the lines will be billed at: the open tab's own when the owner continues it (the order bills
     // everything on it at its stored rates), the restaurant's current rates for a fresh order or after a
@@ -385,16 +472,7 @@ export async function decideFirstOrder(
     const restaurantRates = (
       await db.query<Rates>(`SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`, [input.businessId])
     ).rows[0];
-    const tabRates =
-      input.decision === "accept" && input.unpaidTab === "continue"
-        ? (
-            await db.query<Rates>(
-              `SELECT gst_rate, service_charge_rate FROM public.orders
-                WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
-              [input.businessId, request.table_id],
-            )
-          ).rows[0]
-        : undefined;
+    const tabRates: Rates | undefined = choice.kind === "continue" ? choice.bill : undefined;
     const subtotal = lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
     const totalAt = (rates: Rates | undefined) => totalWithCharges(subtotal, Number(rates?.gst_rate ?? 0), Number(rates?.service_charge_rate ?? 0));
     const newTotal = totalAt(tabRates ?? restaurantRates); // what will be billed
@@ -403,33 +481,33 @@ export async function decideFirstOrder(
     // (total_if_continued on the card) and, for callers that send the card's main total, the total at the
     // restaurant's rates, but only if that is not LESS than what will be billed: the owner is never asked
     // to approve a smaller number than the one the customer is charged.
-    if (input.decision !== "accept") return { ok: false, reason: "price_changed", newTotal };
     const confirmed =
       close(newTotal, input.expectedTotal) ||
       (tabRates !== undefined && close(totalAt(restaurantRates), input.expectedTotal) && newTotal <= totalAt(restaurantRates) + 0.005);
     if (!confirmed) return { ok: false, reason: "price_changed", newTotal };
 
-    if (input.unpaidTab === "write_off") {
+    if (choice.kind === "write_off_then_new") {
       await db.query(
-        // What it held is kept on the bill (migration 039): the amount and the dishes. No reason is asked on this card.
+        // ONLY the bill the answer named (6.3 rule 2), never every bill at the table. What it held is kept on the bill
+        // (migration 039): the amount and the dishes. No reason is asked on this card.
         `UPDATE public.orders o
             SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3,
                 write_off_reason = 'new_party', written_off_amount = o.total, write_off_dishes = ${BILL_DISHES_SQL},
                 updated_at = now()
-          WHERE o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'`,
-        [input.businessId, request.table_id, input.userId],
+          WHERE o.id = $4 AND o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'`,
+        [input.businessId, tableNow, input.userId, choice.bill.id],
       );
     }
     const placed = await placeAcceptedCustomerLines(db, {
       businessId: input.businessId,
-      tableId: request.table_id,
+      tableId: tableNow,
       submissionId,
       decidedBy: input.userId,
       lines,
-      continueExistingTab: input.unpaidTab === "continue",
+      billId: choice.kind === "continue" ? choice.bill.id : null,
     });
     if (!placed.ok) {
-      if (placed.code === "unpaid_tab") return { ok: false, reason: "unpaid_tab", tabTotal: placed.tabTotal };
+      if (placed.code === "bill_gone") return { ok: false, reason: "table_changed" };
       return { ok: false, reason: "order_conflict" };
     }
 
@@ -437,6 +515,13 @@ export async function decideFirstOrder(
       `UPDATE public.table_access_requests SET status = 'approved', decided_at = now(), decided_by = $2 WHERE id = $1`,
       [request.id, input.userId],
     );
+    // A group still ORDERING at this table stops ordering and pays its own bill, in this same transaction and before this
+    // group opens (one group ordering per table, migration 044). Its bill and its dishes are untouched.
+    const earlier = await db.query<{ id: string }>(
+      `SELECT id FROM public.table_sessions WHERE table_id = $1 AND business_id = $2 AND status = 'open' AND id <> $3 ORDER BY id FOR UPDATE`,
+      [tableNow, input.businessId, sessionId],
+    );
+    for (const { id } of earlier.rows) await settleGroup(db, id, { userId: input.userId });
     await db.query(
       // order_id: the tab this session sits over, which a later resume is bound to (migration 021)
       `UPDATE public.table_sessions SET status = 'open', first_sent_at = now(), last_activity_at = now(), order_id = $2 WHERE id = $1`,

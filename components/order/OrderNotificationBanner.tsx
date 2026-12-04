@@ -22,6 +22,8 @@ export interface OrderNotification {
   sound?: NotificationSound;
   /** The table_id this notification is tied to (used for per-table badge counts). */
   tableId?: string;
+  /** The bill (the card on the Orders screen) the message is about; the history is kept per bill. */
+  billId?: string;
 }
 
 // ─── Style maps ──────────────────────────────────────────────────────────────

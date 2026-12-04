@@ -14,6 +14,7 @@ export interface OrderItemDetail {
   quantity: number;
   subtotal: number;
   status: ItemStatus; // tracks preparation state
+  kind_at_order?: "food" | "drink"; // the dish's category kind when the line was placed; missing = unknown (older lines)
   preparing_started_at?: string; // timestamp when status changed to "preparing"
   ready_at?: string; // timestamp when status changed to "ready"
   served_at?: string; // timestamp when status changed to "served"
@@ -34,6 +35,8 @@ export interface Order {
   payment_status: "pending" | "completed" | "written_off";
   created_at: string;
   updated_at: string;
+  /** When this bill's first dish was placed (plan next-party 3.1: the "since" time every staff screen shows beside the table). Null until it has a dish. Added on reads and on live updates; not a column. */
+  since?: string | null;
 }
 
 // Table with its active (pending) order if any
@@ -45,7 +48,10 @@ export interface TableWithOrder {
   qr_code_url?: string;
   created_at: string;
   updated_at: string;
+  /** The oldest unpaid bill at the table (kept for the screens of this build; PR 4 shows every bill). */
   active_order?: Order | null;
+  /** Every unpaid bill at the table, oldest first (plan next-party 6.1). One today; two once PR 5 seats a next group. */
+  active_orders?: Order[];
 }
 
 // DTOs for API requests
@@ -58,6 +64,9 @@ export interface CreateOrderDTO {
     note?: string; // optional per-line note, at most 200 characters
   }>;
   special_note?: string;
+  // A bill for a group of its own at a table that already has one (plan next-party 3.4, D30: "A new group: new bill").
+  // Without it, a table that has a bill refuses and the order is edited instead.
+  new_bill?: boolean;
   // One key per place-order press (8 to 64 letters, digits, - or _). A retry with the same key and the
   // same order returns the first result instead of creating a second order.
   client_request_id?: string;
@@ -289,6 +298,25 @@ export interface MenuItemAnalytics {
   total_revenue: number;
   order_count: number;
   average_price: number;
+}
+
+/**
+ * Since when the dish lists can tell food from drinks. A line records its kind when it is placed, so sales from
+ * before that was recorded appear under All only. `since` is the day the first kind was recorded (null: none yet);
+ * `covers_period` is true when the period starts on or after it, so Food and Drinks hold every sale of the period.
+ */
+export interface KindRecord {
+  since: string | null;
+  covers_period: boolean;
+}
+
+/** The dish lists of the dashboard: All (best_sellers), Food and Drinks come together, so switching needs no request. */
+export interface DashboardMenuItems {
+  best_sellers: MenuItemAnalytics[];
+  worst_sellers: MenuItemAnalytics[];
+  best_sellers_food: MenuItemAnalytics[];
+  best_sellers_drink: MenuItemAnalytics[];
+  kind_record: KindRecord;
 }
 
 export interface PeakHoursAnalytics {
