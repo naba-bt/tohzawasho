@@ -87,14 +87,14 @@ export default function OrderItemRow({
             </DialogDescription>
           </DialogHeader>
           <div className="flex gap-3 mt-4">
-            <Button
+            <Button size="touch"
               variant="outline"
               className="flex-1"
               onClick={() => setShowConfirm(false)}
             >
               Cancel
             </Button>
-            <Button
+            <Button size="touch"
               variant="destructive"
               className="flex-1 bg-red-600 hover:bg-red-700 text-white border-0"
               onClick={() => {

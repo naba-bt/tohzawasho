@@ -84,15 +84,15 @@ export default function CancelOrderDialog({
         <p className="mb-4 text-sm text-muted-foreground">{note}</p>
 
         {nothingToCancel ? (
-          <Button ref={keep} className="w-full" onClick={onCancel}>
+          <Button size="touch" ref={keep} className="w-full" onClick={onCancel}>
             OK
           </Button>
         ) : (
           <div className="flex gap-3">
-            <Button ref={keep} variant="outline" className="flex-1" onClick={onCancel}>
+            <Button size="touch" ref={keep} variant="outline" className="flex-1" onClick={onCancel}>
               Keep order
             </Button>
-            <Button className="flex-1 border-0 bg-red-600 text-white hover:bg-red-700" onClick={onConfirm}>
+            <Button size="touch" className="flex-1 border-0 bg-red-600 text-white hover:bg-red-700" onClick={onConfirm}>
               {started > 0 ? `Cancel ${dishes(notStarted)}` : "Cancel order"}
             </Button>
           </div>

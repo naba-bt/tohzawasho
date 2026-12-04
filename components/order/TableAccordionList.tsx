@@ -259,7 +259,7 @@ export default function TableAccordionList({
                 /* ── Empty table: show Add Order only for non-kitchen ── */
                 <div className="flex gap-3 pt-1">
                   {!isStationRole(role) ? (
-                    <Button
+                    <Button size="touch"
                       variant="outline"
                       className="w-full border-primary text-primary-ink"
                       onClick={() => onAddOrder(table.id, table.table_number)}

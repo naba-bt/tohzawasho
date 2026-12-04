@@ -104,14 +104,14 @@ export default function SwitchTableDialog({
         )}
 
         <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
-          <Button
+          <Button size="touch"
             variant="outline"
             onClick={() => onOpenChange(false)}
             disabled={isPending}
           >
             Cancel
           </Button>
-          <Button
+          <Button size="touch"
             onClick={handleConfirm}
             disabled={isPending || !selectedTableId || availableTables.length === 0}
           >
