@@ -14,6 +14,7 @@ export interface OrderItemDetail {
   quantity: number;
   subtotal: number;
   status: ItemStatus; // tracks preparation state
+  kind_at_order?: "food" | "drink"; // the dish's category kind when the line was placed; missing = unknown (older lines)
   preparing_started_at?: string; // timestamp when status changed to "preparing"
   ready_at?: string; // timestamp when status changed to "ready"
   served_at?: string; // timestamp when status changed to "served"
@@ -297,6 +298,25 @@ export interface MenuItemAnalytics {
   total_revenue: number;
   order_count: number;
   average_price: number;
+}
+
+/**
+ * Since when the dish lists can tell food from drinks. A line records its kind when it is placed, so sales from
+ * before that was recorded appear under All only. `since` is the day the first kind was recorded (null: none yet);
+ * `covers_period` is true when the period starts on or after it, so Food and Drinks hold every sale of the period.
+ */
+export interface KindRecord {
+  since: string | null;
+  covers_period: boolean;
+}
+
+/** The dish lists of the dashboard: All (best_sellers), Food and Drinks come together, so switching needs no request. */
+export interface DashboardMenuItems {
+  best_sellers: MenuItemAnalytics[];
+  worst_sellers: MenuItemAnalytics[];
+  best_sellers_food: MenuItemAnalytics[];
+  best_sellers_drink: MenuItemAnalytics[];
+  kind_record: KindRecord;
 }
 
 export interface PeakHoursAnalytics {

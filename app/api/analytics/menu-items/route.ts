@@ -43,6 +43,9 @@ export async function GET(request: NextRequest) {
       success: true,
       best_sellers: result.best_sellers,
       worst_sellers: result.worst_sellers,
+      best_sellers_food: result.best_sellers_food,
+      best_sellers_drink: result.best_sellers_drink,
+      kind_record: result.kind_record,
     });
   } catch (error) {
     console.error("Menu items analytics GET error:", error);
