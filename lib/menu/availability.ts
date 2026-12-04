@@ -44,6 +44,35 @@ export async function getOrderingState(businessId: string): Promise<OrderingStat
   return lookup();
 }
 
+// How long "this restaurant exists" is remembered. A restaurant is not deleted in normal use, so this can be long; an
+// answer for one that was is only an empty sold-out list.
+const KNOWN_RESTAURANT_CACHE_SECONDS = 3600;
+const UNKNOWN_RESTAURANT = "unknown restaurant";
+
+/**
+ * Whether a restaurant with this id exists, for the public endpoints that take a restaurant id rather than a table
+ * token (app/api/r/[businessId]/availability). Only a yes is remembered: a no is thrown out of the cached function,
+ * so an id that does not exist costs one small lookup and leaves nothing in the cache (and the sold-out list is never
+ * read or cached for it).
+ */
+export async function isKnownRestaurant(businessId: string): Promise<boolean> {
+  const lookup = unstable_cache(
+    async () => {
+      const { rows } = await pool.query(`SELECT 1 FROM public.business_information WHERE id = $1`, [businessId]);
+      if (rows.length === 0) throw new Error(UNKNOWN_RESTAURANT);
+      return true;
+    },
+    ["known-restaurant", businessId],
+    { revalidate: KNOWN_RESTAURANT_CACHE_SECONDS },
+  );
+  try {
+    return await lookup();
+  } catch (error) {
+    if (error instanceof Error && error.message === UNKNOWN_RESTAURANT) return false;
+    throw error;
+  }
+}
+
 /** Ids of the restaurant's menu items guests cannot order: sold out, or hidden. A cached menu page that still lists a
  *  dish the owner has since hidden shows it as sold out until it refreshes. */
 export async function getSoldOutItemIds(businessId: string): Promise<string[]> {

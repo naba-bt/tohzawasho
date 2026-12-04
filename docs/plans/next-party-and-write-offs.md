@@ -357,6 +357,7 @@ The other cards use the names too:
 | `paid` (the bill was paid) | **Yes** | The normal end |
 | `unpaid_walkout` (the bill was written off) | **Yes** | The owner cleared the bill |
 | `owner_reset` (Cancel and write off) | **Yes** | The owner ended the table |
+| `owner_closed` (the owner's Close) | **Yes** | It signs every phone out of the table (added while building PR 7: the owner's Close is still there until PR 5) |
 | `table_replaced` (QR replaced or table archived) | **Yes** | The old link no longer belongs to a table |
 | `nobody_there` | **Yes** | Nobody was there |
 | `idle` | **No** | The group may still be sitting there and can ask to continue the tab for 6 hours (resume, plan 7.4) |
@@ -383,8 +384,8 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 **The restaurant's menu** (`/menu/<restaurant>`, new; `/menu/*` is already a public route in `proxy.ts`):
 - The same menu screen as a table, built from the same component the owner's preview already uses without a table (`app/menu-preview/page.tsx` renders `CustomerMenuClient` with no token).
 - **No table**: no table number in the header, no Add to order, no shared list, no Call waiter, no join or name screens.
-- Sold-out labels as on a table (a no-store read by restaurant instead of by table).
-- After a visit ended, a quiet line at the top, until it is closed: "To order again, scan the QR code on your table."
+- Sold-out labels as on a table (a no-store read by restaurant instead of by table: `GET /api/r/<restaurant>/availability`, public like `/api/t/<token>/availability`; not under `/api/restaurant`, which `proxy.ts` keeps for owners).
+- After a visit ended, a quiet line at the top, until it is closed: "Your visit at Table 1 has ended. To order again, scan the QR code on your table." (The leaving tab leaves this note in its own `sessionStorage`, so the page itself stays cached for everyone.)
 - Cached like the table's page; the restaurant id in the address is the one the old `/menu/<restaurant>/<table>` links already use.
 
 **What the server adds.** The member view (`readMemberView`, `service.ts:954`):
@@ -397,6 +398,19 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 - The guarantee covers **a tab that recorded the visit and still has its `sessionStorage`**. Browsers keep it when a tab is reloaded, or unloaded in the background and opened again, and usually when the browser restores its tabs after a restart.
 - **Any other entry is a fresh entry.** That covers a tab closed and the link opened again from the history list, a bookmark or a message, a typed link, a photo of the QR code, or a browser whose site data was cleared. A fresh entry is a new visitor, exactly as today: the guest may start an order or ask to join, and a first order still needs the owner's Accept.
 - Proving that a phone is really at the table needs location mode (plan phase 5b). A scan marker on the QR code is not part of this work (D18).
+
+**From the review of PR 7 (#170).**
+- `GET /api/r/<restaurant>/availability` takes any UUID, unlike the table's endpoint, which needs a real token. An id that is not a restaurant is answered 404 before the sold-out list is read. Only "this restaurant exists" is cached (for an hour), so a made-up id costs one small lookup and leaves nothing in the cache.
+- `getPublicMenuData` checks the table first again, so a QR of a switched-off or deleted table fails without loading the menu. An unknown restaurant is still "Restaurant not found".
+- Once a tab learns its visit ended, nothing more is sent from it: every call to the table refuses itself ("visit_ended"), including a tap just before the thank-you covers the screen and a change still waiting its turn. The server would refuse it anyway, since the session is closed.
+- The owner's Close confirmation says that the guests' phones leave the table, and that to order again they scan the QR and the owner accepts again. That warns against an accidental Close.
+- **Only a real "not found" is a 404.** The restaurant's menu page and a table's page call `notFound()` only for "Restaurant not found" or "Table not found or inactive" (`lib/menu/not-found.ts`). Any other failure, such as a database timeout, is thrown: Next then keeps the last good page and retries on the next request, instead of keeping a 404 for 15 minutes. The menu reads use `maybeSingle()`, so a database error is passed on as itself and never read as "not found".
+- **A failed recorded-visit check does not fail the read.** The tab is answered as if it had recorded nothing, and the next read asks again.
+- **The "visit ended" note carries the restaurant id.** It is shown only on that restaurant's menu.
+- **Once the visit ended, only the thank-you is open.** The order sheet, dish sheet, category sheet, status bar and Call waiter are closed.
+- **Table rows are never deleted.** "Delete" archives a table and Replace QR gives the same row a new token, so a tab on a replaced or archived table still learns its visit ended. If a row ever were deleted, its sessions would be deleted with it (ON DELETE CASCADE).
+- Restaurant ids, visit ids and table ids from requests are checked with one shared `isUuid` (`lib/utils/uuid.ts`). The restaurant's menu page checks that the restaurant exists first, like the sold-out endpoint.
+- **Not changed here:** `resolveTableToken` still turns a database error into "no such table", so a table's page can still cache a 404 after a database error while looking up the QR token. It is used in several places, so it is left for a follow-up.
 
 ---
 

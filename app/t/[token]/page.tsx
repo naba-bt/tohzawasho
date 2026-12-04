@@ -1,5 +1,6 @@
 // app/t/[token]/page.tsx
 import { getPublicMenuDataByToken } from "@/lib/actions/table/actions";
+import { isMenuNotFound } from "@/lib/menu/not-found";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import CustomerMenuClient from "./client";
@@ -28,7 +29,11 @@ export default async function PublicMenuPage({ params }: PublicMenuPageProps) {
   const result = await getMenu(token);
 
   if (!result.success || !result.data) {
-    notFound();
+  // Only a restaurant or table that does not exist is a 404 (kept with the page for up to 15 minutes). Any other
+  // failure, such as a database timeout, is thrown: Next then keeps serving the last good page and tries again on the
+  // next request, instead of keeping "not found" for a menu that exists (review of #170).
+    if (isMenuNotFound(result.error)) notFound();
+    throw new Error(result.error ?? "The menu could not be loaded");
   }
 
   return <CustomerMenuClient key={token} menuData={result.data} token={token} />;

@@ -467,7 +467,7 @@ export default function TableRequests({
                   onClick={() =>
                     setConfirm({
                       title: `Close Table ${s.table_number}?`,
-                      description: "The phones at this table are signed out of it. The bill is not changed; take payment as usual.",
+                      description: "The guests’ phones leave the table and show only your menu. To order again, they scan the QR code and you accept their first order again. The bill is not changed; take payment as usual.",
                       label: "Close the table",
                       run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id }), `Table ${s.table_number} closed`),
                     })
