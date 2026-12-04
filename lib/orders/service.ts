@@ -469,7 +469,7 @@ async function insertLines(
 // Runs inside the caller's transaction, so Accept, the order and the session change together.
 //   - `billId` given: that bill, locked, must still be an unpaid bill of this restaurant at this table, or nothing is
 //     placed ("bill_gone").
-//   - `billId` null: a new bill, beside any others at the table (migration 042 lets a table hold several).
+//   - `billId` null: a new bill, beside any others at the table (migration 044 lets a table hold several).
 export async function placeAcceptedCustomerLines(
   client: PoolClient,
   input: {
@@ -751,7 +751,7 @@ export async function placeStaffOrder(input: {
   clientRequestId: string;
   /**
    * A bill for a group of its own beside the bills already at the table (plan next-party 3.4, D30: "A new group: new
-   * bill"). Without it, a table that has a bill refuses ("use edit instead"), as before migration 042 made that the
+   * bill"). Without it, a table that has a bill refuses ("use edit instead"), as before migration 044 made that the
    * database's job.
    */
   newBill?: boolean;

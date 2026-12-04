@@ -6,7 +6,7 @@ import pg from "pg";
 // The owner's "Cancel order" on a phone group's card (plan next-party D33), against a REAL Postgres: only the dishes
 // nobody has started are cancelled; a dish being made, ready or served stays on the bill and is charged. When nothing
 // is left the group closes and its empty bill is cleared at Nu. 0 (never a loss). Only the group's own bill: THIS test
-// database holds two bills at one table, which migration 042 allows. Runs only
+// database holds two bills at one table, which migration 044 allows. Runs only
 // with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;

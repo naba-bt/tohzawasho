@@ -592,7 +592,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect(await namesLeft()).toBe(0);
       });
 
-      // Migration 042 (next-party PR 5): the target may have groups of its own, so a bill that arrives closes none of
+      // Migration 044 (next-party PR 5): the target may have groups of its own, so a bill that arrives closes none of
       // them. A group starting there stays, beside the moved group.
       it("a draft someone started at the target table stays: the tab's group arrives beside it", async () => {
         const { orderId } = await openTable();

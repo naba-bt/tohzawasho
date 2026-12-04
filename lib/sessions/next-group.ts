@@ -10,7 +10,7 @@
 //   dishesNotServed  what is still being made for a group, for the owner's confirmation (D13).
 //
 // A settling group keeps its phones (they read the bill, read only) and its bill; it ends when the bill is paid or
-// written off (migration 042), when the table's QR is replaced, or after session_idle_minutes. Nothing it still has
+// written off (migration 044), when the table's QR is replaced, or after session_idle_minutes. Nothing it still has
 // waiting (a large order, someone asking to join) goes ahead.
 
 import { withTransaction } from "@/lib/db";
@@ -101,7 +101,7 @@ export async function settleGroup(db: Db, sessionId: string, actor: { userId?: s
 
 /**
  * Is moving this bill to that table refused (plan next-party 3.4)? Only when the bill's own group is ORDERING by phone and
- * the target table already has a group ordering: a table holds one ordering group (migration 042). Moving a bill that no
+ * the target table already has a group ordering: a table holds one ordering group (migration 044). Moving a bill that no
  * group holds, or whose group is paying, is always allowed: its group (if any) goes with it, and nothing at the target is
  * touched.
  */

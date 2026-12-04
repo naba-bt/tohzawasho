@@ -46,7 +46,7 @@ export const TABLE_WINDOW_MINUTES = 10;
 export type Db = Pick<PoolClient, "query">;
 
 // STATUSES (plan next-party 6.1). draft, awaiting_staff and open are a group that is ORDERING; "settling" (migration
-// 042, PR 5) is a group that has finished ordering and is paying, with its phones and its bill still there. This build
+// 044, PR 5) is a group that has finished ordering and is paying, with its phones and its bill still there. This build
 // never creates it, but must handle it (a rollback from PR 5 leaves such rows): every read and lock that means "still
 // there" includes it (status <> 'closed'); the questions "is a group ordering here?" (liveSession, the table's start
 // screen, resume) leave it out; and nothing a settling group's phone asks to change is done (resolveMember).
@@ -207,7 +207,7 @@ export async function returnFirstOrderToDraft(db: Db, sessionId: string, submiss
 }
 
 // The groups ORDERING at a table (draft, awaiting_staff or open; never a settling one, see STATUSES), with whether their
-// time has run out. Since migration 042 a table can have two: one STARTING (draft or awaiting_staff) and one ORDERING
+// time has run out. Since migration 044 a table can have two: one STARTING (draft or awaiting_staff) and one ORDERING
 // (open), the starting one first. With `lock`, every unpaid bill at the table is locked first: the callers decide for the
 // whole table (a new group, a join, a resume, the owner's Reset), so they hold every bill a group there could touch;
 // then the sessions, starting group first (the order decideFirstOrder takes them in).
@@ -690,7 +690,7 @@ export async function startDraft(input: {
     // here the two would wait for each other (order lock vs table lock).
     await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 FOR NO KEY UPDATE`, [input.tableId]);
 
-    // The groups here: one starting (draft or waiting for the owner) and one ordering at most (migration 042). An
+    // The groups here: one starting (draft or waiting for the owner) and one ordering at most (migration 044). An
     // expired one is closed first.
     const groups: SessionRow[] = [];
     for (const group of await liveSessions(db, input.tableId, true)) {
@@ -1700,7 +1700,7 @@ export async function closeTableSession(input: {
         if (!wiped.ok) return { closed: false, busy: true };
       }
       // The group is closed BEFORE its bill is written off: writing a bill off also ends the group whose bill it is
-      // (migration 042), with the reason "unpaid_walkout", and a reset ends it as "owner_reset".
+      // (migration 044), with the reason "unpaid_walkout", and a reset ends it as "owner_reset".
       if (mine) closed = await closeSession(db, mine.id, input.reason, { userId: input.userId });
       // The bill is written off as the owner's loss with what it held before the dishes were cancelled: the amount,
       // the reason and the dishes (plan next-party 3.6). A bill with nothing on it is cleared at Nu. 0 below instead.

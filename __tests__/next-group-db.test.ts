@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 
-// The next group at a table (plan next-party 3.2, 3.3, 3.4 and 4.4, PR 5), against a REAL Postgres: migration 042 lets a
+// The next group at a table (plan next-party 3.2, 3.3, 3.4 and 4.4, PR 5), against a REAL Postgres: migration 044 lets a
 // table hold several bills, one group ordering, one starting and any number paying (settling). Each rule below is a rule
 // of the database or of a service, not of a screen: when a new group may start, what Accept does to the group before it,
 // what "Seat the next group" and "Seat as a new group" change, and that payment, a write-off, a move and a QR change each

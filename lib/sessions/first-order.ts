@@ -184,7 +184,7 @@ export type FirstOrderCard = {
   /**
    * The unpaid bills already at this table, oldest first (plan next-party 6.1, 6.3). Accept over one needs the owner's
    * choice, and the answer names the bill it is about (`orderId`), so it can never land on another one. A table can hold
-   * several since migration 042 (PR 5).
+   * several since migration 044 (PR 5).
    */
   unpaid_bills: UnpaidBill[];
   /** The oldest unpaid bill's total, or null. Kept for an owner screen of the previous build; read `unpaid_bills`. */
@@ -516,7 +516,7 @@ export async function decideFirstOrder(
       [request.id, input.userId],
     );
     // A group still ORDERING at this table stops ordering and pays its own bill, in this same transaction and before this
-    // group opens (one group ordering per table, migration 042). Its bill and its dishes are untouched.
+    // group opens (one group ordering per table, migration 044). Its bill and its dishes are untouched.
     const earlier = await db.query<{ id: string }>(
       `SELECT id FROM public.table_sessions WHERE table_id = $1 AND business_id = $2 AND status = 'open' AND id <> $3 ORDER BY id FOR UPDATE`,
       [tableNow, input.businessId, sessionId],

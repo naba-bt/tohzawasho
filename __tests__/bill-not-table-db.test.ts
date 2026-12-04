@@ -4,7 +4,7 @@ import path from "node:path";
 import pg from "pg";
 
 // A group's bill is found by the bill, never by the table (docs/plans/next-party-and-write-offs.md, 6.1 and 6.3; PR 3a)
-// against a REAL Postgres. Migration 042 (PR 5) lets a table hold two unpaid bills; the second bill is built directly: each service must then touch only the
+// against a REAL Postgres. Migration 044 (PR 5) lets a table hold two unpaid bills; the second bill is built directly: each service must then touch only the
 // bill it was meant for, and every answer of the owner must name its bill. Runs only with TEST_DATABASE_ADMIN_URL
 // (`npm run test:db`).
 

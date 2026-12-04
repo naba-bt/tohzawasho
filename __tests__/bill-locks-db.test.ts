@@ -5,7 +5,7 @@ import pg from "pg";
 
 // PR 3b of the next-party plan (docs/plans/next-party-and-write-offs.md, 6.1): the locks, Reset, the write-offs,
 // "Nobody at this table?", the expiry sweep and the staff session list act on ONE group's bill, never on "the table's"
-// bills, against a REAL Postgres. Migration 042 (PR 5) lets a table hold two unpaid bills and a group be "settling" (paying), so these tests can build both. The second
+// bills, against a REAL Postgres. Migration 044 (PR 5) lets a table hold two unpaid bills and a group be "settling" (paying), so these tests can build both. The second
 // bill is a waiter's, at the same table as a group ordering by phone. Runs only with TEST_DATABASE_ADMIN_URL
 // (`npm run test:db`).
 
