@@ -54,7 +54,7 @@ export default function SizePickerModal({
           ))}
         </div>
 
-        <Button size="touch" variant="outline" className="mt-2 w-full" onClick={onClose}>
+        <Button variant="outline" className="mt-2 w-full" onClick={onClose}>
           Cancel
         </Button>
       </DialogContent>

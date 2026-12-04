@@ -298,7 +298,7 @@ export default function TableGridView({
                   />
                 ) : !isStationRole(role) ? (
                   <div className="flex gap-3 pt-4">
-                    <Button size="touch"
+                    <Button
                       variant="outline"
                       className="flex-1 border-primary text-primary-ink hover:bg-primary/5"
                       onClick={() => onAddOrder(table.id, table.table_number)}
@@ -306,7 +306,7 @@ export default function TableGridView({
                       <Plus className="h-4 w-4 mr-1.5" />
                       Add Order
                     </Button>
-                    <Button size="touch" variant="outline" className="flex-1" disabled>
+                    <Button variant="outline" className="flex-1" disabled>
                       Paid
                     </Button>
                   </div>

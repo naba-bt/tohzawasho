@@ -265,7 +265,7 @@ export default function OrderSummary({
       {(isOwner || role === "waiter") && (
         <>
           <div className="flex gap-2">
-            <Button size="touch"
+            <Button
               variant="outline"
               className="flex-1 border-primary text-primary-ink"
               onClick={onEdit}
@@ -275,7 +275,7 @@ export default function OrderSummary({
             </Button>
 
             {isOwner && (
-              <Button size="touch"
+              <Button
                 className="flex-1"
                 onClick={() => setShowPayConfirm(true)}
                 disabled={!allServed}
