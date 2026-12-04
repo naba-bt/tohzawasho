@@ -264,14 +264,16 @@ export default function AccountInfo({
     setErrors({});
   };
 
+  // Hooks before the early return below: React needs the same hooks, in the same order, on every render.
+  const previewRef = useRef<HTMLElement>(null);
+  useFitToScreen(previewRef, !loading);
+
   const businessTypeChoices = businessTypeOptions(formData.businessType);
   if (loading) {
     return <AccountInfoSkeleton />;
   }
 
   const typeLabel = businessTypeChoices.find((o) => o.value === formData.businessType)?.label;
-  const previewRef = useRef<HTMLElement>(null);
-  useFitToScreen(previewRef);
 
   return (
     <div>
@@ -570,10 +572,11 @@ export function AccountInfoSkeleton() {
 // The preview's tallest: from where it starts on the page to the bottom of the screen, so it is never cut off at the
 // bottom while the page is at its top. From 1280px only (below that it sits above the form at its own height). It is
 // measured again when the window or anything above it changes size.
-function useFitToScreen(ref: RefObject<HTMLElement | null>) {
+// `ready`: the preview is on the screen (not the loading skeleton), so the ref has its element.
+function useFitToScreen(ref: RefObject<HTMLElement | null>, ready: boolean) {
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!ready || !el) return;
     const wide = window.matchMedia("(min-width: 1280px)");
     const fit = () => {
       if (!wide.matches) {
@@ -595,5 +598,5 @@ function useFitToScreen(ref: RefObject<HTMLElement | null>) {
       wide.removeEventListener("change", fit);
       el.style.maxHeight = "";
     };
-  }, [ref]);
+  }, [ref, ready]);
 }
