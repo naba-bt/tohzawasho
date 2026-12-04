@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/shadcn-button";
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import ReadyToServe from "@/components/order/ReadyToServe";
-import TableFilters, { matchesFilter, type TableFilter } from "@/components/order/TableFilters";
+import TableFilters, { billMatches, matchesFilter, type TableFilter } from "@/components/order/TableFilters";
 import TableJump from "@/components/order/TableJump";
 import NewTakeawayPanel from "@/components/order/takeaway/NewTakeawayPanel";
 import TakeawaySection from "@/components/order/takeaway/TakeawaySection";
@@ -147,12 +147,15 @@ export default function OrderClient({
   // ready to pay. The dot shows until that tab is opened (components/order/useUnseenTabs.ts).
   const unseenItems = useMemo(
     () => ({
+      // Every bill at a table (a second group has its own), not only the oldest.
       serve: tables.flatMap((t) =>
-        (t.active_order?.items ?? [])
-          .filter((i) => i.status === "ready")
-          .map((i) => `${t.active_order!.id}:${i.line_id ?? `${i.menu_item_id}:${i.size_id}`}`),
+        billsOf(t).flatMap((bill) =>
+          bill.items
+            .filter((i) => i.status === "ready")
+            .map((i) => `${bill.id}:${i.line_id ?? `${i.menu_item_id}:${i.size_id}`}`),
+        ),
       ),
-      pay: tables.filter((t) => matchesFilter(t, "pay")).map((t) => `${t.id}:${t.active_order!.id}`),
+      pay: tables.flatMap((t) => billsOf(t).filter((bill) => billMatches(bill.items, "pay")).map((bill) => `${t.id}:${bill.id}`)),
       takeaway: takeaways.takeaways.flatMap((t) => [t.id, ...(takeawayStage(t) === "ready" ? [`${t.id}:ready`] : [])]),
     }),
     [tables, takeaways.takeaways],

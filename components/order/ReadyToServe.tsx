@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { serveReadyDishes, type ShownLine } from "./serveReady";
 import { waited } from "@/lib/utils/waited";
 import { dishName } from "@/lib/utils/station-queue";
+import { billTitle, billsOf } from "@/lib/utils/table-bills";
 
 // On the All tab only this many show, so the kitchen and payment sections below stay on the screen. The To serve tab
 // shows every table.
@@ -68,6 +69,9 @@ export default function ReadyToServe({
   const rows = useMemo(() => {
     const list: Array<{
       table: TableWithOrder;
+      /** The bill these dishes are on: a table with several groups has one row per bill that has something ready. */
+      orderId: string;
+      name: string;
       lines: Array<{ key: string; qty: number; name: string }>;
       // The lines as shown, for the served message; left out if a line has no id to match it by.
       shownLines?: ShownLine[];
@@ -76,8 +80,8 @@ export default function ReadyToServe({
       cooking: number;
     }> = [];
     for (const table of tables) {
-      const order = table.active_order;
-      if (!order) continue;
+      const bills = billsOf(table);
+      for (const order of bills) {
       const ready = order.items.filter((i) => i.status === "ready" && !(i.line_id && served.has(i.line_id)));
       if (ready.length === 0) continue;
       const since = Math.min(
@@ -86,6 +90,9 @@ export default function ReadyToServe({
       const shownLines = ready.flatMap((i) => (i.line_id ? [{ line_id: i.line_id, quantity: i.quantity }] : []));
       list.push({
         table,
+        orderId: order.id,
+        // With one bill the table's name; with several, the bill's own ("Table 5 (since 8:05 pm)").
+        name: bills.length > 1 ? billTitle(table.table_number, order.since) : `Table ${table.table_number}`,
         count: ready.reduce((n, i) => n + i.quantity, 0),
         // A Small and a Large Momo are different dishes to carry out, so the size is shown unless it is "Regular".
         lines: ready.map((i, idx) => ({ key: i.line_id ?? `${i.menu_item_id}-${idx}`, qty: i.quantity, name: dishName(i) })),
@@ -95,6 +102,7 @@ export default function ReadyToServe({
           .reduce((n, i) => n + i.quantity, 0),
         since: Number.isFinite(since) ? since : Date.now(),
       });
+      }
     }
     return list.sort((a, b) => a.since - b.since);
   }, [tables, served]);
@@ -125,20 +133,19 @@ export default function ReadyToServe({
       {/* One row per table, longest wait first: the eye goes straight down, and Serve is in the same place on every row.
           The rows sit on one white card, like everything else on the warm page. */}
       <ul className="overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm">
-        {shown.map(({ table, lines, shownLines, count, since, cooking }) => {
-          const orderId = table.active_order!.id;
+        {shown.map(({ table, orderId, name, lines, shownLines, count, since, cooking }) => {
           const minutes = Math.max(0, Math.floor((now - since) / 60000));
           const tone = minutes >= LATE_MIN ? TONE.late : minutes >= WARN_MIN ? TONE.warn : TONE.fresh;
           const isServing = serving.has(orderId);
           // The open button's name carries what the row shows, so a screen reader hears the dishes and the wait too.
           const openLabel =
-            `Table ${table.table_number}, ${minutes < 1 ? "ready just now" : `waited ${waited(since, now)}`}: ` +
+            `${name}, ${minutes < 1 ? "ready just now" : `waited ${waited(since, now)}`}: ` +
             lines.map((line) => `${line.qty} × ${line.name}`).join(", ") +
             (cooking > 0 ? `; ${cooking} more cooking` : "") +
             ". Open table";
           return (
             <li
-              key={table.id}
+              key={orderId}
               suppressHydrationWarning
               className={cn(
                 // The coloured edge says how long it has waited (grey, amber, red); the row lights up under the pointer so
@@ -160,7 +167,7 @@ export default function ReadyToServe({
                 {/* The table and how long it has waited, together: that is what the waiter needs to place the row. On a phone
                     they share one line, so the dishes below get the row's whole width. */}
                 <span className="flex min-w-0 items-center gap-2 sm:block sm:w-28 sm:shrink-0">
-                  <span className="truncate text-[0.9375rem] font-semibold sm:block">Table {table.table_number}</span>
+                  <span className="truncate text-[0.9375rem] font-semibold sm:block">{name}</span>
                   <span
                     suppressHydrationWarning
                     className={cn("shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums sm:mt-0.5 sm:block", tone.text)}
@@ -195,7 +202,7 @@ export default function ReadyToServe({
                 className="min-w-[6.5rem] shrink-0"
                 disabled={isServing}
                 onClick={() => serve(orderId, shownLines)}
-                aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}
+                aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} for ${name}`}
               >
                 {isServing ? <Loader2 className="h-4 w-4 animate-spin" /> : `Serve ${count}`}
               </Button>

@@ -2,6 +2,7 @@
 
 import { TableWithOrder } from "@/lib/types/order";
 import { statusCounts } from "@/lib/utils/table-status";
+import { billsOf } from "@/lib/utils/table-bills";
 import { cn } from "@/lib/utils";
 
 export type TableFilter =
@@ -16,15 +17,9 @@ const LABELS: Record<TableFilter, string> = {
   takeaway: "Takeaway",
 };
 
-export function matchesFilter(
-  table: TableWithOrder,
-  filter: TableFilter,
-): boolean {
-  const order = table.active_order;
-  if (filter === "all") return true;
-  if (filter === "takeaway") return false; // takeaway orders are not tables: they have their own list
-  if (!order) return filter === "empty";
-  const c = statusCounts(order.items);
+/** Whether one bill needs this kind of attention. */
+export function billMatches(items: Parameters<typeof statusCounts>[0], filter: TableFilter): boolean {
+  const c = statusCounts(items);
   if (filter === "serve") return c.ready > 0;
   // The same split as the groups on the page: a table with something ready is in To serve, not here too.
   if (filter === "kitchen") return c.ready === 0 && c.pending + c.preparing > 0;
@@ -32,6 +27,20 @@ export function matchesFilter(
   // the Ready to pay group on the page, so the tab counts them the same way.
   if (filter === "pay") return c.ready + c.pending + c.preparing === 0;
   return false;
+}
+
+// A table with several groups has a bill each (billsOf): it matches when any of its bills does, so a second group's
+// ready dishes or unpaid bill is never hidden behind the first's.
+export function matchesFilter(
+  table: TableWithOrder,
+  filter: TableFilter,
+): boolean {
+  if (filter === "all") return true;
+  if (filter === "takeaway") return false; // takeaway orders are not tables: they have their own list
+  const bills = billsOf(table);
+  if (bills.length === 0) return filter === "empty";
+  if (filter === "empty") return false;
+  return bills.some((bill) => billMatches(bill.items, filter));
 }
 
 // Narrow the tables to the ones that need one kind of attention, with how many each has.
