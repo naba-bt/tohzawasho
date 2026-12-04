@@ -6,7 +6,7 @@ import pg from "pg";
 
 // The staff screens' read side for two groups' bills at one table (plan next-party 3.4, 6.2 and S5, PR 4), against a REAL
 // Postgres: each bill's "since" time (the time of its first dish), carried on the kitchen and bar tickets, the cancelled
-// notices and the live order change, and never mixed between the bills of one table. Migration 042 lets a table hold
+// notices and the live order change, and never mixed between the bills of one table. Migration 044 lets a table hold
 // two unpaid bills. Runs only with
 // TEST_DATABASE_ADMIN_URL (`npm run test:db`).
 

@@ -656,7 +656,7 @@ export async function switchOrderTable(
 
     // A bill may move to a table that already has bills (plan next-party 3.4): the bill's own group moves with it, and
     // nothing else at the target is touched. It is refused, in plain words, only when the bill's group is ORDERING by
-    // phone and the target already has a group ordering (migration 042 allows one ordering group per table; the update
+    // phone and the target already has a group ordering (migration 044 allows one ordering group per table; the update
     // below would fail on that and is caught the same way).
     const groupOrdering = `Table ${targetTable.table_number} has a group ordering from their phones. Move this bill after one of the groups has finished.`;
     if (await billMoveBlocked(pool, businessId, orderId, targetTableId)) return { success: false, error: groupOrdering };
@@ -674,7 +674,7 @@ export async function switchOrderTable(
       .single();
 
     if (updateError) {
-      // A group ordering at the target at this very moment (the unique index of migration 042) is the same answer.
+      // A group ordering at the target at this very moment (the unique index of migration 044) is the same answer.
       if (updateError.code === "23505") {
         return { success: false, error: groupOrdering };
       }

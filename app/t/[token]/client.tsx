@@ -15,6 +15,7 @@ import {
 import CategorySheet from "@/components/customer-menu/CategorySheet";
 import DishCard from "@/components/customer-menu/DishCard";
 import DishLine from "@/components/customer-menu/DishLine";
+import KindIcon from "@/components/customer-menu/KindIcon";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
 import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
@@ -693,12 +694,15 @@ export default function CustomerMenuClient({
                   >
                     <span
                       className={cn(
-                        "block origin-left text-2xl font-extrabold tracking-[-0.03em] transition-[color,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
+                        "flex origin-left items-center gap-1 text-2xl font-extrabold tracking-[-0.03em] transition-[color,transform] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none",
                         active
                           ? "scale-100 text-text"
                           : "scale-[0.8] text-stone-400 group-hover/page:text-stone-500",
                       )}
                     >
+                      {/* Scales with the words, so the page you're on stays the bigger one without relying on colour.
+                          Left out below 340px, where the row also holds "Call waiter" and would run off the screen. */}
+                      <KindIcon kind={value} className="size-5 shrink-0 max-[339px]:hidden" />
                       {value === "food" ? "Food" : "Drinks"}
                     </span>
                   </button>

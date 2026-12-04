@@ -473,7 +473,7 @@ suite("shared list and first order (real database)", () => {
       expect(again.ok && !again.replayed).toBe(true);
     });
 
-    // Migration 042: a table can hold several bills, so a staff order created at the same moment is no conflict. Accept
+    // Migration 044: a table can hold several bills, so a staff order created at the same moment is no conflict. Accept
     // finds no bill at the table, starts the group's own, and the staff order is a second bill beside it.
     it("a staff order created at the same moment is a second bill, not a conflict and not a crash", async () => {
       const { request } = await sentFirstOrder();

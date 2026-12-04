@@ -7,6 +7,7 @@ import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server
 import {
   AnalyticsTimeRange,
   ItemCombinationAnalytics,
+  KindRecord,
   MenuItemAnalytics,
   OrderItemDetail,
   PeakHoursAnalytics,
@@ -25,8 +26,9 @@ import {
   DEFAULT_COMBINATION_SIZE,
   type CombinationSize,
 } from "@/lib/analytics/combinations";
-import { readMenuDishes } from "@/lib/analytics/dish-catalog";
-import { DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
+import { readKindSince, readMenuDishes } from "@/lib/analytics/dish-catalog";
+import { bestDishes, DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
+import { salesByKind } from "@/lib/analytics/dish-sales";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -337,6 +339,10 @@ export async function getMenuItemAnalytics(
   success: boolean;
   best_sellers?: MenuItemAnalytics[];
   worst_sellers?: MenuItemAnalytics[];
+  /** The best sellers among lines recorded as food, and among lines recorded as drinks (each from its own whole list). */
+  best_sellers_food?: MenuItemAnalytics[];
+  best_sellers_drink?: MenuItemAnalytics[];
+  kind_record?: KindRecord;
   error?: string;
 }> {
   try {
@@ -345,62 +351,32 @@ export async function getMenuItemAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-    const [ordersList, menuDishes] = await Promise.all([
+    const [ordersList, menuDishes, kindSince] = await Promise.all([
       fetchCompletedOrders(businessId, timeRange),
       readMenuDishes(businessId),
+      readKindSince(businessId),
     ]);
 
-    // Aggregate item data
-    const itemMap = new Map<
-      string,
-      {
-        item_name: string;
-        total_quantity: number;
-        total_revenue: number;
-        order_count: number;
-        total_price_sum: number;
-      }
-    >();
+    // What every dish sold, over all lines and over each kind's lines, in one pass.
+    const sales = salesByKind(ordersList);
+    const size = limit || DISH_RANKING_SIZE;
 
-    ordersList.forEach((order) => {
-      order.items.forEach((item) => {
-        const key = item.menu_item_id;
-        const existing = itemMap.get(key) || {
-          item_name: item.item_name,
-          total_quantity: 0,
-          total_revenue: 0,
-          order_count: 0,
-          total_price_sum: 0,
-        };
+    // All keeps its rules (and Low performers is always built from it, so the filter never changes that list).
+    const { best, low } = rankDishes(sales.all, menuDishes, size);
 
-        itemMap.set(key, {
-          item_name: item.item_name,
-          total_quantity: existing.total_quantity + item.quantity,
-          total_revenue: existing.total_revenue + item.subtotal,
-          order_count: existing.order_count + 1,
-          total_price_sum: existing.total_price_sum + item.subtotal,
-        });
-      });
-    });
-
-    // Convert to array and calculate averages
-    const analytics: MenuItemAnalytics[] = Array.from(itemMap.entries()).map(
-      ([menu_item_id, data]) => ({
-        menu_item_id,
-        item_name: data.item_name,
-        total_quantity_sold: data.total_quantity,
-        total_revenue: data.total_revenue,
-        order_count: data.order_count,
-        average_price: data.total_revenue / data.total_quantity,
-      }),
-    );
-
-    const { best, low } = rankDishes(analytics, menuDishes, limit || DISH_RANKING_SIZE);
+    const { startDate } = getDateRange(timeRange);
+    const kind_record: KindRecord = {
+      since: kindSince,
+      covers_period: kindSince !== null && startDate >= new Date(kindSince),
+    };
 
             return {
           success: true,
           best_sellers: best,
           worst_sellers: low,
+          best_sellers_food: bestDishes(sales.food, size),
+          best_sellers_drink: bestDishes(sales.drink, size),
+          kind_record,
         };
       },
       [`menu-item-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || DISH_RANKING_SIZE}`],
