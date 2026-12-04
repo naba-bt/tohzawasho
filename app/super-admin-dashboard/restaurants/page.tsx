@@ -33,8 +33,7 @@ import { RestaurantsLoading } from "@/components/ui/dashboard-loading";
 import { RestaurantsError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { setRestaurantCustomerOrdering } from "@/lib/actions/admin/actions";
-import { useAuthProfile } from "@/components/AuthProvider";
-import { can } from "@/lib/auth/permissions";
+import { useCan } from "@/components/AuthProvider";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -62,7 +61,8 @@ interface Restaurant {
 }
 
 export default function RestaurantsPage() {
-  const { profile } = useAuthProfile();
+  // The status menu is for whoever may suspend: the super admin, or a platform admin the super admin has allowed.
+  const canSuspend = useCan("restaurant:suspend");
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterType, setFilterType] = useState<string>("all");
@@ -455,7 +455,7 @@ export default function RestaurantsPage() {
                       </Button>
                     )}
                     {/* Changing a restaurant's status is the platform owner's alone; the server refuses anyone else too. */}
-                    {can(profile?.role, "restaurant:suspend") && (
+                    {canSuspend && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="outline" size="sm">

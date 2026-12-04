@@ -7,6 +7,8 @@ import {
   isStaffRole,
   needsFirstLoginSetup,
 } from "@/lib/auth/routing";
+import { isDelegationEnabled } from "@/lib/auth/permissions";
+import { GRANTABLE_PAGE_PATHS } from "@/lib/owner/pages";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -156,11 +158,14 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL(isPlatformRole(profile?.role) ? (homeFor(profile?.role) as string) : "/login", request.url));
   }
 
-  // Waiters/kitchen/bar can ONLY access the order page — redirect everything else to it
+  // Waiters/kitchen/bar can ONLY access the order page — redirect everything else to it. The exception is a waiter, and
+  // only while owner-granted permissions are switched on: the pages a grant can open are reachable, and each of them
+  // asks for its permission before it shows anything (lib/auth/page-guard.ts). The proxy reads no grants itself.
   if (
     isStaffRole(profile?.role) &&
     restaurantOwnerRoutes.some((route) => path.startsWith(route)) &&
     !path.startsWith("/owner-dashboard/order") &&
+    !(profile?.role === "waiter" && isDelegationEnabled() && GRANTABLE_PAGE_PATHS.some((route) => path.startsWith(route))) &&
     !path.startsWith("/api/")
   ) {
     return NextResponse.redirect(

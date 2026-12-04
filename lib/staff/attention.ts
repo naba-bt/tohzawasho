@@ -84,10 +84,15 @@ async function calls(businessId: string, userId: string): Promise<AttentionItem[
   return (await listStaffCalls(businessId, userId)).map((c) => ({ id: c.id, kind: "waiter_call", table: c.table, at: c.at, state: c.state, by: c.by }));
 }
 
-export async function readAttention(who: { businessId: string; userId: string; role: AttentionRole }): Promise<AttentionItem[]> {
+/**
+ * `answersRequests`: whether this person answers guests' requests (session:manage): the owner and a restaurant admin
+ * always, a waiter only when the owner has allowed it (phase 1b). The route decides it with the permission guard.
+ * Left out, it follows the role the way it always did.
+ */
+export async function readAttention(who: { businessId: string; userId: string; role: AttentionRole; answersRequests?: boolean }): Promise<AttentionItem[]> {
   if (who.role === "kitchen" || who.role === "bar") return [];
   const [requests, tableCalls, orders] = await Promise.all([
-    who.role === "restaurant-owner" || who.role === "restaurant-admin" ? ownerRequests(who.businessId) : Promise.resolve([]),
+    (who.answersRequests ?? (who.role === "restaurant-owner" || who.role === "restaurant-admin")) ? ownerRequests(who.businessId) : Promise.resolve([]),
     calls(who.businessId, who.userId),
     newOrders(who.businessId, who.userId),
   ]);

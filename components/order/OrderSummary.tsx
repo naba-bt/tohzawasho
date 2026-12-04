@@ -3,6 +3,7 @@
 import { useState, useMemo } from "react";
 import { AlertCircle, Edit, CheckCircle, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
+import { useCan } from "@/components/AuthProvider";
 import { Order, OrderRole, ItemStatus, isManagerRole, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
@@ -53,6 +54,10 @@ export default function OrderSummary({
   const total = subtotal + gstAmount + serviceChargeAmount;
 
   const isOwner = isManagerRole(role); // the owner or a restaurant admin
+  // Money and closing a bill are separate permissions: the owner and a restaurant admin hold both, a waiter only what the
+  // owner has granted (the server checks each action again).
+  const canTakePayment = useCan("payment:record");
+  const canWriteOff = useCan("session:manage");
   const allServed = order.items.every((i) => i.status === "served");
   // portions, like the pills in the card header
   const unservedCount = order.items.filter((i) => i.status !== "served").reduce((n, i) => n + i.quantity, 0);
@@ -182,8 +187,8 @@ export default function OrderSummary({
               />
             </div>
 
-            {/* Row 2: price below item name — owner only */}
-            {isOwner && (
+            {/* Row 2: price below item name — whoever takes payment */}
+            {canTakePayment && (
               <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
                 = Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
@@ -225,8 +230,8 @@ export default function OrderSummary({
           );
         })()}
 
-      {/* Totals — owner only: one line, the breakdown opens on a tap */}
-      {isOwner && (
+      {/* Totals — whoever takes payment: one line, the breakdown opens on a tap */}
+      {canTakePayment && (
         <div className="border-t border-dashed pt-2 mb-4">
           <button
             type="button"
@@ -274,7 +279,7 @@ export default function OrderSummary({
               Edit
             </Button>
 
-            {isOwner && (
+            {canTakePayment && (
               <Button
                 className="flex-1"
                 onClick={() => setShowPayConfirm(true)}
@@ -286,7 +291,7 @@ export default function OrderSummary({
               </Button>
             )}
           </div>
-          {isOwner && !allServed && (
+          {canTakePayment && !allServed && (
             <p
               id={`paid-reason-${order.id}`}
               className="mt-2 flex items-center justify-center gap-1.5 text-sm text-muted-foreground"
@@ -296,7 +301,7 @@ export default function OrderSummary({
             </p>
           )}
           {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
-          {isOwner && (
+          {canWriteOff && (
             <button
               type="button"
               onClick={() => setWritingOff(true)}

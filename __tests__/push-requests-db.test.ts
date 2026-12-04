@@ -71,7 +71,7 @@ suite("push for requests and the outbox worker (real database)", () => {
 
   beforeEach(async () => {
     await db.query(
-      `TRUNCATE public.notification_outbox, public.push_subscriptions, public.table_access_requests, public.table_session_devices,
+      `TRUNCATE public.business_role_permissions, public.notification_outbox, public.push_subscriptions, public.table_access_requests, public.table_session_devices,
                 public.table_sessions, public.order_items, public.order_submissions, public.payments, public.orders,
                 public.restaurant_tables, public.menu_items, public.menu_categories,
                 public.business_information, public.user_profiles, public.users CASCADE`,
@@ -242,6 +242,32 @@ suite("push for requests and the outbox worker (real database)", () => {
       const outcome = await push.pushOutboxRow(claimedRow((await outboxRows("request"))[0]), { client: fake.client, config: CONFIG });
       expect(outcome).toEqual({ sent: 2, removed: 0, failed: 0 });
       expect(fake.calls.map((c) => c.endpoint).sort()).toEqual([admin, owner].sort());
+    });
+
+    it("reaches the waiters' devices too once the owner has let waiters answer requests, and only then", async () => {
+      process.env.DELEGATED_PERMISSIONS_ENABLED = "true";
+      try {
+        const owner = await device("owner", null, "restaurant-owner");
+        const waiter = await device("waiter", null, "waiter");
+        await device("kitchen", "kitchen", "kitchen");
+        await ask(await session(), "first_order");
+        const row = claimedRow((await outboxRows("request"))[0]);
+        const run = async () => {
+          const fake = fakeClient();
+          await push.pushOutboxRow(row, { client: fake.client, config: CONFIG });
+          return fake.calls.map((c) => c.endpoint).sort();
+        };
+        expect(await run()).toEqual([owner]); // nothing granted: the owner alone
+        await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:manage')`, [BIZ_A]);
+        expect(await run()).toEqual([owner, waiter].sort()); // granted
+        process.env.DELEGATED_PERMISSIONS_ENABLED = "false";
+        expect(await run()).toEqual([owner]); // switched off: the grant is ignored
+        process.env.DELEGATED_PERMISSIONS_ENABLED = "true";
+        await db.query(`UPDATE public.business_role_permissions SET business_id = $1`, [BIZ_B]);
+        expect(await run()).toEqual([owner]); // another restaurant's grant is not ours
+      } finally {
+        delete process.env.DELEGATED_PERMISSIONS_ENABLED;
+      }
     });
 
     it("never reaches another restaurant's devices", async () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuthProfile } from "@/components/AuthProvider";
+import { useAuthProfile, useCan } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
@@ -73,6 +73,10 @@ export default function OrderClient({
   // yet loaded (brief flash is fine; buttons are protected by role check anyway).
   const role: OrderRole =
     (profile?.role as OrderRole | undefined) ?? "restaurant-owner";
+  // What this person may do on the page beyond their role's usual work: the owner and a restaurant admin hold both, a
+  // waiter only what the owner has granted. The server checks every action again.
+  const canAnswerRequests = useCan("session:manage");
+  const canEditMenu = useCan("menu:edit");
 
   // For waiter/kitchen the profile already carries employer_business_id, so we
   // can start the realtime subscription before the first table fetch resolves.
@@ -721,7 +725,7 @@ export default function OrderClient({
               } table${tables.length !== 1 ? "s" : ""} occupied`
         }
         actions={
-          isManagerRole(role) && !activePanel && requests.visible ? (
+          canAnswerRequests && !activePanel && requests.visible ? (
           <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
             {(
               [
@@ -753,7 +757,7 @@ export default function OrderClient({
         }
       />
 
-      {isManagerRole(role) && (
+      {canAnswerRequests && (
         <TableRequests
           businessId={businessId}
           active={!activePanel && view === "requests"}
@@ -770,7 +774,7 @@ export default function OrderClient({
       {/* Content */}
       <div
         className={`${activePanel ? "max-w-5xl" : ""} ${
-          isManagerRole(role) && !activePanel && view !== "tables" ? "hidden" : ""
+          canAnswerRequests && !activePanel && view !== "tables" ? "hidden" : ""
         }`}
       >
         {activePanel && !isStationRole(role) ? (
@@ -778,7 +782,7 @@ export default function OrderClient({
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
             existingOrder={activePanel.existingOrder}
-            canEditMenu={isManagerRole(role)}
+            canEditMenu={canEditMenu}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
             onOrderSubmitting={handleOrderSubmitting}

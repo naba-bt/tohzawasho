@@ -10,6 +10,7 @@
 
 import webpush from "web-push";
 import { pool } from "@/lib/db";
+import { isDelegationEnabled } from "@/lib/auth/permissions";
 import type { OutboxRow } from "@/lib/jobs/outbox";
 import { vapidConfig, type VapidConfig } from "./config";
 import { isKnownPushEndpoint } from "./endpoint";
@@ -73,11 +74,20 @@ async function sendToMany(rows: SubscriptionRow[], message: PushMessage, options
 // - new_lines: the station's devices, and the owner's only when guests sent the order. An order the owner or a
 //   waiter typed in is not pushed to the owner's phone: they placed it (plan "staff notifications", D5). A row
 //   whose submission cannot be read is pushed to the owner too, as before.
-// - request: the owner's devices only (037).
+// - request: the owner's devices (037), and the waiters' when the owner has let waiters answer requests (phase 1b).
 // - waiter_call: the owner's devices and the waiters' (038).
 // The owner's devices are those with no station whose role is the owner's (null on rows saved before 037).
 type Audience = { owner: boolean; waiters?: boolean; station: "kitchen" | "bar" | null };
 const PUSHED_KINDS = new Set(["new_lines", "request", "waiter_call"]);
+
+async function waitersMayAnswerRequests(businessId: string): Promise<boolean> {
+  if (!isDelegationEnabled()) return false;
+  const { rows } = await pool.query(
+    `SELECT 1 FROM public.business_role_permissions WHERE business_id = $1 AND role = 'waiter' AND permission = 'session:manage'`,
+    [businessId],
+  );
+  return rows.length > 0;
+}
 
 async function audienceAndContext(row: OutboxRow): Promise<{ audience: Audience; context: MessageContext }> {
   if (row.kind === "request" || row.kind === "waiter_call") {
@@ -85,8 +95,10 @@ async function audienceAndContext(row: OutboxRow): Promise<{ audience: Audience;
       `SELECT table_number FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`,
       [row.payload.table_id ?? null, row.business_id],
     );
+    // A waiter the owner has allowed to answer guests' requests (session:manage, plan phase 1b) hears them too.
+    const waitersAnswer = row.kind === "request" && (await waitersMayAnswerRequests(row.business_id));
     return {
-      audience: { owner: true, waiters: row.kind === "waiter_call", station: null },
+      audience: { owner: true, waiters: row.kind === "waiter_call" || waitersAnswer, station: null },
       context: { tableNumber: table.rows[0]?.table_number ?? null },
     };
   }

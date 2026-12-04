@@ -2,7 +2,10 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3, UserCog } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck } from "lucide-react";
+
+import { useAuthProfile } from "@/components/AuthProvider";
+import { can } from "@/lib/auth/permissions";
 
 import { SuperAdminNavMain } from "./super-admin-nav-main";
 import {
@@ -39,6 +42,13 @@ const data = {
       icon: Building2,
     },
     {
+      title: "Permissions",
+      url: "/super-admin-dashboard/permissions",
+      icon: ShieldCheck,
+      // Only for whoever holds the permission that opens the page (the super admin).
+      needs: "platform:permissions.delegate" as const,
+    },
+    {
       title: "Account",
       url: "/super-admin-dashboard/account",
       icon: UserCog,
@@ -49,6 +59,8 @@ const data = {
 export function SuperAdminSidebar({
   ...props
 }: React.ComponentProps<typeof Sidebar>) {
+  const { profile } = useAuthProfile();
+  const items = data.navMain.filter((item) => !("needs" in item && item.needs) || can(profile?.role, item.needs));
   return (
     <Sidebar className="bg-background" collapsible="icon" {...props}>
       <SidebarHeader>
@@ -67,7 +79,7 @@ export function SuperAdminSidebar({
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SuperAdminNavMain items={data.navMain} />
+        <SuperAdminNavMain items={items} />
       </SidebarContent>
       <SidebarFooter>
         <SuperAdminNavUser user={data.user} />

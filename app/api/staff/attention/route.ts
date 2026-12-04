@@ -12,7 +12,10 @@ export async function GET() {
   const access = await requirePermission("order:view");
   if (!access.ok) return Response.json({ success: false, error: access.error }, { status: 403, headers: noStore });
   try {
-    const items = await readAttention({ businessId: access.businessId, userId: access.userId, role: access.role as AttentionRole });
+    // Requests that only someone who may answer them can act on: the owner and a restaurant admin, and a waiter the
+    // owner has allowed (session:manage). Kitchen and bar never get any.
+    const answersRequests = (await requirePermission("session:manage")).ok;
+    const items = await readAttention({ businessId: access.businessId, userId: access.userId, role: access.role as AttentionRole, answersRequests });
     return Response.json({ success: true, items }, { headers: noStore });
   } catch (error) {
     console.error("Error reading what is waiting:", error);

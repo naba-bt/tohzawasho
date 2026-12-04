@@ -111,6 +111,10 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/order/actions.ts#updateItemStatus`]: P("order:item-status"),
 
   // --- payments ---
+  [`${A}/permissions/actions.ts#getRoleGrants`]: P("permissions:delegate"),
+  [`${A}/permissions/actions.ts#setRoleGrant`]: P("permissions:delegate"),
+  [`${A}/permissions/actions.ts#getPlatformGrants`]: P("platform:permissions.delegate"),
+  [`${A}/permissions/actions.ts#setPlatformGrant`]: P("platform:permissions.delegate"),
   [`${A}/payment/actions.ts#recordPayment`]: P("payment:record"),
   [`${A}/payment/actions.ts#updatePayment`]: P("payment:record"),
   [`${A}/payment/actions.ts#updatePaymentParticipant`]: P("payment:record"),
@@ -231,7 +235,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/profile/route.ts#GET"]: X("self", "reads the signed-in user's own profile"),
   ["app/api/profile/route.ts#PUT"]: L("settings:manage", "auth.getUser, then its own business lookup; edits the business details"),
   ["app/api/profile/route.ts#POST"]: X("self", "the signed-in user's own account"),
-  ["app/api/upload-image/route.ts#POST"]: L(["menu:edit", "new:business.setup"], "requireRole(OWNER_ONLY, { needBusiness: false }), because the first business setup uploads before a business exists"),
+  ["app/api/upload-image/route.ts#POST"]: P("menu:edit"), // menu photos; logos, covers and the first business setup (no business yet) stay with the owner through requireRole(OWNER_ONLY, { needBusiness: false })
   ["app/storage/v1/object/public/[...path]/route.ts#GET"]: X("public", "serves public menu, logo and cover images"),
   ["app/api/r/[businessId]/availability/route.ts#GET"]: X("public", "whether a restaurant takes customer orders; the id in the URL is public (it is in every QR flow)"),
 

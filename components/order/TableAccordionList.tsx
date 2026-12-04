@@ -9,11 +9,12 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/shadcn-button";
+import { useCan } from "@/components/AuthProvider";
 import OrderSummary from "./OrderSummary";
 import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
-import { Order, OrderRole, TableWithOrder, isManagerRole, isStationRole } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   Tooltip,
   TooltipContent,
@@ -52,6 +53,7 @@ export default function TableAccordionList({
   onTablePaid,
   onTableSwitched,
 }: TableAccordionListProps) {
+  const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
@@ -72,7 +74,7 @@ export default function TableAccordionList({
         <p className="text-sm font-medium text-foreground">No tables yet.</p>
         <p className="mt-1 text-sm">
           Orders appear here as tables order.{" "}
-          {isManagerRole(role) && (
+          {canAddTable && (
             <Link
               href="/owner-dashboard/tables"
               className="font-medium text-primary-ink underline underline-offset-2"

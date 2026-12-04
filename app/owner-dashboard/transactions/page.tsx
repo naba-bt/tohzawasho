@@ -1,4 +1,5 @@
 import { getPaymentHistory } from "@/lib/actions/payment/actions";
+import { requirePagePermission } from "@/lib/auth/page-guard";
 import type { TransactionEntry } from "@/lib/types/order";
 import { Receipt } from "lucide-react";
 import { redirect } from "next/navigation";
@@ -16,6 +17,7 @@ export default async function TransactionsPage({
 }: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requirePagePermission("payment:history");
   // Filters, sort and page come from the URL; only the page being viewed is loaded.
   const query = parseTransactionsQuery(await searchParams);
   const result = await getPaymentHistory({

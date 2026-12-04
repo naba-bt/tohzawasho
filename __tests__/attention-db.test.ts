@@ -134,6 +134,16 @@ suite("what is waiting for staff (real database)", () => {
     expect(await read("bar")).toEqual([]);
   });
 
+  it("shows a waiter the owner's requests only when the waiter may answer them (session:manage)", async () => {
+    const requestId = await guestSendsFirstOrder();
+    expect(await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter" })).toEqual([]);
+    expect(await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter", answersRequests: true })).toEqual([
+      { id: requestId, kind: "first_order", table: "T1", at: expect.any(String) },
+    ]);
+    // Kitchen and bar never get any, whatever the route says.
+    expect(await attention.readAttention({ businessId: BIZ_A, userId: USER_A, role: "kitchen", answersRequests: true })).toEqual([]);
+  });
+
   it("shows a restaurant admin the same requests as the owner", async () => {
     const requestId = await guestSendsFirstOrder();
     expect(await read("restaurant-admin")).toEqual([{ id: requestId, kind: "first_order", table: "T1", at: expect.any(String) }]);
