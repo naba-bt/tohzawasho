@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   orderSelects: [] as string[],
-  getUserCalls: 0,
   orders: [] as unknown[],
   ordersError: null as { message: string } | null,
 }));
@@ -23,9 +22,9 @@ vi.mock("@/lib/analytics/dish-catalog", () => ({
     { menu_item_id: "soup", item_name: "Soup" },
   ],
 }));
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("react")>()),
-  cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+// Who is signed in: an owner of biz-1. (Who may read analytics at all is tested in analytics-access.test.ts.)
+vi.mock("@/lib/auth/business", () => ({
+  getCurrentUserContext: async () => ({ userId: "u1", role: "restaurant-owner", businessId: "biz-1" }),
 }));
 
 vi.mock("@/lib/supabase/server", () => {
@@ -50,17 +49,7 @@ vi.mock("@/lib/supabase/server", () => {
     },
     rpc: async () => ({ data: [], error: null }),
   };
-  return {
-    supabaseAdmin: admin,
-    createSupabaseServerClient: async () => ({
-      auth: {
-        getUser: async () => {
-          state.getUserCalls += 1;
-          return { data: { user: { id: "u1" } } };
-        },
-      },
-    }),
-  };
+  return { supabaseAdmin: admin };
 });
 
 import {
@@ -90,7 +79,6 @@ function order(items: { id: string; name: string; qty: number; subtotal: number 
 
 beforeEach(() => {
   state.orderSelects = [];
-  state.getUserCalls = 0;
   state.ordersError = null;
   state.orders = [
     order([

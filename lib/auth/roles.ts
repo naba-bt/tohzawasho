@@ -6,6 +6,7 @@
 // treat an unfamiliar role as trusted. Unknown, missing or unreadable roles are refused, and so is
 // a user with no business. The business always comes from the signed-in user, never from the request.
 import { getCurrentUserContext } from "@/lib/auth/business";
+import { can, isRole, ROLE_SCOPE, type Permission } from "@/lib/auth/permissions";
 
 export const OWNER_ONLY = ["restaurant-owner"] as const;
 /** Platform-level decisions (which restaurants get which features). A super admin has no business of their own. */
@@ -31,6 +32,29 @@ export function isBarRoleEnabled(): boolean {
 /** The staff roles an owner can create right now. */
 export function creatableStaffRoles(): StaffRoleName[] {
   return isBarRoleEnabled() ? ["waiter", "kitchen", "bar"] : ["waiter", "kitchen"];
+}
+
+/**
+ * Resolve the signed-in user and require `permission` (lib/auth/permissions.ts). The new way to guard
+ * an action: name what is being done, not which roles may do it.
+ *
+ * Business roles must have a business and get its id. Platform roles have none, so `businessId` is ""
+ * for them and a platform permission can never be used to reach a restaurant's data by accident.
+ */
+export async function requirePermission(permission: Permission): Promise<RoleCheck> {
+  const context = await getCurrentUserContext();
+  if (!context) return { ok: false, error: "User not authenticated" };
+
+  if (!isRole(context.role) || !can(context.role, permission)) {
+    return { ok: false, error: FORBIDDEN_MESSAGE };
+  }
+
+  if (ROLE_SCOPE[context.role] === "platform") {
+    return { ok: true, userId: context.userId, businessId: "", role: context.role };
+  }
+  if (!context.businessId) return { ok: false, error: "Business not found" };
+
+  return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
 }
 
 export type RoleCheck =
