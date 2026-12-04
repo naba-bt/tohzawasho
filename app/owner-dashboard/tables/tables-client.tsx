@@ -199,13 +199,13 @@ export default function TablesClient({
               </Popover>
             ) : null}
             {canCustomizeQrCard ? (
-              <Button variant="outline" size="header" onClick={() => setShowQrEditor(true)}>
+              <Button variant="outline" onClick={() => setShowQrEditor(true)}>
                 <Palette className="h-4 w-4" />
                 Customize QR card
               </Button>
             ) : null}
             {tables.length > 0 ? (
-              <Button variant="outline" size="header" onClick={() => setShowDownload(true)}>
+              <Button variant="outline" onClick={() => setShowDownload(true)}>
                 <Download className="h-4 w-4" />
                 Download QR cards
               </Button>
@@ -213,7 +213,6 @@ export default function TablesClient({
             {tables.length > 0 ? (
               <Button
                 variant="default"
-                size="header"
                 onClick={handleAddTable}
               >
                 <Plus className="h-4 w-4" />

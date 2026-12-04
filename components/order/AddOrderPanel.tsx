@@ -430,6 +430,7 @@ export default function AddOrderPanel({
       {/* Place order button */}
       <div className="pt-4 border-t">
         <Button
+          size="touch"
           className="w-full"
           disabled={cartItems.length === 0 || isPending}
           onClick={handlePlaceOrder}

@@ -716,7 +716,7 @@ export default function MenuSetupClient({
             actions={
               <>
                 {/* The page's main "make something" action sits with the other page actions, at every width. */}
-                <Button variant="outline" size="header" onClick={handleAddManualCategory}>
+                <Button variant="outline" onClick={handleAddManualCategory}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   Add category
                 </Button>
@@ -732,7 +732,7 @@ export default function MenuSetupClient({
                 <MenuPreviewButton version={previewVersion} />
                 {/* Only show template button if menu is NOT already setup */}
                 {!isMenuAlreadySetup && (
-                  <Button onClick={startQuickSetup} variant="outline" size="header">
+                  <Button onClick={startQuickSetup} variant="outline">
                     <Plus className="h-4 w-4" />
                     Quick setup
                   </Button>

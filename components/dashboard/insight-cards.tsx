@@ -90,7 +90,7 @@ export function CombinationsCard({
                   aria-pressed={active}
                   onClick={() => onSizeChange(option)}
                   className={cn(
-                    "min-h-11 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-9",
+                    "min-h-11 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:min-h-9",
                     active ? "bg-primary-strong text-white shadow-sm" : "text-foreground hover:bg-background/70",
                   )}
                 >
