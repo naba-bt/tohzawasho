@@ -50,7 +50,7 @@ export default function WriteOffDialog({
           )}
           {summary && <p className="mt-0.5">On the bill: {summary}.</p>}
           {foodAlreadyMade(tab) && (
-<p className="mt-1 font-semibold">Food has already been made for this table.</p>
+            <p className="mt-1 font-semibold">Food has already been made for this table.</p>
           )}
         </div>
 

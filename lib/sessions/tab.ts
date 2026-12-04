@@ -148,8 +148,11 @@ export async function cancelGroupOrder(input: {
     });
     let closed = false;
     if (live === 0) {
+      // The empty bill is cleared BEFORE the group is closed: if it cannot be cleared just now, the group stays open and the
+      // owner taps again (nothing is left to cancel, so the next tap only closes). A closed group with an empty unpaid bill
+      // would have no card left to retry from.
+      if (bill && (await writeOffEmptyBill(db, input.businessId, bill, input.userId)) === 0) return { ok: false, reason: "busy" };
       closed = await closeSession(db, input.sessionId, "owner_reset", { userId: input.userId });
-      await writeOffEmptyBill(db, input.businessId, bill, input.userId);
     }
     return { ok: true, cancelled, kept: { dishes: left?.dishes ?? 0, total: live === 0 ? 0 : Number(left?.total ?? 0) }, closed };
   });

@@ -45,7 +45,7 @@ export const TABLE_WINDOW_MINUTES = 10;
 export type Db = Pick<PoolClient, "query">;
 
 // STATUSES (plan next-party 6.1). draft, awaiting_staff and open are a group that is ORDERING; "settling" (migration
-// 041, PR 5) is a group that has finished ordering and is paying, with its phones and its bill still there. This build
+// 042, PR 5) is a group that has finished ordering and is paying, with its phones and its bill still there. This build
 // never creates it, but must handle it (a rollback from PR 5 leaves such rows): every read and lock that means "still
 // there" includes it (status <> 'closed'); the questions "is a group ordering here?" (liveSession, the table's start
 // screen, resume) leave it out; and nothing a settling group's phone asks to change is done (resolveMember).

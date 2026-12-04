@@ -469,7 +469,7 @@ async function insertLines(
 // Runs inside the caller's transaction, so Accept, the order and the session change together.
 //   - `billId` given: that bill, locked, must still be an unpaid bill of this restaurant at this table, or nothing is
 //     placed ("bill_gone").
-//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 041),
+//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 042),
 //     a bill created at this very moment by someone else makes this "unpaid_tab" with that bill's total.
 export async function placeAcceptedCustomerLines(
   client: PoolClient,
