@@ -36,8 +36,8 @@ const USERNAME_RULE = /^[a-z0-9_]{3,30}$/;
 const USERNAME_MESSAGE = "Username must be 3–30 characters and contain only letters, numbers, or underscores";
 
 /** A refusal thrown inside a transaction, so everything done so far rolls back. */
-class Refusal extends Error {}
-const refuse = (message: string): never => {
+export class Refusal extends Error {}
+export const refuse = (message: string): never => {
   throw new Refusal(message);
 };
 
@@ -66,7 +66,7 @@ interface Target {
 }
 
 /** The actor as the database has it right now. A role or restaurant that has moved on since the guard ran is refused. */
-async function recheckActor(client: PoolClient, actor: Actor): Promise<void> {
+export async function recheckActor(client: PoolClient, actor: Actor): Promise<void> {
   const { rows } = await client.query<{ role: string; status: string; employer: string | null; owned: string | null }>(
     `SELECT p.role, p.status, p.employer_business_id AS employer,
             (SELECT b.id FROM business_information b WHERE b.user_id = p.id) AS owned

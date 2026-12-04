@@ -61,6 +61,7 @@ export const PERMISSION_ROLES = {
   "restaurant:features.manage": PLATFORM_STAFF, // e.g. customer ordering on/off per restaurant
   "restaurant:suspend": ["super-admin"],
   "platform-admin:manage": ["super-admin"], // create, remove, reset platform admins
+  "platform:permissions.delegate": ["super-admin"], // choose which extra permissions platform admins hold. Never delegable
   "platform:account-audit.view": ["super-admin"], // who changed which account, across every restaurant
 
   // --- Restaurant: setup and settings --------------------------------------------------------
@@ -75,6 +76,7 @@ export const PERMISSION_ROLES = {
   "restaurant-admin:manage": ["restaurant-owner"], // create, remove, reset restaurant admins
   "account-audit:view": ["restaurant-owner"], // who changed which account in this restaurant
   "billing:manage": ["restaurant-owner"], // reserved for the billing work (#151-#160)
+  "permissions:delegate": ["restaurant-owner"], // choose which extra permissions the roles below the owner hold. Never delegable
 
   // --- Restaurant: service -------------------------------------------------------------------
   "order:view": ALL_BUSINESS, // the order page and what is on it
@@ -141,4 +143,101 @@ export function creatableRolesFor(actor: string | null | undefined): Role[] {
   return isAdminRolesEnabled()
     ? [...roles]
     : roles.filter((r) => r !== "platform-admin" && r !== "restaurant-admin");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Delegation (plan phase 1b): a role hands part of its own power to the roles below it, inside a ceiling set here.
+// `can` above stays the defaults and never reads a grant; `canWith` adds the grants. It is not custom roles: the roles
+// stay the same and only the permissions listed in DELEGABLE can be granted, only to the roles listed beside them.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The ceiling: permission -> the roles it may be granted to. Anything not here is fixed and can never be granted,
+ * whatever is stored (`platform-admin:manage`, `restaurant-admin:manage`, `permissions:delegate` and every
+ * permission a role already holds by default). To make something finer delegable (say "write off a bill" apart from
+ * "edit an order"), split the permission in the map first, then list it here. A test keeps the dangerous ones out.
+ */
+export const DELEGABLE = {
+  // From the super admin to a platform admin.
+  "restaurant:suspend": ["platform-admin"],
+  // From the owner to a restaurant admin. Reserved until the billing work exists.
+  "billing:manage": ["restaurant-admin"],
+  // From the owner to a waiter.
+  "session:manage": ["waiter"],
+  "payment:record": ["waiter"],
+  "payment:history": ["waiter"],
+  "analytics:view": ["waiter"],
+  "table:manage": ["waiter"],
+  "menu:edit": ["waiter"],
+} as const satisfies Partial<Record<Permission, readonly Role[]>>;
+
+export type DelegablePermission = keyof typeof DELEGABLE;
+
+/** Permissions that come with a granted one because the screen cannot work without them. */
+const COMES_WITH: Partial<Record<DelegablePermission, readonly Permission[]>> = {
+  "menu:edit": ["menu:view"], // the menu screens read the menu before they change it
+};
+
+/** The delegable permissions, for the screens that list them. */
+export const DELEGABLE_PERMISSIONS = Object.keys(DELEGABLE) as DelegablePermission[];
+
+export function isDelegable(role: string | null | undefined, permission: string): permission is DelegablePermission {
+  if (!isRole(role) || !Object.hasOwn(DELEGABLE, permission)) return false;
+  return (DELEGABLE[permission as DelegablePermission] as readonly Role[]).includes(role);
+}
+
+/** The permissions that may be granted to `role`, in the order the registry lists them. */
+export function delegablePermissionsFor(role: string | null | undefined): DelegablePermission[] {
+  return DELEGABLE_PERMISSIONS.filter((p) => isDelegable(role, p));
+}
+
+/**
+ * The grantable permissions that would give `role` this permission: itself, and any grant it comes with.
+ * Empty means no grant can ever give it, so the guard need not look anything up.
+ */
+export function grantsThatGive(role: string | null | undefined, permission: Permission): DelegablePermission[] {
+  return delegablePermissionsFor(role).filter((g) => g === permission || (COMES_WITH[g] ?? []).includes(permission));
+}
+
+/** May `role` do `permission`, counting the permissions granted to it? A grant outside the ceiling is ignored. */
+export function canWith(role: string | null | undefined, permission: Permission, grants: readonly string[]): boolean {
+  if (can(role, permission)) return true;
+  return grantsThatGive(role, permission).some((g) => grants.includes(g));
+}
+
+/** Every permission the role holds with these grants: what a screen may show. The server check stays the authority. */
+export function effectivePermissions(role: string | null | undefined, grants: readonly string[]): Permission[] {
+  return (Object.keys(PERMISSION_ROLES) as Permission[]).filter((p) => canWith(role, p, grants));
+}
+
+/** The permission that lets a grantor change grants at all. Platform and restaurant scopes have one each. */
+export function delegatePermissionFor(grantor: string | null | undefined): Permission | null {
+  if (!isRole(grantor)) return null;
+  return ROLE_SCOPE[grantor] === "platform" ? "platform:permissions.delegate" : "permissions:delegate";
+}
+
+/**
+ * May `grantor` (holding `grantorGrants`) grant `permission` to the role `target`? All four must hold:
+ *   - the grantor holds the delegate permission (only the super admin and the owner do, and it is never delegable),
+ *   - the grantor manages the target's level (never your own level or above),
+ *   - the grantor holds the permission itself now,
+ *   - the permission is delegable to that role.
+ * The screen and the server action both ask this one function; the action asks again inside its transaction.
+ */
+export function canGrant(
+  grantor: string | null | undefined,
+  grantorGrants: readonly string[],
+  target: string | null | undefined,
+  permission: string,
+): permission is DelegablePermission {
+  const delegate = delegatePermissionFor(grantor);
+  if (!delegate || !can(grantor, delegate)) return false;
+  if (!canManageRole(grantor, target)) return false;
+  if (!isDelegable(target, permission)) return false;
+  return canWith(grantor, permission, grantorGrants);
+}
+
+/** Stored grants are honoured only while DELEGATED_PERMISSIONS_ENABLED=true; it doubles as the kill switch. */
+export function isDelegationEnabled(): boolean {
+  return process.env.DELEGATED_PERMISSIONS_ENABLED === "true";
 }

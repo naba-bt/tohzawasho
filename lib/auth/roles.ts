@@ -7,7 +7,18 @@
 // a user with no business. The business always comes from the signed-in user, never from the request.
 import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/business";
-import { can, isRole, ROLE_SCOPE, type Permission } from "@/lib/auth/permissions";
+import {
+  can,
+  canWith,
+  effectivePermissions,
+  grantsThatGive,
+  isDelegationEnabled,
+  isRole,
+  ROLE_SCOPE,
+  type Permission,
+  type Role,
+} from "@/lib/auth/permissions";
+import { readGrants } from "@/lib/auth/grants";
 
 export const OWNER_ONLY = ["restaurant-owner"] as const;
 /** Platform-level decisions (which restaurants get which features). A super admin has no business of their own. */
@@ -41,12 +52,16 @@ export function creatableStaffRoles(): StaffRoleName[] {
  *
  * Business roles must have a business and get its id. Platform roles have none, so `businessId` is ""
  * for them and a platform permission can never be used to reach a restaurant's data by accident.
+ *
+ * The defaults decide first (`can`), at no extra cost. Only when they refuse, and the permission is one the role may
+ * be GRANTED (plan phase 1b: DELEGABLE), and DELEGATED_PERMISSIONS_ENABLED is on, are the grants read: the signed-in
+ * user's own restaurant's, or the platform's for a platform role. Never cached across requests.
  */
 export async function requirePermission(permission: Permission): Promise<RoleCheck> {
   const context = await getCurrentUserContext();
   if (!context) return { ok: false, error: "User not authenticated" };
 
-  if (!isRole(context.role) || !can(context.role, permission)) {
+  if (!isRole(context.role) || !(can(context.role, permission) || (await grantedTo(context.role, context.businessId, permission)))) {
     return { ok: false, error: FORBIDDEN_MESSAGE };
   }
 
@@ -56,6 +71,37 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
   if (!context.businessId) return { ok: false, error: "Business not found" };
 
   return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
+}
+
+async function grantedTo(role: Role, businessId: string | null, permission: Permission): Promise<boolean> {
+  if (!isDelegationEnabled() || grantsThatGive(role, permission).length === 0) return false;
+  if (ROLE_SCOPE[role] === "business" && !businessId) return false;
+  try {
+    return canWith(role, permission, await readGrants(role, businessId ?? ""));
+  } catch (error) {
+    // Cannot tell: the answer is no, the same as a role without the grant.
+    console.error("[roles] could not read the granted permissions:", (error as Error).message);
+    return false;
+  }
+}
+
+/**
+ * Everything the signed-in user may do, defaults plus grants, for screens to show and hide the same things the server
+ * allows (the server check stays the only authority). Null when nobody is signed in.
+ */
+export async function getEffectivePermissions(): Promise<{ role: string | null; permissions: Permission[] } | null> {
+  const context = await getCurrentUserContext();
+  if (!context) return null;
+  if (!isRole(context.role)) return { role: context.role, permissions: [] };
+  let grants: readonly string[] = [];
+  if (isDelegationEnabled()) {
+    try {
+      grants = await readGrants(context.role, context.businessId ?? "");
+    } catch (error) {
+      console.error("[roles] could not read the granted permissions:", (error as Error).message);
+    }
+  }
+  return { role: context.role, permissions: effectivePermissions(context.role, grants) };
 }
 
 /**

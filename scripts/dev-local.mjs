@@ -193,6 +193,7 @@ function writeEnv() {
       "# Optional switches for features that are off by default:",
       "# BAR_ROLE_ENABLED=true",
       "# ADMIN_ROLES_ENABLED=true",
+      "# DELEGATED_PERMISSIONS_ENABLED=true",
       "",
       googleBlock(),
     ].join("\n"),
