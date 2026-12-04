@@ -13,6 +13,7 @@ import {
   authenticate,
 } from "@/lib/auth/session";
 import { pool } from "@/lib/db";
+import { mayUsePassword, PASSWORD_OFF_MESSAGE } from "@/lib/auth/password-policy";
 import { localStorageBucket } from "@/lib/storage/local";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -550,6 +551,11 @@ async function updateAccount(
       sets.push(`password_hash = $${params.length}`);
     }
     if (sets.length === 0) return { data: { user: null }, error: authError("Nothing to update") };
+    // No path sets a password for a role whose password sign-in is switched off (plan phase 4).
+    if (attrs.password) {
+      const owner = await pool.query("SELECT role FROM user_profiles WHERE id = $1", [id]);
+      if (!mayUsePassword(owner.rows[0]?.role)) return { data: { user: null }, error: authError(PASSWORD_OFF_MESSAGE, 403) };
+    }
     params.push(id);
     const result = await pool.query(
       `UPDATE users SET ${sets.join(", ")}, updated_at = now() WHERE id = $${params.length} RETURNING id, email`,

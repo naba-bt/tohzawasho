@@ -62,7 +62,7 @@ describe("authenticate", () => {
   // password with the dummy hash for it and returned the user whenever that matched: so the dummy password,
   // which is in the source, would have opened every Google-only account.
   it("never signs in an account with no password, not even with the dummy hash's own password", async () => {
-    state.row = { id: "u1", email: "g@example.com", password_hash: null };
+    state.row = { id: "u1", email: "g@example.com", password_hash: null, role: "restaurant-owner" };
     const compare = vi.spyOn(bcrypt, "compare");
 
     expect(await authenticate("g@example.com", "not-a-real-password")).toBeNull();
@@ -74,7 +74,7 @@ describe("authenticate", () => {
   });
 
   it("still signs in an account whose password matches", async () => {
-    state.row = { id: "u2", email: "p@example.com", password_hash: bcrypt.hashSync("right-one", 4) };
+    state.row = { id: "u2", email: "p@example.com", password_hash: bcrypt.hashSync("right-one", 4), role: "waiter" };
     expect(await authenticate("p@example.com", "right-one")).toEqual({ id: "u2", email: "p@example.com" });
     expect(await authenticate("p@example.com", "wrong-one")).toBeNull();
   });

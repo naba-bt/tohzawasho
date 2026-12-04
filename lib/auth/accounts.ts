@@ -208,6 +208,9 @@ export async function resetAccountPassword(actor: Actor, targetId: string, newPa
   return run(async (client) => {
     await recheckActor(client, actor);
     const target = await lockTarget(client, actor, targetId);
+    // Only staff sign in with a password the owner manages. An admin's or owner's sign-in is Google; setting a password
+    // on such an account would add a way in that nobody asked for.
+    if (target.role !== "waiter" && target.role !== "kitchen" && target.role !== "bar") return refuse(NOT_ALLOWED);
     await client.query("UPDATE users SET password_hash = $2 WHERE id = $1", [target.id, passwordHash]);
     await client.query("DELETE FROM sessions WHERE user_id = $1", [target.id]);
     await audit(client, actor, { action: "password_reset", target: { id: target.id, label: label(target) } });

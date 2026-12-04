@@ -5,6 +5,7 @@ import { createHash, randomBytes } from "crypto";
 import { cookies } from "next/headers";
 import { query, queryOne } from "@/lib/db";
 import type { Role } from "@/lib/auth/permissions";
+import { mayUsePassword } from "@/lib/auth/password-policy";
 
 export const SESSION_COOKIE = "tzs_session";
 const SESSION_DAYS = 7;
@@ -25,25 +26,34 @@ export const hashPassword = (password: string) => bcrypt.hash(password, 10);
 export const verifyPassword = (password: string, hash: string) =>
   bcrypt.compare(password, hash);
 
+export type PasswordResult = { ok: true; user: SessionUser } | { ok: false; reason: "invalid" | "password_off" };
+
 /**
- * Check email + password. Returns the user, or null for any failure.
- *
- * An account can have no password at all (it signs in with Google only: password_hash is NULL). That account
- * must never pass this check, whatever is typed, so the comparison for it runs against a throwaway hash (same
- * cost as any other failure, so timing does not tell the cases apart) and its result is thrown away.
+ * Check email + password, and say why when it fails. Every password check in the app ends here (the login route,
+ * "type your password again", the compatibility sign-in), so the rules below hold for all of them:
+ *   - an account with no password (Google only: password_hash is NULL) never passes, not even with the dummy hash's own
+ *     password. The comparison for it still runs against a throwaway hash, so it costs what any failure costs;
+ *   - a role that PASSWORD_LOGIN_ROLES has switched off never passes, even with the right password. "password_off" is
+ *     returned only AFTER the password was right, so it tells nobody anything about accounts they cannot already sign in to.
  */
-export async function authenticate(
-  email: string,
-  password: string,
-): Promise<SessionUser | null> {
-  const row = await queryOne<{ id: string; email: string; password_hash: string | null }>(
-    "SELECT id, email, password_hash FROM users WHERE email = $1",
+export async function checkPassword(email: string, password: string): Promise<PasswordResult> {
+  const row = await queryOne<{ id: string; email: string; password_hash: string | null; role: string | null }>(
+    `SELECT u.id, u.email, u.password_hash, p.role
+       FROM users u LEFT JOIN user_profiles p ON p.id = u.id
+      WHERE u.email = $1`,
     [email.toLowerCase().trim()],
   );
   const hash = row?.password_hash ?? DUMMY_PASSWORD_HASH;
   const matches = await verifyPassword(password, hash);
-  if (!row || row.password_hash === null || !matches) return null;
-  return { id: row.id, email: row.email };
+  if (!row || row.password_hash === null || !matches) return { ok: false, reason: "invalid" };
+  if (!mayUsePassword(row.role)) return { ok: false, reason: "password_off" };
+  return { ok: true, user: { id: row.id, email: row.email } };
+}
+
+/** Check email + password. Returns the user, or null for any failure. */
+export async function authenticate(email: string, password: string): Promise<SessionUser | null> {
+  const result = await checkPassword(email, password);
+  return result.ok ? result.user : null;
 }
 
 /** True when the account has a password (false: it signs in with Google only, or the account does not exist). */

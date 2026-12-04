@@ -1,5 +1,6 @@
 // app/api/auth/login/route.ts
-import { authenticate, createSession } from "@/lib/auth/session";
+import { checkPassword, createSession } from "@/lib/auth/session";
+import { PASSWORD_OFF_MESSAGE } from "@/lib/auth/password-policy";
 import type { Role } from "@/lib/auth/permissions";
 import {
   clearAttempts,
@@ -58,7 +59,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const user = await authenticate(email, password);
+    const checked = await checkPassword(email, password);
+    // The right password for a role that has moved to Google: not a failed guess, so it is not counted against the
+    // account, and it says what to do instead. Only someone who knew the password gets to see this.
+    if (!checked.ok && checked.reason === "password_off") {
+      return NextResponse.json({ success: false, error: PASSWORD_OFF_MESSAGE, passwordOff: true }, { status: 403 });
+    }
+    const user = checked.ok ? checked.user : null;
     if (!user) {
       await recordAttempt("login_ip", ip);
       await recordAttempt("login_account", accountKey);

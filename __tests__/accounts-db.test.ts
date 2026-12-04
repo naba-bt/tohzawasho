@@ -162,7 +162,8 @@ suite("account management (real database)", () => {
     });
 
     it("an owner manages their admins; an admin cannot manage another admin, the owner or itself", async () => {
-      expect((await accounts.resetAccountPassword(owner, ADMIN_A2, "newpass1")).ok).toBe(true);
+      // admins sign in with Google: a password is never set for one (plan phase 4)
+      expect(await accounts.resetAccountPassword(owner, ADMIN_A2, "newpass1")).toMatchObject({ ok: false, error: accounts.NOT_ALLOWED });
       expect(await accounts.resetAccountPassword(adminA, ADMIN_A2, "newpass1")).toMatchObject({ ok: false, error: accounts.NOT_ALLOWED });
       expect(await accounts.removeAccount(adminA, ADMIN_A2)).toMatchObject({ ok: false, error: accounts.NOT_ALLOWED });
       expect(await accounts.changeAccountRole(adminA, ADMIN_A2, "waiter")).toMatchObject({ ok: false, error: accounts.NOT_ALLOWED });
@@ -197,7 +198,7 @@ suite("account management (real database)", () => {
       expect((await accounts.removeAccount(platformAdmin, PLATFORM_ADMIN)).ok).toBe(false);
       expect((await accounts.resetAccountPassword(superAdmin, OWNER_A, "newpass1")).ok).toBe(false); // an owner is never reset from here
       expect((await accounts.resetAccountPassword(superAdmin, WAITER_A, "newpass1")).ok).toBe(false);
-      expect((await accounts.resetAccountPassword(superAdmin, PLATFORM_ADMIN, "newpass1")).ok).toBe(true);
+      expect(await accounts.resetAccountPassword(superAdmin, PLATFORM_ADMIN, "newpass1")).toMatchObject({ ok: false, error: accounts.NOT_ALLOWED }); // Google only
     });
 
     it("an unknown role never manages anyone", async () => {
