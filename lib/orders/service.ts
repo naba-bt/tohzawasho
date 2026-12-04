@@ -383,6 +383,7 @@ async function refreshOrder(
                     'quantity', i.quantity,
                     'subtotal', i.subtotal,
                     'status', i.status,
+                    'kind_at_order', i.kind_at_order,
                     'preparing_started_at', i.preparing_started_at,
                     'ready_at', i.ready_at,
                     'served_at', i.served_at,
@@ -446,14 +447,15 @@ async function insertLines(
       l.addedByDeviceId ?? null,
     );
     const slots = Array.from({ length: 11 }, (_, k) => `$${base + k + 1}`);
-    // The station is decided now, when the line is placed, and copied onto it like the name and
-    // price snapshot: a later menu change never moves work that is already in a queue (plan 12).
-    return `(${slots.join(", ")}, 'pending', public.effective_station($${base + 1}, $${base + 4}))`;
+    // The station and the kind (food or drink) are decided now, when the line is placed, and copied onto it
+    // like the name and price snapshot: a later menu change never moves work that is already in a queue
+    // (plan 12) and never rewrites what was sold (Best sellers' Food and Drinks).
+    return `(${slots.join(", ")}, 'pending', public.effective_station($${base + 1}, $${base + 4}), public.effective_kind($${base + 1}, $${base + 4}))`;
   });
   await client.query(
     `INSERT INTO public.order_items
        (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
-        unit_price, quantity, note, added_by_device_id, status, station)
+        unit_price, quantity, note, added_by_device_id, status, station, kind_at_order)
      VALUES ${tuples.join(", ")}`,
     values,
   );

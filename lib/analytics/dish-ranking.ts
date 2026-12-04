@@ -3,7 +3,8 @@
 // Performance is quantity sold in the selected period, on completed (paid) orders only. Ties are broken by
 // revenue and then by name, so the same data always gives the same lists.
 //
-//   best  the dishes sold most, highest first. A dish that sold nothing is never "best".
+//   best  the dishes sold most, highest first. A dish that sold nothing is never "best". (Best sellers also has a
+//         Food and a Drinks list, each ranked from that kind's own sales; low is always built from the All list.)
 //   low   the dishes on the menu right now that sold least, lowest first, including dishes that sold nothing
 //         (those are the lowest of all). Dishes that are switched off or in a hidden category are not on the
 //         menu, so they are never listed as low. A dish already in the best list is left out, so a small menu
@@ -34,15 +35,24 @@ function bySoldAsc(a: MenuItemAnalytics, b: MenuItemAnalytics) {
   );
 }
 
+/**
+ * The dishes sold most, highest first. A dish that sold nothing is never "best". Food and Drinks rank their own
+ * lines with this, from the whole sales list of that kind: the top is taken AFTER the list is chosen, never cut
+ * from the overall top.
+ */
+export function bestDishes(sold: MenuItemAnalytics[], size: number = DISH_RANKING_SIZE): MenuItemAnalytics[] {
+  return sold
+    .filter((d) => d.total_quantity_sold > 0)
+    .sort(bySoldDesc)
+    .slice(0, size);
+}
+
 export function rankDishes(
   sold: MenuItemAnalytics[],
   menu: MenuDish[],
   size: number = DISH_RANKING_SIZE,
 ): { best: MenuItemAnalytics[]; low: MenuItemAnalytics[] } {
-  const best = sold
-    .filter((d) => d.total_quantity_sold > 0)
-    .sort(bySoldDesc)
-    .slice(0, size);
+  const best = bestDishes(sold, size);
   const inBest = new Set(best.map((d) => d.menu_item_id));
 
   const soldById = new Map(sold.map((d) => [d.menu_item_id, d]));

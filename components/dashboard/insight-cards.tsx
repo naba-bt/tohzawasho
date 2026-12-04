@@ -2,8 +2,8 @@ import { Clock, Package2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ItemCombinationAnalytics, PeakHoursAnalytics } from "@/lib/types/order";
 import { COMBINATION_SIZES, type CombinationSize } from "@/lib/analytics/combinations";
-import { cn } from "@/lib/utils";
 import { formatHour12 } from "./format";
+import { SegmentedControl } from "./segmented-control";
 
 export function BusiestHoursCard({ hours, isToday }: { hours: PeakHoursAnalytics[]; isToday: boolean }) {
   // Sort a copy: the data belongs to state and must not be reordered in place.
@@ -80,25 +80,12 @@ export function CombinationsCard({
             <Package2 className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
             Popular combinations
           </CardTitle>
-          <div role="group" aria-label="Dishes in a combination" className="inline-flex gap-1 rounded-lg bg-muted p-1">
-            {COMBINATION_SIZES.map((option) => {
-              const active = option === size;
-              return (
-                <button
-                  key={option}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onSizeChange(option)}
-                  className={cn(
-                    "min-h-11 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-9",
-                    active ? "bg-primary-strong text-white shadow-sm" : "text-foreground hover:bg-background/70",
-                  )}
-                >
-                  {SIZE_LABELS[option]}
-                </button>
-              );
-            })}
-          </div>
+          <SegmentedControl
+            label="Dishes in a combination"
+            options={COMBINATION_SIZES.map((option) => ({ value: option, label: SIZE_LABELS[option] }))}
+            value={size}
+            onChange={onSizeChange}
+          />
         </div>
       </CardHeader>
       <CardContent>
