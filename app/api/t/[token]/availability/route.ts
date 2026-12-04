@@ -29,12 +29,13 @@ export async function GET(
     return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
   }
 
-  const ids = await resolveTableToken(token);
-  if (!ids) {
-    return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
-  }
-
   try {
+    // A lookup the database could not answer is "unavailable", never "not found": the open menu keeps what it shows.
+    const ids = await resolveTableToken(token);
+    if (!ids) {
+      return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
+    }
+
     const [soldOut, ordering] = await Promise.all([getSoldOutItemIds(ids.businessId), getOrderingState(ids.businessId)]);
     return NextResponse.json({ soldOut, ordering }, { headers: NO_STORE });
   } catch (error) {

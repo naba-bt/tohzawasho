@@ -8,8 +8,9 @@ import { useEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { browserTabStore, forgetVisit, restaurantMenuPath, saveLeftNote } from "./visitNote";
 
-// Long enough to read the thank-you, short enough that the guest is not left waiting.
-const MOVE_ON_AFTER_MS = 4_000;
+// Long enough to read the thank-you at a slow pace, short enough that the guest is not left waiting. The button
+// leaves at once.
+const MOVE_ON_AFTER_MS = 8_000;
 
 export function VisitEnded({
   restaurantName,
