@@ -84,6 +84,9 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/employee/actions.ts#updateWaiterPassword`]: P("staff:manage", "staffActor"),
   [`${A}/employee/actions.ts#getAccountHistory`]: P("account-audit:view"),
 
+  // --- sign-in rollout (phase 4) ---
+  [`${A}/rollout/actions.ts#getSignInRollout`]: P("platform:signin-rollout.view"),
+
   // --- admins (restaurant admins by the owner, platform admins by the super admin) ---
   [`${A}/invites/actions.ts#getRestaurantAdmins`]: P("restaurant-admin:manage"),
   [`${A}/invites/actions.ts#removeRestaurantAdmin`]: P("restaurant-admin:manage"),

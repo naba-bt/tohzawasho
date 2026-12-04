@@ -1,0 +1,78 @@
+# Google sign-in: turning it on, moving people over, and recovering an account
+
+For whoever runs the server. Everything here is switched by environment settings (see `deploy/app/env.example`), so each
+step can be undone by changing a setting and restarting. The accounts and tables it adds stay.
+
+## 1. One-time setup
+
+1. In Google Cloud Console create an OAuth client (type *Web application*). Authorised redirect URI, exactly:
+   `<NEXT_PUBLIC_APP_URL>/api/auth/google/callback`.
+2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_FLOW_SECRET` (32+ random characters: `openssl rand -hex 32`).
+3. Deploy the release that has migrations 043 to 052 and the Google routes **before** turning anything on, and note it as the
+   release a rollback goes back to. Phase 3 support must be live before any Google-only account is created.
+4. SMTP must work (invitations are e-mailed): send yourself a password-reset code to check.
+
+## 2. Turning it on, in this order
+
+| Step | Setting | What people can then do |
+|---|---|---|
+| 1 | `GOOGLE_LOGIN_ENABLED=true`, `GOOGLE_LOGIN_ROLES=super-admin` | The super admin links Google from *Account* (re-enters the password), then signs in with either. |
+| 2 | `ADMIN_ROLES_ENABLED=true`, add `platform-admin` | The super admin invites platform admins (*Platform admins*). Each accepts with the Google account of the invited address. |
+| 3 | add `restaurant-owner` | Owners link Google from their profile. New restaurants can sign up with Google. |
+| 4 | add `restaurant-admin` | Owners invite restaurant admins (*Employees*). |
+
+Waiters, kitchen and bar never use Google, whatever is set.
+
+**Every platform user (super admin and platform admins) must have 2-step verification turned on for the Google account
+they use.** The app cannot enforce this without Google Workspace, so ask each person and write down that they confirmed.
+
+## 3. Moving existing people off passwords
+
+1. Ask each owner, restaurant admin and platform user to sign in with their password and **link Google** from their account
+   page. Linking needs the password again; an e-mail match alone never links anything.
+2. Watch *Sign-in methods* (super admin menu). It lists, per role, who has linked and who has not.
+3. When **everyone in a role** has linked and each has signed in with Google at least once, set `PASSWORD_LOGIN_ROLES` to the roles
+   that keep a password, e.g. `super-admin`. Leave out the roles you are moving. Waiter, kitchen and bar always keep theirs.
+   Do one role at a time and wait a few days between roles.
+   - Password sign-in, password reset and setting a password stop for the roles left out, at every entry point.
+   - Anyone in such a role who has **not** linked can no longer sign in. *Sign-in methods* shows a red count for this; if it is
+     not zero, put the role back in the list, or recover those accounts (section 4).
+4. Keep the **super admin on a password** for the whole migration. It is the way back in if Google itself is the problem.
+5. Setting `PASSWORD_LOGIN_ROLES` back to empty restores password sign-in only for accounts that still have a password.
+   It cannot give a Google-only account one: those need the recovery below.
+
+Sensitive changes (resetting or renaming a staff login) ask a password from roles that still have one. From a role whose
+password is off they ask the person to **confirm with Google** (Google asks them to sign in again; it counts for 10 minutes
+in that one browser session).
+
+## 4. Recovering an account
+
+For a person who cannot sign in: lost or compromised Google account, changed address, or a locked-out account.
+
+1. **Verify who is asking, outside the app.** The e-mail address on file is not proof. Use something an impostor cannot have:
+   a video call and the business licence for an owner, a call to a number you already know for a platform user. Write down what you
+   checked.
+2. On the server, with `DATABASE_URL` and `NEXT_PUBLIC_APP_URL` set:
+
+   ```
+   node scripts/operator-recover.mjs --email owner@example.com --reason "lost phone" --verified-by "video call, saw licence"
+   ```
+
+   It ends every session of the account, withdraws any earlier link, writes who verified what and who ran it into the audit log,
+   and prints a link that works **once, for one hour**.
+3. Give the link only to the person you verified, over a channel you trust. **Whoever opens it and signs in with a Google account gets
+   the account.**
+4. They open it, choose the Google account they want to use from now on, and are signed in. That account **replaces** the one linked
+   before; the old Google account can no longer sign in.
+5. Changed your mind or sent it to the wrong place: `node scripts/operator-recover.mjs --email owner@example.com --revoke`.
+6. The super admin's own Google access is recovered the same way. If the super admin is locked out of everything, run the script
+   from the server: that is the operator route, and it needs no Google or password.
+
+Staff (waiter, kitchen, bar) are not recovered here: the owner resets their username or password on *Employees*.
+
+## 5. Rolling back
+
+- Turn a setting off and restart: `GOOGLE_LOGIN_ENABLED` (Google routes stop), `ADMIN_ROLES_ENABLED` (no new admins or invitations;
+  existing admins keep working), `PASSWORD_LOGIN_ROLES` (empty: passwords back for everyone who has one).
+- **Do not switch Google off while Google-only accounts exist.** They have no password, so they have no way in until Google is back, and recovery needs Google too.
+- The tables and columns stay; the previous release ignores them.

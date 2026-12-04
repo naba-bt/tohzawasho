@@ -63,6 +63,7 @@ export const PERMISSION_ROLES = {
   "platform-admin:manage": ["super-admin"], // create, remove, reset platform admins
   "platform:permissions.delegate": ["super-admin"], // choose which extra permissions platform admins hold. Never delegable
   "platform:account-audit.view": ["super-admin"], // who changed which account, across every restaurant
+  "platform:signin-rollout.view": ["super-admin"], // who has linked Google and who has not, and which roles still use a password
 
   // --- Restaurant: setup and settings --------------------------------------------------------
   "menu:view": OWNER_ADMIN,

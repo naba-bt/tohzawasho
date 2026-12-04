@@ -33,6 +33,7 @@ import {
 } from "@/lib/auth/google/flows";
 import { buildAuthUrl, exchangeCode, verifyIdToken } from "@/lib/auth/google/oidc";
 import { acceptInvite, findOpenInvite } from "@/lib/auth/invites";
+import { completeRecovery, findOpenRecovery } from "@/lib/auth/recovery";
 import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 import { confirmSignupWithGoogle, DRAFT_COOKIE, DRAFT_COOKIE_PATH, findDraft, googleSignupAvailable, parseDraftCookie } from "@/lib/auth/signup-drafts";
 
@@ -109,8 +110,21 @@ export async function startGoogleSignIn(request: NextRequest): Promise<NextRespo
     signupId = draft;
   }
 
+  // An account recovery link (scripts/operator-recover.mjs): checked now, and again when Google comes back.
+  const recoverToken = request.nextUrl.searchParams.get("recover");
+  let recoveryId: string | undefined;
+  if (recoverToken !== null) {
+    if (inviteId || wantsSignup) return loginError(request, "google_failed");
+    const recovery = await findOpenRecovery(recoverToken);
+    if (!recovery) return loginError(request, "recover_invalid");
+    if (!mayUseGoogle(recovery.role)) return loginError(request, "recover_unavailable");
+    recoveryId = recovery.id;
+  }
+
   const flow = await createFlow(
-    inviteId
+    recoveryId
+      ? { purpose: "recover", recoveryId, secret: config.flowSecret }
+      : inviteId
       ? { purpose: "invite", inviteId, secret: config.flowSecret }
       : signupId
         ? { purpose: "signup", signupId, secret: config.flowSecret }
@@ -250,6 +264,7 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
   if (flow.purpose === "sign-in") return finish(await completeSignIn(request, claims));
   if (flow.purpose === "invite") return finish(await completeInvite(request, flow.inviteId, claims));
   if (flow.purpose === "signup") return finish(await completeSignup(request, flow.signupId, claims));
+  if (flow.purpose === "recover") return finish(await completeRecover(request, flow.recoveryId, claims));
   return failed("google_not_invited"); // nothing else creates an account
 }
 
@@ -312,6 +327,17 @@ async function completeReauth(request: NextRequest, flowUserId: string | null, c
 
 /** Where "confirm with Google" returns to: the page that asked for it. */
 const returnPath = (role: string): string => (role === "super-admin" || role === "platform-admin" ? accountPath(role) : "/owner-dashboard/employee");
+
+/** The recovered person came back from Google: the new Google account replaces the old one, and they are signed in. */
+async function completeRecover(request: NextRequest, recoveryId: string | null, claims: Claims): Promise<NextResponse> {
+  if (!recoveryId) return loginError(request, "recover_invalid");
+  const result = await completeRecovery({ recoveryId, subject: claims.sub, email: claims.email, hostedDomain: claims.hostedDomain });
+  if (!result.ok) return loginError(request, result.code);
+  const oldToken = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (oldToken) await query("DELETE FROM sessions WHERE token_hash = $1", [sha256Hex(oldToken)]);
+  await createSession(result.userId);
+  return NextResponse.redirect(appUrl(request, landingPath({ role: result.role, first_login: result.firstLogin })));
+}
 
 async function completeSignIn(request: NextRequest, claims: Claims): Promise<NextResponse> {
   const identity = await findIdentityBySubject(claims.sub);

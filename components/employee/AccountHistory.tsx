@@ -32,6 +32,8 @@ function describe(entry: AuditRow): string {
       return `Sent ${who} a new invitation link`;
     case "invite_revoke":
       return `Cancelled the invitation for ${who}`;
+    case "recovery":
+      return `Reopened ${who} after account recovery`;
     default:
       return `Changed ${who}`;
   }

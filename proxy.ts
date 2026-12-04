@@ -22,6 +22,7 @@ const publicRoutes = [
   "/signup",
   "/forgot-password",
   "/verify-otp",
+  "/recover", // the page an account-recovery link opens; it shows nothing without a live token
   "/invite", // the page an invitation e-mail opens; it shows nothing without a live token
   "/reset-password",
   "/menu",

@@ -2,7 +2,7 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users, KeyRound } from "lucide-react";
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import { can } from "@/lib/auth/permissions";
@@ -54,6 +54,12 @@ const data = {
       icon: Users,
       // Only for whoever may invite and remove them (the super admin).
       needs: "platform-admin:manage" as const,
+    },
+    {
+      title: "Sign-in methods",
+      url: "/super-admin-dashboard/sign-in-methods",
+      icon: KeyRound,
+      needs: "platform:signin-rollout.view" as const,
     },
     {
       title: "Account",

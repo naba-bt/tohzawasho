@@ -10,7 +10,7 @@ import { query, queryOne } from "@/lib/db";
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "@/lib/auth/google/crypto";
 
 export const FLOW_MINUTES = 10;
-export type FlowPurpose = "sign-in" | "link" | "invite" | "signup" | "reauth";
+export type FlowPurpose = "sign-in" | "link" | "invite" | "signup" | "reauth" | "recover";
 
 /** Each flow has its own cookie, so two tabs started together never overwrite each other. */
 export const flowCookieName = (state: string): string => `tzs_oauth_${sha256Hex(state).slice(0, 16)}`;
@@ -32,10 +32,13 @@ export async function createFlow(input: {
   inviteId?: string;
   /** The pending signup request this flow is for (a signup flow). */
   signupId?: string;
+  /** The recovery link this flow is for (a recover flow). */
+  recoveryId?: string;
   secret: string;
 }): Promise<StartedFlow> {
   if ((input.purpose === "link" || input.purpose === "reauth") && !input.userId) throw new Error(`a ${input.purpose} flow needs the local user`);
   if (input.purpose === "invite" && !input.inviteId) throw new Error("an invite flow needs the invitation");
+  if (input.purpose === "recover" && !input.recoveryId) throw new Error("a recover flow needs the recovery link");
   if (input.purpose === "signup" && !input.signupId) throw new Error("a signup flow needs the signup request");
   const flow: StartedFlow = {
     state: randomToken(),
@@ -44,8 +47,8 @@ export async function createFlow(input: {
     browserToken: randomToken(),
   };
   await query(
-    `INSERT INTO oauth_flows (state_hash, browser_hash, purpose, user_id, nonce, code_verifier_enc, expires_at, invite_id, signup_id)
-     VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(mins => $7), $8, $9)`,
+    `INSERT INTO oauth_flows (state_hash, browser_hash, purpose, user_id, nonce, code_verifier_enc, expires_at, invite_id, signup_id, recovery_id)
+     VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(mins => $7), $8, $9, $10)`,
     [
       sha256Hex(flow.state),
       sha256Hex(flow.browserToken),
@@ -56,6 +59,7 @@ export async function createFlow(input: {
       FLOW_MINUTES,
       input.inviteId ?? null,
       input.signupId ?? null,
+      input.recoveryId ?? null,
     ],
   );
   // Keep the table small: nothing older than a day is ever read.
@@ -68,6 +72,7 @@ export interface ConsumedFlow {
   userId: string | null;
   inviteId: string | null;
   signupId: string | null;
+  recoveryId: string | null;
   nonce: string;
   verifier: string;
 }
@@ -82,18 +87,19 @@ export async function consumeFlow(state: string, browserToken: string, secret: s
     user_id: string | null;
     invite_id: string | null;
     signup_id: string | null;
+    recovery_id: string | null;
     nonce: string;
     code_verifier_enc: string;
   }>(
     `UPDATE oauth_flows
         SET consumed_at = now()
       WHERE state_hash = $1 AND browser_hash = $2 AND consumed_at IS NULL AND expires_at > now()
-      RETURNING purpose, user_id, invite_id, signup_id, nonce, code_verifier_enc`,
+      RETURNING purpose, user_id, invite_id, signup_id, recovery_id, nonce, code_verifier_enc`,
     [sha256Hex(state), sha256Hex(browserToken)],
   );
   if (!row) return null;
   try {
-    return { purpose: row.purpose, userId: row.user_id, inviteId: row.invite_id, signupId: row.signup_id, nonce: row.nonce, verifier: decryptSecret(row.code_verifier_enc, secret) };
+    return { purpose: row.purpose, userId: row.user_id, inviteId: row.invite_id, signupId: row.signup_id, recoveryId: row.recovery_id, nonce: row.nonce, verifier: decryptSecret(row.code_verifier_enc, secret) };
   } catch {
     return null; // the secret changed or the row was altered: the flow is spent either way
   }
