@@ -270,6 +270,17 @@ export async function updateWaiterUsername(
     if (!businessId)
       return { success: false, error: authError ?? "Business not found" };
 
+    // Confirm the employee belongs to this business BEFORE anything is changed. The login email below is
+    // changed by id, so a foreign id (another restaurant's staff or owner, a platform account) must be
+    // refused here: the business-scoped profile update at the end would match no row but could not undo it.
+    const { data: employee } = await supabaseAdmin
+      .from("user_profiles")
+      .select("id")
+      .eq("id", waiterId)
+      .eq("employer_business_id", businessId)
+      .maybeSingle();
+    if (!employee) return { success: false, error: "Employee not found" };
+
     const normalized = newUsername.toLowerCase().trim();
     if (!/^[a-z0-9_]{3,30}$/.test(normalized)) {
       return {
