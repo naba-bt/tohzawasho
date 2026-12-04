@@ -33,6 +33,7 @@ import {
 import { buildAuthUrl, exchangeCode, verifyIdToken } from "@/lib/auth/google/oidc";
 import { acceptInvite, findOpenInvite } from "@/lib/auth/invites";
 import { isAdminRolesEnabled } from "@/lib/auth/permissions";
+import { confirmSignupWithGoogle, DRAFT_COOKIE, DRAFT_COOKIE_PATH, findDraft, googleSignupAvailable, parseDraftCookie } from "@/lib/auth/signup-drafts";
 
 interface Settings {
   clientId: string;
@@ -95,8 +96,24 @@ export async function startGoogleSignIn(request: NextRequest): Promise<NextRespo
     inviteId = invite.id;
   }
 
+  // A new restaurant signing up: only the browser that filled in the form (it holds the draft's secret) can start this.
+  const wantsSignup = request.nextUrl.searchParams.get("signup") !== null;
+  let signupId: string | undefined;
+  if (wantsSignup) {
+    if (inviteId) return loginError(request, "google_failed");
+    const cookie = parseDraftCookie(request.cookies.get(DRAFT_COOKIE)?.value);
+    const draft = (await findDraft(cookie)) ?? undefined;
+    if (!draft || draft !== request.nextUrl.searchParams.get("signup")) return loginError(request, "signup_invalid");
+    if (!googleSignupAvailable()) return loginError(request, "signup_unavailable");
+    signupId = draft;
+  }
+
   const flow = await createFlow(
-    inviteId ? { purpose: "invite", inviteId, secret: config.flowSecret } : { purpose: "sign-in", secret: config.flowSecret },
+    inviteId
+      ? { purpose: "invite", inviteId, secret: config.flowSecret }
+      : signupId
+        ? { purpose: "signup", signupId, secret: config.flowSecret }
+        : { purpose: "sign-in", secret: config.flowSecret },
   );
   const response = NextResponse.redirect(
     buildAuthUrl({ clientId: config.clientId, redirectUri: googleRedirectUri(), state: flow.state, nonce: flow.nonce, verifier: flow.verifier }),
@@ -164,7 +181,11 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
   const state = params.get("state") ?? "";
   const code = params.get("code") ?? "";
   // Whatever happens next, this flow's cookie is finished with.
-  const finish = (response: NextResponse) => (state ? clearFlowCookie(response, state) : response);
+  const finish = (response: NextResponse) => {
+    // The sign-up draft's cookie is finished with too, whatever happened.
+    response.cookies.set(DRAFT_COOKIE, "", { httpOnly: true, sameSite: "lax", secure: cookieSecure(), path: DRAFT_COOKIE_PATH, maxAge: 0 });
+    return state ? clearFlowCookie(response, state) : response;
+  };
   const failed = (errorCode: string) => finish(loginError(request, errorCode));
 
   if (params.get("error")) return failed("google_denied"); // the user said no, or Google refused
@@ -193,7 +214,8 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
   if (flow.purpose === "link") return finish(await completeLink(request, flow.userId, claims));
   if (flow.purpose === "sign-in") return finish(await completeSignIn(request, claims));
   if (flow.purpose === "invite") return finish(await completeInvite(request, flow.inviteId, claims));
-  return failed("google_not_invited"); // the signup flow arrives with the next stage; nothing is created here
+  if (flow.purpose === "signup") return finish(await completeSignup(request, flow.signupId, claims));
+  return failed("google_not_invited"); // nothing else creates an account
 }
 
 type Claims = Awaited<ReturnType<typeof verifyIdToken>>;
@@ -226,6 +248,18 @@ async function completeInvite(request: NextRequest, inviteId: string | null, cla
   if (oldToken) await query("DELETE FROM sessions WHERE token_hash = $1", [sha256Hex(oldToken)]);
   await createSession(result.userId);
   return NextResponse.redirect(appUrl(request, landingPath({ role: result.role, first_login: false })));
+}
+
+/**
+ * Google came back for a sign-up draft. The account is made PENDING and nobody is signed in: the restaurant opens only
+ * after an admin approves the request, and after that the owner signs in with Google as usual.
+ */
+async function completeSignup(request: NextRequest, signupId: string | null, claims: Claims): Promise<NextResponse> {
+  if (!signupId) return loginError(request, "signup_invalid");
+  const cookie = parseDraftCookie(request.cookies.get(DRAFT_COOKIE)?.value);
+  const result = await confirmSignupWithGoogle({ signupId, cookie, subject: claims.sub, email: claims.email });
+  if (!result.ok) return loginError(request, result.code);
+  return NextResponse.redirect(appUrl(request, "/login?notice=signup_pending"));
 }
 
 async function completeSignIn(request: NextRequest, claims: Claims): Promise<NextResponse> {

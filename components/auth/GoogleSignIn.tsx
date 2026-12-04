@@ -19,6 +19,11 @@ export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   google_not_approved: "Your account is not approved yet.",
   google_not_allowed: "Google sign-in is not available for this account. Please use your password.",
   google_not_invited: "Google sign-up is not open yet. Ask for an invitation.",
+  signup_invalid: "Your sign-up expired or was started in another browser. Please fill in the form again.",
+  signup_email_mismatch: "You chose a different Google account than the email on the form. Use the same email address.",
+  signup_account_exists: "An account with this email already exists. Sign in instead.",
+  signup_google_in_use: "That Google account already belongs to another account here.",
+  signup_unavailable: "Signing up with Google is not available right now. Please try again later.",
   invite_invalid: "That invitation link has expired, was cancelled or was already used. Ask for a new one.",
   invite_email_mismatch: "You signed in with a different Google account than the one that was invited. Use the invited email address.",
   invite_unavailable: "This invitation cannot be accepted right now. Ask the person who invited you.",
@@ -29,7 +34,9 @@ export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
 export function GoogleSignIn() {
   const [available, setAvailable] = useState(false);
   // Reads the address, so the login page wraps this in <Suspense>.
-  const message = GOOGLE_ERROR_MESSAGES[useSearchParams().get("error") ?? ""] ?? null;
+  const params = useSearchParams();
+  const message = GOOGLE_ERROR_MESSAGES[params.get("error") ?? ""] ?? null;
+  const notice = params.get("notice") === "signup_pending" ? "Thanks! Your email is confirmed and your request is waiting for approval. We will email you when it is approved." : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -49,6 +56,11 @@ export function GoogleSignIn() {
       {message && (
         <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
           {message}
+        </div>
+      )}
+      {notice && (
+        <div role="status" className="mb-4 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-700">
+          {notice}
         </div>
       )}
       {available && (
