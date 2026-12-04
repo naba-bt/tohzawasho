@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useId, useMemo, useState, useTransition } from "react";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { switchOrderTable } from "@/lib/actions/order/actions";
+import { attempt } from "@/lib/client/stale-build";
 import toast from "react-hot-toast";
 
 interface SwitchTableDialogProps {
@@ -36,24 +37,41 @@ export default function SwitchTableDialog({
   onOpenChange,
   onSwitched,
 }: SwitchTableDialogProps) {
+  // Nothing is picked when the dialog opens: a table chosen for the waiter would move the order with a single tap.
   const [selectedTableId, setSelectedTableId] = useState<string>("");
+  const [wasOpen, setWasOpen] = useState(open);
   const [isPending, startTransition] = useTransition();
+  const pickerId = useId();
+  const reasonId = useId();
 
-  useEffect(() => {
-    if (!open) return;
-    setSelectedTableId(availableTables[0]?.id ?? "");
-  }, [open, availableTables]);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setSelectedTableId("");
+  }
 
   const selectedTable = useMemo(
     () => availableTables.find((t) => t.id === selectedTableId),
     [availableTables, selectedTableId],
   );
 
+  // Why Switch table cannot be pressed, as text on the screen: a phone never shows a title or a tooltip. With no empty
+  // table the box in the dialog already says so.
+  const reason =
+    availableTables.length > 0 && !selectedTable ? "Pick the table to move the order to." : null;
+
   const handleConfirm = () => {
-    if (!selectedTableId) return;
+    if (!selectedTable) return;
+    const targetId = selectedTable.id;
 
     startTransition(async () => {
-      const result = await switchOrderTable(orderId, selectedTableId);
+      // A dropped network or a deploy makes the call throw; attempt() keeps that from replacing the whole dashboard.
+      const called = await attempt(() => switchOrderTable(orderId, targetId));
+      if (!called.ok) {
+        // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
+        if (!called.stale) toast.error("We could not confirm that. Look at the tables before you tap again.");
+        return;
+      }
+      const result = called.value;
       if (!result.success) {
         toast.error(result.error ?? "Failed to switch table");
         return;
@@ -87,9 +105,14 @@ export default function SwitchTableDialog({
           </div>
         ) : (
           <div className="space-y-3">
-            <label className="text-sm font-medium">Target table</label>
+            <label htmlFor={pickerId} className="text-sm font-medium">
+              Target table
+            </label>
             <Select value={selectedTableId} onValueChange={setSelectedTableId}>
-              <SelectTrigger>
+              <SelectTrigger
+                id={pickerId}
+                className="h-11 focus-visible:ring-2 focus-visible:ring-ring md:h-9"
+              >
                 <SelectValue placeholder="Select a table" />
               </SelectTrigger>
               <SelectContent className="bg-white">
@@ -101,6 +124,11 @@ export default function SwitchTableDialog({
                 ))}
               </SelectContent>
             </Select>
+            {reason && (
+              <p id={reasonId} className="text-sm text-muted-foreground">
+                {reason}
+              </p>
+            )}
           </div>
         )}
 
@@ -114,7 +142,8 @@ export default function SwitchTableDialog({
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={isPending || !selectedTableId || availableTables.length === 0}
+            disabled={isPending || !selectedTable}
+            aria-describedby={reason ? reasonId : undefined}
           >
             {isPending ? "Switching..." : "Switch Table"}
           </Button>

@@ -12,6 +12,7 @@ const TONE = {
   pay: { pill: "bg-status-pay-soft text-status-pay-ink", dot: "bg-status-pay-dot" },
 } as const;
 
+// Spans, not divs: the pills sit inside a table card's button, where a div is not allowed.
 // What needs doing at this table, in a line of coloured pills ("2 ready to serve", "1 preparing", ...).
 // `since` is when the bill began (its first dish): said at the end of the line as "since 1:24 pm", so two groups'
 // bills at one table can be told apart (plan next-party D29). `plain`: a quiet line of dots and words, for a card that
@@ -32,18 +33,18 @@ export default function TableStatusPills({
   if (pills.length === 0) return null;
   if (plain) {
     return (
-      <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", className)}>
+      <span className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", className)}>
         {pills.map((p) => (
           <span key={p.key} className={cn("inline-flex items-center gap-1.5", p.key === "ready" && "font-semibold text-foreground")}>
             <span className={cn("h-2 w-2 rounded-full", TONE[p.tone].dot)} />
             {p.text}
           </span>
         ))}
-      </div>
+      </span>
     );
   }
   return (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
+    <span className={cn("flex flex-wrap gap-1.5", className)}>
       {pills.map((p) => (
         <span
           key={p.key}
@@ -57,6 +58,6 @@ export default function TableStatusPills({
         </span>
       ))}
       {clock && <span className="ml-auto self-center text-xs text-muted-foreground">since {clock}</span>}
-    </div>
+    </span>
   );
 }

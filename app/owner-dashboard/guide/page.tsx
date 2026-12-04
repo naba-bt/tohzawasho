@@ -1,126 +1,212 @@
 // app/owner-dashboard/guide/page.tsx
 import type { Metadata } from "next";
-import { Check, CheckCheck, Play } from "lucide-react";
+import type { ReactNode } from "react";
+import { Check, ConciergeBell, Play, ShoppingBag } from "lucide-react";
 import PrintButton from "./print-button";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Quick guide" };
 
-// The one-page printed guide for the counter and the kitchen (plan 9.6). The same words as the screens (9.5
-// rule 7). Printing hides everything but the guide, whatever the page around it is made of.
+// The one-page printed guide for the kitchen, the bar and the floor (plan 9.6), in the same words and colours as the
+// screens (9.5 rule 7): the kitchen's Start and Ready buttons (StationScreen), the status chips on a table
+// (TableStatusPills), Ready to serve, calls, requests and takeaway (the Orders page). On a screen it uses the page's
+// whole width, kitchen (and the things for everyone) on the left and the floor on the right, two columns of about the
+// same length; printed, the same two columns fit one A4 sheet.
+// Printing hides everything but the guide, whatever the page around it is made of.
 const PRINT_ONLY_THE_GUIDE = `
 @media print {
+  /* The hidden page around the guide still takes room: without this it prints a second, blank sheet. */
+  html, body { height: 100% !important; overflow: hidden !important; }
   body * { visibility: hidden !important; }
   #staff-guide, #staff-guide * { visibility: visible !important; }
-  #staff-guide { position: absolute; left: 0; top: 0; width: 100%; padding: 0 !important; }
-  @page { size: A4; margin: 14mm; }
+  #staff-guide { position: absolute; left: 0; top: 0; width: 100%; padding: 0 !important; font-size: 10.5pt; }
+  @page { size: A4; margin: 12mm; }
 }`;
 
-const COLOURS = [
-  { name: "Grey", swatch: "bg-stone-400", meaning: "Nothing to do." },
-  { name: "Brown", swatch: "bg-copper-900", meaning: "Fine." },
-  { name: "Copper", swatch: "bg-primary", meaning: "Needs you." },
+// The chips a table card shows, in the same colours (TableStatusPills).
+const CHIPS = [
+  { text: "Not started", tone: "bg-status-idle-soft text-status-idle-ink", dot: "bg-status-idle-dot", meaning: "The kitchen has not begun it." },
+  { text: "Preparing", tone: "bg-copper-100 text-copper-900", dot: "bg-primary", meaning: "Being made." },
+  { text: "Ready to serve", tone: "bg-status-ready-soft text-status-ready-ink", dot: "bg-status-ready-dot", meaning: "Take it to the table." },
+  { text: "Ready to pay", tone: "bg-status-pay-soft text-status-pay-ink", dot: "bg-status-pay-dot", meaning: "All served: the bill is next." },
 ];
 
-const BUTTONS = [
-  { name: "Start", Icon: Play, colour: "bg-primary text-text", where: "Kitchen and bar", meaning: "You are starting to make this dish." },
-  { name: "Ready", Icon: Check, colour: "bg-copper-900 text-white", where: "Kitchen and bar", meaning: "It is ready to go to the table." },
-  { name: "Served", Icon: CheckCheck, colour: "border-2 border-copper-200 bg-copper-50 text-primary-ink", where: "Table card (owner, waiter)", meaning: "It has reached the table." },
-];
+function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+  return (
+    <section className={cn("break-inside-avoid", className)}>
+      <h3 className="mb-2 font-heading text-base font-semibold print:mb-1">{title}</h3>
+      <div className="space-y-2 text-sm leading-relaxed text-muted-foreground print:space-y-1 print:text-[inherit] print:leading-snug">{children}</div>
+    </section>
+  );
+}
+
+// A button as it looks on the screen, to point at.
+function ScreenButton({ className, children }: { className: string; children: ReactNode }) {
+  return (
+    <span className={cn("inline-flex h-10 min-w-[6.5rem] print:h-8 print:min-w-[5.5rem] shrink-0 items-center justify-center gap-1.5 rounded-lg px-4 text-sm font-semibold", className)}>
+      {children}
+    </span>
+  );
+}
+
+function Column({ title, who, children }: { title: string; who: string; children: ReactNode }) {
+  return (
+    <div className="space-y-6 print:space-y-3">
+      <div className="border-b pb-2 print:pb-1">
+        <h2 className="font-heading text-lg font-bold">{title}</h2>
+        <p className="text-sm text-muted-foreground">{who}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
 
 export default function GuidePage() {
   return (
-    <PageShell narrow>
+    <PageShell>
       <style>{PRINT_ONLY_THE_GUIDE}</style>
       <PageHeader
         className="print:hidden"
         title="Guide"
-        description="One page. Print it and put it where your staff will see it."
+        description="One page for your staff. Print it and put it where they will see it."
         actions={<PrintButton />}
       />
 
-      <article id="staff-guide" className="space-y-5 rounded-lg border bg-white p-5 text-gray-900 sm:p-8 print:border-0 print:p-0">
-        <header>
-          <h2 className="text-2xl font-bold sm:text-3xl">Toh Zawa Sho: quick guide</h2>
-          <p className="text-gray-600">For the counter and the kitchen.</p>
+      <article
+        id="staff-guide"
+        className="rounded-2xl border bg-card p-5 text-foreground shadow-[0_1px_2px_rgba(60,40,20,0.05)] sm:p-8 print:rounded-none print:border-0 print:shadow-none"
+      >
+        <header className="mb-8 print:mb-5">
+          <h2 className="font-heading text-xl font-bold sm:text-2xl">Toh Zawa Sho: quick guide</h2>
+          <p className="text-sm text-muted-foreground">For the kitchen, the bar and the floor.</p>
         </header>
 
-        <section>
-          <h3 className="mb-2 text-xl font-semibold">Three colours</h3>
-          <ul className="grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-3">
-            {COLOURS.map((c) => (
-              <li key={c.name} className="rounded-lg border p-3">
-                <span className={`mb-2 block h-3 w-full rounded ${c.swatch}`} aria-hidden />
-                <p className="text-lg font-semibold">{c.name}</p>
-                <p>{c.meaning}</p>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <div className="grid gap-10 lg:grid-cols-2 lg:gap-14 print:grid-cols-2 print:gap-8">
+          <Column title="Kitchen and bar" who="The station screen: new dishes, then Preparing, then Ready.">
+            <Section title="Two buttons">
+              <ul className="space-y-2">
+                <li className="flex items-center gap-4 rounded-lg border p-3 print:p-2">
+                  <ScreenButton className="bg-primary text-text">
+                    <Play className="size-4" aria-hidden />
+                    Start
+                  </ScreenButton>
+                  <span className="text-foreground">You are starting to make this dish.</span>
+                </li>
+                <li className="flex items-center gap-4 rounded-lg border p-3 print:p-2">
+                  <ScreenButton className="bg-copper-900 text-white">
+                    <Check className="size-4" aria-hidden />
+                    Ready
+                  </ScreenButton>
+                  <span className="text-foreground">It is ready to go to the table.</span>
+                </li>
+              </ul>
+              <p>
+                Pressed the wrong one? Tap <strong className="text-foreground">Undo</strong>. It stays on the screen for
+                10 seconds.
+              </p>
+              <p>
+                The same dish for two tables shows as one <strong className="text-foreground">Bulk</strong> card: one
+                Start and one Ready for all of them.
+              </p>
+            </Section>
 
-        <section>
-          <h3 className="mb-2 text-xl font-semibold">Three buttons</h3>
-          <ol className="space-y-2">
-            {BUTTONS.map((b, i) => (
-              <li key={b.name} className="flex items-center gap-4 rounded-lg border p-3">
-                <span className="text-2xl font-bold text-gray-500">{i + 1}</span>
-                <span className={`inline-flex min-w-32 items-center justify-center gap-2 rounded-lg px-4 py-3 text-lg font-semibold ${b.colour}`}>
-                  <b.Icon className="h-5 w-5" aria-hidden />
-                  {b.name}
-                </span>
+            <Section title="The bell">
+              <p>
+                A new dish rings. <strong className="text-foreground">Tap it</strong> to stop the bell. If nobody taps,
+                it rings again every minute.
+              </p>
+            </Section>
+
+            <Section title="A table was cancelled">
+              <p>
+                When the owner cancels a table&apos;s bill, a copper bar says{" "}
+                <strong className="text-foreground">Stop making</strong> and lists its dishes. Tap{" "}
+                <strong className="text-foreground">Got it</strong> once you have stopped.
+              </p>
+            </Section>
+            <div className="border-b pb-2 pt-2 print:pb-1 print:pt-1">
+              <h2 className="font-heading text-lg font-bold">Everyone</h2>
+            </div>
+            <Section title="No connection?">
+              <p>A copper bar says so. The screen keeps trying, and catches up by itself when the connection is back.</p>
+            </Section>
+            <Section title="Put the app on your phone">
+              <p>
+                <strong className="text-foreground">Android (Chrome):</strong> the menu (three dots), then{" "}
+                <strong className="text-foreground">Install app</strong>.{" "}
+                <strong className="text-foreground">iPhone (Safari):</strong> <strong className="text-foreground">Share</strong>, then{" "}
+                <strong className="text-foreground">Add to Home Screen</strong>. Sign in once and leave it open: the
+                kitchen screen stays awake.
+              </p>
+            </Section>
+          </Column>
+
+          <Column title="The floor" who="The Orders page: the owner and the waiters.">
+            <Section title="What the colours on a table mean">
+              <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 print:grid-cols-2">
+                {CHIPS.map((c) => (
+                  <li key={c.text} className="rounded-lg border p-3 print:p-2">
+                    <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold", c.tone)}>
+                      <span className={cn("size-2 rounded-full", c.dot)} aria-hidden />
+                      {c.text}
+                    </span>
+                    <p className="mt-1.5 text-foreground">{c.meaning}</p>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+
+            <Section title="Ready to serve">
+              <div className="flex items-center gap-4 rounded-lg border p-3 print:p-2">
+                <ScreenButton className="bg-primary-strong text-white">Serve 2</ScreenButton>
+                <span className="text-foreground">Tap it when you carry the dishes to the table.</span>
+              </div>
+              <p>
+                The longest wait is at the top. Its edge turns amber after 5 minutes and red after 10.
+              </p>
+            </Section>
+
+            <Section title="A table is calling">
+              <p className="flex gap-2">
+                <ConciergeBell className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />
                 <span>
-                  <span className="block text-lg font-medium">{b.meaning}</span>
-                  <span className="block text-sm text-gray-600">{b.where}</span>
+                  It rings and shows at the top of Orders. Go to the table, then tap{" "}
+                  <strong className="text-foreground">Done</strong>.
                 </span>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-2">
-            Pressed the wrong one? Tap <strong>Undo</strong>. It stays on the screen for 10 seconds.
-          </p>
-          <p className="mt-1">
-            The same dish from two tables shows as one <strong>Bulk</strong> card: one Start and one Ready for all of
-            them.
-          </p>
-        </section>
+              </p>
+            </Section>
 
-        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <h3 className="mb-1 text-xl font-semibold">The bell</h3>
-            <p>
-              A new order rings. <strong>Tap the order</strong>, or press <strong>Got it</strong>, to stop the bell.
-              If nobody taps, it rings again every minute.
-            </p>
-          </div>
-          <div>
-            <h3 className="mb-1 text-xl font-semibold">Out of a dish?</h3>
-            <p>
-              Tell the owner. They mark it <strong>Sold out</strong> on the Menu page, and guests see it straight away.
-            </p>
-          </div>
-          <div>
-            <h3 className="mb-1 text-xl font-semibold">No connection?</h3>
-            <p>
-              A copper bar says so. The screen keeps trying, and catches up by itself when the connection is back.
-            </p>
-          </div>
-        </section>
+            <Section title="Guests ordering from their phones (owner)">
+              <p>
+                A table&apos;s first order, and friends asking to join it, wait under{" "}
+                <strong className="text-foreground">Requests</strong> until you tap{" "}
+                <strong className="text-foreground">Accept</strong> or <strong className="text-foreground">Decline</strong>.
+                They ring again every minute until answered.
+              </p>
+            </Section>
 
-        <section>
-          <h3 className="mb-1 text-xl font-semibold">Put the app on your phone</h3>
-          <ul className="list-disc space-y-1 pl-6">
-            <li>
-              <strong>Android (Chrome):</strong> open the screen, tap the menu (three dots), then{" "}
-              <strong>Add to Home screen</strong> or <strong>Install app</strong>.
-            </li>
-            <li>
-              <strong>iPhone (Safari):</strong> open the screen, tap <strong>Share</strong>, then{" "}
-              <strong>Add to Home Screen</strong>.
-            </li>
-          </ul>
-          <p className="mt-1">The screen stays awake while the app is open. Sign in once and leave it open on the shelf.</p>
-        </section>
+            <Section title="Takeaway">
+              <p className="flex gap-2">
+                <ShoppingBag className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />
+                <span>
+                  <strong className="text-foreground">New takeaway</strong> on Orders. When it shows{" "}
+                  <strong className="text-foreground">Ready to collect</strong>, tap{" "}
+                  <strong className="text-foreground">Hand over</strong> as the guest takes it.
+                </span>
+              </p>
+            </Section>
+
+            <Section title="Out of a dish?">
+              <p>
+                Tell the owner. They mark it <strong className="text-foreground">Sold out</strong> on the Menu page, and
+                guests see it straight away.
+              </p>
+            </Section>
+          </Column>
+        </div>
+
       </article>
     </PageShell>
   );
