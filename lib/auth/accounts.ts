@@ -288,6 +288,45 @@ export async function listAccountHistory(businessId: string, limit = 50): Promis
     : query<AuditRow>(`SELECT ${columns} FROM account_audit_log ORDER BY at DESC, id LIMIT $1`, [capped]);
 }
 
+export interface PlatformAuditRow extends AuditRow {
+  /** The restaurant the change belongs to; null for a platform-level change (platform admins, recoveries of platform users). */
+  restaurant: string | null;
+}
+
+export const AUDIT_PAGE_SIZE = 50;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The platform's view of account changes, newest first, a page at a time. `scope` is "all", "platform" (changes that
+ * belong to no restaurant) or one restaurant's business id. A scope that is none of these is treated as "all", never
+ * passed to the database. Like listAccountHistory it never returns the actor's id or the detail column.
+ */
+export async function listPlatformAccountHistory(input: { page?: number; scope?: string } = {}): Promise<{ entries: PlatformAuditRow[]; page: number; hasMore: boolean }> {
+  const page = Math.min(Math.max(Math.trunc(input.page ?? 1) || 1, 1), 1000);
+  const scope = input.scope === "platform" ? "platform" : input.scope && UUID.test(input.scope) ? input.scope.toLowerCase() : "all";
+  const rows = await query<PlatformAuditRow>(
+    `SELECT a.id, a.at, a.actor_role, a.action, a.target_label, a.from_role, a.to_role, p.business_name AS restaurant
+       FROM account_audit_log a
+       LEFT JOIN business_information b ON b.id = a.business_id
+       LEFT JOIN user_profiles p ON p.id = b.user_id
+      WHERE ($1 = 'all' OR ($1 = 'platform' AND a.business_id IS NULL) OR a.business_id::text = $1)
+      ORDER BY a.at DESC, a.id
+      LIMIT $2 OFFSET $3`,
+    [scope, AUDIT_PAGE_SIZE + 1, (page - 1) * AUDIT_PAGE_SIZE],
+  );
+  return { entries: rows.slice(0, AUDIT_PAGE_SIZE), page, hasMore: rows.length > AUDIT_PAGE_SIZE };
+}
+
+/** The restaurants that have any account history, for the filter. */
+export async function listAuditedRestaurants(): Promise<{ id: string; name: string }[]> {
+  return query<{ id: string; name: string }>(
+    `SELECT b.id, p.business_name AS name
+       FROM business_information b JOIN user_profiles p ON p.id = b.user_id
+      WHERE EXISTS (SELECT 1 FROM account_audit_log a WHERE a.business_id = b.id)
+      ORDER BY lower(p.business_name)`,
+  );
+}
+
 export interface AdminRow {
   id: string;
   email: string;

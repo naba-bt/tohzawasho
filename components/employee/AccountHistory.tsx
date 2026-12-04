@@ -11,9 +11,9 @@ const ROLE_NAMES: Record<string, string> = {
   kitchen: "Kitchen",
   bar: "Bar",
 };
-const roleName = (role: string | null) => (role ? (ROLE_NAMES[role] ?? role) : "");
+export const roleName = (role: string | null) => (role ? (ROLE_NAMES[role] ?? role) : "");
 
-function describe(entry: AuditRow): string {
+export function describeEntry(entry: Pick<AuditRow, "action" | "target_label" | "from_role" | "to_role">): string {
   const who = entry.target_label ?? "an account";
   switch (entry.action) {
     case "create":
@@ -39,7 +39,7 @@ function describe(entry: AuditRow): string {
   }
 }
 
-const when = (at: string) =>
+export const when = (at: string) =>
   new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 export function AccountHistory({ entries }: { entries: AuditRow[] }) {
@@ -55,7 +55,7 @@ export function AccountHistory({ entries }: { entries: AuditRow[] }) {
           {entries.map((entry) => (
             <li key={entry.id} className="flex flex-wrap items-baseline justify-between gap-2 px-4 py-3 text-sm">
               <span>
-                {describe(entry)}
+                {describeEntry(entry)}
                 {entry.actor_role ? <span className="text-muted-foreground"> · by {roleName(entry.actor_role).toLowerCase()}</span> : null}
               </span>
               <time dateTime={new Date(entry.at).toISOString()} className="text-xs text-muted-foreground">

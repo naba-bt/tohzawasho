@@ -2,7 +2,7 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users, KeyRound } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users, KeyRound, History } from "lucide-react";
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import { can } from "@/lib/auth/permissions";
@@ -54,6 +54,13 @@ const data = {
       icon: Users,
       // Only for whoever may invite and remove them (the super admin).
       needs: "platform-admin:manage" as const,
+    },
+    {
+      title: "Account history",
+      url: "/super-admin-dashboard/account-history",
+      icon: History,
+      // Who changed which account, across every restaurant (the super admin).
+      needs: "platform:account-audit.view" as const,
     },
     {
       title: "Sign-in methods",
