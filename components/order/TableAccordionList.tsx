@@ -24,15 +24,17 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import UnreadBadge from "./UnreadBadge";
 import { statusCounts } from "@/lib/utils/table-status";
+import { billsOf, tableCards } from "@/lib/utils/table-bills";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
   role: OrderRole;
+  // The three below are kept per card: a bill's id (an empty table has none).
   unreadCounts?: Record<string, number>;
   tableNotifications?: Record<string, OrderNotification[]>;
-  onTableOpen?: (tableId: string) => void;
-  onDismissTableNotification?: (tableId: string, notifId: string) => void;
-  onClearTableNotifications?: (tableId: string) => void;
+  onTableOpen?: (key: string) => void;
+  onDismissTableNotification?: (key: string, notifId: string) => void;
+  onClearTableNotifications?: (key: string) => void;
   onAddOrder: (tableId: string, tableNumber: string) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
@@ -59,11 +61,13 @@ export default function TableAccordionList({
     availableTables: Array<{ id: string; table_number: string }>;
   } | null>(null);
 
-  // Auto-collapse a table that just had its order cleared (e.g. after payment)
+  // One card per bill (plan next-party 3.4); a table with no bill is one card of its own.
+  const cards = tableCards(tables);
+
+  // Auto-collapse a card whose bill is gone (e.g. after payment)
   useEffect(() => {
     if (!openTable) return;
-    const t = tables.find((t) => t.id === openTable);
-    if (t && !t.active_order) setOpenTable(undefined);
+    if (!tableCards(tables).some((c) => c.key === openTable)) setOpenTable(undefined);
   }, [tables, openTable]);
 
   if (tables.length === 0) {
@@ -98,20 +102,20 @@ export default function TableAccordionList({
       }}
       className="space-y-3"
     >
-        {tables.map((table) => {
-        const hasOrder = !!table.active_order;
+        {cards.map(({ key, table, bill }) => {
+        const hasOrder = !!bill;
         // something ready to serve: the card is outlined in green so it is seen at a glance
-        const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
+        const hasReady = hasOrder && statusCounts(bill!.items).ready > 0;
         // an empty table cannot be opened to read its updates, so it never shows a count
-        const unread = hasOrder ? (unreadCounts[table.id] ?? 0) : 0;
+        const unread = hasOrder ? (unreadCounts[key] ?? 0) : 0;
         const availableTargetTables = tables
-          .filter((t) => !t.active_order && t.id !== table.id)
+          .filter((t) => billsOf(t).length === 0 && t.id !== table.id)
           .map((t) => ({ id: t.id, table_number: t.table_number }));
 
         return (
           <AccordionItem
-            key={table.id}
-            value={table.id}
+            key={key}
+            value={key}
             className={cn(
               "border rounded-xl overflow-hidden transition-shadow",
               hasOrder && "border-primary/40 shadow-sm",
@@ -153,7 +157,7 @@ export default function TableAccordionList({
                           e.stopPropagation();
                           if (availableTargetTables.length === 0) return;
                           setSwitchDialog({
-                            orderId: table.active_order!.id,
+                            orderId: bill!.id,
                             currentTableNumber: table.table_number,
                             availableTables: availableTargetTables,
                           });
@@ -164,7 +168,7 @@ export default function TableAccordionList({
                           e.stopPropagation();
                           if (availableTargetTables.length === 0) return;
                           setSwitchDialog({
-                            orderId: table.active_order!.id,
+                            orderId: bill!.id,
                             currentTableNumber: table.table_number,
                             availableTables: availableTargetTables,
                           });
@@ -187,7 +191,7 @@ export default function TableAccordionList({
                   {hasOrder ? (
                     !isStationRole(role) && (
                       <span className="text-sm font-semibold tabular-nums">
-                        Nu. {table.active_order!.total.toFixed(2)}
+                        Nu. {bill!.total.toFixed(2)}
                       </span>
                     )
                   ) : (
@@ -196,16 +200,16 @@ export default function TableAccordionList({
                 </div>
                 {/* What needs doing at this table */}
                 {hasOrder && (
-                  <TableStatusPills items={table.active_order!.items} className="basis-full pl-[22px]" />
+                  <TableStatusPills items={bill!.items} since={bill!.since} className="basis-full pl-[22px]" />
                 )}
               </div>
             </AccordionTrigger>
 
             <AccordionContent>
               {/* Missed notification history — visible until manually dismissed */}
-              {(tableNotifications[table.id] ?? []).length > 0 && (
+              {(tableNotifications[key] ?? []).length > 0 && (
                 <div className="space-y-1.5 mb-3">
-                  {(tableNotifications[table.id] ?? []).map((n) => (
+                  {(tableNotifications[key] ?? []).map((n) => (
                     <div
                       key={n.id}
                       className={cn(
@@ -220,7 +224,7 @@ export default function TableAccordionList({
                       <span>{n.message}</span>
                       <button
                         onClick={() =>
-                          onDismissTableNotification?.(table.id, n.id)
+                          onDismissTableNotification?.(key, n.id)
                         }
                         className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
                         aria-label="Dismiss"
@@ -229,10 +233,10 @@ export default function TableAccordionList({
                       </button>
                     </div>
                   ))}
-                  {(tableNotifications[table.id] ?? []).length > 1 && (
+                  {(tableNotifications[key] ?? []).length > 1 && (
                     <button
                       className="text-xs text-muted-foreground hover:text-foreground transition-colors ml-auto block"
-                      onClick={() => onClearTableNotifications?.(table.id)}
+                      onClick={() => onClearTableNotifications?.(key)}
                     >
                       Clear all
                     </button>
@@ -243,14 +247,14 @@ export default function TableAccordionList({
               {hasOrder ? (
                 /* ── Order summary view ── */
                 <OrderSummary
-                  order={table.active_order!}
+                  order={bill!}
                   role={role}
                   tableNumber={table.table_number}
                   onEdit={() =>
                     onEditOrder(
                       table.id,
                       table.table_number,
-                      table.active_order!,
+                      bill!,
                     )
                   }
                   onPaid={onTablePaid}

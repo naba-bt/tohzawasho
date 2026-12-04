@@ -1068,6 +1068,9 @@ export type StationTicket = {
   order_id: string;
   table_id: string;
   table_number: string;
+  // When the bill's first dish was placed (all stations): "T1 · 3:30 pm" on every ticket, so two groups' bills at one
+  // table are never taken for one (plan next-party 3.4, D29).
+  bill_since: string | null;
   special_note: string | null;
   lines: StationTicketLine[];
 };
@@ -1105,6 +1108,7 @@ export async function readStationQueue(
       order_id: string;
       table_id: string;
       table_number: string;
+      bill_since: string | Date | null;
       special_note: string | null;
       placed_at: string | Date;
       preparing_started_at: string | Date | null;
@@ -1114,7 +1118,9 @@ export async function readStationQueue(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
             i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.preparation_group_id, i.ready_at,
             o.table_id, o.special_note,
-            coalesce(t.table_number, '?') AS table_number
+            coalesce(t.table_number, '?') AS table_number,
+            (SELECT min(x.placed_at) FROM public.order_items x
+              WHERE x.order_id = o.id AND x.business_id = o.business_id) AS bill_since
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
        LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
@@ -1135,6 +1141,7 @@ export async function readStationQueue(
             order_id: row.order_id,
             table_id: row.table_id,
             table_number: row.table_number,
+            bill_since: row.bill_since ? isoOf(row.bill_since) : null,
             special_note: row.special_note,
             lines: [],
           }),
@@ -1165,6 +1172,7 @@ export const CANCELLATION_NOTICE_MINUTES = 15;
 export type StationCancellation = {
   order_id: string;
   table_number: string;
+  bill_since: string | null;
   cancelled_at: string;
   lines: Array<{ id: string; item_name: string; size_name: string; quantity: number; started: boolean }>;
 };
@@ -1183,10 +1191,13 @@ export async function readStationCancellations(businessId: string, station: Stat
     started: boolean;
     cancelled_at: string | Date;
     table_number: string;
+    bill_since: string | Date | null;
   }>(
     `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.cancelled_at,
             (i.cancel_reason = 'table_reset_started') AS started,
-            coalesce(t.table_number, '?') AS table_number
+            coalesce(t.table_number, '?') AS table_number,
+            (SELECT min(x.placed_at) FROM public.order_items x
+              WHERE x.order_id = o.id AND x.business_id = o.business_id) AS bill_since
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
        LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
@@ -1200,7 +1211,13 @@ export async function readStationCancellations(businessId: string, station: Stat
   for (const row of rows) {
     const entry =
       byOrder.get(row.order_id) ??
-      { order_id: row.order_id, table_number: row.table_number, cancelled_at: isoOf(row.cancelled_at), lines: [] };
+      {
+        order_id: row.order_id,
+        table_number: row.table_number,
+        bill_since: row.bill_since ? isoOf(row.bill_since) : null,
+        cancelled_at: isoOf(row.cancelled_at),
+        lines: [],
+      };
     entry.lines.push({ id: row.id, item_name: row.item_name, size_name: row.size_name, quantity: row.quantity, started: row.started });
     byOrder.set(row.order_id, entry);
   }

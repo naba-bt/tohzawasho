@@ -15,15 +15,23 @@
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { StationTicket, StationTicketLine } from "@/lib/orders/service";
 import { groupLines, stationLineKey } from "@/lib/utils/group-lines";
+import { billClock } from "@/lib/utils/table-bills";
 import { readyText, waitingText } from "@/lib/utils/ticket-age";
 
-export type QueueLine = StationTicketLine & { order_id: string; table_number: string; special_note: string | null };
+export type QueueLine = StationTicketLine & {
+  order_id: string;
+  table_number: string;
+  // when the line's bill began (the ticket's `bill_since`)
+  bill_since: string | null;
+  special_note: string | null;
+};
 
 // One dish of one table: lines of the same dish, size, note and status merge into a row with a count.
 export type DishRow = {
   key: string;
   order_id: string;
   table_number: string;
+  bill_since: string | null;
   special_note: string | null;
   first: QueueLine;
   lines: QueueLine[];
@@ -38,14 +46,17 @@ export type BulkGroup = {
   lines: QueueLine[];
   quantity: number;
   // Each table's quantity and its own note(s) ("no chilli for this table"), so the card can show an instruction the
-  // grouping would otherwise hide. A table's notes are its orders' distinct, nonempty special notes.
-  tables: Array<{ table_number: string; quantity: number; notes: string[] }>;
+  // grouping would otherwise hide. One entry per BILL, not per table: two groups' bills at one table are listed
+  // separately and never share notes ("T1 · 3:30 pm ×1, T1 · 4:30 pm ×2"). A bill's notes are its distinct, nonempty
+  // special notes.
+  tables: Array<{ order_id: string; table_number: string; bill_since: string | null; quantity: number; notes: string[] }>;
   since: string;
 };
 
 export type TableCard = {
   order_id: string;
   table_number: string;
+  bill_since: string | null;
   special_note: string | null;
   rows: DishRow[];
   since: string;
@@ -57,12 +68,31 @@ export type NewItem = { kind: "bulk"; group: BulkGroup } | { kind: "row"; row: D
 export const tableLabel = (tableNumber: string) =>
   /^t?\d+$/i.test(tableNumber) ? `T${tableNumber.replace(/^t/i, "")}` : tableNumber;
 
+// "T1 · 3:30 pm": the table with its bill's start time, on every ticket whether the table has one bill or several
+// (plan next-party 3.4, D29). A bill with no dish yet has no time: "T1".
+export const billLabel = (tableNumber: string, billSince: string | null) => {
+  const clock = billClock(billSince);
+  return clock ? `${tableLabel(tableNumber)} · ${clock}` : tableLabel(tableNumber);
+};
+
+// "since 3:30 pm": said small beside a ticket's table name; empty for a bill with no dish yet.
+export const billSince = (billSince: string | null) => {
+  const clock = billClock(billSince);
+  return clock ? `since ${clock}` : null;
+};
+
 export const dishName = (line: Pick<QueueLine, "item_name" | "size_name">) =>
   line.size_name === "Regular" ? line.item_name : `${line.item_name} (${line.size_name})`;
 
 export function flattenTickets(tickets: StationTicket[]): QueueLine[] {
   return tickets.flatMap((t) =>
-    t.lines.map((l) => ({ ...l, order_id: t.order_id, table_number: t.table_number, special_note: t.special_note })),
+    t.lines.map((l) => ({
+      ...l,
+      order_id: t.order_id,
+      table_number: t.table_number,
+      bill_since: t.bill_since,
+      special_note: t.special_note,
+    })),
   );
 }
 
@@ -83,6 +113,7 @@ function rowsOf(lines: QueueLine[]): DishRow[] {
         key: `${orderId}|${g.line.id}`,
         order_id: orderId,
         table_number: g.line.table_number,
+        bill_since: g.line.bill_since,
         special_note: g.line.special_note,
         first: g.line,
         lines: g.members,
@@ -109,20 +140,20 @@ function toGroups(buckets: Array<[string, QueueLine[]]>): { bulk: BulkGroup[]; s
       single.push(...group);
       continue;
     }
-    const tables = new Map<string, { quantity: number; notes: string[] }>();
+    const tables = new Map<string, { table_number: string; bill_since: string | null; quantity: number; notes: string[] }>();
     for (const l of group) {
-      const entry = tables.get(l.table_number) ?? { quantity: 0, notes: [] };
+      const entry = tables.get(l.order_id) ?? { table_number: l.table_number, bill_since: l.bill_since, quantity: 0, notes: [] };
       entry.quantity += l.quantity;
       const note = l.special_note?.trim();
       if (note && !entry.notes.includes(note)) entry.notes.push(note);
-      tables.set(l.table_number, entry);
+      tables.set(l.order_id, entry);
     }
     bulk.push({
       key,
       first: group[0],
       lines: group,
       quantity: group.reduce((n, l) => n + l.quantity, 0),
-      tables: [...tables].map(([table_number, { quantity, notes }]) => ({ table_number, quantity, notes })),
+      tables: [...tables].map(([order_id, entry]) => ({ order_id, ...entry })),
       since: oldest(group.map(sinceOf)),
     });
   }
@@ -187,6 +218,7 @@ function cardsOf(lines: QueueLine[]): TableCard[] {
     return {
       order_id: orderId,
       table_number: sorted[0].table_number,
+      bill_since: sorted[0].bill_since,
       special_note: sorted[0].special_note,
       rows: sorted,
       since: sorted[0].since,

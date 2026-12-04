@@ -29,7 +29,8 @@ import {
   newQueue,
   preparingQueue,
   readyQueue,
-  tableLabel,
+  billLabel,
+  billSince,
   type BulkGroup,
   type DishRow,
   type QueueLine,
@@ -50,7 +51,7 @@ const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call
 // A table's cancelled dishes are one notice; the time keeps a later cancellation of the same table a new one.
 const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;
 
-const tablesText = (group: BulkGroup) => group.tables.map((t) => `${tableLabel(t.table_number)} ×${t.quantity}`).join(", ");
+const tablesText = (group: BulkGroup) => group.tables.map((t) => `${billLabel(t.table_number, t.bill_since)} ×${t.quantity}`).join(", ");
 
 // The kitchen's or the bar's own login shows this screen on its own, with the connection banner and the
 // notification switch (the owner works from the table cards on the Orders page instead).
@@ -224,6 +225,7 @@ export default function StationScreen({
         <span className="text-lg font-bold">Table {row.table_number}</span>
         <span className="text-sm text-gray-500">{ageText("pending", row.since, now)}</span>
       </header>
+      {billSince(row.bill_since) && <p className="-mt-1 mb-1 text-xs text-gray-500">{billSince(row.bill_since)}</p>}
       <p className="text-lg font-semibold">
         {row.quantity} × {dishName(row.first)}
       </p>
@@ -231,7 +233,7 @@ export default function StationScreen({
       {note(row.special_note, "mt-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <button
         disabled={busy}
-        onClick={() => press(row.lines, "preparing", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
+        onClick={() => press(row.lines, "preparing", `${row.quantity} × ${dishName(row.first)} (${billLabel(row.table_number, row.bill_since)})`)}
         className="mt-2 h-14 w-full rounded-lg bg-primary text-lg font-semibold text-text active:bg-copper-600 disabled:opacity-40"
       >
         Start
@@ -261,8 +263,8 @@ export default function StationScreen({
         // A table's own instruction ("no chilli for this table") must stay next to that table's quantity.
         <ul className="mt-1 space-y-1 text-sm text-gray-600">
           {group.tables.map((t) => (
-            <li key={t.table_number}>
-              {tableLabel(t.table_number)} ×{t.quantity}
+            <li key={t.order_id}>
+              {billLabel(t.table_number, t.bill_since)} ×{t.quantity}
               {t.notes.map((n) => (
                 <p key={n} className="mt-0.5 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink">
                   “{n}”
@@ -296,6 +298,7 @@ export default function StationScreen({
         <span className="text-lg font-bold">Table {card.table_number}</span>
         <span className="text-sm text-gray-500">{ageText(status, card.since, now)}</span>
       </header>
+      {billSince(card.bill_since) && <p className="-mt-1 mb-1 text-xs text-gray-500">{billSince(card.bill_since)}</p>}
       {note(card.special_note, "mb-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <ul className="divide-y">
         {card.rows.map((row) => (
@@ -309,7 +312,7 @@ export default function StationScreen({
             {status === "preparing" && (
               <button
                 disabled={busy}
-                onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${tableLabel(row.table_number)})`)}
+                onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${billLabel(row.table_number, row.bill_since)})`)}
                 className="h-10 shrink-0 rounded-lg bg-copper-900 px-4 font-semibold text-white active:bg-copper-950 disabled:opacity-40"
               >
                 Ready
@@ -357,7 +360,7 @@ export default function StationScreen({
         .map((c) => (
           <div key={noticeKey(c)} role="alert" className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-red-900">
             <div>
-              <p className="font-semibold">{tableLabel(c.table_number)} was cancelled by the owner. Stop making:</p>
+              <p className="font-semibold">{billLabel(c.table_number, c.bill_since)} was cancelled by the owner. Stop making:</p>
               <ul className="mt-1 text-sm">
                 {c.lines.map((l) => (
                   <li key={l.id}>

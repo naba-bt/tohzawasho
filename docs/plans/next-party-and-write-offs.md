@@ -572,8 +572,8 @@ The inventory below lists every place that looks a bill up by its table, or list
 | `components/order/AddOrderPanel.tsx`, `lib/client/order-draft.ts` | "Add to the 3:30 bill / Start a new bill"; the unsent draft is stored per table **and** bill |
 | `components/order/SwitchTableDialog.tsx` | Targets include tables with bills (PR 5) |
 | `components/requests/TableRequests.tsx`, `WriteOffDialog.tsx` | 3.3, 3.5 and 3.7; dialog title "Cancel Table 1 (since 3:30 pm) and write off its bill?" |
-| `lib/orders/service.ts:1048-1139` `readStationQueue`, `readStationCancellations`, `readReadyLines` | Return `since` and `table_bills` (how many open bills the table has) |
-| `lib/utils/station-queue.ts:57-58,104-130`, `components/station/StationScreen.tsx` | Label "T1 · 3:30" when `table_bills > 1`; the Bulk breakdown keyed by bill, not `table_number` |
+| `lib/orders/service.ts:1048-1139` `readStationQueue`, `readStationCancellations`, `readReadyLines` | Return `bill_since` (the time of the bill's first dish, every station's dishes counted). `table_bills` is not needed: D29 puts the time on every label, so the label does not depend on how many bills the table has (PR 4) |
+| `lib/utils/station-queue.ts:57-58,104-130`, `components/station/StationScreen.tsx` | Label "T1 · 3:30 pm" on every ticket (D29); the Bulk breakdown keyed by bill, not `table_number` (PR 4) |
 | `components/customer-menu/TableGate.tsx`, `useSharedOrder.ts`, `OrderBar.tsx` | The "new group?" screen (3.2), the settling view (3.3), the decline message (3.5), the name-screen wording (3.7) |
 | `app/owner-dashboard/transactions/page.tsx`, `components/order/TransactionsTable.tsx`, `lib/actions/payment/actions.ts`, `lib/utils/transactions-query.ts` | 3.6 |
 | New `app/menu/[businessId]/page.tsx`; `app/t/[token]/client.tsx`, `useSharedOrder.ts`, `useTableSession.ts`; `readMemberView` (`lib/sessions/service.ts:954`) | 3.8 (PR 7): `visitId` and the `recordedVisit` answer, the tab's recorded visit in `sessionStorage` and the `X-Visit-Id` header on every table read, the thank-you sheet, `location.replace`, the view-only restaurant menu |
@@ -680,7 +680,7 @@ Scripts like the one in Appendix A (Playwright, owner `owner@tohzawasho.test`, `
 | S2 | Group 1 still has a dish being prepared; group 2 scans | Only "Ask to join Pema" |
 | S3 | Owner taps "Seat the next group" on group 1 with one dish still being made | The warning names the dish; group 1 settling; the dish stays on its bill and in the kitchen; the next phone that scans starts a new order with no join question |
 | S4 | Group 1 pays while group 2 is ordering | Group 2's session, bill and kitchen tickets untouched; group 1's card and phones end |
-| S5 | Kitchen with two bills at T1 | "T1 · 3:30" and "T1 · 4:30"; a Bulk group lists them separately; one bill shows plain "T1" |
+| S5 | Kitchen with two bills at T1 | "T1 · 3:30 pm" and "T1 · 4:30 pm"; a Bulk group lists them separately; one bill shows "T1 · 3:30 pm" too (D29) |
 | S6 | Owner declines a first order, twice | Dialog first; Keep it changes nothing; Decline → the phone's message, the list is back, Send works again; no blocked phone on Requests |
 | S8 | Write off from Requests (group bill) and from Orders → Tables (waiter bill) | Both on Transactions with amount, reason and name of the staff member; payments total unchanged; the Type filter and search work |
 | S9 | Transactions with a bank chosen | Write-offs hidden |

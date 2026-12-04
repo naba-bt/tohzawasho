@@ -31,6 +31,8 @@ import {
   type NewLine,
 } from "@/lib/orders/service";
 import { randomUUID } from "node:crypto";
+import { readBillSince } from "@/lib/orders/bill-since";
+import { byBillAge } from "@/lib/utils/table-bills";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -233,12 +235,14 @@ export async function getTablesWithOrderStatus(): Promise<{
             .in("table_id", tableIds);
           if (ordersError) throw ordersError;
           activeOrders = (orders || []) as Order[];
+          // each bill's "since" time, for the card's label (plan next-party 3.1, D29)
+          const since = await readBillSince(businessId, activeOrders.map((o) => o.id));
+          activeOrders = activeOrders.map((o) => ({ ...o, since: since.get(o.id) ?? null }));
         }
 
         // Every unpaid bill per table, oldest first (plan next-party 6.1): `active_order` is the oldest, so a table
         // with two bills never shows whichever one the database happened to return first.
-        const byAge = (a: Order, b: Order) =>
-          new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id);
+        const byAge = byBillAge;
         const tablesWithOrders: TableWithOrder[] = (tables || []).map((table) => {
           const bills = activeOrders.filter((o) => o.table_id === table.id).sort(byAge);
           return { ...table, active_orders: bills, active_order: bills[0] ?? null };

@@ -1,6 +1,7 @@
 import type { OrderItemDetail } from "@/lib/types/order";
 import { statusPills } from "@/lib/utils/table-status";
 import { cn } from "@/lib/utils";
+import { billClock } from "@/lib/utils/table-bills";
 
 const TONE = {
   pending: { pill: "bg-gray-100 text-gray-600", dot: "bg-gray-400" },
@@ -10,8 +11,11 @@ const TONE = {
 } as const;
 
 // What needs doing at this table, in a line of coloured pills ("2 ready to serve", "1 preparing", ...).
-export default function TableStatusPills({ items, className }: { items: OrderItemDetail[]; className?: string }) {
+// `since` is when the bill began (its first dish): said at the end of the line as "since 1:24 pm", so two groups'
+// bills at one table can be told apart (plan next-party D29).
+export default function TableStatusPills({ items, className, since }: { items: OrderItemDetail[]; className?: string; since?: string | null }) {
   const pills = statusPills(items);
+  const clock = billClock(since);
   if (pills.length === 0) return null;
   return (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
@@ -28,6 +32,7 @@ export default function TableStatusPills({ items, className }: { items: OrderIte
           {p.text}
         </span>
       ))}
+      {clock && <span className="ml-auto self-center text-xs text-muted-foreground">since {clock}</span>}
     </div>
   );
 }
