@@ -11,8 +11,9 @@
 // docs/plans/rbac-google-oauth-and-roles.md, section 5, phase 3.
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { authenticate, createSession, getSessionUser, SESSION_COOKIE } from "@/lib/auth/session";
-import { clearAttempts, clientIp, recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
+import { createSession, getSessionUser, SESSION_COOKIE } from "@/lib/auth/session";
+import { confirmPassword } from "@/lib/auth/reauth";
+import { clientIp, recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
 import { landingPath, accountPath } from "@/lib/auth/landing";
 import { query, queryOne } from "@/lib/db";
 import { googleRedirectUri, isGoogleConfigured, mayUseGoogle, platformDomainAllows } from "@/lib/auth/google/config";
@@ -105,7 +106,6 @@ export async function linkGoogleAccount(request: NextRequest): Promise<NextRespo
 
   const body = (await request.json().catch(() => null)) as { password?: unknown } | null;
   const password = typeof body?.password === "string" ? body.password : "";
-  if (!password) return json({ success: false, error: "Enter your password to continue" }, 400);
 
   const profile = await queryOne<{ role: string; status: string }>("SELECT role, status FROM user_profiles WHERE id = $1", [user.id]);
   if (!profile || profile.status !== "approved" || !mayUseGoogle(profile.role)) {
@@ -115,22 +115,16 @@ export async function linkGoogleAccount(request: NextRequest): Promise<NextRespo
     return json({ success: false, error: "A Google account is already linked to this account" }, 409);
   }
 
-  const ip = clientIp(request.headers);
-  const accountKey = user.email.toLowerCase();
-  const wait = Math.max(await retryAfterSeconds("login_ip", ip), await retryAfterSeconds("login_account", accountKey));
-  if (wait > 0) {
-    return NextResponse.json(
-      { success: false, error: "Too many failed attempts. Please try again later.", rateLimited: true },
-      { status: 429, headers: { "Retry-After": String(wait) } },
-    );
+  const check = await confirmPassword(user, password, request.headers);
+  if (!check.ok) {
+    if (check.reason === "throttled") {
+      return NextResponse.json(
+        { success: false, error: check.error, rateLimited: true },
+        { status: 429, headers: { "Retry-After": String(check.retryAfter) } },
+      );
+    }
+    return json({ success: false, error: check.error }, check.reason === "wrong" ? 401 : 400);
   }
-  const confirmed = await authenticate(user.email, password);
-  if (!confirmed || confirmed.id !== user.id) {
-    await recordAttempt("login_ip", ip);
-    await recordAttempt("login_account", accountKey);
-    return json({ success: false, error: "Incorrect password" }, 401);
-  }
-  await clearAttempts("login_account", accountKey);
 
   const flow = await createFlow({ purpose: "link", userId: user.id, secret: config.flowSecret });
   const response = json({

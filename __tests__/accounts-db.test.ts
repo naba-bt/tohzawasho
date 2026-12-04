@@ -367,6 +367,40 @@ suite("account management (real database)", () => {
     });
   });
 
+  describe("reading", () => {
+    it("lists the waiter, kitchen and bar accounts of one restaurant, and nobody else", async () => {
+      await addUser("11111111-0000-0000-0000-0000000000a9", "bar_a@tzs.internal", "bar", BIZ_A, "bar_a");
+      const rows = await accounts.listStaff(BIZ_A);
+      expect(rows.map((r) => r.username).sort()).toEqual(["bar_a", "kitchen_a", "waiter_a"]); // not the admins, the owner or restaurant B
+      expect(rows.every((r) => r.employer_business_id === BIZ_A)).toBe(true);
+      expect((await accounts.listStaff(BIZ_B)).map((r) => r.username)).toEqual(["waiter_b"]);
+      expect(await accounts.listStaff("")).toEqual([]);
+    });
+
+    it("shows a restaurant its own history only, newest first, without ids or detail", async () => {
+      await accounts.createStaffAccount(owner, { username: "first_one", password: "secret1", role: "waiter" });
+      await accounts.createStaffAccount({ userId: OWNER_B, role: "restaurant-owner", businessId: BIZ_B }, { username: "other_rest", password: "secret1", role: "waiter" });
+      await accounts.resetAccountPassword(adminA, WAITER_A, "newpass1");
+      const mine = await accounts.listAccountHistory(BIZ_A);
+      expect(mine.map((r) => [r.action, r.actor_role, r.target_label])).toEqual([
+        ["password_reset", "restaurant-admin", "waiter_a"],
+        ["create", "restaurant-owner", "first_one"],
+      ]);
+      expect(Object.keys(mine[0]).sort()).toEqual(["action", "actor_role", "at", "from_role", "id", "target_label", "to_role"]);
+      expect((await accounts.listAccountHistory(BIZ_B)).map((r) => r.target_label)).toEqual(["other_rest"]);
+      expect(await accounts.listAccountHistory("")).toHaveLength(3); // the platform sees all of them
+    });
+
+    it("caps how much history one request returns", async () => {
+      for (let i = 0; i < 5; i++) {
+        await db.query(`INSERT INTO public.account_audit_log (action, target_id, business_id) VALUES ('create', $1, $2)`, [WAITER_A, BIZ_A]);
+      }
+      expect(await accounts.listAccountHistory(BIZ_A, 2)).toHaveLength(2);
+      expect((await accounts.listAccountHistory(BIZ_A, 100000)).length).toBe(5);
+      expect(await accounts.listAccountHistory(BIZ_A, -3)).toHaveLength(1); // never zero or negative
+    });
+  });
+
   describe("the migration", () => {
     it("accepts the new roles and still refuses an unknown one", async () => {
       await addUser("11111111-0000-0000-0000-0000000000c1", "pa2@example.test", "platform-admin");

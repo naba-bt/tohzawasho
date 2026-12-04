@@ -61,6 +61,7 @@ export const PERMISSION_ROLES = {
   "restaurant:features.manage": PLATFORM_STAFF, // e.g. customer ordering on/off per restaurant
   "restaurant:suspend": ["super-admin"],
   "platform-admin:manage": ["super-admin"], // create, remove, reset platform admins
+  "platform:account-audit.view": ["super-admin"], // who changed which account, across every restaurant
 
   // --- Restaurant: setup and settings --------------------------------------------------------
   "menu:view": OWNER_ADMIN,
@@ -71,6 +72,7 @@ export const PERMISSION_ROLES = {
   "analytics:view": OWNER_ADMIN, // revenue and menu analytics
   "staff:manage": OWNER_ADMIN, // waiter, kitchen, bar accounts (who may touch whom: canManageRole)
   "restaurant-admin:manage": ["restaurant-owner"], // create, remove, reset restaurant admins
+  "account-audit:view": ["restaurant-owner"], // who changed which account in this restaurant
   "billing:manage": ["restaurant-owner"], // reserved for the billing work (#151-#160)
 
   // --- Restaurant: service -------------------------------------------------------------------

@@ -85,11 +85,11 @@ describe("permission map", () => {
 });
 
 describe("sub admins", () => {
-  it("restaurant admin holds every owner permission except managing admins and billing", () => {
+  it("restaurant admin holds every owner permission except managing admins, billing and the account history", () => {
     const owner = new Set(permissionsOf("restaurant-owner"));
     const admin = new Set(permissionsOf("restaurant-admin"));
     const missing = [...owner].filter((p) => !admin.has(p)).sort();
-    expect(missing).toEqual(["billing:manage", "restaurant-admin:manage"]);
+    expect(missing).toEqual(["account-audit:view", "billing:manage", "restaurant-admin:manage"]);
     expect([...admin].filter((p) => !owner.has(p))).toEqual([]);
   });
 

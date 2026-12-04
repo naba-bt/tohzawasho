@@ -82,11 +82,12 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/information-setup/action.ts#setupBusinessAction`]: L("new:business.setup", "form action for the first business setup; the guard is in the route it posts to"),
 
   // --- employees (staff accounts) ---
-  [`${A}/employee/actions.ts#getWaiters`]: L("staff:manage", "inline owner role check (getOwnerBusinessId)"),
-  [`${A}/employee/actions.ts#createWaiter`]: L("staff:manage", "inline owner role check (getOwnerBusinessId)"),
-  [`${A}/employee/actions.ts#deleteWaiter`]: L("staff:manage", "inline owner role check; the target is checked against the owner's business first"),
-  [`${A}/employee/actions.ts#updateWaiterUsername`]: L("staff:manage", "inline owner role check; the target is checked against the owner's business before the login email changes (fixed: it used to change the login first)"),
-  [`${A}/employee/actions.ts#updateWaiterPassword`]: L("staff:manage", "inline owner role check; the target is checked against the owner's business before the password changes"),
+  [`${A}/employee/actions.ts#getWaiters`]: P("staff:manage", "staffActor"),
+  [`${A}/employee/actions.ts#createWaiter`]: P("staff:manage", "staffActor"),
+  [`${A}/employee/actions.ts#deleteWaiter`]: P("staff:manage", "staffActor"),
+  [`${A}/employee/actions.ts#updateWaiterUsername`]: P("staff:manage", "staffActor"),
+  [`${A}/employee/actions.ts#updateWaiterPassword`]: P("staff:manage", "staffActor"),
+  [`${A}/employee/actions.ts#getAccountHistory`]: P("account-audit:view"),
 
   // --- menu ---
   [`${A}/menu/actions.ts#uploadMenuItemImage`]: P("menu:edit"),

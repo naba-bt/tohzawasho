@@ -16,7 +16,7 @@
 // The new admin roles are not created here. They come with invites (phase 3b); until then ADMIN_ROLES_ENABLED
 // only lets an existing account be moved between roles that the actor may manage.
 import type { PoolClient } from "pg";
-import { withTransaction } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/session";
 import { canManageRole, creatableRolesFor, isRole, ROLE_SCOPE, type Role } from "@/lib/auth/permissions";
 
@@ -234,4 +234,51 @@ export async function renameStaffAccount(actor: Actor, targetId: string, newUser
     });
     return { username };
   });
+}
+
+// --- reading ----------------------------------------------------------------------------------------------
+
+export interface StaffRow {
+  id: string;
+  username: string;
+  role: "waiter" | "kitchen" | "bar";
+  status: string;
+  employer_business_id: string;
+  first_login: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The waiter, kitchen and bar accounts of one restaurant, newest first. */
+export async function listStaff(businessId: string): Promise<StaffRow[]> {
+  if (!businessId) return [];
+  return query<StaffRow>(
+    `SELECT id, username, role, status, employer_business_id, first_login, created_at, updated_at
+       FROM user_profiles
+      WHERE employer_business_id = $1 AND role IN ('waiter','kitchen','bar')
+      ORDER BY created_at DESC`,
+    [businessId],
+  );
+}
+
+export interface AuditRow {
+  id: string;
+  at: string;
+  actor_role: string | null;
+  action: string;
+  target_label: string | null;
+  from_role: string | null;
+  to_role: string | null;
+}
+
+/**
+ * Recent account changes. A restaurant sees only its own; the platform (empty `businessId`) sees every
+ * restaurant's and its own. Never includes the actor's id or the detail column: names and roles are enough to read.
+ */
+export async function listAccountHistory(businessId: string, limit = 50): Promise<AuditRow[]> {
+  const capped = Math.min(Math.max(Math.trunc(limit) || 50, 1), 200);
+  const columns = "id, at, actor_role, action, target_label, from_role, to_role";
+  return businessId
+    ? query<AuditRow>(`SELECT ${columns} FROM account_audit_log WHERE business_id = $1 ORDER BY at DESC, id LIMIT $2`, [businessId, capped])
+    : query<AuditRow>(`SELECT ${columns} FROM account_audit_log ORDER BY at DESC, id LIMIT $1`, [capped]);
 }
