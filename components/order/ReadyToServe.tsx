@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/shadcn-button";
 import { TableWithOrder } from "@/lib/types/order";
 import { serveReadyDishes } from "./serveReady";
 import { waited } from "@/lib/utils/waited";
+import { billTitle, billsOf } from "@/lib/utils/table-bills";
 
 // How many tables show before "Show all": enough to work through, short enough that the kitchen and payment lists
 // below it stay on the screen.
@@ -32,14 +33,17 @@ export default function ReadyToServe({
   const rows = useMemo(() => {
     const list: Array<{
       table: TableWithOrder;
+      /** The bill these dishes are on: a table with several groups has one row per bill that has something ready. */
+      orderId: string;
+      name: string;
       dishes: string;
       count: number;
       since: number;
       cooking: number;
     }> = [];
     for (const table of tables) {
-      const order = table.active_order;
-      if (!order) continue;
+      const bills = billsOf(table);
+      for (const order of bills) {
       const ready = order.items.filter((i) => i.status === "ready");
       if (ready.length === 0) continue;
       const since = Math.min(
@@ -47,6 +51,9 @@ export default function ReadyToServe({
       );
       list.push({
         table,
+        orderId: order.id,
+        // With one bill the table's name; with several, the bill's own ("Table 5 (since 8:05 pm)").
+        name: bills.length > 1 ? billTitle(table.table_number, order.since) : `Table ${table.table_number}`,
         count: ready.reduce((n, i) => n + i.quantity, 0),
         dishes: ready.map((i) => `${i.quantity} × ${i.item_name}`).join(", "),
         cooking: order.items
@@ -54,6 +61,7 @@ export default function ReadyToServe({
           .reduce((n, i) => n + i.quantity, 0),
         since: Number.isFinite(since) ? since : Date.now(),
       });
+      }
     }
     return list.sort((a, b) => a.since - b.since);
   }, [tables]);
@@ -82,19 +90,18 @@ export default function ReadyToServe({
         <span className="hidden text-xs font-normal text-muted-foreground sm:inline">· longest wait first</span>
       </h2>
       <ul className="px-2">
-        {shown.map(({ table, dishes, count, since, cooking }) => {
-          const orderId = table.active_order!.id;
+        {shown.map(({ table, orderId, name, dishes, count, since, cooking }) => {
           return (
-            <li key={table.id} className="flex items-center gap-3 border-b border-primary/15 px-2 py-2 last:border-b-0">
+            <li key={orderId} className="flex items-center gap-3 border-b border-primary/15 px-2 py-2 last:border-b-0">
               <button
                 type="button"
                 onClick={() => onOpenTable(table.id)}
-                aria-label={`Open table ${table.table_number}`}
+                aria-label={`Open ${name}`}
                 aria-haspopup="dialog"
                 className="min-w-0 flex-1 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex items-baseline gap-2">
-                  <span className="font-semibold">Table {table.table_number}</span>
+                  <span className="font-semibold">{name}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">{waited(since, now)}</span>
                 </span>
                 <span className="mt-0.5 line-clamp-2 block text-sm text-foreground/80">
@@ -107,7 +114,7 @@ export default function ReadyToServe({
                 className="min-w-[5.5rem] shrink-0 border-primary/40 bg-background px-4 text-primary-ink shadow-none hover:border-primary-strong hover:bg-primary-strong hover:text-white"
                 disabled={serving === orderId}
                 onClick={() => serve(orderId)}
-                aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} at table ${table.table_number}`}
+                aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} for ${name}`}
               >
                 {serving === orderId ? <Loader2 className="h-4 w-4 animate-spin" /> : `Serve ${count}`}
               </Button>
