@@ -2,7 +2,7 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3 } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog } from "lucide-react";
 
 import { SuperAdminNavMain } from "./super-admin-nav-main";
 import {
@@ -37,6 +37,11 @@ const data = {
       title: "Restaurants",
       url: "/super-admin-dashboard/restaurants",
       icon: Building2,
+    },
+    {
+      title: "Account",
+      url: "/super-admin-dashboard/account",
+      icon: UserCog,
     },
   ],
 };

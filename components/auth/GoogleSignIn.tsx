@@ -1,0 +1,72 @@
+"use client";
+
+// "Continue with Google" for the login page. It shows only when the server says Google sign-in is switched on
+// (GET /api/auth/providers), and it explains why a sign-in came back (?error=…). Google is only for accounts that
+// already exist and have linked Google from their account page; there is no sign-up through it here.
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/shadcn-button";
+
+export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
+  google_disabled: "Google sign-in is not available right now. Please use your password.",
+  google_busy: "Too many attempts. Please wait a few minutes and try again.",
+  google_denied: "Google sign-in was cancelled.",
+  google_expired: "That Google sign-in expired or was already used. Please try again.",
+  google_failed: "We could not confirm your Google account. Please try again, or use your password.",
+  google_session: "Sign in again, then link your Google account from your account page.",
+  google_not_linked:
+    "This Google account is not linked to a Tohzawasho account. Sign in with your password, then link Google from your account page.",
+  google_not_approved: "Your account is not approved yet.",
+  google_not_allowed: "Google sign-in is not available for this account. Please use your password.",
+  google_not_invited: "Google sign-up is not open yet. Ask for an invitation.",
+};
+
+export function GoogleSignIn() {
+  const [available, setAvailable] = useState(false);
+  // Reads the address, so the login page wraps this in <Suspense>.
+  const message = GOOGLE_ERROR_MESSAGES[useSearchParams().get("error") ?? ""] ?? null;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/providers")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { google?: boolean } | null) => {
+        if (!cancelled) setAvailable(body?.google === true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <>
+      {message && (
+        <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
+          {message}
+        </div>
+      )}
+      {available && (
+        <div className="mt-6">
+          <div className="mb-4 flex items-center gap-3 text-xs text-gray-500">
+            <span className="h-px flex-1 bg-gray-200" />
+            or
+            <span className="h-px flex-1 bg-gray-200" />
+          </div>
+          {/* A full page navigation: the server redirects on to Google. */}
+          <Button asChild variant="outline" className="w-full">
+            <a href="/api/auth/google/start">
+              <svg aria-hidden="true" viewBox="0 0 48 48" className="mr-2 h-4 w-4">
+                <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.5 5.4 2.6 13.2l7.9 6.1C12.4 13.5 17.7 9.5 24 9.5z" />
+                <path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z" />
+                <path fill="#FBBC05" d="M10.5 28.7a14.5 14.5 0 0 1 0-9.4l-7.9-6.1a24 24 0 0 0 0 21.6l7.9-6.1z" />
+                <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.9 2.3-8.5 2.3-6.3 0-11.6-4-13.5-9.8l-7.9 6.1C6.5 42.6 14.6 48 24 48z" />
+              </svg>
+              Continue with Google
+            </a>
+          </Button>
+        </div>
+      )}
+    </>
+  );
+}

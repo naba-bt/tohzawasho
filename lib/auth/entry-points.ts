@@ -220,6 +220,11 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/auth/verify-reset-otp/route.ts#POST"]: X("auth-flow", "password reset code check; rate limited"),
   ["app/api/auth/reset-password/route.ts#POST"]: X("auth-flow", "password reset with a verified code"),
   ["app/api/auth/complete-first-login/route.ts#POST"]: X("self", "changes only the signed-in user's own first-login flag; never an id from the request"),
+  ["app/api/auth/google/start/route.ts#GET"]: X("auth-flow", "sends a signed-out visitor to Google; creates a one-use flow bound to this browser; rate limited, off unless GOOGLE_LOGIN_ENABLED"),
+  ["app/api/auth/google/callback/route.ts#GET"]: X("auth-flow", "Google's return: needs the one-use state and this browser's flow cookie, verifies the ID token, then links or signs in an EXISTING account by Google's sub; creates no account"),
+  ["app/api/auth/google/link/route.ts#POST"]: X("self", "the signed-in user links Google to their own account after re-entering their password; the id comes from the session and the password check shares the sign-in throttle"),
+  ["app/api/auth/google/status/route.ts#GET"]: X("self", "tells the signed-in user whether Google is available to them and whether it is linked; the id comes from the session"),
+  ["app/api/auth/providers/route.ts#GET"]: X("public", "tells the login page whether to show the Google button; a yes or no, nothing about the settings behind it"),
   ["app/api/auth/cleanup-expired-tokens/route.ts#POST"]: X("secret", "scheduled housekeeping; needs the CRON_SECRET bearer token and refuses every call when none is configured"),
   ["app/api/auth/cleanup-expired-tokens/route.ts#GET"]: X("secret", "scheduled housekeeping; same CRON_SECRET check as POST"),
 

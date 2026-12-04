@@ -4,11 +4,12 @@
 import AuthLayout from "@/components/auth/AuthLayout";
 import FormContainer from "@/components/auth/FormContainer";
 import { useAuth } from "@/components/AuthProvider";
+import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import toast from "react-hot-toast";
 
 export default function LoginPage() {
@@ -126,6 +127,10 @@ export default function LoginPage() {
               "Login"
             )}
           </Button>
+
+          <Suspense fallback={null}>
+            <GoogleSignIn />
+          </Suspense>
 
           <p className="text-center mt-6 text-sm text-gray-600">
             Don&apos;t have an account?{" "}

@@ -7,12 +7,17 @@ import { query, queryOne } from "@/lib/db";
 export type AttemptKind =
   | "login_ip"
   | "login_account"
-  | "reset_account";
+  | "reset_account"
+  | "google_start_ip"
+  | "google_callback_ip";
 
 const LIMITS: Record<AttemptKind, { max: number; windowMinutes: number }> = {
   login_ip: { max: 20, windowMinutes: 15 },
   login_account: { max: 5, windowMinutes: 15 },
   reset_account: { max: 3, windowMinutes: 60 },
+  // Every request to the two Google routes counts, not only failures: they cost a database row each.
+  google_start_ip: { max: 30, windowMinutes: 15 },
+  google_callback_ip: { max: 30, windowMinutes: 15 },
 };
 
 export function clientIp(headers: Headers): string {

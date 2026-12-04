@@ -5,6 +5,7 @@ import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 import ImageUploader from "@/components/ui/ImageUploader";
+import { GoogleSignInCard } from "@/components/account/GoogleSignInCard";
 import { useState, useEffect, useCallback, useRef } from "react";
 // import PasswordCard from "./_components/passwordCard"; // Commented out for future use
 import {
@@ -195,6 +196,9 @@ export default function ProfileClient({
 
         <div>
           <AccountInfo initialData={initialProfile} />
+          <div className="mt-8">
+            <GoogleSignInCard />
+          </div>
         </div>
       </div>
     </PageShell>

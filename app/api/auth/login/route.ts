@@ -6,6 +6,7 @@ import {
   recordAttempt,
   retryAfterSeconds,
 } from "@/lib/auth/rate-limit";
+import { landingPath } from "@/lib/auth/landing";
 import { queryOne } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
@@ -15,13 +16,6 @@ interface LoginProfile {
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;
-}
-
-function redirectFor(profile: LoginProfile): string {
-  if (profile.first_login) return "/information-setup";
-  if (profile.role === "super-admin") return "/super-admin-dashboard/dashboard";
-  if (profile.role === "restaurant-owner") return "/owner-dashboard"; // Orders while open, else the Dashboard
-  return "/owner-dashboard/order"; // waiter, kitchen, bar
 }
 
 export async function POST(request: NextRequest) {
@@ -116,7 +110,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirectUrl: redirectFor(profile),
+      redirectUrl: landingPath(profile),
       user: {
         id: user.id,
         email: user.email,

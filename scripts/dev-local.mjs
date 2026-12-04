@@ -17,7 +17,8 @@
 // Everything here is for this machine only: the database listens on 127.0.0.1 with a fixed dev password.
 // Needs Docker running. Nothing here touches any other database.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 const CONTAINER = "tzs-dev-pg";
@@ -149,6 +150,20 @@ function seed() {
   console.log("  pending owner pending@tohzawasho.test (cannot sign in until approved)");
 }
 
+// Google sign-in: switched on locally, but it only appears on the login page once a client id and secret from
+// Google Cloud are filled in (redirect URI: http://localhost:3000/api/auth/google/callback).
+const googleBlock = () =>
+  [
+    "# Google sign-in. Fill in the client id and secret from Google Cloud Console (OAuth client, type Web application,",
+    "# authorised redirect URI http://localhost:3000/api/auth/google/callback), then restart npm run dev.",
+    "GOOGLE_LOGIN_ENABLED=true",
+    "GOOGLE_LOGIN_ROLES=super-admin,restaurant-owner",
+    "GOOGLE_CLIENT_ID=",
+    "GOOGLE_CLIENT_SECRET=",
+    `OAUTH_FLOW_SECRET=${randomBytes(32).toString("hex")}`,
+    "",
+  ].join("\n");
+
 function writeEnv() {
   const file = path.join(ROOT, ".env.local");
   const url = `postgres://postgres:${PASSWORD}@127.0.0.1:${PORT}/${DB}`;
@@ -158,6 +173,10 @@ function writeEnv() {
       console.log(`.env.local already exists and does not point at this database. Not changed.\n  Expected: DATABASE_URL=${url}`);
     } else {
       console.log(".env.local already points at the local database");
+      if (!current.includes("OAUTH_FLOW_SECRET=")) {
+        appendFileSync(file, `\n${googleBlock()}`);
+        console.log("added the Google sign-in block to .env.local (fill in GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET)");
+      }
     }
     return;
   }
@@ -173,6 +192,7 @@ function writeEnv() {
       "# BAR_ROLE_ENABLED=true",
       "# ADMIN_ROLES_ENABLED=true",
       "",
+      googleBlock(),
     ].join("\n"),
   );
   console.log("wrote .env.local");
