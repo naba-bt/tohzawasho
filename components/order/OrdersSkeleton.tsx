@@ -1,5 +1,6 @@
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
+import { TAKEAWAY_ENABLED } from "@/components/order/takeaway/flag";
 
 // The Orders page while its tables load, laid out like the loaded page (order-client.tsx) so nothing jumps when it
 // arrives: the title with Find table and the buttons beside it, the Requests column on the right from 1280px (a bar above
@@ -129,14 +130,16 @@ export default function OrdersSkeleton({ requests = true }: { requests?: boolean
               <Heading width="w-32" />
               <ServeRows rows={4} />
             </div>
-            <div className="mb-10">
-              <Heading width="w-24" />
-              <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3">
-                {Array.from({ length: 3 }, (_, i) => (
-                  <TableCard key={i} />
-                ))}
+            {TAKEAWAY_ENABLED && (
+              <div className="mb-10">
+                <Heading width="w-24" />
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-3">
+                  {Array.from({ length: 3 }, (_, i) => (
+                    <TableCard key={i} />
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
             <Heading width="w-28" />
             <div
               className={

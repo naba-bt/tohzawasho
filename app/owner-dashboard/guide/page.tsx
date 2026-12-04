@@ -6,6 +6,7 @@ import PrintButton from "./print-button";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { cn } from "@/lib/utils";
+import { TAKEAWAY_ENABLED } from "@/components/order/takeaway/flag";
 
 export const metadata: Metadata = { title: "Quick guide" };
 
@@ -187,16 +188,18 @@ export default function GuidePage() {
               </p>
             </Section>
 
-            <Section title="Takeaway">
-              <p className="flex gap-2">
-                <ShoppingBag className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />
-                <span>
-                  <strong className="text-foreground">New takeaway</strong> on Orders. When it shows{" "}
-                  <strong className="text-foreground">Ready to collect</strong>, tap{" "}
-                  <strong className="text-foreground">Hand over</strong> as the guest takes it.
-                </span>
-              </p>
-            </Section>
+            {TAKEAWAY_ENABLED && (
+              <Section title="Takeaway">
+                <p className="flex gap-2">
+                  <ShoppingBag className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />
+                  <span>
+                    <strong className="text-foreground">New takeaway</strong> on Orders. When it shows{" "}
+                    <strong className="text-foreground">Ready to collect</strong>, tap{" "}
+                    <strong className="text-foreground">Hand over</strong> as the guest takes it.
+                  </span>
+                </p>
+              </Section>
+            )}
 
             <Section title="Out of a dish?">
               <p>

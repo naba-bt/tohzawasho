@@ -8,6 +8,7 @@ import TableFilters, { billMatches, matchesFilter, type TableFilter } from "@/co
 import TableJump from "@/components/order/TableJump";
 import NewTakeawayPanel from "@/components/order/takeaway/NewTakeawayPanel";
 import TakeawaySection from "@/components/order/takeaway/TakeawaySection";
+import { TAKEAWAY_ENABLED } from "@/components/order/takeaway/flag";
 import { takeawayStage, useTakeaways, type Takeaway } from "@/components/order/takeaway/model";
 import { useUnseenTabs } from "@/components/order/useUnseenTabs";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
@@ -241,8 +242,9 @@ export default function OrderClient({
   // Owner and waiter get the Ready to serve list at the top of the tables. The column beside the tables is for what
   // needs an answer from the owner.
   const showServeList = role === "restaurant-owner" || role === "waiter";
-  // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them).
-  const canTakeaway = showServeList;
+  // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them). Hidden
+  // until the backend saves them (takeaway/flag.ts).
+  const canTakeaway = showServeList && TAKEAWAY_ENABLED;
   // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
   const showAside = role === "restaurant-owner" && requests.visible;
 
