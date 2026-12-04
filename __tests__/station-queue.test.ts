@@ -7,6 +7,8 @@ import {
   preparingQueue,
   readyQueue,
   splitBulk,
+  billLabel,
+  billSince,
   tableLabel,
   type QueueLine,
 } from "@/lib/utils/station-queue";
@@ -20,6 +22,7 @@ const line = (over: Partial<QueueLine>): QueueLine => ({
   id: `l${++seq}`,
   order_id: "o1",
   table_number: "T1",
+  bill_since: null,
   special_note: null,
   menu_item_id: "momo",
   size_id: "reg",
@@ -85,8 +88,8 @@ describe("bulk groups", () => {
     if (item.kind !== "bulk") return;
     expect(item.group.quantity).toBe(5);
     expect(item.group.tables).toEqual([
-      { table_number: "T1", quantity: 2, notes: [] },
-      { table_number: "T2", quantity: 3, notes: [] },
+      { order_id: "o1", table_number: "T1", bill_since: null, quantity: 2, notes: [] },
+      { order_id: "o2", table_number: "T2", bill_since: null, quantity: 3, notes: [] },
     ]);
     expect(item.group.since).toBe(ago(4 * MIN)); // as old as its oldest line
   });
@@ -307,8 +310,8 @@ describe("a table's own note on a bulk card", () => {
         column,
       );
       expect(group?.tables).toEqual([
-        { table_number: "T1", quantity: 2, notes: ["No chilli for this table"] },
-        { table_number: "T2", quantity: 3, notes: ["Extra chilli"] },
+        { order_id: "o1", table_number: "T1", bill_since: null, quantity: 2, notes: ["No chilli for this table"] },
+        { order_id: "o2", table_number: "T2", bill_since: null, quantity: 3, notes: ["Extra chilli"] },
       ]);
     });
 
@@ -333,14 +336,14 @@ describe("a table's own note on a bulk card", () => {
         column,
       );
       expect(group?.tables).toEqual([
-        { table_number: "T1", quantity: 1, notes: [] },
-        { table_number: "T2", quantity: 1, notes: ["Less salt"] },
-        { table_number: "T3", quantity: 1, notes: [] },
+        { order_id: "o1", table_number: "T1", bill_since: null, quantity: 1, notes: [] },
+        { order_id: "o2", table_number: "T2", bill_since: null, quantity: 1, notes: ["Less salt"] },
+        { order_id: "o3", table_number: "T3", bill_since: null, quantity: 1, notes: [] },
       ]);
     });
   }
 
-  it("keeps both notes when two orders share a table number, and does not repeat one that is the same", () => {
+  it("keeps each bill's own notes, even when two bills sit at one table number", () => {
     const group = bulkOf(
       [
         line({ order_id: "o1", table_number: "T1", special_note: "No chilli" }),
@@ -350,9 +353,79 @@ describe("a table's own note on a bulk card", () => {
       ],
       "new",
     );
-    expect(group?.tables).toEqual([
-      { table_number: "T1", quantity: 3, notes: ["No chilli", "Extra rice"] },
-      { table_number: "T2", quantity: 1, notes: [] },
+    expect(group?.tables.map((t) => [t.order_id, t.quantity, t.notes])).toEqual([
+      ["o1", 1, ["No chilli"]],
+      ["o2", 1, ["No chilli"]],
+      ["o3", 1, ["Extra rice"]],
+      ["o4", 1, []],
     ]);
+  });
+});
+
+// Two groups' bills at one table (plan next-party 3.4, D29, S5): every ticket names its bill by its start time, and nothing
+// merges across bills.
+describe("two bills at one table", () => {
+  // 3:30 pm and 4:30 pm in Bhutan (UTC+6)
+  const FIRST = "2026-12-04T09:30:00.000Z";
+  const SECOND = "2026-12-04T10:30:00.000Z";
+  const bill = (orderId: string, since: string, over: Partial<QueueLine> = {}) =>
+    line({ order_id: orderId, table_number: "1", bill_since: since, ...over });
+
+  it("labels a bill with its start time, one bill or several, and plain when it has no dish yet", () => {
+    expect(billLabel("1", FIRST)).toBe("T1 · 3:30 pm");
+    expect(billLabel("T1", SECOND)).toBe("T1 · 4:30 pm");
+    expect(billLabel("Garden 3", FIRST)).toBe("Garden 3 · 3:30 pm");
+    expect(billLabel("1", null)).toBe("T1");
+    expect(billSince(FIRST)).toBe("since 3:30 pm");
+    expect(billSince(SECOND)).toBe("since 4:30 pm");
+    expect(billSince(null)).toBeNull();
+  });
+
+  it("a bulk group lists the two bills separately, each with its own quantity and notes", () => {
+    const item = newQueue([
+      bill("a", FIRST, { quantity: 1, special_note: "No chilli" }),
+      bill("b", SECOND, { quantity: 2, special_note: "Extra rice" }),
+      line({ order_id: "c", table_number: "2", bill_since: FIRST, quantity: 1 }),
+    ])[0];
+    expect(item.kind).toBe("bulk");
+    if (item.kind !== "bulk") return;
+    expect(item.group.quantity).toBe(4);
+    expect(item.group.tables.map((t) => [billLabel(t.table_number, t.bill_since), t.quantity, t.notes])).toEqual([
+      ["T1 · 3:30 pm", 1, ["No chilli"]],
+      ["T1 · 4:30 pm", 2, ["Extra rice"]],
+      ["T2 · 3:30 pm", 1, []],
+    ]);
+  });
+
+  it("two bills with the same dish are a bulk group even though it is one table", () => {
+    const { bulk, single } = splitBulk([bill("a", FIRST), bill("b", SECOND)]);
+    expect(bulk).toHaveLength(1);
+    expect(single).toHaveLength(0);
+  });
+
+  it("the Preparing and Ready columns have a card per bill, each with its own start time", () => {
+    const made = (orderId: string, since: string, over: Partial<QueueLine> = {}) =>
+      bill(orderId, since, { status: "preparing", preparing_started_at: ago(MIN), menu_item_id: `m${orderId}`, item_name: `Dish ${orderId}`, ...over });
+    const cards = preparingQueue([made("a", FIRST), made("b", SECOND)]).tables;
+    expect(cards.map((c) => [c.order_id, c.table_number, billSince(c.bill_since)])).toEqual([
+      ["a", "1", "since 3:30 pm"],
+      ["b", "1", "since 4:30 pm"],
+    ]);
+    const ready = readyQueue([
+      bill("a", FIRST, { status: "ready", ready_at: ago(2 * MIN) }),
+      bill("b", SECOND, { status: "ready", ready_at: ago(1 * MIN) }),
+    ]);
+    expect(ready.map((c) => [c.order_id, c.bill_since])).toEqual([
+      ["a", FIRST],
+      ["b", SECOND],
+    ]);
+  });
+
+  it("a Start on one bill's dish moves only that bill's line", () => {
+    const rows = newQueue([bill("a", FIRST), bill("b", SECOND, { menu_item_id: "ema", item_name: "Ema Datshi" })]);
+    const first = rows[0];
+    expect(first.kind).toBe("row");
+    if (first.kind !== "row") return;
+    expect(movesOf(first.row.lines).map((m) => m.orderId)).toEqual(["a"]);
   });
 });

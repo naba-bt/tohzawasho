@@ -34,6 +34,8 @@ export interface Order {
   payment_status: "pending" | "completed" | "written_off";
   created_at: string;
   updated_at: string;
+  /** When this bill's first dish was placed (plan next-party 3.1: the "since" time every staff screen shows beside the table). Null until it has a dish. Added on reads and on live updates; not a column. */
+  since?: string | null;
 }
 
 // Table with its active (pending) order if any
