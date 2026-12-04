@@ -10,17 +10,21 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
+import { ChevronDown, MoreHorizontal } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import CancelOrderDialog, { cancelOutcome } from "./CancelOrderDialog";
+
 import {
   answerFirstOrder,
   answerJoin,
   answerLargeOrder,
   answerResume,
   cancelOrder,
-  closeTable,
   nobodyAtThisTable,
   removeGuest,
+  seatNextGroup,
   unblockPhones,
   type SessionActionResult,
   type SessionBoard,
@@ -34,9 +38,10 @@ import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { primeAudioContext } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "@/components/staff/StaffAlerts";
 import { formatElapsed } from "@/lib/utils/ticket-age";
+import { billClock } from "@/lib/utils/table-bills";
 import { money } from "@/lib/utils/write-off";
 import type { StaffSession } from "@/lib/sessions/service";
-import { askedAgo, blockedLeftText, endsIn, guestLabel, guestLines, leftLines, pendingCount, waitingLines } from "./helpers";
+import { askedAgo, blockedLeftText, endsIn, guestLabel, guestLines, leftLines, notServedSentence, pendingCount, waitingLines } from "./helpers";
 
 const REFRESH_MS = 15_000;
 
@@ -45,21 +50,30 @@ type Line = { item_name: string; size_name: string; quantity: number; unit_price
 export type RequestsState = { count: number; visible: boolean };
 
 // Every Decline asks first (plan next-party 3.5): a mistaken tap costs nothing, so there is no Undo to race against.
-type Confirm = { title: string; description: string; label: string; cancel?: string; run: () => Promise<void> } | null;
+// `calm`: nothing is lost by it (seating the next group), so its button is not red.
+type Confirm = { title: string; description: string; label: string; cancel?: string; calm?: boolean; run: () => Promise<void> } | null;
 
 export default function TableRequests({
   businessId,
   active,
+  column = false,
   onState,
 }: {
   businessId: string | null;
   /** Whether this view is the one on screen. It stays mounted while hidden so the count and the sound keep working. */
   active: boolean;
+  /**
+   * The slim form for the Orders page's side column: only what needs an answer, one card wide. The other parts
+   * (the pause switch, the tables ordering, the blocked phones) stay in the full view.
+   */
+  column?: boolean;
   onState?: (state: RequestsState) => void;
 }) {
   const [board, setBoard] = useState<SessionBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // Below 1280px the requests are not in a column beside the tables: they are one banner that opens in place.
+  const [expanded, setExpanded] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   // The group whose order the owner is about to cancel (the dialog says what is cancelled and what stays charged)
   const [cancelling, setCancelling] = useState<StaffSession | null>(null);
@@ -147,6 +161,12 @@ export default function TableRequests({
   // Who sent a request and who holds its table, when the owner may see their names (null otherwise).
   const asking = (requestId: string) => board?.people?.requests[requestId];
 
+  // "Pema's group" when the owner may see the captain's name, else "The group" (names only ever show on this screen).
+  const groupWho = (sessionId: string | undefined): string => {
+    const captain = sessionId ? board?.people?.sessions[sessionId]?.guests.find((g) => g.is_captain)?.name : null;
+    return captain ? `${captain}\u2019s group` : "The group";
+  };
+
   // The groups seated at the tables. A group whose first order is still waiting for the owner is not seated yet: it is
   // only the "First order" card above (Accept or Decline), and comes here once accepted. A first order that ran out
   // goes back to the guests' list, so such a group is never left with no card at all.
@@ -163,16 +183,18 @@ export default function TableRequests({
   }, [board]);
 
   if (!active) return null;
+  // The column is only there when customers can order from their phones; otherwise there is nothing to answer.
+  if (column && !visible) return null;
 
   return (
-    <div className="space-y-6 p-3 sm:p-4">
+    <div className={column ? "space-y-3" : "space-y-6 p-3 sm:p-4"}>
       {error && (
         <p role="alert" className="rounded bg-copper-100 px-3 py-1 text-sm text-primary-ink">
           {error}
         </p>
       )}
 
-      {board?.orderingEnabled && (
+      {!column && board?.orderingEnabled && (
         <div
           className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
             board.orderingPaused ? "border-copper-200 bg-copper-50" : "bg-white"
@@ -206,25 +228,75 @@ export default function TableRequests({
         </div>
       )}
 
-      <section aria-label="Needs your answer">
-        <h2 className="mb-2 text-lg font-semibold">Needs your answer</h2>
-        {board && sorted.length === 0 && <p className="py-8 text-center text-gray-400">Nothing is waiting for you</p>}
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <section
+        aria-label="Needs your answer"
+        // Below 1280px the column is not beside the tables, so an empty box would only push them down.
+        className={
+          column
+            ? cn(
+                "rounded-xl border bg-background",
+                sorted.length === 0 && "max-xl:hidden",
+                sorted.length > 0 && "max-xl:border-primary/40 max-xl:bg-primary/5",
+              )
+            : undefined
+        }
+      >
+        {column ? (
+          <h2 className="text-base font-semibold">
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              aria-expanded={expanded}
+              className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left max-xl:min-h-11 xl:pointer-events-none"
+            >
+              Needs your answer
+              {sorted.length > 0 && (
+                <span className="rounded-full bg-primary-strong px-2 py-0.5 text-xs font-semibold text-white">{sorted.length}</span>
+              )}
+              <span className="ml-auto text-xs font-normal text-muted-foreground xl:hidden">{expanded ? "Hide" : "Show"}</span>
+              <ChevronDown className={cn("size-4 text-muted-foreground transition-transform xl:hidden", expanded && "rotate-180")} aria-hidden="true" />
+            </button>
+          </h2>
+        ) : (
+          <h2 className="mb-2 text-lg font-semibold">Needs your answer</h2>
+        )}
+        {board && sorted.length === 0 && (
+          <p className={column ? "px-3 pb-4 pt-1 text-center text-sm text-muted-foreground" : "py-8 text-center text-gray-400"}>
+            Nothing is waiting for you
+          </p>
+        )}
+        <div className={column ? cn("grid gap-3 px-3 pb-3 max-xl:sm:grid-cols-2", !expanded && "max-xl:hidden") : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"}>
           {sorted.map((item) => {
             if (item.kind === "first") {
               const card = item.card;
-              // The table's unpaid bill, named in the answer (plan next-party 6.3), so Accept can only land on THAT bill.
-              // One at most until PR 5; the oldest is offered.
-              const tab = card.unpaid_bills[0] ?? null;
+              // Every unpaid bill at the table, each named in the answer (plan next-party 6.3), so Accept can only land on a bill
+              // the owner was shown. A bill a group holds by phone is not added to (D25: Accept starts a new bill and that
+              // group pays its own); a bill a waiter took is asked about (D26: the same group, or a new one).
+              const waiterBill = card.unpaid_bills.find((b) => !b.group) ?? null;
+              const phoneBills = card.unpaid_bills.filter((b) => b.group);
+              const sentence = (b: (typeof phoneBills)[number]) => {
+                const since = billClock(b.since);
+                const what = `${groupWho(b.group?.session_id)} (${since ? `since ${since}, ` : ""}${money(b.total)})`;
+                return b.group?.status === "settling" ? `${what} is paying its own bill.` : `${what} stops ordering and pays its own bill.`;
+              };
+              const accepted = (msg: string) => `Table ${card.table_number}: ${msg}`;
               return (
                 <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" age={card.asked_at} ends={card.expires_at} now={now}>
                   <FromGroup who={asking(card.request_id)} />
                   <Lines lines={card.lines} />
-                  {tab ? (
+                  {waiterBill ? (
                     <>
-                      <p className="mb-2 rounded bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
-                        This table has an unpaid bill of {money(tab.total)}. Choose where this order goes.
+                      <p className="w-full rounded-md bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
+                        This table already has a bill{billClock(waiterBill.since) ? ` from ${billClock(waiterBill.since)}` : ""} ({money(waiterBill.total)}), taken by a waiter.{" "}
+                        <span className="font-semibold">Is this the same group?</span>
+                        {phoneBills.map((b) => (
+                          <span key={b.order_id} className="mt-1 block">
+                            {sentence(b)}
+                          </span>
+                        ))}
+
                       </p>
+                      <p className="mb-2 text-sm font-medium">New order {money(card.total)}</p>
                       <Buttons>
                         <Primary
                           disabled={busy === card.request_id}
@@ -235,52 +307,60 @@ export default function TableRequests({
                                 answerFirstOrder({
                                   requestId: card.request_id,
                                   decision: "accept",
-                                  expectedTotal: tab.total_if_continued,
-                                  bill: { kind: "continue", orderId: tab.order_id },
+                                  expectedTotal: waiterBill.total_if_continued,
+                                  bill: { kind: "continue", orderId: waiterBill.order_id },
                                 }),
-                              `Table ${card.table_number}: added to the tab`,
+                              accepted("added to that bill"),
                             )
                           }
                         >
-                          Add to that bill · +{money(tab.total_if_continued)}
+                          Same group: add to that bill
                         </Primary>
                         <Secondary
                           disabled={busy === card.request_id}
                           onClick={() =>
-                            setConfirm({
-                              title: `Write off the unpaid bill at Table ${card.table_number}?`,
-                              description: `The ${money(tab.total)} bill is cleared as a loss and this order starts a new bill. This cannot be undone.`,
-                              label: "Write off and accept",
-                              run: () =>
-                                answer(
-                                  card.request_id,
-                                  () =>
-                                    answerFirstOrder({
-                                      requestId: card.request_id,
-                                      decision: "accept",
-                                      expectedTotal: card.total,
-                                      bill: { kind: "write_off_then_new", orderId: tab.order_id },
-                                    }),
-                                  `Table ${card.table_number}: accepted on a new tab`,
-                                ),
-                            })
+                            answer(
+                              card.request_id,
+                              () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total, bill: { kind: "new" } }),
+                              accepted("accepted on a new bill"),
+                            )
                           }
                         >
-                          Write it off, new bill · {money(card.total)}
+                          New group: separate bill
                         </Secondary>
                       </Buttons>
                     </>
                   ) : (
-                    <Buttons>
-                      <Primary
-                        disabled={busy === card.request_id}
-                        onClick={() =>
-                          answer(card.request_id, () => answerFirstOrder({ requestId: card.request_id, decision: "accept", expectedTotal: card.total }), `Table ${card.table_number}: order accepted`)
-                        }
-                      >
-                        Accept · {money(card.total)}
-                      </Primary>
-                    </Buttons>
+                    <>
+                      {phoneBills.length > 0 && (
+                        <p className="mb-2 rounded bg-copper-50 px-2 py-1.5 text-sm text-primary-ink">
+                          A new bill.{" "}
+                          {phoneBills.map((b) => (
+                            <span key={b.order_id}>{sentence(b)} </span>
+                          ))}
+                        </p>
+                      )}
+                      <Buttons>
+                        <Primary
+                          disabled={busy === card.request_id}
+                          onClick={() =>
+                            answer(
+                              card.request_id,
+                              () =>
+                                answerFirstOrder({
+                                  requestId: card.request_id,
+                                  decision: "accept",
+                                  expectedTotal: card.total,
+                                  ...(phoneBills.length > 0 ? { bill: { kind: "new" as const } } : {}),
+                                }),
+                              accepted("order accepted"),
+                            )
+                          }
+                        >
+                          Accept · {money(card.total)}
+                        </Primary>
+                      </Buttons>
+                    </>
                   )}
                   <Decline
                     disabled={busy === card.request_id}
@@ -330,9 +410,9 @@ export default function TableRequests({
               const card = item.card;
               return (
                 <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now}>
-                  <p className="mb-1 text-sm text-gray-600">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
+                  <p className="w-full text-sm text-muted-foreground">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
                   <Lines lines={card.lines} />
-                  <p className="mb-2 text-sm font-medium">Tab so far {money(card.tab_total)}</p>
+                  <p className="w-full text-sm font-medium">Tab so far {money(card.tab_total)}</p>
                   <Buttons>
                     <Primary
                       disabled={busy === card.request_id}
@@ -357,6 +437,8 @@ export default function TableRequests({
               );
             }
             const card = item.card;
+            // the group asked of, when it is still ordering from its phones (a paying group cannot be seated again)
+            const seatable = (board?.sessions ?? []).find((g) => g.session_id === card.session_id && g.status === "open") ?? null;
             return (
               <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" age={card.asked_at} ends={card.expires_at} now={now}>
                 <JoinAsk who={asking(card.request_id)} guestNumber={card.guest_number} />
@@ -367,6 +449,25 @@ export default function TableRequests({
                   >
                     Allow
                   </Primary>
+                  {/* For a group that has left the table while the app still counts it as eating (a dish was never tapped
+                      Served): the earlier group pays its own bill and this phone starts its own order (plan next-party D27). */}
+                  {seatable && (
+                    <Secondary
+                      disabled={busy === card.request_id}
+                      onClick={() =>
+                        setConfirm({
+                          title: `Seat ${asking(card.request_id)?.name ?? `guest ${card.guest_number}`} as a new group?`,
+                          description: `${groupWho(card.session_id)} stops ordering from their phones and pays its own bill. ${notServedSentence(seatable.not_served)}`.trim(),
+                          label: "Seat as a new group",
+                          cancel: "Keep it",
+                          calm: true,
+                          run: () => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "seat_new" }), `Table ${card.table_number}: seated as a new group`),
+                        })
+                      }
+                    >
+                      Seat as a new group
+                    </Secondary>
+                  )}
                 </Buttons>
                 <Decline
                   disabled={busy === card.request_id}
@@ -386,17 +487,23 @@ export default function TableRequests({
         </div>
       </section>
 
-      <section aria-label="Tables ordering">
-        <h2 className="mb-2 text-lg font-semibold">Tables ordering</h2>
-        {board && seated.length === 0 && <p className="py-4 text-center text-gray-400">No table is ordering from their phones</p>}
+      {!column && (
+      <>
+      <section aria-label="At the tables">
+        <h2 className="mb-2 text-lg font-semibold">At the tables</h2>
+        {board && seated.length === 0 && <p className="py-4 text-center text-gray-400">No group is at a table from their phones</p>}
+
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {seated.map((s) => (
             <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
-              <header className="mb-2 flex items-baseline justify-between">
-                <span className="text-lg font-bold">Table {s.table_number}</span>
-                <span className="text-sm tabular-nums text-gray-600">
-                  {s.status === "settling" ? "Paying" : `Bill ${money(s.tab.total)}`}
-                </span>
+              <header className="mb-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-lg font-bold">Table {s.table_number}</span>
+                  <span className="shrink-0 whitespace-nowrap text-sm tabular-nums text-gray-600">
+                    {s.status === "settling" ? `Paying · ${money(s.tab.total)}` : `Bill ${money(s.tab.total)}`}
+                  </span>
+                </div>
+                {billClock(s.since) && <p className="text-xs text-gray-500">since {billClock(s.since)}</p>}
               </header>
               <ul className="mb-2 divide-y">
                 {(board?.people?.sessions[s.session_id]?.guests ?? s.guest_numbers.map((n) => ({
@@ -419,7 +526,7 @@ export default function TableRequests({
                         {detail && <p className="text-xs text-gray-500">{detail}</p>}
                         {earlier && <p className="text-xs text-gray-500">{earlier}</p>}
                       </div>
-                      {!g.is_captain && (
+                      {!g.is_captain && s.status === "open" && (
                         <button
                           // a text link, with a tap area a thumb can hit (40px) on a phone
                           className="-mr-2 inline-flex min-h-10 shrink-0 items-center px-2 text-sm text-red-600 underline disabled:opacity-40"
@@ -445,50 +552,71 @@ export default function TableRequests({
                   they were): laid out like the guests above, a small label, then each name with a small grey line */}
               <PeopleSection
                 label="Waiting to join"
-                people={(board?.people?.sessions[s.session_id]?.waiting ?? []).map((w) => ({ key: w.guest_number, ...waitingLines(w, now) }))}
+                people={(s.status === "settling" ? [] : board?.people?.sessions[s.session_id]?.waiting ?? []).map((w) => ({ key: w.guest_number, ...waitingLines(w, now) }))}
               />
               <PeopleSection
                 label="Left the table"
                 muted
                 people={(board?.people?.sessions[s.session_id]?.left ?? []).map((l) => ({ key: l.guest_number, ...leftLines(l, now) }))}
               />
-              <div className="flex flex-wrap gap-2">
-                {s.can_check_nobody && (
-                  <Secondary
+              <div className="flex items-center gap-2">
+                {/* One main button (plan next-party D28): the group stops ordering from its phones and pays its own bill;
+                    nothing is cancelled. The dishes still being made stay on the bill. */}
+                {s.status === "open" && (
+                  <Primary
                     disabled={busy === s.session_id}
                     onClick={() =>
                       setConfirm({
-                        title: `Nobody at Table ${s.table_number}?`,
-                        description:
-                          "The order is cancelled and the table closed. That phone cannot order here for 24 hours.",
-                        label: "Nobody is here",
-                        run: () => answer(s.session_id, () => nobodyAtThisTable({ tableId: s.table_id }), `Table ${s.table_number}: order taken back`),
+                        title: `Seat the next group at Table ${s.table_number}?`,
+                        description: `${billClock(s.since) ? `The group that came at ${billClock(s.since)}` : "This group"} stops ordering from their phones. Their bill stays open; take payment at the counter as usual. The next group can scan and start a new order. ${notServedSentence(s.not_served)}`.trim(),
+                        label: "Seat the next group",
+                        cancel: "Keep ordering",
+                        calm: true,
+                        run: () =>
+                          answer(
+                            s.session_id,
+                            () => seatNextGroup({ sessionId: s.session_id, expectedOrderId: s.tab.orderId }),
+                            `Table ${s.table_number}: the next group can sit down`,
+                          ),
                       })
                     }
                   >
-                    Nobody here?
-                  </Secondary>
+                    Seat the next group
+                  </Primary>
                 )}
-                {/* The guests changed their mind: the dishes nobody has started are cancelled; what the kitchen started
-                    stays on the bill and is charged (not charging it is the bill's Write off, on Orders -> Tables). */}
-                <Secondary disabled={busy === s.session_id} onClick={() => setCancelling(s)}>
-                  Cancel order
-                </Secondary>
-                <Secondary
-                  disabled={busy === s.session_id}
-                  onClick={() =>
-                    setConfirm({
-                      title: `Stop phone orders at Table ${s.table_number}?`,
-                      description:
-                        "The guests’ phones leave the table and show only your menu. Nothing is cancelled: the bill stays and is paid as usual.",
-                      label: "Stop phone orders",
-                      cancel: "Keep ordering",
-                      run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id }), `Table ${s.table_number}: phone orders stopped`),
-                    })
-                  }
-                >
-                  Stop phone orders
-                </Secondary>
+                {s.status === "settling" && <p className="min-w-0 flex-1 text-sm text-gray-500">Paying at the counter. Ends when the bill is paid.</p>}
+                {/* modal={false}: a dialog opened from a menu item must not leave the page unclickable (pointer-events: none on the body) */}
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger
+                    aria-label={`More for Table ${s.table_number}`}
+                    disabled={busy === s.session_id}
+                    className="ml-auto flex size-12 shrink-0 items-center justify-center rounded-lg border border-gray-300 text-gray-700 active:bg-gray-100 disabled:opacity-40"
+                  >
+                    <MoreHorizontal className="size-5" aria-hidden />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {s.can_check_nobody && (
+                      <DropdownMenuItem
+                        className="min-h-11"
+                        onSelect={() =>
+                          setConfirm({
+                            title: `Nobody at Table ${s.table_number}?`,
+                            description: "The order is cancelled and the table closed. That phone cannot order here for 24 hours.",
+                            label: "Nobody is here",
+                            run: () => answer(s.session_id, () => nobodyAtThisTable({ tableId: s.table_id }), `Table ${s.table_number}: order taken back`),
+                          })
+                        }
+                      >
+                        Nobody here?
+                      </DropdownMenuItem>
+                    )}
+                    {/* The guests changed their mind: the dishes nobody has started are cancelled; what the kitchen started
+                        stays on the bill and is charged (not charging it is the bill's Write off, on Orders -> Tables). */}
+                    <DropdownMenuItem className="min-h-11" onSelect={() => setCancelling(s)}>
+                      Cancel order
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </article>
           ))}
@@ -525,6 +653,8 @@ export default function TableRequests({
           </div>
         </section>
       )}
+      </>
+      )}
 
       {cancelling && (
         <CancelOrderDialog
@@ -551,7 +681,7 @@ export default function TableRequests({
         description={confirm?.description}
         confirmLabel={confirm?.label}
         cancelLabel={confirm?.cancel}
-        destructive
+        destructive={!confirm?.calm}
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           const run = confirm?.run;
@@ -562,6 +692,14 @@ export default function TableRequests({
     </div>
   );
 }
+
+// Each kind of request has its own tint so the column can be read at a glance.
+const TAG_TONE: Record<string, string> = {
+  "First order": "bg-copper-100 text-copper-900",
+  "Large order": "bg-status-pay-soft text-status-pay-ink",
+  "Continue the tab": "bg-status-pay-soft text-status-pay-ink",
+  "Wants to join": "bg-status-idle-soft text-status-idle-ink",
+};
 
 function Card({
   id,
@@ -588,16 +726,16 @@ function Card({
   return (
     <article
       onClick={() => onTap(id)}
-      className={`rounded-lg border bg-white p-3 shadow-sm ${fresh ? "ring-2 ring-primary" : ""}`}
+      className={cn("rounded-xl border bg-background p-3 shadow-sm", fresh ? "border-primary/50 ring-1 ring-primary/25" : "border-border/60")}
     >
-      <header className="mb-2 flex items-baseline justify-between gap-2">
-        <span className="text-lg font-bold">{title}</span>
-        <span className="rounded bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">{tag}</span>
+      <header className="flex items-center justify-between gap-2">
+        <span className="text-base font-semibold">{title}</span>
+        <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", TAG_TONE[tag] ?? "bg-copper-100 text-copper-900")}>{tag}</span>
       </header>
-      <p className="mb-2 text-xs text-gray-500">
+      <p className="mb-2 mt-0.5 text-xs text-muted-foreground">
         {askedAgo(age, now)} · {endsIn(ends, now)}
       </p>
-      {children}
+      <div className="flex flex-wrap items-center gap-2">{children}</div>
     </article>
   );
 }
@@ -662,25 +800,26 @@ function JoinAsk({ who, guestNumber }: { who: { name: string | null; captain_nam
 // The same dish at the same price is one row with a count, however many guests added it (like the receipt).
 function Lines({ lines }: { lines: Line[] }) {
   return (
-    <ul className="mb-2 divide-y">
+    <ul className="w-full divide-y">
       {groupLines(lines, receiptLineKey).map(({ line: l, quantity }, i) => (
-        <li key={i} className="flex justify-between gap-2 py-1.5 text-sm">
+        <li key={i} className="flex justify-between gap-2 py-1 text-sm">
           <span>
             {quantity} × {l.item_name}
             {l.size_name !== "Regular" && <span className="text-gray-500"> ({l.size_name})</span>}
           </span>
-          <span className="tabular-nums text-gray-600">{money(l.unit_price * quantity)}</span>
+          <span className="shrink-0 whitespace-nowrap tabular-nums text-muted-foreground">{money(l.unit_price * quantity)}</span>
         </li>
       ))}
     </ul>
   );
 }
 
-const Buttons = ({ children }: { children: React.ReactNode }) => <div className="mb-2 flex flex-col gap-2">{children}</div>;
+// The buttons of a card sit in one row with Decline: the card body is a wrapping row and this adds no box of its own.
+const Buttons = ({ children }: { children: React.ReactNode }) => <div className="contents">{children}</div>;
 
 function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="h-12 w-full rounded-lg bg-copper-900 px-3 font-semibold text-white active:bg-copper-950 disabled:opacity-40">
+    <button {...rest} className="h-11 min-w-[7rem] max-w-[16rem] flex-1 rounded-md bg-primary-strong px-3 text-sm font-semibold text-white hover:bg-copper-800 active:bg-copper-800 disabled:opacity-40 md:h-9">
       {children}
     </button>
   );
@@ -688,7 +827,7 @@ function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonEle
 
 function Secondary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="min-h-10 rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-800 active:bg-gray-100 disabled:opacity-40">
+    <button {...rest} className="h-11 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted active:bg-muted disabled:opacity-40 md:h-9">
       {children}
     </button>
   );
@@ -696,11 +835,12 @@ function Secondary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonE
 
 function Decline({ hint, ...rest }: { hint?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <div>
-      <button {...rest} className="w-full rounded-lg py-2 text-sm font-medium text-red-600 underline disabled:opacity-40">
-        Decline
-      </button>
-      {hint && <p className="text-center text-xs text-gray-400">{hint}</p>}
-    </div>
+    <button
+      {...rest}
+      title={hint}
+      className="h-11 rounded-md px-3 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40 md:h-9"
+    >
+      Decline
+    </button>
   );
 }

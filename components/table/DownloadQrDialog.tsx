@@ -111,10 +111,10 @@ function Picker({
   return (
     <>
       <DialogHeader>
-        <DialogTitle className="text-base font-semibold">
+        <DialogTitle>
           Download QR cards
         </DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">
+        <DialogDescription>
           Choose the tables you need. The cards come together in one ZIP, ready
           to print.
         </DialogDescription>
@@ -156,7 +156,7 @@ function Picker({
                 onClick={() => toggle(table.id)}
                 title={`Table ${table.table_number}`}
                 className={cn(
-                  "inline-flex min-h-10 w-full min-w-0 items-center justify-center gap-1.5 rounded-lg border px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
+                  "inline-flex min-h-9 w-full min-w-0 items-center justify-center gap-1.5 rounded-lg border px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60",
                   on
                     ? "border-primary/50 bg-primary/10 text-primary-ink hover:bg-primary/15"
                     : "border-border bg-background text-muted-foreground hover:bg-muted",

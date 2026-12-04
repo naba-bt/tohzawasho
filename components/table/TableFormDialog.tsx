@@ -37,7 +37,7 @@ export function TableFormDialog({
   const restoreFocus = useRestoreFocus();
   return (
     <Dialog open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
-      <DialogContent className="max-w-sm rounded-xl p-6" {...restoreFocus}>
+      <DialogContent className="max-w-md" {...restoreFocus}>
         {/* Mounted only while the dialog is open, so the field starts fresh every time */}
         <TableForm table={kept} onClose={() => onOpenChange(false)} onSaved={onSaved} onBusy={setBusy} />
       </DialogContent>
@@ -97,8 +97,8 @@ function TableForm({
   return (
     <form onSubmit={submit} noValidate className="space-y-4">
       <DialogHeader>
-        <DialogTitle className="text-base font-semibold">{editing ? `Edit table ${table.table_number}` : "Add table"}</DialogTitle>
-        <DialogDescription className="text-sm text-muted-foreground">
+        <DialogTitle>{editing ? `Edit table ${table.table_number}` : "Add table"}</DialogTitle>
+        <DialogDescription>
           {editing
             ? `You are renaming Table ${table.table_number}. Its QR keeps working; print the card again to show the new name.`
             : "Each table gets its own QR card for guests to scan."}

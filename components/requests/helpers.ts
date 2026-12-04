@@ -81,3 +81,15 @@ export function leftLines(l: LeftGuest, now: number): { title: string; detail: s
 // A guest in a question to the owner: "Karma (Guest 2)", or "guest 2" when there is no name to show.
 export const guestLabel = (name: string | null | undefined, guestNumber: number): string =>
   name ? `${name} (Guest ${guestNumber})` : `guest ${guestNumber}`;
+
+// The dishes still being made for a group, in the owner's confirmation when they seat the next group or seat a phone as a
+// new group (plan next-party 3.3, D13): "2 dishes are still being made for this group (1 × Ema Datshi, 1 × Suja). They
+// stay on their bill." Empty when everything is served.
+export function notServedSentence(dishes: Array<{ item_name: string; size_name: string; quantity: number }>): string {
+  const total = dishes.reduce((sum, d) => sum + d.quantity, 0);
+  if (total === 0) return "";
+  const list = dishes
+    .map((d) => `${d.quantity} × ${d.item_name}${d.size_name === "Regular" ? "" : ` (${d.size_name})`}`)
+    .join(", ");
+  return `${total === 1 ? "1 dish is" : `${total} dishes are`} still being made for this group (${list}). They stay on their bill.`;
+}

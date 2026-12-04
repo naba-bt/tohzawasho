@@ -197,7 +197,7 @@ export default function ItemStatusDropdown({
         <SelectTrigger
           aria-label={`Status for ${itemName ?? "item"}, currently ${STATUS_LABELS[status]}`}
           className={cn(
-            "h-10 w-[148px] shrink-0 gap-2 rounded-full border px-3.5 text-sm font-semibold",
+            "h-11 w-[148px] shrink-0 gap-2 rounded-full border px-3.5 text-sm font-semibold md:h-9",
             TRIGGER_STYLES[status],
             isPending && "opacity-50 pointer-events-none",
           )}

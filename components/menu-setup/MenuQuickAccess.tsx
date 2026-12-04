@@ -374,7 +374,7 @@ export function StatusFilter({
     <div
       role="group"
       aria-label="Show dishes"
-      className="inline-flex h-11 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-10"
+      className="inline-flex h-11 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-9"
     >
       {options.map((o) => {
         const active = value === o.value;

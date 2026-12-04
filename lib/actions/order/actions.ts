@@ -31,6 +31,10 @@ import {
   type NewLine,
 } from "@/lib/orders/service";
 import { randomUUID } from "node:crypto";
+import { readBillSince } from "@/lib/orders/bill-since";
+import { pool } from "@/lib/db";
+import { billMoveBlocked } from "@/lib/sessions/next-group";
+import { byBillAge } from "@/lib/utils/table-bills";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -233,12 +237,14 @@ export async function getTablesWithOrderStatus(): Promise<{
             .in("table_id", tableIds);
           if (ordersError) throw ordersError;
           activeOrders = (orders || []) as Order[];
+          // each bill's "since" time, for the card's label (plan next-party 3.1, D29)
+          const since = await readBillSince(businessId, activeOrders.map((o) => o.id));
+          activeOrders = activeOrders.map((o) => ({ ...o, since: since.get(o.id) ?? null }));
         }
 
         // Every unpaid bill per table, oldest first (plan next-party 6.1): `active_order` is the oldest, so a table
         // with two bills never shows whichever one the database happened to return first.
-        const byAge = (a: Order, b: Order) =>
-          new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id);
+        const byAge = byBillAge;
         const tablesWithOrders: TableWithOrder[] = (tables || []).map((table) => {
           const bills = activeOrders.filter((o) => o.table_id === table.id).sort(byAge);
           return { ...table, active_orders: bills, active_order: bills[0] ?? null };
@@ -411,20 +417,23 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       return { success: false, error: "Invalid table" };
 
     // Any unpaid bill at the table, however many (plan next-party 6.1): with two, a "single row" read errors, and an
-    // ignored error read as "no bill" (PR 5 adds "Start a new bill"; until then a table with a bill is edited instead).
-    const { data: existingOrders, error: existingError } = await supabase
-      .from("orders")
-      .select("id")
-      .eq("business_id", businessId)
-      .eq("table_id", data.table_id)
-      .eq("payment_status", "pending")
-      .limit(1);
-    if (existingError) throw existingError;
-    if (existingOrders && existingOrders.length > 0) {
-      return {
-        success: false,
-        error: "This table already has an active order. Use edit instead.",
-      };
+    // ignored error read as "no bill". A table that has one is edited instead, unless the order is for a group of its own
+    // ("A new group: new bill", D30, `new_bill`). The service checks again under the table's lock.
+    if (data.new_bill !== true) {
+      const { data: existingOrders, error: existingError } = await supabase
+        .from("orders")
+        .select("id")
+        .eq("business_id", businessId)
+        .eq("table_id", data.table_id)
+        .eq("payment_status", "pending")
+        .limit(1);
+      if (existingError) throw existingError;
+      if (existingOrders && existingOrders.length > 0) {
+        return {
+          success: false,
+          error: "This table already has an active order. Use edit instead.",
+        };
+      }
     }
 
     const built = await buildOrderItems(supabase, businessId, data.items);
@@ -445,6 +454,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       gstRate: rates.gstRate,
       serviceChargeRate: rates.serviceChargeRate,
       clientRequestId,
+      newBill: data.new_bill === true,
     });
     if (!placed.ok) return { success: false, error: placed.error };
     const order = placed.order;
@@ -631,7 +641,7 @@ export async function switchOrderTable(
 
     const { data: targetTable, error: tableError } = await supabase
       .from("restaurant_tables")
-      .select("id, is_active")
+      .select("id, is_active, table_number")
       .eq("id", targetTableId)
       .eq("business_id", businessId)
       .single();
@@ -644,23 +654,12 @@ export async function switchOrderTable(
       return { success: false, error: "Target table is inactive" };
     }
 
-    // Any unpaid bill at the target, however many (plan next-party 6.1): a "single row" read errors with two, and the
-    // error was ignored. (PR 5 lets a bill move to a table that has one; until then the target must be free.)
-    const { data: targetOrders, error: targetError } = await supabase
-      .from("orders")
-      .select("id")
-      .eq("business_id", businessId)
-      .eq("table_id", targetTableId)
-      .eq("payment_status", "pending")
-      .limit(1);
-    if (targetError) throw targetError;
-
-    if (targetOrders && targetOrders.length > 0) {
-      return {
-        success: false,
-        error: "Target table is already occupied",
-      };
-    }
+    // A bill may move to a table that already has bills (plan next-party 3.4): the bill's own group moves with it, and
+    // nothing else at the target is touched. It is refused, in plain words, only when the bill's group is ORDERING by
+    // phone and the target already has a group ordering (migration 044 allows one ordering group per table; the update
+    // below would fail on that and is caught the same way).
+    const groupOrdering = `Table ${targetTable.table_number} has a group ordering from their phones. Move this bill after one of the groups has finished.`;
+    if (await billMoveBlocked(pool, businessId, orderId, targetTableId)) return { success: false, error: groupOrdering };
 
     const { data: updatedOrder, error: updateError } = await supabase
       .from("orders")
@@ -675,12 +674,9 @@ export async function switchOrderTable(
       .single();
 
     if (updateError) {
-      // Unique index violations (if present) are surfaced as a graceful conflict.
+      // A group ordering at the target at this very moment (the unique index of migration 044) is the same answer.
       if (updateError.code === "23505") {
-        return {
-          success: false,
-          error: "Target table is already occupied",
-        };
+        return { success: false, error: groupOrdering };
       }
       throw updateError;
     }

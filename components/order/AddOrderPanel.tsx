@@ -18,6 +18,8 @@ interface AddOrderPanelProps {
   tableId: string;
   tableNumber: string;
   existingOrder?: Order | null; // provided in edit mode
+  /** The order is for a group of its own beside the bills already at the table (plan next-party 3.4, D30). */
+  newBill?: boolean;
   onBack: () => void;
   onOrderPlaced: () => void;
   /** Called just before a NEW order is sent, so the page can ignore this device's own realtime INSERT. */
@@ -68,6 +70,7 @@ export default function AddOrderPanel({
   tableId,
   tableNumber,
   existingOrder,
+  newBill = false,
   onBack,
   onOrderPlaced,
   onOrderUpdated,
@@ -280,7 +283,7 @@ export default function AddOrderPanel({
       const called = await attempt(() =>
         existingOrder
           ? updateOrder(existingOrder.id, { items, special_note: specialNote })
-          : createOrder({ table_id: tableId, items, special_note: specialNote, client_request_id: requestId }),
+          : createOrder({ table_id: tableId, items, special_note: specialNote, client_request_id: requestId, ...(newBill ? { new_bill: true } : {}) }),
       );
       if (!called.ok) {
         // The cart stays as it is (and saved). An old build is told by the update banner; otherwise the answer was
@@ -328,7 +331,7 @@ export default function AddOrderPanel({
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <h2 className="font-semibold text-base leading-none flex-1">
-          {existingOrder ? "Edit Order" : "Add Order"}
+          {existingOrder ? "Edit Order" : newBill ? "Add Order · new bill" : "Add Order"}
         </h2>
         <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-sm font-semibold text-primary-ink">
           Table {tableNumber}
