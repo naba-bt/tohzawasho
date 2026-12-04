@@ -25,19 +25,31 @@ export const hashPassword = (password: string) => bcrypt.hash(password, 10);
 export const verifyPassword = (password: string, hash: string) =>
   bcrypt.compare(password, hash);
 
-/** Check email + password. Returns the user, or null for any failure. */
+/**
+ * Check email + password. Returns the user, or null for any failure.
+ *
+ * An account can have no password at all (it signs in with Google only: password_hash is NULL). That account
+ * must never pass this check, whatever is typed, so the comparison for it runs against a throwaway hash (same
+ * cost as any other failure, so timing does not tell the cases apart) and its result is thrown away.
+ */
 export async function authenticate(
   email: string,
   password: string,
 ): Promise<SessionUser | null> {
-  const row = await queryOne<{ id: string; email: string; password_hash: string }>(
+  const row = await queryOne<{ id: string; email: string; password_hash: string | null }>(
     "SELECT id, email, password_hash FROM users WHERE email = $1",
     [email.toLowerCase().trim()],
   );
-  // Compare against a real hash when the user is missing so both paths cost the same.
   const hash = row?.password_hash ?? DUMMY_PASSWORD_HASH;
-  const ok = await verifyPassword(password, hash);
-  return row && ok ? { id: row.id, email: row.email } : null;
+  const matches = await verifyPassword(password, hash);
+  if (!row || row.password_hash === null || !matches) return null;
+  return { id: row.id, email: row.email };
+}
+
+/** True when the account has a password (false: it signs in with Google only, or the account does not exist). */
+export async function hasPassword(userId: string): Promise<boolean> {
+  const row = await queryOne<{ has: boolean }>("SELECT password_hash IS NOT NULL AS has FROM users WHERE id = $1", [userId]);
+  return row?.has === true;
 }
 
 /** Create a session row and set the cookie. Call from a route handler or server action. */
