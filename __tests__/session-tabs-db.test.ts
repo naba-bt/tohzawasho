@@ -592,7 +592,9 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect(await namesLeft()).toBe(0);
       });
 
-      it("a draft someone started at the target table is closed, since the tab arrives there", async () => {
+      // Migration 044 (next-party PR 5): the target may have groups of its own, so a bill that arrives closes none of
+      // them. A group starting there stays, beside the moved group.
+      it("a draft someone started at the target table stays: the tab's group arrives beside it", async () => {
         const { orderId } = await openTable();
         const stranger = await sessions.startDraft({ businessId: BIZ_A, tableId: T2, nickname: "Stranger" });
         if (!stranger.ok) throw new Error("draft");
@@ -600,9 +602,9 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const rows = (await db.query(`SELECT table_id, status, close_reason FROM public.table_sessions ORDER BY created_at`)).rows;
         expect(rows).toEqual([
           { table_id: T2, status: "open", close_reason: null },
-          { table_id: T2, status: "closed", close_reason: "owner_reset" },
+          { table_id: T2, status: "draft", close_reason: null },
         ]);
-        expect(await sessions.readMemberView(stranger.token)).toEqual({ state: "none" });
+        expect((await sessions.readMemberView(stranger.token)).state).not.toBe("none");
       });
     });
 

@@ -11,18 +11,15 @@ import { type CombinationSize, DEFAULT_COMBINATION_SIZE } from "@/lib/analytics/
 import { DISH_RANKING_SIZE } from "@/lib/analytics/dish-ranking";
 import {
   AnalyticsTimeRange,
+  DashboardMenuItems,
   ItemCombinationAnalytics,
-  MenuItemAnalytics,
   PeakHoursAnalytics,
   RevenueAnalytics,
 } from "@/lib/types/order";
 
 export interface DashboardAnalytics {
   revenue: RevenueAnalytics;
-  menuItems: {
-    best_sellers: MenuItemAnalytics[];
-    worst_sellers: MenuItemAnalytics[];
-  };
+  menuItems: DashboardMenuItems;
   peakHours: PeakHoursAnalytics[];
   combinations: ItemCombinationAnalytics[];
   /** How many dishes each combination holds. The answer says which it is, so a page never has to guess. */
@@ -58,6 +55,9 @@ export async function loadDashboardAnalytics(
       menuItems: {
         best_sellers: menuItems.best_sellers || [],
         worst_sellers: menuItems.worst_sellers || [],
+        best_sellers_food: menuItems.best_sellers_food || [],
+        best_sellers_drink: menuItems.best_sellers_drink || [],
+        kind_record: menuItems.kind_record ?? { since: null, covers_period: false },
       },
       peakHours: peakHours.analytics || [],
       combinations: combinations.combinations || [],

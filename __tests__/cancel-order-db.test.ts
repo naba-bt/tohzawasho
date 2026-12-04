@@ -6,7 +6,7 @@ import pg from "pg";
 // The owner's "Cancel order" on a phone group's card (plan next-party D33), against a REAL Postgres: only the dishes
 // nobody has started are cancelled; a dish being made, ready or served stays on the bill and is charged. When nothing
 // is left the group closes and its empty bill is cleared at Nu. 0 (never a loss). Only the group's own bill: THIS test
-// database drops the one-bill index so a waiter's bill can sit at the same table (as after migration 042). Runs only
+// database holds two bills at one table, which migration 044 allows. Runs only
 // with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
@@ -46,8 +46,6 @@ suite("Cancel order: the dishes not started only (real database)", () => {
     await db.connect();
     const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
-    // THIS test database only: a table may hold two unpaid bills, as after migration 042.
-    await db.query(`DROP INDEX public.orders_one_pending_order_per_table_idx`);
     sessions = await import("@/lib/sessions/service");
     tabs = await import("@/lib/sessions/tab");
     basket = await import("@/lib/sessions/basket");
@@ -194,7 +192,7 @@ suite("Cancel order: the dishes not started only (real database)", () => {
 
   it("acts on the group's own bill only: a waiter's bill at the same table is untouched", async () => {
     const g = await openGroup();
-    const placed = await orders.placeStaffOrder({
+    const placed = await orders.placeStaffOrder({ newBill: true,
       businessId: BIZ_A, userId: USER_A, tableId: T1, gstRate: 5, serviceChargeRate: 10, specialNote: null, clientRequestId: key(),
       lines: [{ menu_item_id: TEA, size_id: TEA_R, item_name: "Suja", size_name: "Cup", unit_price: 40, quantity: 3 }],
     });

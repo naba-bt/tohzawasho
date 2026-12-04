@@ -161,6 +161,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/session/actions.ts#unblockPhones`]: P("session:manage", "owner"),
   [`${A}/session/actions.ts#cancelOrder`]: P("session:manage", "owner"),
   [`${A}/session/actions.ts#nobodyAtThisTable`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#seatNextGroup`]: P("session:manage", "owner"),
   [`${A}/session/actions.ts#writeOffUnpaidTab`]: P("session:manage", "owner"),
 
   // --- settings ---

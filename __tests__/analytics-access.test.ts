@@ -81,6 +81,10 @@ vi.mock("@/lib/analytics/dish-catalog", () => ({
     state.dbCalls += 1;
     return [];
   }),
+  readKindSince: vi.fn(async () => {
+    state.dbCalls += 1;
+    return null;
+  }),
 }));
 
 import {

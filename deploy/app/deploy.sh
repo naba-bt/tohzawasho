@@ -96,8 +96,21 @@ if [ "$(docker exec "$caddy_id" sha256sum /etc/caddy/Caddyfile | cut -d' ' -f1)"
 fi
 
 # Keep the three newest image tags for quick rollbacks, drop the rest (and any untagged leftovers).
+# Remove by tag, not by image ID: releases with identical contents share one ID and several tags, and
+# `docker rmi <id>` refuses those, so the old images used to pile up. `docker rmi repo:tag` only untags,
+# and deletes the image once its last tag is gone.
+# Docker does NOT protect a tag a container runs when another tag (here: latest) points at the same image,
+# and the list is ordered by build time, not by deploy time (a redeployed old release sits far down it).
+# So the tags that must stay usable are named first and never removed, whatever their place in the list:
+# the release just deployed, the one it replaced (the next failed deploy rolls back to it), and every tag
+# a container of this app still uses.
 docker image prune -f >/dev/null || true
-docker image ls tohzawasho-app --format '{{.ID}} {{.Tag}}' | grep -v ' latest$' | tail -n +4 | awk '{print $1}' | xargs -r docker rmi 2>/dev/null || true
+# If the keep-list cannot be built (docker ps failing), remove nothing: pruning is best effort and never fails the deploy.
+if keep=$({ printf '%s\n' "$TAG" "$PREV"; docker ps -a --format '{{.Image}}' | sed -n 's/^tohzawasho-app://p'; } | sed '/^$/d'); then
+  docker image ls tohzawasho-app --format '{{.Tag}}' | grep -vx -e latest -e '<none>' | tail -n +4 \
+    | grep -vxF -f <(printf '%s\n' "$keep") \
+    | xargs -r -I{} docker rmi "tohzawasho-app:{}" >/dev/null 2>&1 || true
+fi
 
 # Prepare the resized menu photos so the first customers after a deploy do not wait for them. Best effort:
 # a failure or timeout here never fails the deploy.

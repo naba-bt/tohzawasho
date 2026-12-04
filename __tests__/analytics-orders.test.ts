@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   orderSelects: [] as string[],
   orders: [] as unknown[],
   ordersError: null as { message: string } | null,
+  kindSince: null as string | null,
 }));
 
 vi.mock("next/cache", () => ({
@@ -21,6 +22,7 @@ vi.mock("@/lib/analytics/dish-catalog", () => ({
     { menu_item_id: "momo", item_name: "Momo" },
     { menu_item_id: "soup", item_name: "Soup" },
   ],
+  readKindSince: async () => state.kindSince,
 }));
 // Who is signed in: an owner of biz-1. (Who may read analytics at all is tested in analytics-access.test.ts.)
 vi.mock("@/lib/auth/business", () => ({
@@ -60,7 +62,7 @@ import {
 
 const range = { period: "yearly" as const };
 
-function order(items: { id: string; name: string; qty: number; subtotal: number }[]) {
+function order(items: { id: string; name: string; qty: number; subtotal: number; kind?: "food" | "drink" }[]) {
   return {
     total: items.reduce((sum, i) => sum + i.subtotal, 0),
     subtotal: items.reduce((sum, i) => sum + i.subtotal, 0),
@@ -71,6 +73,7 @@ function order(items: { id: string; name: string; qty: number; subtotal: number 
       item_name: i.name,
       quantity: i.qty,
       subtotal: i.subtotal,
+      ...(i.kind ? { kind_at_order: i.kind } : {}),
     })),
     // The join comes back as an object or a one-element array.
     payments: { created_at: new Date().toISOString() },
@@ -80,6 +83,7 @@ function order(items: { id: string; name: string; qty: number; subtotal: number 
 beforeEach(() => {
   state.orderSelects = [];
   state.ordersError = null;
+  state.kindSince = null;
   state.orders = [
     order([
       { id: "tea", name: "Tea", qty: 2, subtotal: 100 },
@@ -119,6 +123,33 @@ describe("analytics order reads", () => {
     expect(triples.combinations).toHaveLength(1);
     expect(triples.combinations?.[0].items.map((i) => i.name)).toEqual(["Momo", "Soup", "Tea"]);
     expect(triples.combinations?.[0]).toMatchObject({ combination_count: 1, percentage: 100 });
+  });
+
+  it("returns All, Food and Drinks best sellers together, with Low performers built from All", async () => {
+    state.kindSince = "2000-01-01T00:00:00.000Z";
+    state.orders = [
+      order([
+        { id: "momo", name: "Momo", qty: 3, subtotal: 300, kind: "food" },
+        { id: "tea", name: "Tea", qty: 1, subtotal: 40, kind: "drink" },
+        { id: "soup", name: "Soup", qty: 2, subtotal: 100 }, // placed before the kind was recorded
+      ]),
+    ];
+    const menu = await getMenuItemAnalytics(range);
+
+    expect(menu.best_sellers?.map((d) => d.menu_item_id)).toEqual(["momo", "soup", "tea"]);
+    expect(menu.best_sellers_food?.map((d) => d.menu_item_id)).toEqual(["momo"]);
+    expect(menu.best_sellers_drink?.map((d) => d.menu_item_id)).toEqual(["tea"]);
+    expect(menu.worst_sellers).toEqual([]); // every dish on the menu is in the All best sellers
+    // The period starts after Food and Drinks began, so they hold every sale of it.
+    expect(menu.kind_record).toEqual({ since: "2000-01-01T00:00:00.000Z", covers_period: true });
+  });
+
+  it("says Food and Drinks do not cover the period when it starts before the kind was recorded, or nothing was recorded", async () => {
+    state.kindSince = "2999-01-01T00:00:00.000Z";
+    expect((await getMenuItemAnalytics(range)).kind_record).toEqual({ since: "2999-01-01T00:00:00.000Z", covers_period: false });
+
+    state.kindSince = null;
+    expect((await getMenuItemAnalytics({ period: "weekly" })).kind_record).toEqual({ since: null, covers_period: false });
   });
 
   it("lists a dish that sold nothing as a low performer, and not as a best seller", async () => {

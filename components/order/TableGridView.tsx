@@ -19,16 +19,18 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import UnreadBadge from "./UnreadBadge";
 import { statusCounts } from "@/lib/utils/table-status";
+import { billsOf, tableCards } from "@/lib/utils/table-bills";
 
 interface TableGridViewProps {
   tables: TableWithOrder[];
   role: OrderRole;
+  // The three below are kept per card: a bill's id (an empty table has none).
   unreadCounts?: Record<string, number>;
   tableNotifications?: Record<string, OrderNotification[]>;
-  onTableOpen?: (tableId: string) => void;
-  onDismissTableNotification?: (tableId: string, notifId: string) => void;
-  onClearTableNotifications?: (tableId: string) => void;
-  onAddOrder: (tableId: string, tableNumber: string) => void;
+  onTableOpen?: (key: string) => void;
+  onDismissTableNotification?: (key: string, notifId: string) => void;
+  onClearTableNotifications?: (key: string) => void;
+  onAddOrder: (tableId: string, tableNumber: string, newBill?: boolean) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
@@ -52,14 +54,16 @@ export default function TableGridView({
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
     currentTableNumber: string;
-    availableTables: Array<{ id: string; table_number: string }>;
+    availableTables: Array<{ id: string; table_number: string; hasBill?: boolean }>;
   } | null>(null);
 
-  // Auto-collapse a table that just had its order cleared (e.g. after payment)
+  // One card per bill (plan next-party 3.4); a table with no bill is one card of its own.
+  const cards = tableCards(tables);
+
+  // Auto-collapse a card whose bill is gone (e.g. after payment)
   useEffect(() => {
     if (!openTable) return;
-    const t = tables.find((t) => t.id === openTable);
-    if (t && !t.active_order) setOpenTable(undefined);
+    if (!tableCards(tables).some((c) => c.key === openTable)) setOpenTable(undefined);
   }, [tables, openTable]);
 
   const toggle = (id: string) => {
@@ -90,20 +94,21 @@ export default function TableGridView({
   return (
     <TooltipProvider delayDuration={120}>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 xl:grid-cols-3 min-[1700px]:grid-cols-4 min-[2000px]:grid-cols-5 gap-4 items-start">
-      {tables.map((table) => {
-        const hasOrder = !!table.active_order;
-        const isOpen = openTable === table.id;
+      {cards.map(({ key, table, bill }) => {
+        const hasOrder = !!bill;
+        const isOpen = openTable === key;
         // something ready to serve: the card is outlined in green so it is seen at a glance
-        const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
+        const hasReady = hasOrder && statusCounts(bill!.items).ready > 0;
         // an empty table cannot be opened to read its updates, so it never shows a count
-        const unread = hasOrder ? (unreadCounts[table.id] ?? 0) : 0;
+        const unread = hasOrder ? (unreadCounts[key] ?? 0) : 0;
         const availableTargetTables = tables
-          .filter((t) => !t.active_order && t.id !== table.id)
-          .map((t) => ({ id: t.id, table_number: t.table_number }));
+          .filter((t) => t.id !== table.id)
+          .map((t) => ({ id: t.id, table_number: t.table_number, hasBill: billsOf(t).length > 0 }))
+          .sort((a, b) => Number(a.hasBill) - Number(b.hasBill));
 
         return (
           <div
-            key={table.id}
+            key={key}
             className={cn(
               "border rounded-xl overflow-hidden transition-all duration-200 bg-background",
               hasOrder ? "border-primary/40 shadow-sm" : "border-border/60",
@@ -119,7 +124,7 @@ export default function TableGridView({
                   ? "hover:bg-muted/40 cursor-pointer"
                   : "cursor-default",
               )}
-              onClick={() => hasOrder && toggle(table.id)}
+              onClick={() => hasOrder && toggle(key)}
             >
               <div className="flex min-w-0 items-center gap-3">
                 {/* Status dot */}
@@ -133,7 +138,7 @@ export default function TableGridView({
                 />
 
                 {/* Table name */}
-                <span className="font-bold text-base leading-tight">
+                <span className="font-bold text-base leading-tight whitespace-nowrap">
                   Table {table.table_number}
                 </span>
 
@@ -155,7 +160,7 @@ export default function TableGridView({
                           e.stopPropagation();
                           if (availableTargetTables.length === 0) return;
                           setSwitchDialog({
-                            orderId: table.active_order!.id,
+                            orderId: bill!.id,
                             currentTableNumber: table.table_number,
                             availableTables: availableTargetTables,
                           });
@@ -166,7 +171,7 @@ export default function TableGridView({
                           e.stopPropagation();
                           if (availableTargetTables.length === 0) return;
                           setSwitchDialog({
-                            orderId: table.active_order!.id,
+                            orderId: bill!.id,
                             currentTableNumber: table.table_number,
                             availableTables: availableTargetTables,
                           });
@@ -193,7 +198,7 @@ export default function TableGridView({
                 {hasOrder ? (
                   !isStationRole(role) && (
                     <span className="text-sm font-semibold tabular-nums shrink-0">
-                      Nu. {table.active_order!.total.toFixed(2)}
+                      Nu. {bill!.total.toFixed(2)}
                     </span>
                   )
                 ) : (
@@ -215,7 +220,7 @@ export default function TableGridView({
             {/* What needs doing at this table */}
             {hasOrder && (
               <div className="px-4 pb-4 -mt-1">
-                <TableStatusPills items={table.active_order!.items} />
+                <TableStatusPills items={bill!.items} since={bill!.since} />
               </div>
             )}
 
@@ -247,9 +252,9 @@ export default function TableGridView({
             {isOpen && (
               <div className="px-4 pb-5 border-t bg-muted/10">
                 {/* Missed notification history — visible until manually dismissed */}
-                {(tableNotifications[table.id] ?? []).length > 0 && (
+                {(tableNotifications[key] ?? []).length > 0 && (
                   <div className="pt-3 space-y-1.5">
-                    {(tableNotifications[table.id] ?? []).map((n) => (
+                    {(tableNotifications[key] ?? []).map((n) => (
                       <div
                         key={n.id}
                         className={cn(
@@ -264,7 +269,7 @@ export default function TableGridView({
                         <span>{n.message}</span>
                         <button
                           onClick={() =>
-                            onDismissTableNotification?.(table.id, n.id)
+                            onDismissTableNotification?.(key, n.id)
                           }
                           className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
                           aria-label="Dismiss"
@@ -273,10 +278,10 @@ export default function TableGridView({
                         </button>
                       </div>
                     ))}
-                    {(tableNotifications[table.id] ?? []).length > 1 && (
+                    {(tableNotifications[key] ?? []).length > 1 && (
                       <button
                         className="text-xs text-muted-foreground hover:text-foreground transition-colors ml-auto block"
-                        onClick={() => onClearTableNotifications?.(table.id)}
+                        onClick={() => onClearTableNotifications?.(key)}
                       >
                         Clear all
                       </button>
@@ -286,16 +291,17 @@ export default function TableGridView({
 
                 {hasOrder ? (
                   <OrderSummary
-                    order={table.active_order!}
+                    order={bill!}
                     role={role}
                     tableNumber={table.table_number}
                     onEdit={() =>
                       onEditOrder(
                         table.id,
                         table.table_number,
-                        table.active_order!,
+                        bill!,
                       )
                     }
+                    onNewGroup={() => onAddOrder(table.id, table.table_number, true)}
                     onPaid={onTablePaid}
                   />
                 ) : !isStationRole(role) ? (
