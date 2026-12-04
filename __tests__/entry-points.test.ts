@@ -230,10 +230,10 @@ describe("entry point manifest: delegating entries", () => {
 });
 
 // The ratchet. Lower these numbers as entries are converted; raising one needs a reason in the PR.
-const MAX_LEGACY = 41;
+const MAX_LEGACY = 18;
 const MAX_GAP = 2;
 // legacy + gap together: promoting a gap to legacy (a fix) moves one between the two, never adds to the total.
-const MAX_UNCONVERTED = 43;
+const MAX_UNCONVERTED = 20;
 
 describe("entry point manifest: progress", () => {
   it("never has more legacy or gap entries than the recorded ceiling", () => {

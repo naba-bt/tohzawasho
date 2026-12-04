@@ -14,11 +14,7 @@ import {
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { checkItemsOrderable } from "@/lib/menu/availability";
-import {
-  getCurrentUserBusinessId,
-  getCurrentUserContext,
-} from "@/lib/auth/business";
-import { OWNER_OR_WAITER, requirePermission, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import {
   cleanNote,
   editStaffOrder,
@@ -140,8 +136,9 @@ export async function searchMenuItems(query: string): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await requirePermission("order:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
     let queryBuilder = supabase
@@ -280,7 +277,8 @@ export async function getTablesWithOrderStatus(): Promise<{
 // lib/auth/business.ts is not a server-actions module, so client components
 // (the dashboard's realtime subscription) reach the business id through this.
 export async function getBusinessIdForClient(): Promise<string | null> {
-  return getCurrentUserBusinessId();
+  const access = await requirePermission("order:view");
+  return access.ok ? access.businessId : null;
 }
 
 export async function getOrderPageBootstrap(): Promise<{
@@ -326,8 +324,9 @@ export async function getOrder(orderId: string): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await requirePermission("order:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
     const { data: order, error } = await supabase
@@ -358,9 +357,9 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
   error?: string;
 }> {
   try {
-    // Staff ordering: the owner, or a waiter where the restaurant has one. Never kitchen, never an
-    // unknown or future role.
-    const access = await requireRole(OWNER_OR_WAITER);
+    // Staff ordering: the owner, an admin, or a waiter where the restaurant has one (order:create). Never
+    // kitchen, never an unknown or future role.
+    const access = await requirePermission("order:create");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -474,7 +473,7 @@ export async function updateOrder(
   data: UpdateOrderDTO,
 ): Promise<{ success: boolean; order?: Order; error?: string }> {
   try {
-    const access = await requireRole(OWNER_OR_WAITER);
+    const access = await requirePermission("order:edit");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -605,8 +604,8 @@ export async function switchOrderTable(
       return { success: false, error: "Order and target table are required" };
     }
 
-    // An allowlist, not "anyone but kitchen": an unknown or future role is refused too.
-    const access = await requireRole(OWNER_OR_WAITER);
+    // An allowlist, not "anyone but kitchen": an unknown or future role is refused too (order:edit).
+    const access = await requirePermission("order:edit");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -712,15 +711,14 @@ export async function updateItemStatus(
   data: UpdateItemStatusDTO,
 ): Promise<{ success: boolean; order?: Order; error?: string }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
-
-    // The role comes from the per-request user context (no extra auth round trip).
-    // A role that cannot be read, or that this flow does not know, gets no
-    // permissions at all rather than being treated as the owner.
-    const userRole = (await getCurrentUserContext())?.role;
+    // Everyone on the floor changes line statuses; which status each role may set is decided by the order service.
+    const access = await requirePermission("order:item-status");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+    const userRole = access.role;
     if (
       userRole !== "restaurant-owner" &&
+      userRole !== "restaurant-admin" &&
       userRole !== "waiter" &&
       userRole !== "kitchen" &&
       userRole !== "bar"

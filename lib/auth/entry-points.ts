@@ -45,11 +45,6 @@ const G = (target: Target | readonly Target[], issue: string): EntryPolicy => ({
 const D = (to: string, ...calls: string[]): EntryPolicy => ({ guard: "delegate", to, calls });
 const X = (kind: ExceptionKind, reason: string): EntryPolicy => ({ guard: "exception", kind, reason });
 
-const OWNER_ROLE = "requireRole(OWNER_ONLY)";
-const IMPLICIT_OWNER =
-  "implicit: resolves the business through getOwnedBusinessId (aliased as getCurrentUserBusinessId), so it works for the owner alone by accident";
-const IMPLICIT_ANY_STAFF =
-  "implicit: getCurrentUserBusinessId resolves the business for any signed-in profile with an employer, whatever its role";
 const TABLE_TOKEN = "table QR token in the URL";
 const SESSION_COOKIE = "the guest's table-session cookie";
 
@@ -105,22 +100,22 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/menu/actions.ts#getMenuSetupBootstrap`]: D(`${A}/menu/actions.ts#checkMenuSetupStatus`, "checkMenuSetupStatus", "getCompleteMenu"),
 
   // --- orders ---
-  [`${A}/order/actions.ts#searchMenuItems`]: L("order:view", IMPLICIT_ANY_STAFF),
+  [`${A}/order/actions.ts#searchMenuItems`]: P("order:view"),
   [`${A}/order/actions.ts#getTablesWithOrderStatus`]: P("order:view"),
-  [`${A}/order/actions.ts#getBusinessIdForClient`]: L("order:view", IMPLICIT_ANY_STAFF),
+  [`${A}/order/actions.ts#getBusinessIdForClient`]: P("order:view"),
   [`${A}/order/actions.ts#getOrderPageBootstrap`]: D(`${A}/order/actions.ts#getTablesWithOrderStatus`, "getTablesWithOrderStatus"),
-  [`${A}/order/actions.ts#getOrder`]: L("order:view", IMPLICIT_ANY_STAFF),
-  [`${A}/order/actions.ts#createOrder`]: L("order:create", "requireRole(OWNER_OR_WAITER)"),
-  [`${A}/order/actions.ts#updateOrder`]: L("order:edit", "requireRole(OWNER_OR_WAITER)"),
-  [`${A}/order/actions.ts#switchOrderTable`]: L("order:edit", "requireRole(OWNER_OR_WAITER)"),
-  [`${A}/order/actions.ts#updateItemStatus`]: L("order:item-status", "business from getCurrentUserBusinessId, then the role is read and station rules are applied inside"),
+  [`${A}/order/actions.ts#getOrder`]: P("order:view"),
+  [`${A}/order/actions.ts#createOrder`]: P("order:create"),
+  [`${A}/order/actions.ts#updateOrder`]: P("order:edit"),
+  [`${A}/order/actions.ts#switchOrderTable`]: P("order:edit"),
+  [`${A}/order/actions.ts#updateItemStatus`]: P("order:item-status"),
 
   // --- payments ---
-  [`${A}/payment/actions.ts#recordPayment`]: L("payment:record", OWNER_ROLE),
-  [`${A}/payment/actions.ts#updatePayment`]: L("payment:record", OWNER_ROLE),
-  [`${A}/payment/actions.ts#updatePaymentParticipant`]: L("payment:record", OWNER_ROLE),
-  [`${A}/payment/actions.ts#getPaymentHistory`]: L("payment:history", OWNER_ROLE),
-  [`${A}/payment/actions.ts#getReceiptData`]: L("receipt:view", "inline check: role must be restaurant-owner or waiter"),
+  [`${A}/payment/actions.ts#recordPayment`]: P("payment:record"),
+  [`${A}/payment/actions.ts#updatePayment`]: P("payment:record"),
+  [`${A}/payment/actions.ts#updatePaymentParticipant`]: P("payment:record"),
+  [`${A}/payment/actions.ts#getPaymentHistory`]: P("payment:history"),
+  [`${A}/payment/actions.ts#getReceiptData`]: P("receipt:view"),
 
   // --- profile and sidebar (own account) ---
   [`${A}/profile/actions.ts#getProfileData`]: X("self", "reads the signed-in user's own profile; the id comes from the session"),
@@ -140,17 +135,17 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/qr-card/actions.ts#saveQrCardStyle`]: P("qr-card:edit"),
 
   // --- table sessions (the owner's cards: join, resume, large orders, close, write off) ---
-  [`${A}/session/actions.ts#getSessionBoard`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#answerFirstOrder`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#answerLargeOrder`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#answerResume`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#answerJoin`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#removeGuest`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#closeTable`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#unblockPhones`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#cancelOrder`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#nobodyAtThisTable`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
-  [`${A}/session/actions.ts#writeOffUnpaidTab`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
+  [`${A}/session/actions.ts#getSessionBoard`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#answerFirstOrder`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#answerLargeOrder`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#answerResume`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#answerJoin`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#removeGuest`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#closeTable`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#unblockPhones`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#cancelOrder`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#nobodyAtThisTable`]: P("session:manage", "owner"),
+  [`${A}/session/actions.ts#writeOffUnpaidTab`]: P("session:manage", "owner"),
 
   // --- settings ---
   [`${A}/settings/actions.ts#getTaxSettings`]: P("order:view"),

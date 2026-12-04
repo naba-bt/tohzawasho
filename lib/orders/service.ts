@@ -99,9 +99,15 @@ export function hashPlacement(input: {
   return createHash("sha256").update(canonical).digest("hex");
 }
 
-// Who may move a line to which status (unchanged from the JSON version; bar works like kitchen).
+// The roles that run the restaurant: they may do anything on an order that the station and waiter rules restrict.
+// Whoever calls the service has already been through requirePermission; this is only the rule inside.
+export type ManagerRole = "restaurant-owner" | "restaurant-admin";
+const isManagerRole = (role: string): role is ManagerRole => role === "restaurant-owner" || role === "restaurant-admin";
+
+// Who may move a line to which status (unchanged from the JSON version; bar works like kitchen). A role this does
+// not know is refused, so a new role never gets the owner's freedom by default.
 export function checkStatusChange(
-  role: "restaurant-owner" | "waiter" | "kitchen" | "bar",
+  role: ManagerRole | "waiter" | "kitchen" | "bar",
   currentStatus: string,
   nextStatus: string,
 ): string | null {
@@ -115,8 +121,10 @@ export function checkStatusChange(
     if (currentStatus !== "ready") {
       return "Item must be marked ready by the kitchen before serving";
     }
+  } else if (!isManagerRole(role)) {
+    return "You cannot change item statuses";
   }
-  return null; // the owner has no restrictions
+  return null; // the owner and an admin have no restrictions
 }
 
 // Which line a status change means. Prefers the stable line id (the row id, or the id the line had
@@ -971,7 +979,7 @@ export async function editStaffOrder(input: {
 export async function setLineStatus(input: {
   businessId: string;
   orderId: string;
-  role: "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role: ManagerRole | "waiter" | "kitchen" | "bar";
   lineId?: string;
   menuItemId: string;
   sizeId: string;
@@ -1233,13 +1241,13 @@ const JUST_SENT = "Just sent. Start is available in a few seconds, while the cus
 export async function advanceStationTicket(input: {
   businessId: string;
   orderId: string;
-  role: "restaurant-owner" | StationRole;
+  role: ManagerRole | StationRole;
   station: Station;
   to: "preparing" | "ready";
   lineIds?: string[];
   preparationGroupId?: string;
 }): Promise<{ ok: true; order: Order; movedLineIds: string[]; at: string } | ServiceError> {
-  if (input.role !== "restaurant-owner" && input.role !== input.station) {
+  if (!isManagerRole(input.role) && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
   }
   const from = input.to === "preparing" ? "pending" : "preparing";
@@ -1342,13 +1350,13 @@ const refusal = (c: { late: number }): ServiceError => ({
 export async function undoStationTicket(input: {
   businessId: string;
   orderId: string;
-  role: "restaurant-owner" | StationRole;
+  role: ManagerRole | StationRole;
   station: Station;
   lineIds: string[];
   undoOf: "preparing" | "ready";
   at?: string;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
-  if (input.role !== "restaurant-owner" && input.role !== input.station) {
+  if (!isManagerRole(input.role) && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
   }
   if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
@@ -1404,7 +1412,7 @@ export async function cancelPendingLine(input: {
   businessId: string;
   orderId: string;
   userId: string;
-  role: "restaurant-owner" | StationRole;
+  role: ManagerRole | StationRole;
   lineId: string;
   reason: string;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
@@ -1525,7 +1533,7 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
 export async function serveReadyLines(input: {
   businessId: string;
   orderId: string;
-  role: "restaurant-owner" | "waiter";
+  role: ManagerRole | "waiter";
 }): Promise<{ ok: true; order: Order; movedLineIds: string[]; at: string } | ServiceError> {
   try {
     return await withTransaction(async (client) => {
@@ -1571,7 +1579,7 @@ export async function serveReadyLines(input: {
 export async function unserveLines(input: {
   businessId: string;
   orderId: string;
-  role: "restaurant-owner" | "waiter";
+  role: ManagerRole | "waiter";
   lineIds: string[];
   at?: string;
 }): Promise<{ ok: true; order: Order } | ServiceError> {

@@ -2,7 +2,7 @@
 "use server";
 
 // The owner's side of customer ordering (plan 14.5, last paragraph): see what the tables are asking and
-// answer it. Every action resolves the caller itself and fails closed; only the owner answers (a waiter
+// answer it. Every action resolves the caller itself and fails closed; only the owner or an admin answers (a waiter
 // places orders as before and never sees a customer's request). The rules live in lib/sessions/*: these
 // are thin, validate what the screen sent, run one service call, drop the caches the change touches
 // and return `{ success, data?, error? }` like the other actions. A refusal carries its `reason` code and
@@ -10,7 +10,7 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { listFirstOrderCards, decideFirstOrder, type FirstOrderCard } from "@/lib/sessions/first-order";
 import { decideLargeOrder, listLargeOrderCards, type LargeOrderCard } from "@/lib/sessions/rounds";
@@ -90,8 +90,9 @@ function invalidate(businessId: string) {
   notifyAnalyticsUpdate(businessId);
 }
 
+// Whoever runs the restaurant (the owner, or an admin): `session:manage`. A waiter never sees a customer's request.
 async function owner(): Promise<{ businessId: string; userId: string } | { error: string }> {
-  const check = await requireRole(OWNER_ONLY);
+  const check = await requirePermission("session:manage");
   return check.ok ? { businessId: check.businessId, userId: check.userId } : { error: check.error };
 }
 

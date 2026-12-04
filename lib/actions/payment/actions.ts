@@ -1,7 +1,6 @@
 "use server";
 
-import { getCurrentUserBusinessId } from "@/lib/auth/business";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { recordOrderPayment } from "@/lib/orders/payment";
 import { payerProblem } from "@/lib/orders/split-validation";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
@@ -100,9 +99,9 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   error?: string;
 }> {
   try {
-    // Taking payment is the owner's job. Allowlist: kitchen, waiter and any unknown or future
-    // role are refused, as is a caller with no readable role.
-    const access = await requireRole(OWNER_ONLY);
+    // Taking payment is for whoever runs the restaurant (payment:record). Allowlist: kitchen, waiter and any
+    // unknown or future role are refused, as is a caller with no readable role.
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -158,7 +157,7 @@ export async function updatePayment(
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -223,7 +222,7 @@ export async function updatePaymentParticipant(
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -338,8 +337,8 @@ export async function getPaymentHistory(
   error?: string;
 }> {
   try {
-    // Who wrote a bill off, and why, is the owner's record: the page is owner-only, and so is this read.
-    const access = await requireRole(OWNER_ONLY);
+    // Who wrote a bill off, and why, is the management's record (payment:history): the page is not for waiters, and neither is this read.
+    const access = await requirePermission("payment:history");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
     const { page = 1, pageSize = 10, search, bank, date, type = "all", sortDir = "desc" } = options;
@@ -405,7 +404,7 @@ function normalizePayment(payment: Payment & Record<string, unknown>): Payment {
 }
 
 // ---------------------------------------------------------------------------
-// Get receipt data for a payment (owner/waiter business-scoped)
+// Get receipt data for a payment (owner, admin and waiter, business-scoped)
 // ---------------------------------------------------------------------------
 export async function getReceiptData(paymentId: string): Promise<{
   success: boolean;
@@ -413,27 +412,11 @@ export async function getReceiptData(paymentId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Bills are for the owner, an admin and a waiter (receipt:view); kitchen and bar handle preparation only.
+    const access = await requirePermission("receipt:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
     const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return { success: false, error: "Not authenticated" };
-
-    // Kitchen staff handle preparation only — bills are for owners/waiters.
-    const { data: currentProfile } = await supabase
-      .from("user_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-    if (
-      currentProfile?.role !== "restaurant-owner" &&
-      currentProfile?.role !== "waiter"
-    ) {
-      return { success: false, error: "Not authorized" };
-    }
-
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
 
     const { data: payment, error: paymentError } = await supabase
       .from("payments")
