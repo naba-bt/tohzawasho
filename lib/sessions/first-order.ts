@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
@@ -286,6 +287,7 @@ export async function decideFirstOrder(
     requestId: string;
     businessId: string;
     userId: string;
+    entitlement?: Entitlement;
   } & (
     | {
         decision: "accept";
@@ -305,6 +307,7 @@ export async function decideFirstOrder(
   ),
 ): Promise<DecideFirstOrderResult> {
   return withTransaction(async (db): Promise<DecideFirstOrderResult> => {
+    await assertEntitled(db, input.entitlement);
     // Lock the session before the request, the same order settleSession and closeSession use, so an
     // answer at the exact second of expiry cannot deadlock with the expiry.
     const owning = await db.query<{ session_id: string | null; table_id: string }>(

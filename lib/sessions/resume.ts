@@ -34,6 +34,7 @@
 
 import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import {
   audit,
   checkOrderingAvailable,
@@ -344,8 +345,10 @@ export async function decideResume(input: {
   userId: string;
   decision: "accept" | "decline";
   expectedTotal?: number;
+  entitlement?: Entitlement;
 }): Promise<DecideResumeResult> {
   return withTransaction(async (db): Promise<DecideResumeResult> => {
+    await assertEntitled(db, input.entitlement);
     const owning = await db.query<{ table_id: string }>(
       `SELECT table_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'resume'`,
       [input.requestId, input.businessId],

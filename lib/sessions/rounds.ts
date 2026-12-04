@@ -15,6 +15,7 @@
 // service.ts) before anything else here.
 
 import { pool, withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
@@ -555,8 +556,10 @@ export async function decideLargeOrder(input: {
   userId: string;
   decision: "accept" | "decline";
   expectedTotal?: number;
+  entitlement?: Entitlement;
 }): Promise<DecideLargeOrderResult> {
   return withTransaction(async (db): Promise<DecideLargeOrderResult> => {
+    await assertEntitled(db, input.entitlement);
     const owning = await db.query<{ session_id: string | null }>(
       `SELECT session_id FROM public.table_access_requests WHERE id = $1 AND business_id = $2 AND kind = 'large_order'`,
       [input.requestId, input.businessId],

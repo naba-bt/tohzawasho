@@ -12,6 +12,7 @@
 // same attempt instead of blocking every retry.
 
 import { withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { reconcileOrderForChange } from "@/lib/orders/service";
 import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
 import type { Payment, PaymentMode, PaymentParticipant, SplitStrategy } from "@/lib/types/order";
@@ -32,6 +33,8 @@ type PaymentInput = {
   participants: PaymentParticipant[];
   // The summary columns kept on the payment row for quick scans.
   header: { phone_number: string | null; journal_number: string | null; bank_name: string | null };
+  /** What the caller was let through on, checked again inside the transaction (lib/auth/entitlement.ts). */
+  entitlement?: Entitlement;
 };
 
 // Who paid what and how, ignoring the ids the dialog makes up: two attempts are "the same payment" when this matches.
@@ -53,6 +56,7 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
   if (badPayers) return { ok: false, code: "invalid", error: badPayers };
   try {
     return await withTransaction(async (client): Promise<RecordedPayment | PaymentFailure> => {
+      await assertEntitled(client, input.entitlement);
       const refused = await reconcileOrderForChange(client, input.businessId, input.orderId);
       if (refused) {
         return refused.code === "not_found"

@@ -11,6 +11,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/roles";
+import { EntitlementLost, type Entitlement } from "@/lib/auth/entitlement";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { listFirstOrderCards, decideFirstOrder, type FirstOrderCard } from "@/lib/sessions/first-order";
 import { decideLargeOrder, listLargeOrderCards, type LargeOrderCard } from "@/lib/sessions/rounds";
@@ -91,12 +92,17 @@ function invalidate(businessId: string) {
 }
 
 // Whoever runs the restaurant (the owner, or an admin): `session:manage`. A waiter never sees a customer's request.
-async function owner(): Promise<{ businessId: string; userId: string } | { error: string }> {
+// The entitlement travels with the call into the service, which checks it again inside its transaction: a waiter the owner
+// had allowed, and then stopped, cannot finish what is already running.
+async function owner(): Promise<{ businessId: string; userId: string; entitlement: Entitlement } | { error: string }> {
   const check = await requirePermission("session:manage");
-  return check.ok ? { businessId: check.businessId, userId: check.userId } : { error: check.error };
+  return check.ok
+    ? { businessId: check.businessId, userId: check.userId, entitlement: { role: check.role, businessId: check.businessId, permission: "session:manage" } }
+    : { error: check.error };
 }
 
 const unexpected = (what: string, error: unknown): SessionActionResult<never> => {
+  if (error instanceof EntitlementLost) return { success: false, error: error.message };
   console.error(`Error ${what}:`, error);
   return { success: false, error: "Something went wrong. Try again." };
 };
@@ -250,7 +256,7 @@ export async function answerJoin(data: {
     const result = await decideJoinRequest({
       requestId: data.requestId,
       decision: data.decision,
-      by: { kind: "owner", userId: who.userId, businessId: who.businessId },
+      by: { kind: "owner", userId: who.userId, businessId: who.businessId, entitlement: who.entitlement },
     });
     if (!result.ok) return refused(result);
     revalidatePath("/owner-dashboard/order");
@@ -272,7 +278,7 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
     const result = await removeMember({
       sessionId: data.sessionId,
       guestNumber: data.guestNumber,
-      by: { kind: "owner", userId: who.userId, businessId: who.businessId },
+      by: { kind: "owner", userId: who.userId, businessId: who.businessId, entitlement: who.entitlement },
     });
     if (!result.ok) return refused(result);
     revalidatePath("/owner-dashboard/order");

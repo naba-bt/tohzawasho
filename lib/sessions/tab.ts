@@ -3,6 +3,7 @@
 // after a first order.
 
 import { withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { cancelSessionLines, cancelUnstartedBillLines } from "@/lib/orders/service";
 import { audit, billOfGroup, BILL_DISHES_SQL, closeSession, lockBill, lockSessionOrderFirst, NOBODY_THERE_MINUTES, writeOffEmptyBill } from "@/lib/sessions/service";
 import { reconcileOrderForChange } from "@/lib/orders/service";
@@ -29,8 +30,10 @@ export async function writeOffTab(input: {
   orderId: string;
   note?: string | null;
   expectedTotal?: number;
+  entitlement?: Entitlement;
 }): Promise<WriteOffResult> {
   return withTransaction(async (db): Promise<WriteOffResult> => {
+    await assertEntitled(db, input.entitlement);
     // Lock the order first (the session comes after it, like payment), and bring it up to date with
     // anything the previous app version wrote before deciding what is on it.
     const found = await db.query<{ table_id: string; payment_status: string }>(
@@ -108,8 +111,10 @@ export async function cancelGroupOrder(input: {
   sessionId: string;
   /** The group's bill as the owner was shown it (null: none yet). */
   expectedOrderId: string | null;
+  entitlement?: Entitlement;
 }): Promise<CancelOrderResult> {
   return withTransaction(async (db): Promise<CancelOrderResult> => {
+    await assertEntitled(db, input.entitlement);
     const locked = await lockSessionOrderFirst(db, input.sessionId);
     if (locked === "busy") return { ok: false, reason: "busy" };
     if (locked === "gone" || locked.business_id !== input.businessId || (locked.status !== "open" && locked.status !== "settling")) {
@@ -170,8 +175,10 @@ export async function nobodyAtTable(input: {
   businessId: string;
   userId: string;
   tableId: string;
+  entitlement?: Entitlement;
 }): Promise<NobodyThereResult> {
   return withTransaction(async (db): Promise<NobodyThereResult> => {
+    await assertEntitled(db, input.entitlement);
     // The group ordering at this table (one at most: the index of 017 until PR 5 lets a paying group stay beside it).
     const ordering = await db.query<{ id: string }>(
       `SELECT id FROM public.table_sessions WHERE table_id = $1 AND business_id = $2 AND status = 'open'`,

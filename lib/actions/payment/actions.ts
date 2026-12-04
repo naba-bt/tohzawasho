@@ -1,6 +1,8 @@
 "use server";
 
 import { requirePermission } from "@/lib/auth/roles";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
 import { payerProblem } from "@/lib/orders/split-validation";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
@@ -93,6 +95,13 @@ function invalidateOrderTablesCache(businessId: string) {
 // marks the order paid together, only for an open order whose dishes have all been served and whose bill is the
 // amount this payment was worked out for; a repeat of the same payment returns the one already recorded.
 // ---------------------------------------------------------------------------
+// What an action was let through on, handed to the service so it can check it again inside its transaction.
+const entitlementOf = (access: { role: string; businessId: string }): Entitlement => ({
+  role: access.role,
+  businessId: access.businessId,
+  permission: "payment:record",
+});
+
 export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
   payment?: Payment;
@@ -122,6 +131,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       splitStrategy: dto.split_strategy,
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
+      entitlement: entitlementOf(access),
     });
     if (!recorded.ok) return { success: false, error: recorded.error };
 
@@ -161,37 +171,22 @@ export async function updatePayment(
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
-
-    // Validate that the payment belongs to this business
-    const { data: existing, error: fetchError } = await supabase
-      .from("payments")
-      .select("id")
-      .eq("id", paymentId)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !existing) {
-      return { success: false, error: "Payment not found" };
-    }
-
-    // Update payment-level metadata only
-    const { data: payment, error: updateError } = await supabase
-      .from("payments")
-      .update({
-        ...(updates.payment_mode !== undefined && {
-          payment_mode: updates.payment_mode,
-        }),
-        ...(updates.split_strategy !== undefined && {
-          split_strategy: updates.split_strategy,
-        }),
-      })
-      .eq("id", paymentId)
-      .eq("business_id", businessId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
+    // One transaction: the grant (if this person acts on one) is checked again where the row is changed, and the row is
+    // locked so two corrections cannot interleave. Another restaurant's payment is "not found", as before.
+    const payment = await withTransaction(async (db) => {
+      await assertEntitled(db, entitlementOf(access));
+      const found = await db.query(`SELECT id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`, [paymentId, businessId]);
+      if (!found.rows[0]) return null;
+      const updated = await db.query(
+        `UPDATE public.payments
+            SET payment_mode = COALESCE($3, payment_mode), split_strategy = COALESCE($4, split_strategy)
+          WHERE id = $1 AND business_id = $2
+        RETURNING *`,
+        [paymentId, businessId, updates.payment_mode ?? null, updates.split_strategy ?? null],
+      );
+      return updated.rows[0] ?? null;
+    });
+    if (!payment) return { success: false, error: "Payment not found" };
 
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, payment: payment as Payment };
@@ -226,75 +221,55 @@ export async function updatePaymentParticipant(
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
+    // One transaction, the payment row locked: the grant (if this person acts on one) is checked again where the row is
+    // changed, and two corrections cannot overwrite each other's participants.
+    const outcome = await withTransaction(
+      async (db): Promise<{ error: string } | { participant: PaymentParticipant }> => {
+        await assertEntitled(db, entitlementOf(access));
+        const found = await db.query<{ participants_json: PaymentParticipant[] | null }>(
+          `SELECT participants_json FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+          [paymentId, businessId],
+        );
+        if (!found.rows[0]) return { error: "Payment participant not found" };
 
-    const { data: paymentOwner, error: ownerError } = await supabase
-      .from("payments")
-      .select("id, participants_json")
-      .eq("id", paymentId)
-      .eq("business_id", businessId)
-      .single();
+        const participants = found.rows[0].participants_json ?? [];
+        const targetIndex = participants.findIndex((participant) => participant.participant_id === participantId);
+        if (targetIndex < 0) return { error: "Payment participant not found" };
 
-    if (ownerError || !paymentOwner) {
-      return { success: false, error: "Payment participant not found" };
-    }
+        const updatedParticipants = [...participants];
+        const current = updatedParticipants[targetIndex];
+        const nextParticipant: PaymentParticipant = {
+          ...current,
+          ...(updates.phone_number !== undefined ? { phone_number: updates.phone_number.trim() } : {}),
+          ...(updates.bank_name !== undefined
+            ? {
+                bank_name: updates.bank_name as PaymentParticipant["bank_name"],
+                ...(updates.bank_name === "Cash" ? { journal_number: null } : {}),
+              }
+            : {}),
+          ...(updates.journal_number !== undefined ? { journal_number: updates.journal_number || null } : {}),
+        };
 
-    const participants = (paymentOwner.participants_json ??
-      []) as PaymentParticipant[];
-    const targetIndex = participants.findIndex(
-      (participant) => participant.participant_id === participantId,
+        if (nextParticipant.bank_name !== "Cash" && !nextParticipant.phone_number?.trim()) {
+          return { error: "Phone number is required for non-cash payments" };
+        }
+        if (nextParticipant.bank_name !== "Cash" && !nextParticipant.journal_number?.trim()) {
+          return { error: "Journal number is required for non-cash payment methods" };
+        }
+
+        updatedParticipants[targetIndex] = nextParticipant;
+        const headerSummary = inferHeaderFromParticipants(updatedParticipants);
+        await db.query(
+          `UPDATE public.payments
+              SET participants_json = $3::jsonb, phone_number = $4, journal_number = $5, bank_name = $6
+            WHERE id = $1 AND business_id = $2`,
+          [paymentId, businessId, JSON.stringify(updatedParticipants), headerSummary.phone_number, headerSummary.journal_number, headerSummary.bank_name],
+        );
+        return { participant: nextParticipant };
+      },
     );
-    if (targetIndex < 0) {
-      return { success: false, error: "Payment participant not found" };
-    }
-
-    const updatedParticipants = [...participants];
-    const current = updatedParticipants[targetIndex];
-    const nextParticipant: PaymentParticipant = {
-      ...current,
-      ...(updates.phone_number !== undefined
-        ? { phone_number: updates.phone_number.trim() }
-        : {}),
-      ...(updates.bank_name !== undefined
-        ? {
-            bank_name: updates.bank_name as PaymentParticipant["bank_name"],
-            ...(updates.bank_name === "Cash" ? { journal_number: null } : {}),
-          }
-        : {}),
-      ...(updates.journal_number !== undefined
-        ? { journal_number: updates.journal_number || null }
-        : {}),
-    };
-
-    if (nextParticipant.bank_name !== "Cash" && !nextParticipant.phone_number?.trim()) {
-      return { success: false, error: "Phone number is required for non-cash payments" };
-    }
-    if (
-      nextParticipant.bank_name !== "Cash" &&
-      !nextParticipant.journal_number?.trim()
-    ) {
-      return {
-        success: false,
-        error: "Journal number is required for non-cash payment methods",
-      };
-    }
-
-    updatedParticipants[targetIndex] = nextParticipant;
-
-    const headerSummary = inferHeaderFromParticipants(updatedParticipants);
-
-    const { error: updateError } = await supabase
-      .from("payments")
-      .update({
-        participants_json: updatedParticipants,
-        phone_number: headerSummary.phone_number,
-        journal_number: headerSummary.journal_number,
-        bank_name: headerSummary.bank_name,
-      })
-      .eq("id", paymentId)
-      .eq("business_id", businessId);
-
-    if (updateError) throw updateError;
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const nextParticipant = outcome.participant;
 
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: nextParticipant };
