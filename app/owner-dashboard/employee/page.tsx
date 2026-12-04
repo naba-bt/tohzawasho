@@ -2,19 +2,29 @@
 import { getAccountHistory, getWaiters } from "@/lib/actions/employee/actions";
 import { creatableStaffRoles } from "@/lib/auth/roles";
 import { AccountHistory } from "@/components/employee/AccountHistory";
+import AdminInvitesPanel from "@/components/invites/AdminInvitesPanel";
+import { getRestaurantAdmins, removeRestaurantAdmin } from "@/lib/actions/invites/actions";
+import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 import EmployeeClient from "./employee-client";
 
 // Loads the staff list on the server so it arrives with the page. If that fails the
 // client falls back to fetching it itself (and shows the usual retry on error).
 // The history of account changes is only for roles that may see it (the owner); for the others it is left out.
 export default async function EmployeePage() {
-  const [result, history] = await Promise.all([getWaiters().catch(() => null), getAccountHistory().catch(() => null)]);
+  const [result, history, admins] = await Promise.all([
+    getWaiters().catch(() => null),
+    getAccountHistory().catch(() => null),
+    getRestaurantAdmins().catch(() => null), // only the owner may manage admins; for anyone else this is a refusal and the section is left out
+  ]);
   return (
     <>
       <EmployeeClient
         initialWaiters={result?.success && result.waiters ? result.waiters : null}
         creatableRoles={creatableStaffRoles()}
       />
+      {admins?.success && (isAdminRolesEnabled() || admins.view.admins.length > 0 || admins.view.invites.length > 0) ? (
+        <AdminInvitesPanel noun="admin" endpoint="/api/invites/restaurant-admin" view={admins.view} remove={removeRestaurantAdmin} />
+      ) : null}
       {history?.success && history.entries ? <AccountHistory entries={history.entries} /> : null}
     </>
   );

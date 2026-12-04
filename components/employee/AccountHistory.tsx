@@ -26,6 +26,12 @@ function describe(entry: AuditRow): string {
       return `Reset the password of ${who}`;
     case "username_change":
       return `Changed the username of ${who}`;
+    case "invite_create":
+      return `Invited ${who} as ${roleName(entry.to_role)}`;
+    case "invite_resend":
+      return `Sent ${who} a new invitation link`;
+    case "invite_revoke":
+      return `Cancelled the invitation for ${who}`;
     default:
       return `Changed ${who}`;
   }

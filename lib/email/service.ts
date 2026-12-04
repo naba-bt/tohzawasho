@@ -442,3 +442,42 @@ export const sendPasswordResetOtpEmail = async (
     text,
   });
 };
+
+const escapeHtml = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+
+// Invitation to sign in as an admin. `link` is the invitation page with its token; `inviter` and `place` come from
+// people's own input, so they are escaped before they reach the HTML.
+export const sendInviteEmail = async (input: {
+  to: string;
+  link: string;
+  roleLabel: string;
+  place: string | null;
+  inviter: string | null;
+  expiresInDays: number;
+}): Promise<{ success: boolean; error?: string }> => {
+  const app = process.env.APP_NAME || "Restaurant Platform";
+  const where = input.place ? ` of ${input.place}` : "";
+  const who = input.inviter ? `${input.inviter} invited you` : "You were invited";
+  const subject = `You were invited to ${app}`;
+  const html = `
+    <!DOCTYPE html>
+    <html>
+    <body style="margin:0;padding:0;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;background-color:#f8fafc;">
+      <div style="max-width:600px;margin:0 auto;padding:20px;">
+        <div style="background:white;padding:36px 30px;border-radius:12px;border:1px solid #e2e8f0;">
+          <h2 style="color:#1f2937;margin:0 0 16px 0;font-size:22px;">You were invited to ${escapeHtml(app)}</h2>
+          <p style="color:#374151;line-height:1.6;margin:0 0 20px 0;font-size:16px;">
+            ${escapeHtml(who)} as ${escapeHtml(input.roleLabel)}${escapeHtml(where)}. Accept with the Google account that uses this email address (${escapeHtml(input.to)}).
+          </p>
+          <div style="text-align:center;margin:28px 0;">
+            <a href="${escapeHtml(input.link)}" style="background:#3b82f6;color:white;padding:14px 28px;text-decoration:none;border-radius:8px;font-weight:600;font-size:16px;display:inline-block;">Accept the invitation</a>
+          </div>
+          <p style="color:#6b7280;font-size:14px;margin:0;">This link works for ${input.expiresInDays} days and only with that Google account. If you were not expecting it, ignore this email.</p>
+        </div>
+      </div>
+    </body>
+    </html>`;
+  const text = `${who} to ${app} as ${input.roleLabel}${where}.\n\nAccept with the Google account that uses ${input.to}:\n${input.link}\n\nThe link works for ${input.expiresInDays} days. If you were not expecting it, ignore this email.`;
+  return sendEmail({ to: input.to, subject, html, text });
+};

@@ -22,6 +22,7 @@ const publicRoutes = [
   "/signup",
   "/forgot-password",
   "/verify-otp",
+  "/invite", // the page an invitation e-mail opens; it shows nothing without a live token
   "/reset-password",
   "/menu",
   "/t",

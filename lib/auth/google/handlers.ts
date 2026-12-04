@@ -31,6 +31,8 @@ import {
   type StartedFlow,
 } from "@/lib/auth/google/flows";
 import { buildAuthUrl, exchangeCode, verifyIdToken } from "@/lib/auth/google/oidc";
+import { acceptInvite, findOpenInvite } from "@/lib/auth/invites";
+import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 
 interface Settings {
   clientId: string;
@@ -82,7 +84,20 @@ export async function startGoogleSignIn(request: NextRequest): Promise<NextRespo
   if ((await retryAfterSeconds("google_start_ip", ip)) > 0) return loginError(request, "google_busy");
   await recordAttempt("google_start_ip", ip);
 
-  const flow = await createFlow({ purpose: "sign-in", secret: config.flowSecret });
+  // An invitation link carries its token here. It is checked now (an old or revoked link is told so at once) and
+  // the flow is bound to that invitation; acceptance re-checks everything when Google sends the user back.
+  const inviteToken = request.nextUrl.searchParams.get("invite");
+  let inviteId: string | undefined;
+  if (inviteToken !== null) {
+    const invite = await findOpenInvite(inviteToken);
+    if (!invite) return loginError(request, "invite_invalid");
+    if (!isAdminRolesEnabled() || !mayUseGoogle(invite.role)) return loginError(request, "invite_unavailable");
+    inviteId = invite.id;
+  }
+
+  const flow = await createFlow(
+    inviteId ? { purpose: "invite", inviteId, secret: config.flowSecret } : { purpose: "sign-in", secret: config.flowSecret },
+  );
   const response = NextResponse.redirect(
     buildAuthUrl({ clientId: config.clientId, redirectUri: googleRedirectUri(), state: flow.state, nonce: flow.nonce, verifier: flow.verifier }),
   );
@@ -177,7 +192,8 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
 
   if (flow.purpose === "link") return finish(await completeLink(request, flow.userId, claims));
   if (flow.purpose === "sign-in") return finish(await completeSignIn(request, claims));
-  return failed("google_not_invited"); // invite and signup flows arrive with phase 3b; nothing is created here
+  if (flow.purpose === "invite") return finish(await completeInvite(request, flow.inviteId, claims));
+  return failed("google_not_invited"); // the signup flow arrives with the next stage; nothing is created here
 }
 
 type Claims = Awaited<ReturnType<typeof verifyIdToken>>;
@@ -195,6 +211,21 @@ async function completeLink(request: NextRequest, flowUserId: string | null, cla
   const result = await linkIdentity({ userId: user.id, subject: claims.sub, email: claims.email });
   if (result === "linked") return back("linked");
   return back(result === "subject_in_use" ? "in_use" : "already_linked");
+}
+
+/**
+ * The invited person came back from Google. Everything that decides whether an account is made is in acceptInvite,
+ * inside one transaction; here the session is started, and only for a freshly created, approved account.
+ */
+async function completeInvite(request: NextRequest, inviteId: string | null, claims: Claims): Promise<NextResponse> {
+  if (!inviteId) return loginError(request, "invite_invalid");
+  const result = await acceptInvite({ inviteId, subject: claims.sub, email: claims.email, hostedDomain: claims.hostedDomain });
+  if (!result.ok) return loginError(request, result.code);
+
+  const oldToken = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (oldToken) await query("DELETE FROM sessions WHERE token_hash = $1", [sha256Hex(oldToken)]);
+  await createSession(result.userId);
+  return NextResponse.redirect(appUrl(request, landingPath({ role: result.role, first_login: false })));
 }
 
 async function completeSignIn(request: NextRequest, claims: Claims): Promise<NextResponse> {

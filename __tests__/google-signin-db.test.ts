@@ -378,11 +378,13 @@ suite("Google sign-in (real database)", () => {
       expect(where(await signInWith({ sub: "admin-google", hd: "example.test" }))).toBe("/super-admin-dashboard/dashboard");
     });
 
-    it("an invite or signup flow: phase 3b, so nothing is created", async () => {
+    it("a flow cannot be turned into an invite or signup flow without naming its invitation or signup request", async () => {
       const start = await startSignIn();
-      await db.query(`UPDATE public.oauth_flows SET purpose = 'invite'`);
+      await expect(db.query(`UPDATE public.oauth_flows SET purpose = 'invite'`)).rejects.toThrow(/oauth_flows_invite_needs_invite/);
+      await expect(db.query(`UPDATE public.oauth_flows SET purpose = 'signup'`)).rejects.toThrow(/oauth_flows_signup_needs_signup/);
+      // the flow is still an ordinary sign-in flow, and an unknown Google account still creates nothing
       await googleSays(start.nonce, { sub: "new-person" });
-      expect(where(await callback(start.state, start.cookie))).toBe("/login?error=google_not_invited");
+      expect(where(await callback(start.state, start.cookie))).toBe("/login?error=google_not_linked");
       expect(await count("users")).toBe(5);
       expect(await count("user_identities")).toBe(0);
     });

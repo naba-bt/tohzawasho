@@ -105,7 +105,7 @@ async function lockTarget(client: PoolClient, actor: Actor, targetId: string): P
   return target;
 }
 
-async function audit(
+export async function audit(
   client: PoolClient,
   actor: Actor,
   entry: { action: string; target: { id: string; label: string | null }; fromRole?: string | null; toRole?: string | null; detail?: object },
@@ -187,10 +187,12 @@ export async function changeAccountRole(actor: Actor, targetId: string, newRole:
 }
 
 /** Removes an account and everything that signs it in. The audit row is kept. */
-export async function removeAccount(actor: Actor, targetId: string): Promise<AccountOutcome> {
+export async function removeAccount(actor: Actor, targetId: string, expectRole?: Role): Promise<AccountOutcome> {
   return run(async (client) => {
     await recheckActor(client, actor);
     const target = await lockTarget(client, actor, targetId);
+    // A screen for one kind of account (the admins) must not remove another kind through it.
+    if (expectRole && target.role !== expectRole) return refuse(NOT_FOUND);
     await audit(client, actor, { action: "remove", target: { id: target.id, label: label(target) }, fromRole: target.role });
     await client.query("DELETE FROM sessions WHERE user_id = $1", [target.id]);
     await client.query("DELETE FROM user_profiles WHERE id = $1", [target.id]);
@@ -281,4 +283,31 @@ export async function listAccountHistory(businessId: string, limit = 50): Promis
   return businessId
     ? query<AuditRow>(`SELECT ${columns} FROM account_audit_log WHERE business_id = $1 ORDER BY at DESC, id LIMIT $2`, [businessId, capped])
     : query<AuditRow>(`SELECT ${columns} FROM account_audit_log ORDER BY at DESC, id LIMIT $1`, [capped]);
+}
+
+export interface AdminRow {
+  id: string;
+  email: string;
+  status: string;
+  created_at: string;
+}
+
+/**
+ * The admin accounts the actor manages: a restaurant's restaurant admins, or, from the platform, the platform admins.
+ * Never another restaurant's.
+ */
+export async function listAdmins(actor: Actor, role: "restaurant-admin" | "platform-admin"): Promise<AdminRow[]> {
+  if (!isRole(actor.role) || !canManageRole(actor.role, role)) return [];
+  if (role === "restaurant-admin") {
+    if (!actor.businessId) return [];
+    return query<AdminRow>(
+      `SELECT p.id, u.email, p.status, p.created_at FROM user_profiles p JOIN users u ON u.id = p.id
+        WHERE p.role = 'restaurant-admin' AND p.employer_business_id = $1 ORDER BY p.created_at DESC`,
+      [actor.businessId],
+    );
+  }
+  return query<AdminRow>(
+    `SELECT p.id, u.email, p.status, p.created_at FROM user_profiles p JOIN users u ON u.id = p.id
+      WHERE p.role = 'platform-admin' AND p.employer_business_id IS NULL ORDER BY p.created_at DESC`,
+  );
 }

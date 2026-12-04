@@ -2,7 +2,7 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users } from "lucide-react";
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import { can } from "@/lib/auth/permissions";
@@ -47,6 +47,13 @@ const data = {
       icon: ShieldCheck,
       // Only for whoever holds the permission that opens the page (the super admin).
       needs: "platform:permissions.delegate" as const,
+    },
+    {
+      title: "Platform admins",
+      url: "/super-admin-dashboard/platform-admins",
+      icon: Users,
+      // Only for whoever may invite and remove them (the super admin).
+      needs: "platform-admin:manage" as const,
     },
     {
       title: "Account",
