@@ -469,7 +469,7 @@ async function insertLines(
 // Runs inside the caller's transaction, so Accept, the order and the session change together.
 //   - `billId` given: that bill, locked, must still be an unpaid bill of this restaurant at this table, or nothing is
 //     placed ("bill_gone").
-//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 041),
+//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 042),
 //     a bill created at this very moment by someone else makes this "unpaid_tab" with that bill's total.
 export async function placeAcceptedCustomerLines(
   client: PoolClient,
@@ -577,6 +577,29 @@ export async function cancelBillLines(
     [input.businessId, input.orderId, input.reason, input.cancelledBy ?? null],
   );
   await refreshOrder(client, input.businessId, input.orderId);
+  return { ok: true, cancelled: result.rowCount ?? 0 };
+}
+
+// The owner's "Cancel order" on a phone group (plan next-party D33): only the dishes nobody has started are cancelled.
+// A dish being made, ready or served stays on the bill and is charged (the same rule as Remove on the bill's card);
+// not charging it is a write-off of the bill, with a reason. A large order's dish held for the owner's answer is left
+// to that answer. Runs inside the caller's transaction. Returns the number of lines cancelled; a bill that is no longer
+// unpaid cancels nothing. The reason is the Reset's (`table_reset`), so the kitchen and bar are told the same way.
+export async function cancelUnstartedBillLines(
+  client: PoolClient,
+  input: { businessId: string; orderId: string; cancelledBy: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const order = await lockOrder(client, input.businessId, input.orderId);
+  if (!order || order.payment_status !== "pending") return { ok: true, cancelled: 0 };
+  const conflict = await syncFromLegacyWriter(client, input.orderId);
+  if (conflict) return conflict;
+  const result = await client.query(
+    `UPDATE public.order_items
+        SET status = 'cancelled', cancelled_at = now(), cancelled_by = $3, cancel_reason = 'table_reset'
+      WHERE business_id = $1 AND order_id = $2 AND status = 'pending'`,
+    [input.businessId, input.orderId, input.cancelledBy],
+  );
+  if (result.rowCount) await refreshOrder(client, input.businessId, input.orderId);
   return { ok: true, cancelled: result.rowCount ?? 0 };
 }
 

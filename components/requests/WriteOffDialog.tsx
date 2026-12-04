@@ -1,10 +1,10 @@
 "use client";
 
-// Writing off a bill: the owner sees what is thrown away, the amount and the food already made, and must say why before
-// the button works. The reason, the amount, the dishes and who did it are recorded and listed on Transactions.
-// Two places use it: "Cancel and write off unpaid bill" on Requests (`reset`: every dish is cancelled and the table
-// closed) and "Write off this bill" on Orders -> Tables (`bill`: the bill is closed unpaid and keeps its dishes).
-// The screen only asks; the server checks the reason again and refuses if the bill is not the one that was shown.
+// "Write off this bill" on Orders -> Tables: the owner sees what is thrown away, the amount and the food already made,
+// and must say why before the button works. The bill is closed unpaid and keeps its dishes; the reason, the amount, the
+// dishes and who did it are recorded and listed on Transactions. (Requests' "Cancel order" never writes money off: it
+// has its own dialog, CancelOrderDialog.) The screen only asks; the server checks the reason again and refuses if the
+// bill is not the one that was shown.
 
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -14,17 +14,14 @@ import { cleanWriteOffNote, foodAlreadyMade, foodSummary, money, WRITE_OFF_NOTE_
 export default function WriteOffDialog({
   tableNumber,
   tab,
-  mode = "reset",
   onCancel,
   onConfirm,
 }: {
   tableNumber: string;
   tab: { total: number } & TabLines;
-  mode?: "reset" | "bill";
   onCancel: () => void;
   onConfirm: (note: string) => void;
 }) {
-  const bill = mode === "bill";
   const [reason, setReason] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const titleId = useId();
@@ -42,7 +39,7 @@ export default function WriteOffDialog({
     <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/50">
       <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="mx-4 w-full max-w-md rounded-xl bg-background p-6 shadow-xl">
         <h3 id={titleId} className="mb-3 text-base font-semibold">
-          {bill ? `Write off Table ${tableNumber}'s bill?` : `Cancel Table ${tableNumber} and write off its bill?`}
+          {`Write off Table ${tableNumber}'s bill?`}
         </h3>
 
         <div className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
@@ -53,20 +50,14 @@ export default function WriteOffDialog({
           )}
           {summary && <p className="mt-0.5">On the bill: {summary}.</p>}
           {foodAlreadyMade(tab) && (
-            <p className="mt-1 font-semibold">
-              {bill
-                ? "Food has already been made for this table."
-                : "Food has already been made for this table. The kitchen and the bar are told to stop."}
-            </p>
+            <p className="mt-1 font-semibold">Food has already been made for this table.</p>
           )}
         </div>
 
         <p className="mb-3 text-sm text-muted-foreground">
-          {bill && tab.total <= 0
+          {tab.total <= 0
             ? "Nothing is on this bill, so it is only closed: there is no loss to list on Transactions. Your reason is still kept."
-            : bill
-            ? "The bill is closed as not paid and listed on Transactions as written off. Dishes not served yet leave the kitchen and bar screens. This cannot be undone."
-            : "Every dish is cancelled, the table is closed and its phones are signed out. This cannot be undone. To end the guests’ phone access and keep the bill, use Close instead."}
+            : "The bill is closed as not paid and listed on Transactions as written off. Dishes not served yet leave the kitchen and bar screens. This cannot be undone."}
         </p>
 
         <label htmlFor={`${titleId}-why`} className="mb-1 block text-sm font-medium">
@@ -89,7 +80,7 @@ export default function WriteOffDialog({
             Keep the bill
           </Button>
           <Button className="flex-1 border-0 bg-red-600 text-white hover:bg-red-700" disabled={!note} onClick={() => note && onConfirm(note)}>
-            {bill ? "Write off" : "Cancel and write off"}
+            Write off
           </Button>
         </div>
       </div>

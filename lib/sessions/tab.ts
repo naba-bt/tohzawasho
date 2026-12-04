@@ -1,8 +1,9 @@
 // What the owner can do about a table's tab and session (plan 7.4 and 7.5): write off an unpaid tab so
-// the next party can order, and the "Nobody at this table?" undo after a first order.
+// the next party can order, cancel a group's order (the dishes not started), and the "Nobody at this table?" undo
+// after a first order.
 
 import { withTransaction } from "@/lib/db";
-import { cancelSessionLines } from "@/lib/orders/service";
+import { cancelSessionLines, cancelUnstartedBillLines } from "@/lib/orders/service";
 import { audit, billOfGroup, BILL_DISHES_SQL, closeSession, lockBill, lockSessionOrderFirst, NOBODY_THERE_MINUTES, writeOffEmptyBill } from "@/lib/sessions/service";
 import { reconcileOrderForChange } from "@/lib/orders/service";
 
@@ -84,6 +85,76 @@ export async function writeOffTab(input: {
       );
     }
     return { ok: true, tabTotal: Number(order.total), empty: order.live_lines === 0 };
+  });
+}
+
+export type CancelOrderResult =
+  // `cancelled`: lines taken off; `kept`: dishes (portions) that had been started and stay on the bill, and the bill's
+  // total now; `closed`: nothing was left, so the group was closed and its empty bill cleared at Nu. 0
+  | { ok: true; cancelled: number; kept: { dishes: number; total: number }; closed: boolean }
+  // `changed`: the group's bill is not the one the owner was shown (another bill took its place)
+  | { ok: false; reason: "no_session" | "busy" | "changed" };
+
+// The owner's "Cancel order" on a phone group's card (plan next-party D33): the guests changed their mind, or left.
+// Only the dishes nobody has started are cancelled; a dish being made, ready or served stays on the bill and is
+// charged. Not charging it is the bill's own Write off (Orders -> Tables), with a reason, so this never writes money
+// off and asks for none. When nothing is left on the bill, the group is closed (as the Reset closed it, which also ends
+// its open waiter call) and the empty bill is cleared at Nu. 0, not listed as a loss. When something is left, the group
+// stays open so the bill can be paid. Only that group and its own bill (plan next-party 6.1). What was started is
+// decided here, under the locks, so a dish the kitchen started a moment before the tap simply stays on the bill.
+export async function cancelGroupOrder(input: {
+  businessId: string;
+  userId: string;
+  sessionId: string;
+  /** The group's bill as the owner was shown it (null: none yet). */
+  expectedOrderId: string | null;
+}): Promise<CancelOrderResult> {
+  return withTransaction(async (db): Promise<CancelOrderResult> => {
+    const locked = await lockSessionOrderFirst(db, input.sessionId);
+    if (locked === "busy") return { ok: false, reason: "busy" };
+    if (locked === "gone" || locked.business_id !== input.businessId || (locked.status !== "open" && locked.status !== "settling")) {
+      return { ok: false, reason: "no_session" };
+    }
+    const bill = await billOfGroup(db, input.sessionId, locked);
+    if (bill !== input.expectedOrderId) return { ok: false, reason: "changed" };
+    let cancelled = 0;
+    if (bill) {
+      if (!(await lockBill(db, bill, { reconcile: true })).reconciled) return { ok: false, reason: "busy" };
+      const done = await cancelUnstartedBillLines(db, { businessId: input.businessId, orderId: bill, cancelledBy: input.userId });
+      if (!done.ok) return { ok: false, reason: "busy" };
+      cancelled = done.cancelled;
+    }
+    const left = bill
+      ? (
+          await db.query<{ live: number; dishes: number; total: number }>(
+            `SELECT count(i.id) FILTER (WHERE i.status <> 'cancelled')::int AS live,
+                    coalesce(sum(i.quantity) FILTER (WHERE i.status IN ('preparing','ready','served')), 0)::int AS dishes,
+                    o.total::float8 AS total
+               FROM public.orders o
+               LEFT JOIN public.order_items i ON i.order_id = o.id AND i.business_id = o.business_id
+              WHERE o.id = $1 AND o.business_id = $2
+              GROUP BY o.id, o.total`,
+            [bill, input.businessId],
+          )
+        ).rows[0]
+      : undefined;
+    const live = left?.live ?? 0;
+    await audit(db, {
+      businessId: input.businessId,
+      sessionId: input.sessionId,
+      userId: input.userId,
+      kind: "order_cancelled",
+      detail: { orderId: bill, cancelled, kept: left?.dishes ?? 0 },
+    });
+    let closed = false;
+    if (live === 0) {
+      // The empty bill is cleared BEFORE the group is closed: if it cannot be cleared just now, the group stays open and the
+      // owner taps again (nothing is left to cancel, so the next tap only closes). A closed group with an empty unpaid bill
+      // would have no card left to retry from.
+      if (bill && (await writeOffEmptyBill(db, input.businessId, bill, input.userId)) === 0) return { ok: false, reason: "busy" };
+      closed = await closeSession(db, input.sessionId, "owner_reset", { userId: input.userId });
+    }
+    return { ok: true, cancelled, kept: { dishes: left?.dishes ?? 0, total: live === 0 ? 0 : Number(left?.total ?? 0) }, closed };
   });
 }
 

@@ -183,7 +183,7 @@ export type FirstOrderCard = {
   /**
    * The unpaid bills already at this table, oldest first (plan next-party 6.1, 6.3). Accept over one needs the owner's
    * choice, and the answer names the bill it is about (`orderId`), so it can never land on another one. One bill at most
-   * until migration 041 (PR 5); the list is ready for more.
+   * until migration 042 (PR 5); the list is ready for more.
    */
   unpaid_bills: UnpaidBill[];
   /** The oldest unpaid bill's total, or null. Kept for an owner screen of the previous build; read `unpaid_bills`. */

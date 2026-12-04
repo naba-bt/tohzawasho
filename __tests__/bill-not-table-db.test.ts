@@ -4,7 +4,7 @@ import path from "node:path";
 import pg from "pg";
 
 // A group's bill is found by the bill, never by the table (docs/plans/next-party-and-write-offs.md, 6.1 and 6.3; PR 3a)
-// against a REAL Postgres. A table cannot hold two unpaid bills until migration 041 (PR 5), so THIS test database drops
+// against a REAL Postgres. A table cannot hold two unpaid bills until migration 042 (PR 5), so THIS test database drops
 // the one-bill index after the migrations and builds the second bill directly: each service must then touch only the
 // bill it was meant for, and every answer of the owner must name its bill. Runs only with TEST_DATABASE_ADMIN_URL
 // (`npm run test:db`).
@@ -47,7 +47,7 @@ suite("a group's bill, not the table's (real database)", () => {
     await db.connect();
     const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
-    // THIS test database only: a table may hold two unpaid bills, as it will after migration 041.
+    // THIS test database only: a table may hold two unpaid bills, as it will after migration 042.
     await db.query(`DROP INDEX public.orders_one_pending_order_per_table_idx`);
     sessions = await import("@/lib/sessions/service");
     basket = await import("@/lib/sessions/basket");

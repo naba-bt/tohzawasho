@@ -311,7 +311,6 @@ export default function OrderSummary({
 
       {writingOff && (
         <WriteOffDialog
-          mode="bill"
           tableNumber={tableNumber ?? ""}
           tab={{
             total: order.total,
