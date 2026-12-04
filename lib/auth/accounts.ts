@@ -1,0 +1,237 @@
+// lib/auth/accounts.ts
+// Creating, changing and removing the accounts below you: the one place that applies the management rules.
+//
+// Every function here takes the ACTOR, the result of `requirePermission(...)` (lib/auth/roles.ts): who is
+// asking, their role and their restaurant. The restaurant is never taken from the request. Each one:
+//   - refuses yourself (nobody changes their own role, removes or resets themselves through these),
+//   - refuses a target in another restaurant with the same "not found" as a missing one,
+//   - asks `canManageRole` (lib/auth/permissions.ts) about the target's current role AND the requested one,
+//     so an admin cannot touch another admin or the owner, and an owner is never touched at all,
+//   - re-reads the actor and the target INSIDE the transaction, under a row lock, so a request that was
+//     authorised a moment ago cannot act on a role or restaurant that has changed since,
+//   - writes the change and its audit row (account_audit_log) in the same transaction.
+// A role or restaurant change ends the account's sessions: the database trigger in 045_account_audit.sql does
+// that, so it holds for every code path.
+//
+// The new admin roles are not created here. They come with invites (phase 3b); until then ADMIN_ROLES_ENABLED
+// only lets an existing account be moved between roles that the actor may manage.
+import type { PoolClient } from "pg";
+import { withTransaction } from "@/lib/db";
+import { hashPassword } from "@/lib/auth/session";
+import { canManageRole, creatableRolesFor, isRole, ROLE_SCOPE, type Role } from "@/lib/auth/permissions";
+
+export interface Actor {
+  userId: string;
+  role: string;
+  /** The actor's own restaurant. Empty for a platform role. */
+  businessId: string;
+}
+
+export type AccountOutcome<T extends object = Record<never, never>> = ({ ok: true } & T) | { ok: false; error: string };
+
+export const NOT_FOUND = "Account not found";
+export const NOT_ALLOWED = "You do not have permission to do this";
+export const MIN_PASSWORD_LENGTH = 6;
+const USERNAME_RULE = /^[a-z0-9_]{3,30}$/;
+const USERNAME_MESSAGE = "Username must be 3–30 characters and contain only letters, numbers, or underscores";
+
+/** A refusal thrown inside a transaction, so everything done so far rolls back. */
+class Refusal extends Error {}
+const refuse = (message: string): never => {
+  throw new Refusal(message);
+};
+
+async function run<T extends object>(work: (client: PoolClient) => Promise<T>): Promise<AccountOutcome<T>> {
+  try {
+    return { ok: true, ...(await withTransaction(work)) };
+  } catch (error) {
+    if (error instanceof Refusal) return { ok: false, error: error.message };
+    const code = (error as { code?: string }).code;
+    if (code === "23505") return { ok: false, error: "This username is already taken. Please choose another." };
+    if (code === "23503") return { ok: false, error: "This account has order history and cannot be removed." };
+    if (code === "55P03") return { ok: false, error: "That account is being changed right now. Please try again." };
+    console.error("[accounts] failed:", (error as Error).message);
+    return { ok: false, error: "Something went wrong. Please try again." };
+  }
+}
+
+const usernameToEmail = (username: string) => `${username.toLowerCase()}@tzs.internal`;
+
+interface Target {
+  id: string;
+  role: string;
+  username: string | null;
+  email: string;
+  employer_business_id: string | null;
+}
+
+/** The actor as the database has it right now. A role or restaurant that has moved on since the guard ran is refused. */
+async function recheckActor(client: PoolClient, actor: Actor): Promise<void> {
+  const { rows } = await client.query<{ role: string; status: string; employer: string | null; owned: string | null }>(
+    `SELECT p.role, p.status, p.employer_business_id AS employer,
+            (SELECT b.id FROM business_information b WHERE b.user_id = p.id) AS owned
+       FROM user_profiles p WHERE p.id = $1`,
+    [actor.userId],
+  );
+  const now = rows[0];
+  if (!now || now.status !== "approved" || now.role !== actor.role) refuse(NOT_ALLOWED);
+  if (ROLE_SCOPE[actor.role as Role] === "platform") {
+    if (actor.businessId !== "" || now.employer !== null) refuse(NOT_ALLOWED);
+  } else if (!actor.businessId || (now.owned ?? now.employer) !== actor.businessId) {
+    refuse(NOT_ALLOWED);
+  }
+}
+
+/**
+ * Locks and returns the target, but only if it is inside the actor's reach: same restaurant (or, for the super
+ * admin, a platform admin), not the actor, and a role the actor may manage. Anything outside reach is "not found".
+ */
+async function lockTarget(client: PoolClient, actor: Actor, targetId: string): Promise<Target> {
+  if (!isRole(actor.role)) refuse(NOT_ALLOWED);
+  if (targetId === actor.userId) refuse("You cannot change your own account here");
+  const { rows } = await client.query<Target>(
+    `SELECT p.id, p.role, p.username, p.employer_business_id, u.email
+       FROM user_profiles p JOIN users u ON u.id = p.id
+      WHERE p.id = $1
+        FOR UPDATE OF p`,
+    [targetId],
+  );
+  const target = rows[0];
+  if (!target) return refuse(NOT_FOUND);
+  const platformActor = ROLE_SCOPE[actor.role as Role] === "platform";
+  const inReach = platformActor ? target.employer_business_id === null : target.employer_business_id === actor.businessId;
+  if (!inReach) return refuse(NOT_FOUND);
+  if (!canManageRole(actor.role, target.role)) return refuse(NOT_ALLOWED);
+  return target;
+}
+
+async function audit(
+  client: PoolClient,
+  actor: Actor,
+  entry: { action: string; target: { id: string; label: string | null }; fromRole?: string | null; toRole?: string | null; detail?: object },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO account_audit_log (actor_id, actor_role, action, target_id, target_label, business_id, from_role, to_role, detail)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      actor.userId,
+      actor.role,
+      entry.action,
+      entry.target.id,
+      entry.target.label,
+      actor.businessId || null,
+      entry.fromRole ?? null,
+      entry.toRole ?? null,
+      JSON.stringify(entry.detail ?? {}),
+    ],
+  );
+}
+
+const label = (target: Target) => target.username ?? target.email;
+
+// --- create -----------------------------------------------------------------------------------------------
+
+/** A waiter, kitchen or bar account for the actor's restaurant, with a username and password. */
+export async function createStaffAccount(
+  actor: Actor,
+  input: { username: string; password: string; role: string },
+): Promise<AccountOutcome<{ id: string; username: string }>> {
+  if (!isRole(actor.role) || ROLE_SCOPE[actor.role] !== "business" || !actor.businessId) return { ok: false, error: NOT_ALLOWED };
+  const role = input.role;
+  if (role !== "waiter" && role !== "kitchen" && role !== "bar") return { ok: false, error: "Choose a valid role for this account" };
+  if (!canManageRole(actor.role, role)) return { ok: false, error: NOT_ALLOWED };
+  if (!(creatableRolesFor(actor.role) as string[]).includes(role)) {
+    return { ok: false, error: role === "bar" ? "Bar accounts are not available yet" : "Choose a valid role for this account" };
+  }
+  const username = input.username.toLowerCase().trim();
+  if (!USERNAME_RULE.test(username)) return { ok: false, error: USERNAME_MESSAGE };
+  if (input.password.length < MIN_PASSWORD_LENGTH) return { ok: false, error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` };
+
+  const passwordHash = await hashPassword(input.password); // slow: before the transaction opens
+  return run(async (client) => {
+    await recheckActor(client, actor);
+    const taken = await client.query("SELECT 1 FROM user_profiles WHERE username = $1", [username]);
+    if (taken.rowCount) refuse("This username is already taken. Please choose another.");
+    const user = await client.query<{ id: string }>("INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id", [
+      usernameToEmail(username),
+      passwordHash,
+    ]);
+    const id = user.rows[0].id;
+    await client.query(
+      `INSERT INTO user_profiles (id, business_name, phone_number, username, role, status, first_login, employer_business_id)
+       VALUES ($1, $2, '', $2, $3, 'approved', false, $4)`,
+      [id, username, role, actor.businessId],
+    );
+    await audit(client, actor, { action: "create", target: { id, label: username }, toRole: role });
+    return { id, username };
+  });
+}
+
+// --- change -----------------------------------------------------------------------------------------------
+
+/** Moves an account between roles of the same kind, e.g. waiter to kitchen. Ends that account's sessions. */
+export async function changeAccountRole(actor: Actor, targetId: string, newRole: string): Promise<AccountOutcome<{ role: string }>> {
+  return run(async (client) => {
+    await recheckActor(client, actor);
+    const target = await lockTarget(client, actor, targetId);
+    if (!isRole(newRole)) return refuse("Choose a valid role for this account");
+    if (newRole === target.role) return refuse("That is already this account's role");
+    if (ROLE_SCOPE[newRole] !== ROLE_SCOPE[target.role as Role]) return refuse("That role does not belong at this level");
+    if (!canManageRole(actor.role, newRole)) return refuse(NOT_ALLOWED);
+    if (!(creatableRolesFor(actor.role) as string[]).includes(newRole)) return refuse("That role is not available yet");
+
+    await client.query("UPDATE user_profiles SET role = $2, updated_at = now() WHERE id = $1", [target.id, newRole]);
+    await audit(client, actor, { action: "role_change", target: { id: target.id, label: label(target) }, fromRole: target.role, toRole: newRole });
+    return { role: newRole };
+  });
+}
+
+/** Removes an account and everything that signs it in. The audit row is kept. */
+export async function removeAccount(actor: Actor, targetId: string): Promise<AccountOutcome> {
+  return run(async (client) => {
+    await recheckActor(client, actor);
+    const target = await lockTarget(client, actor, targetId);
+    await audit(client, actor, { action: "remove", target: { id: target.id, label: label(target) }, fromRole: target.role });
+    await client.query("DELETE FROM sessions WHERE user_id = $1", [target.id]);
+    await client.query("DELETE FROM user_profiles WHERE id = $1", [target.id]);
+    await client.query("DELETE FROM users WHERE id = $1", [target.id]);
+    return {};
+  });
+}
+
+/** Sets a new password and signs the account out everywhere. */
+export async function resetAccountPassword(actor: Actor, targetId: string, newPassword: string): Promise<AccountOutcome> {
+  if (newPassword.length < MIN_PASSWORD_LENGTH) return { ok: false, error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters` };
+  const passwordHash = await hashPassword(newPassword);
+  return run(async (client) => {
+    await recheckActor(client, actor);
+    const target = await lockTarget(client, actor, targetId);
+    await client.query("UPDATE users SET password_hash = $2 WHERE id = $1", [target.id, passwordHash]);
+    await client.query("DELETE FROM sessions WHERE user_id = $1", [target.id]);
+    await audit(client, actor, { action: "password_reset", target: { id: target.id, label: label(target) } });
+    return {};
+  });
+}
+
+/** Changes a staff member's username, which is also their sign-in name. Ends their sessions. */
+export async function renameStaffAccount(actor: Actor, targetId: string, newUsername: string): Promise<AccountOutcome<{ username: string }>> {
+  const username = newUsername.toLowerCase().trim();
+  if (!USERNAME_RULE.test(username)) return { ok: false, error: USERNAME_MESSAGE };
+  return run(async (client) => {
+    await recheckActor(client, actor);
+    const target = await lockTarget(client, actor, targetId);
+    if (target.role !== "waiter" && target.role !== "kitchen" && target.role !== "bar") return refuse(NOT_ALLOWED); // only staff sign in by username
+    const taken = await client.query("SELECT 1 FROM user_profiles WHERE username = $1 AND id <> $2", [username, target.id]);
+    if (taken.rowCount) refuse("Username already taken");
+    await client.query("UPDATE users SET email = $2 WHERE id = $1", [target.id, usernameToEmail(username)]);
+    await client.query("UPDATE user_profiles SET username = $2, business_name = $2, updated_at = now() WHERE id = $1", [target.id, username]);
+    await client.query("DELETE FROM sessions WHERE user_id = $1", [target.id]);
+    await audit(client, actor, {
+      action: "username_change",
+      target: { id: target.id, label: username },
+      fromRole: target.role,
+      detail: { from: target.username, to: username },
+    });
+    return { username };
+  });
+}
