@@ -12,6 +12,7 @@ import {
   SCOPE_WORDS,
   itemsThisRound,
   whoSendsWords,
+  firstOrderNotice,
   takeBackWords,
 } from "@/components/customer-menu/tableSessionApi";
 import { statusFor } from "@/lib/sessions/http";
@@ -29,10 +30,20 @@ describe("explain", () => {
   });
 
   it("says the same thing for every too-fast refusal the server answers with 429", () => {
-    for (const reason of ["too_fast", "too_many_drafts", "too_many_requests", "table_busy"]) {
-      expect(statusFor(reason)).toBe(429);
-      expect(explain(reason)).toBe(explain("too_fast"));
-    }
+    for (const reason of ["too_fast", "too_many_drafts", "too_many_requests", "table_busy"]) expect(statusFor(reason)).toBe(429);
+    for (const reason of ["too_fast", "too_many_drafts", "table_busy"]) expect(explain(reason)).toBe(explain("too_fast"));
+  });
+
+  it("tells a table that has hit its request limit to wait a few minutes, not a moment", () => {
+    expect(explain("too_many_requests")).toBe("This table has had a lot of requests just now. Please wait a few minutes and try again.");
+  });
+});
+
+describe("someone no longer at the table (plan next-party 3.9)", () => {
+  it("keeps their name on their dishes, marked as left, never an anonymous guest", () => {
+    expect(personName({ guestNumber: 3, nickname: "Sonam", left: true }, 1)).toBe("Sonam (left the table)");
+    expect(personName({ guestNumber: 3, nickname: null, left: true }, 1)).toBe("Guest 3 (left the table)");
+    expect(personName({ guestNumber: 3, nickname: "Sonam", left: false }, 1)).toBe("Sonam");
   });
 });
 
@@ -163,5 +174,18 @@ describe("saying who sends, and what each number is (audit F13)", () => {
     expect(SCOPE_WORDS.tableBill).toBe("Table bill so far");
     expect(itemsThisRound(1)).toBe("1 item this round");
     expect(itemsThisRound(4)).toBe("4 items this round");
+  });
+});
+
+describe("firstOrderNotice (plan next-party 3.5)", () => {
+  it("tells a declined first order apart from one nobody answered, and never sends the guests to the counter", () => {
+    expect(firstOrderNotice("declined")).toBe("The restaurant didn't accept this order. Check your list and send it again.");
+    expect(firstOrderNotice("expired")).toBe("We couldn't confirm your table in time. Send your order again.");
+    for (const last of ["declined", "expired"] as const) expect(firstOrderNotice(last)).not.toMatch(/counter|ask the owner/i);
+  });
+
+  it("says nothing for a draft whose first order was never sent, or an answer without the field", () => {
+    expect(firstOrderNotice(null)).toBeNull();
+    expect(firstOrderNotice(undefined)).toBeNull();
   });
 });

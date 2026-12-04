@@ -20,14 +20,16 @@ import {
   decideJoinRequest,
   listOwnerRequests,
   readBlockedTables,
+  readOwnerPeople,
   readStaffSessions,
   removeMember,
   unblockTablePhones,
   type BlockedTable,
+  type OwnerPeople,
   type OwnerRequestCard,
   type StaffSession,
 } from "@/lib/sessions/service";
-import { nobodyAtTable, writeOffTab } from "@/lib/sessions/tab";
+import { cancelGroupOrder, nobodyAtTable, writeOffTab } from "@/lib/sessions/tab";
 import { cleanWriteOffNote, money, WRITE_OFF_NOTE_MAX, WRITE_OFF_NOTE_MIN } from "@/lib/utils/write-off";
 
 export type SessionActionResult<T = object> =
@@ -45,6 +47,8 @@ const MESSAGES: Record<string, string> = {
   already_answered: "Someone already answered this.",
   expired: "This request ran out. Ask the table to send it again.",
   session_closed: "The table closed before this was answered.",
+  table_changed: "This table has changed. Look at it again.",
+  withdrawn: "The table changed this order before you answered. If they send it again, it shows here.",
   superseded: "A newer party is at this table, so this one cannot continue.",
   too_late: "It is too late for that.",
   revoked: "This table was reset, so nobody can continue the old tab.",
@@ -109,15 +113,18 @@ export type SessionBoard = {
   sessions: StaffSession[];
   // tables with a phone blocked for the day, to be let back in (their table is closed, so no card has Reset)
   blockedTables: BlockedTable[];
+  // Who is at each table and who is asking (plan next-party 3.7): the only part of the board with names, and only
+  // names given on the screen that says the restaurant sees them. This board is the owner's alone (owner()).
+  people: OwnerPeople;
 };
 
-// Everything the owner is being asked, and which tables are live. No cards carry a name: a join is a guest
-// number, an order is its dishes and total.
+// Everything the owner is being asked, and which tables are live. The cards themselves carry no name (they are the
+// same as the bell's and the other staff reads); the names the owner may see are apart, in `people`.
 export async function getSessionBoard(): Promise<SessionActionResult<SessionBoard>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
-    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables] = await Promise.all([
+    const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people] = await Promise.all([
       pool.query<{ on: boolean; paused: boolean }>(
         `SELECT coalesce((SELECT customer_ordering_enabled FROM public.business_settings WHERE business_id = $1), false) AS on,
                 coalesce((SELECT ordering_paused FROM public.business_settings WHERE business_id = $1), false) AS paused`,
@@ -129,19 +136,27 @@ export async function getSessionBoard(): Promise<SessionActionResult<SessionBoar
       listOwnerRequests(who.businessId),
       readStaffSessions(who.businessId),
       readBlockedTables(who.businessId),
+      readOwnerPeople(who.businessId),
     ]);
-    return { success: true, data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables } };
+    return {
+      success: true,
+      data: { orderingEnabled: enabled.rows[0].on, orderingPaused: enabled.rows[0].paused, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people },
+    };
   } catch (error) {
     return unexpected("reading the session board", error);
   }
 }
 
 // Accept or decline a table's first order. Accept names the total on the card in front of the owner, and when
-// the table has an unpaid tab, what to do with it. Decline can be taken back within the undo window.
+// the table has an unpaid bill, which bill and what to do with it (plan next-party 6.3: `bill`; `unpaidTab` is the
+// answer of an owner screen from before bills were named). Decline gives the group its list back as a draft; the owner's
+// screen asks first, so there is no undo. "undo_decline" is kept for one release for owner screens of the previous
+// build and is always answered "already answered".
 export async function answerFirstOrder(data: {
   requestId: string;
   decision: "accept" | "decline" | "undo_decline";
   expectedTotal?: number;
+  bill?: { kind: string; orderId: string };
   unpaidTab?: "continue" | "write_off";
 }): Promise<SessionActionResult<{ decision: string; orderId?: string }>> {
   try {
@@ -155,7 +170,16 @@ export async function answerFirstOrder(data: {
       if (data.unpaidTab !== undefined && data.unpaidTab !== "continue" && data.unpaidTab !== "write_off") {
         return { success: false, error: "Choose what to do with the unpaid tab." };
       }
-      result = await decideFirstOrder({ ...base, decision: "accept", expectedTotal: data.expectedTotal, unpaidTab: data.unpaidTab });
+      // The bill's shape is checked here; its kind is checked by the service, which refuses a kind it does not know
+      // with nothing changed (an answer from a later build after a rollback).
+      let bill: { kind: string; orderId: string } | undefined;
+      if (data.bill !== undefined) {
+        if (typeof data.bill?.kind !== "string" || data.bill.kind.length > 40 || !isId(data.bill.orderId)) {
+          return { success: false, error: "Choose what to do with the unpaid bill." };
+        }
+        bill = { kind: data.bill.kind, orderId: data.bill.orderId };
+      }
+      result = await decideFirstOrder({ ...base, decision: "accept", expectedTotal: data.expectedTotal, bill, unpaidTab: data.unpaidTab });
     } else if (data.decision === "decline" || data.decision === "undo_decline") {
       result = await decideFirstOrder({ ...base, decision: data.decision });
     } else {
@@ -257,7 +281,8 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
   }
 }
 
-// Close the table's session, or reset it. A reset also lets blocked phones back, takes away every
+// Close the table's session (the owner's "Stop phone orders"), or reset it. The owner's screen no longer offers the
+// reset (its "Cancel order" is `cancelOrder`); it stays for a screen of the previous build. A reset also lets blocked phones back, takes away every
 // earlier party's right to continue the old tab (plan 7.4) and wipes the table's orders; a close leaves
 // all of that as it is. A reset is "cancel and write off the unpaid bill", so it needs the owner's reason and
 // the bill they were shown when they confirmed: its amount, the bill itself and the table session it belongs to.
@@ -338,6 +363,35 @@ export async function unblockPhones(data: { tableId: string }): Promise<SessionA
   }
 }
 
+// "Cancel order" on a phone group's card (plan next-party D33): the dishes nobody has started are cancelled; anything
+// being made, ready or served stays on the bill and is charged. When nothing is left the table closes. `expectedOrderId`
+// is the group's bill as the screen showed it (null: none yet); a different bill by now changes nothing.
+export async function cancelOrder(data: {
+  sessionId: string;
+  expectedOrderId: string | null;
+}): Promise<SessionActionResult<{ cancelled: number; kept: { dishes: number; total: number }; closed: boolean }>> {
+  try {
+    const who = await owner();
+    if ("error" in who) return { success: false, error: who.error };
+    if (!isId(data?.sessionId)) return { success: false, error: "That table is not valid." };
+    if (data.expectedOrderId !== null && !isId(data.expectedOrderId)) {
+      return { success: false, error: "Reload the screen and try again: it did not say which bill." };
+    }
+    const result = await cancelGroupOrder({ ...who, sessionId: data.sessionId, expectedOrderId: data.expectedOrderId });
+    if (!result.ok && result.reason === "changed") {
+      return { success: false, reason: "changed", error: "This table has a different bill now. Nothing was cancelled. Look at it again." };
+    }
+    if (!result.ok && result.reason === "no_session") {
+      return { success: false, reason: "no_session", error: "This table is no longer ordering. Nothing was cancelled." };
+    }
+    if (!result.ok) return refused(result);
+    invalidate(who.businessId);
+    return { success: true, data: { cancelled: result.cancelled, kept: result.kept, closed: result.closed } };
+  } catch (error) {
+    return unexpected("cancelling an order", error);
+  }
+}
+
 // "Nobody at this table?" (two minutes after Accept): one tap takes the first order back, closes the
 // session and blocks that phone for a day.
 export async function nobodyAtThisTable(data: { tableId: string }): Promise<SessionActionResult<{ cancelledLines: number }>> {
@@ -354,16 +408,27 @@ export async function nobodyAtThisTable(data: { tableId: string }): Promise<Sess
   }
 }
 
-// Clear an unpaid tab as a loss (it is never counted as revenue). An open session over it closes too.
-export async function writeOffUnpaidTab(data: { orderId: string }): Promise<SessionActionResult<{ tabTotal: number }>> {
+// Clear an unpaid bill as a loss (Orders -> Tables, "Write off"; never counted as revenue). The owner says why, and
+// confirms the amount they were shown: a bill that changed since is left alone. An open session over it closes too.
+export async function writeOffUnpaidTab(data: { orderId: string; note: string; expectedTotal: number }): Promise<SessionActionResult<{ tabTotal: number; empty: boolean }>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.orderId)) return { success: false, error: "That tab is not valid." };
-    const result = await writeOffTab({ ...who, orderId: data.orderId });
+    const note = cleanWriteOffNote(data.note);
+    if (!note) {
+      return { success: false, error: `Write why the bill is being written off (${WRITE_OFF_NOTE_MIN} to ${WRITE_OFF_NOTE_MAX} characters).` };
+    }
+    if (typeof data.expectedTotal !== "number" || !Number.isFinite(data.expectedTotal) || data.expectedTotal < 0) {
+      return { success: false, error: "Reload the screen and try again: it did not say which bill was being written off." };
+    }
+    const result = await writeOffTab({ ...who, orderId: data.orderId, note, expectedTotal: data.expectedTotal });
+    if (!result.ok && result.reason === "bill_changed") {
+      return { success: false, error: `The bill changed while you were looking: it is now ${money(result.tabTotal)}. Nothing was written off. Check it and try again.` };
+    }
     if (!result.ok) return refused(result);
     invalidate(who.businessId);
-    return { success: true, data: { tabTotal: result.tabTotal } };
+    return { success: true, data: { tabTotal: result.tabTotal, empty: result.empty } };
   } catch (error) {
     return unexpected("writing off a tab", error);
   }

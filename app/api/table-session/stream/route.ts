@@ -7,6 +7,7 @@
 // removed member, a closed or expired session, or a resume into a new session ends it with "ended" and
 // the screen asks the server what is true now.
 import type { NextRequest } from "next/server";
+import { onRealtimeResync } from "@/lib/realtime/resync";
 import { coalesce, subscribeToSessionChanges } from "@/lib/realtime/sessionChanges";
 import { holdStream, streamTarget } from "@/lib/sessions/stream";
 import { tableCookie } from "@/lib/sessions/http";
@@ -36,6 +37,8 @@ export async function GET(request: NextRequest) {
 
       const changed = coalesce(() => write("event: changed\ndata: {}\n\n"));
       const unsubscribe = subscribeToSessionChanges({ businessId: target.businessId, tableId: target.tableId }, () => changed.call());
+      // The server's database listener came back after a drop: a change may have been missed, so ask again.
+      const unsubscribeResync = onRealtimeResync(() => changed.call());
 
       const tick = setInterval(async () => {
         let current: Awaited<ReturnType<typeof streamTarget>> = target;
@@ -64,6 +67,7 @@ export async function GET(request: NextRequest) {
         clearInterval(tick);
         changed.cancel();
         unsubscribe();
+        unsubscribeResync();
         try {
           controller.close();
         } catch {

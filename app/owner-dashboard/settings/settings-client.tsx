@@ -15,6 +15,7 @@ import {
 import PaymentQrCard from "./payment-qr-card";
 import SeparateBarCard from "./separate-bar-card";
 import CustomerOrderingCard from "./customer-ordering-card";
+import WaiterCallCard from "./waiter-call-card";
 import { SaveState, SectionError, SettingsGroup, SettingsSection } from "./settings-ui";
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
@@ -234,6 +235,7 @@ export default function SettingsClient({
 
         <SettingsGroup label="Ordering" index={3}>
           <CustomerOrderingCard />
+          <WaiterCallCard />
         </SettingsGroup>
       </div>
     </div>

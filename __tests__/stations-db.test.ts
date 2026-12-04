@@ -604,7 +604,9 @@ suite("stations (real database)", () => {
     // the real write-off, as the owner's Cancel-and-write-off runs it
     const writeOff = async (tableId = TABLES[0]) => {
       const { withTransaction } = await import("@/lib/db");
-      return withTransaction((client) => service.cancelTableLines(client, { businessId: BIZ_A, tableId, reason: "table_reset", cancelledBy: USER_A }));
+      // the table's one unpaid bill (Reset wipes the group's bill, plan next-party 6.1)
+      const bill = await db.query(`SELECT id FROM public.orders WHERE table_id = $1 AND payment_status = 'pending'`, [tableId]);
+      return withTransaction((client) => service.cancelBillLines(client, { businessId: BIZ_A, orderId: bill.rows[0].id, reason: "table_reset", cancelledBy: USER_A }));
     };
     const setStatus = async (orderId: string, menuItemId: string, sizeId: string, status: string, lineId?: string) => {
       const r = await service.setLineStatus({ businessId: BIZ_A, orderId, role: "restaurant-owner", lineId, menuItemId, sizeId, status });

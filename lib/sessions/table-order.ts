@@ -24,8 +24,9 @@ export type OrderLineView = {
   unitPrice: number;
   subtotal: number;
   status: LineStatus;
-  // null for a line added by a browser of an earlier session at this table (the same party, resumed)
-  addedBy: { guestNumber: number; nickname: string | null } | null;
+  // null for a line added by a browser of an earlier session at this table (the same party, resumed);
+  // left: that phone is no longer at the table (removed), so the screen says "Sonam (left the table)"
+  addedBy: { guestNumber: number; nickname: string | null; left: boolean } | null;
   mine: boolean;
   canCancel: boolean;
 };
@@ -33,7 +34,7 @@ export type OrderLineView = {
 export type RoundView = {
   id: string;
   sentAt: string;
-  sentBy: { guestNumber: number; nickname: string | null } | null;
+  sentBy: { guestNumber: number; nickname: string | null; left: boolean } | null;
   mine: boolean;
   // "waiting_owner": held until the owner answers (the table's first order, or a large order)
   state: "waiting_owner" | "placed";
@@ -57,6 +58,7 @@ type SubmissionRow = {
   actor_device_id: string;
   sender_guest: number | null;
   sender_name: string | null;
+  sender_role: string | null;
   request_kind: string | null;
   undo_left: number | null;
 };
@@ -111,7 +113,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
   const sessionIds = party.rows.map((r) => r.id);
 
   const submissions = await db.query<SubmissionRow>(
-    `SELECT s.id, s.status, s.created_at, s.actor_device_id, d.guest_number AS sender_guest, d.nickname AS sender_name,
+    `SELECT s.id, s.status, s.created_at, s.actor_device_id, d.guest_number AS sender_guest, d.nickname AS sender_name, d.role AS sender_role,
             r.kind AS request_kind,
             CASE WHEN s.status = 'accepted' AND s.decided_at IS NOT NULL
                  THEN GREATEST(0, ceil(extract(epoch FROM s.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) - now())))::int
@@ -130,10 +132,10 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
 
   const placed = await db.query<{
     id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
-    unit_price: number; status: string; added_by_device_id: string | null; guest_number: number | null; nickname: string | null;
+    unit_price: number; status: string; added_by_device_id: string | null; guest_number: number | null; nickname: string | null; role: string | null;
   }>(
     `SELECT i.id, i.submission_id, i.menu_item_id, i.item_name, i.size_name, i.quantity, i.note, i.unit_price::float8 AS unit_price,
-            i.status, i.added_by_device_id, d.guest_number, d.nickname
+            i.status, i.added_by_device_id, d.guest_number, d.nickname, d.role
        FROM public.order_items i
        LEFT JOIN public.table_session_devices d ON d.id = i.added_by_device_id AND d.session_id = $2
       WHERE i.submission_id = ANY($1) AND i.status NOT IN ('held','cancelled')
@@ -142,11 +144,11 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
   );
   const waiting = await db.query<{
     id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
-    unit_price: number; device_id: string; guest_number: number | null; nickname: string | null;
+    unit_price: number; device_id: string; guest_number: number | null; nickname: string | null; role: string | null;
   }>(
     `SELECT b.id, b.consumed_by_submission_id AS submission_id, b.menu_item_id, coalesce(mi.name, '?') AS item_name,
             coalesce(sz.size_name, '?') AS size_name, b.quantity, b.note, coalesce(sz.price, 0)::float8 AS unit_price,
-            b.device_id, d.guest_number, d.nickname
+            b.device_id, d.guest_number, d.nickname, d.role
        FROM public.basket_items b
        LEFT JOIN public.menu_items mi ON mi.id = b.menu_item_id
        LEFT JOIN public.menu_item_sizes sz ON sz.id = b.size_id
@@ -156,7 +158,11 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
     [held, sessionId],
   );
 
-  const person = (guest: number | null, name: string | null) => (guest === null ? null : { guestNumber: guest, nickname: name });
+  // Someone no longer at the table keeps their name on their dishes, "(left the table)". When the same phone is back
+  // (removed, then let in again), its dishes have already moved to its new record (requestJoin), so they show under
+  // the person at the table now: this goes by the phone, never by a name.
+  const person = (guest: number | null, name: string | null, role: string | null) =>
+    guest === null ? null : { guestNumber: guest, nickname: name, left: role !== "captain" && role !== "member" };
   const rounds: RoundView[] = submissions.rows.map((s) => {
     const mine = s.actor_device_id === device.id;
     const lines: OrderLineView[] =
@@ -175,7 +181,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
                 unitPrice: l.unit_price,
                 subtotal: l.unit_price * l.quantity,
                 status: STATUS[l.status] ?? "sent",
-                addedBy: person(l.guest_number, l.nickname),
+                addedBy: person(l.guest_number, l.nickname, l.role),
                 mine: lineMine,
                 canCancel: l.status === "pending" && (lineMine || isCaptain),
               };
@@ -192,7 +198,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
               unitPrice: l.unit_price,
               subtotal: l.unit_price * l.quantity,
               status: "waiting" as const,
-              addedBy: person(l.guest_number, l.nickname),
+              addedBy: person(l.guest_number, l.nickname, l.role),
               mine: l.device_id === device.id,
               canCancel: false,
             }));
@@ -201,7 +207,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
     return {
       id: s.id,
       sentAt: s.created_at,
-      sentBy: person(s.sender_guest, s.sender_name),
+      sentBy: person(s.sender_guest, s.sender_name, s.sender_role),
       mine,
       state: s.status === "held" ? "waiting_owner" : "placed",
       waitingFor: s.status === "held" ? (s.request_kind === "large_order" ? "large_order" : "first_order") : null,

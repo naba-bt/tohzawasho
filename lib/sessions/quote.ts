@@ -57,13 +57,14 @@ export async function quoteChange(
   db: Db,
   input: {
     businessId: string;
-    tableId: string;
+    // the group's bill (groupBill), or null for a group with none yet: the rates the send is quoted at
+    orderId: string | null;
     rows: Array<{ id: string; menu_item_id: string; size_id: string }>;
     reviewed: ReviewedRow[];
     reviewedRates?: Rates | null;
   },
 ): Promise<QuoteChange | null> {
   const prices = await currentPrices(db, input.rows);
-  const ratesNow = input.reviewedRates ? await ratesFor(db, input.businessId, input.tableId) : null;
+  const ratesNow = input.reviewedRates ? await ratesFor(db, input.businessId, input.orderId) : null;
   return quoteDifference({ reviewed: input.reviewed, prices, reviewedRates: input.reviewedRates, ratesNow });
 }

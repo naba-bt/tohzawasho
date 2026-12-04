@@ -4,10 +4,11 @@
 //
 //   send    draft -> awaiting_staff   list rows consumed by a held submission, a first_order request
 //   accept  awaiting_staff -> open    the lines become the table's order; the request is approved
-//   decline awaiting_staff            request declined, the captain's browser blocked for the day;
-//                                     the session closes for good once the owner's undo window passes
-//   undo    (within the window)       the decline is taken back
-//   expiry  awaiting_staff -> draft   no answer in time: the list unlocks, "please ask at the counter"
+//   decline awaiting_staff -> draft   request declined; the list comes back unlocked and the group can send
+//                                     it again (no phone is blocked, plan next-party 3.5, D6)
+//   expiry  awaiting_staff -> draft   no answer in time: the list unlocks the same way
+//   undo_decline                      kept for one release for owner screens of the previous build: it
+//                                     always answers "already_answered" (a decline is no longer undone)
 
 import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
@@ -15,9 +16,7 @@ import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
 import type { Rates } from "@/lib/sessions/rates";
-import { audit, customerOrderingOn, lockSessionOrderFirst, lockTableOrders, resolveMember, settleSession } from "@/lib/sessions/service";
-
-const BLOCK_HOURS = 24;
+import { audit, BILL_DISHES_SQL, customerOrderingOn, groupBill, lockSessionOrderFirst, lockTableOrders, resolveMember, returnFirstOrderToDraft, settleSession } from "@/lib/sessions/service";
 
 export type BadLine = { rowId: string; reason: "unavailable" };
 
@@ -56,7 +55,7 @@ export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string;
     )
     .digest("hex");
 
-// The captain's one Send of a new table. Names the exact rows and versions the captain reviewed; takes
+// The table's one first Send (anyone at the table, D20). Names the exact rows and versions the captain reviewed; takes
 // them in one statement and refuses all of it if any row changed or was already taken.
 // `rows[].unitPrice` and `rates`: what the guest was shown (audit F06); a send whose prices or rates are different now is
 // refused with "price_changed". Left out by a page from before this, they are not checked.
@@ -85,7 +84,7 @@ export async function sendFirstOrder(input: {
 
     // the kill switches (7.11); a retry of a send that already happened still gets its first answer
     if (!previous.rows[0] && !(await customerOrderingOn(db, member.session.businessId))) return { ok: false, reason: "not_available" };
-    if (member.device.role !== "captain") return { ok: false, reason: "not_captain" };
+    // anyone at the table may send the first order (plan next-party 3.9, D20); resolveMember returns only those
     if (member.session.status === "awaiting_staff" && !previous.rows[0]) return { ok: false, reason: "already_waiting" };
     if (member.session.status === "open" && !previous.rows[0]) return { ok: false, reason: "table_open" };
 
@@ -125,9 +124,12 @@ export async function sendFirstOrder(input: {
     }
     if (bad.length > 0) return { ok: false, reason: "bad_lines", badLines: bad };
 
+    // Quoted at the rates of the group's own bill (groupBill): a group whose first order is not accepted has none yet, so
+    // the restaurant's. Never "the table's unpaid bill", which may be another group's (plan next-party 6.1).
+    const bill = await groupBill(db, member.session);
     const moved = await quoteChange(db, {
       businessId: member.session.businessId,
-      tableId: member.session.tableId,
+      orderId: bill === "unknown" ? null : bill,
       rows: input.rows.map((r) => byId.get(r.id)!),
       reviewed: input.rows as ReviewedRow[],
       reviewedRates: input.rates,
@@ -178,28 +180,46 @@ export type FirstOrderCard = {
   expires_at: string;
   lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number }>;
   total: number;
-  // an unpaid tab already on this table: Accept needs the owner's choice to continue it
+  /**
+   * The unpaid bills already at this table, oldest first (plan next-party 6.1, 6.3). Accept over one needs the owner's
+   * choice, and the answer names the bill it is about (`orderId`), so it can never land on another one. One bill at most
+   * until migration 042 (PR 5); the list is ready for more.
+   */
+  unpaid_bills: UnpaidBill[];
+  /** The oldest unpaid bill's total, or null. Kept for an owner screen of the previous build; read `unpaid_bills`. */
   unpaid_tab_total: number | null;
-  // What Accept costs if the owner continues that tab: its dishes are billed at the TAB's own rates, which
-  // can differ from `total` (the restaurant's current rates, what a fresh order or a write-off would use).
-  // Null when there is no unpaid tab. The total the owner sends back with Accept is the one for their choice.
+  /** What Accept costs if added to the oldest bill, or null. Kept like `unpaid_tab_total`. */
   total_if_continued: number | null;
+};
+
+export type UnpaidBill = {
+  order_id: string;
+  /** When its first dish was placed. */
+  since: string | null;
+  total: number;
+  // What Accept costs if the owner adds this order to that bill: the dishes are billed at the BILL's own rates, which
+  // can differ from the card's `total` (the restaurant's current rates, what a new bill or a write-off would use).
+  total_if_continued: number;
 };
 
 export async function listFirstOrderCards(businessId: string): Promise<FirstOrderCard[]> {
   const requests = await pool.query<{
     request_id: string; table_id: string; table_number: string; asked_at: string; expires_at: string;
-    submission_id: string; unpaid_tab_total: number | null; gst_rate: number; service_charge_rate: number;
-    tab_gst_rate: number | null; tab_service_charge_rate: number | null;
+    submission_id: string; gst_rate: number; service_charge_rate: number;
+    bills: Array<{ order_id: string; since: string | null; total: number; gst_rate: number; service_charge_rate: number }>;
   }>(
+    // Every unpaid bill at the table the group is at now, as one list. Scalar subqueries "the table's bill" would make
+    // Postgres fail, and the whole board with it, the moment a table holds two (plan next-party 6.1).
     `SELECT r.id AS request_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
             r.created_at AS asked_at, r.expires_at, r.submission_id,
-            (SELECT o.total FROM public.orders o
-              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS unpaid_tab_total,
-            (SELECT o.gst_rate FROM public.orders o
-              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS tab_gst_rate,
-            (SELECT o.service_charge_rate FROM public.orders o
-              WHERE o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending') AS tab_service_charge_rate,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object(
+                      'order_id', o.id, 'since', f.since, 'total', o.total,
+                      'gst_rate', o.gst_rate, 'service_charge_rate', o.service_charge_rate)
+                    ORDER BY f.since NULLS LAST, o.id), '[]'::jsonb)
+               FROM public.orders o
+               LEFT JOIN LATERAL (SELECT min(i.placed_at) AS since FROM public.order_items i
+                                   WHERE i.order_id = o.id AND i.business_id = o.business_id) f ON true
+              WHERE o.business_id = r.business_id AND o.table_id = s.table_id AND o.payment_status = 'pending') AS bills,
             bi.gst_rate, bi.service_charge_rate
        FROM public.table_access_requests r
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status = 'awaiting_staff'
@@ -222,6 +242,12 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
       [r.submission_id],
     );
     const subtotal = lines.rows.reduce((sum, l) => sum + Number(l.unit_price) * l.quantity, 0);
+    const bills: UnpaidBill[] = (r.bills ?? []).map((b) => ({
+      order_id: b.order_id,
+      since: b.since,
+      total: Number(b.total),
+      total_if_continued: totalWithCharges(subtotal, Number(b.gst_rate ?? r.gst_rate), Number(b.service_charge_rate ?? r.service_charge_rate)),
+    }));
     cards.push({
       request_id: r.request_id,
       kind: "first_order",
@@ -231,11 +257,9 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
       expires_at: r.expires_at,
       lines: lines.rows.map((l) => ({ ...l, unit_price: Number(l.unit_price) })),
       total: totalWithCharges(subtotal, r.gst_rate, r.service_charge_rate),
-      unpaid_tab_total: r.unpaid_tab_total === null ? null : Number(r.unpaid_tab_total),
-      total_if_continued:
-        r.unpaid_tab_total === null
-          ? null
-          : totalWithCharges(subtotal, Number(r.tab_gst_rate ?? r.gst_rate), Number(r.tab_service_charge_rate ?? r.service_charge_rate)),
+      unpaid_bills: bills,
+      unpaid_tab_total: bills[0]?.total ?? null,
+      total_if_continued: bills[0]?.total_if_continued ?? null,
     });
   }
   return cards;
@@ -251,7 +275,7 @@ export type DecideFirstOrderResult =
   | { ok: true; decision: FirstOrderDecision; orderId?: string }
   | {
       ok: false;
-      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "unpaid_tab" | "dishes_unavailable" | "undo_over" | "order_conflict" | "price_changed" | "busy";
+      reason: "not_found" | "already_answered" | "expired" | "session_closed" | "withdrawn" | "unpaid_tab" | "table_changed" | "dishes_unavailable" | "order_conflict" | "price_changed" | "busy";
       tabTotal?: number;
       newTotal?: number;
       unavailable?: string[];
@@ -268,8 +292,13 @@ export async function decideFirstOrder(
         // The total the owner saw on the card. Required: Accept refuses if the menu prices have moved
         // since, so the owner never accepts a different total than the one in front of them.
         expectedTotal: number;
-        // Accept over an unpaid tab (plan 7.4) needs the owner's choice: carry on with that tab, or write
-        // it off (it is closed as written_off, "new_party") and start this party on a fresh order.
+        // Accept over an unpaid bill needs the owner's choice, and the answer NAMES the bill (plan next-party 6.3):
+        //   continue            add this order to that bill;
+        //   write_off_then_new  write off that one bill ("new_party") and start this group on a new bill.
+        // A kind this build does not know (a later build's "new", after a rollback) is refused with nothing changed.
+        bill?: { kind: string; orderId?: string };
+        // The answer of an owner screen from before bills were named: accepted only when the table has exactly one
+        // unpaid bill, and then bound to it (6.3 rule 3). Otherwise refused with nothing changed.
         unpaidTab?: "continue" | "write_off";
       }
     | { decision: "decline" | "undo_decline" }
@@ -292,13 +321,10 @@ export async function decideFirstOrder(
 
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; table_id: string; submission_id: string | null;
-      status: string; expired: boolean; decided_at: string | null; undo_over: boolean;
+      status: string; expired: boolean;
     }>(
-      `SELECT r.id, r.session_id, r.device_id, r.table_id, r.submission_id, r.status, (r.expires_at <= now()) AS expired,
-              r.decided_at,
-              (r.decided_at IS NOT NULL AND r.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) <= now()) AS undo_over
+      `SELECT r.id, r.session_id, r.device_id, r.table_id, r.submission_id, r.status, (r.expires_at <= now()) AS expired
          FROM public.table_access_requests r
-         LEFT JOIN public.business_settings bs ON bs.business_id = r.business_id
         WHERE r.id = $1 AND r.business_id = $2 AND r.kind = 'first_order' FOR UPDATE OF r`,
       [input.requestId, input.businessId],
     );
@@ -307,24 +333,15 @@ export async function decideFirstOrder(
     const sessionId = request.session_id;
     const submissionId = request.submission_id;
 
-    if (input.decision === "undo_decline") {
-      if (request.status !== "declined") return { ok: false, reason: "already_answered" };
-      if (request.undo_over) return { ok: false, reason: "undo_over" };
-      // The window is open, so the session has not been closed: put the question back and unblock the captain.
-      await db.query(
-        `UPDATE public.table_access_requests
-            SET status = 'pending', decided_at = NULL, decided_by = NULL,
-                expires_at = greatest(expires_at, now() + interval '30 seconds')
-          WHERE id = $1`,
-        [request.id],
-      );
-      await db.query(`UPDATE public.table_session_devices SET blocked_until = NULL WHERE id = $1`, [request.device_id]);
-      await db.query(`UPDATE public.order_submissions SET status = 'held', decided_at = NULL WHERE id = $1`, [submissionId]);
-      await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "decline_undone" });
-      return { ok: true, decision: "undo_decline" };
-    }
+    // A decline now gives the group its list back at once (below), so there is nothing to take back. An owner
+    // screen of the previous build may still send this; it is told the request was already answered.
+    if (input.decision === "undo_decline") return { ok: false, reason: "already_answered" };
 
-    if (request.status === "cancelled") return { ok: false, reason: "session_closed" };
+    // Cancelled while the table is still there: the group withdrew it (its sender was removed, removeMember) in the
+    // same moment the owner answered. A closed table's requests are cancelled too, and that is still "session_closed".
+    // "withdrawn" covers EVERY first order cancelled on a live table. Today removeMember is the only path that does
+    // that; whoever adds another should check these words still fit (Dechen, #169).
+    if (request.status === "cancelled") return { ok: false, reason: locked === "gone" ? "session_closed" : "withdrawn" };
     if (request.status === "expired") return { ok: false, reason: "expired" };
     if (request.status !== "pending") return { ok: false, reason: "already_answered" };
     if (request.expired) return { ok: false, reason: "expired" };
@@ -346,11 +363,11 @@ export async function decideFirstOrder(
         [request.id, input.userId],
       );
       if (!declined.rowCount) return { ok: false, reason: "already_answered" };
-      await db.query(
-        `UPDATE public.table_session_devices SET blocked_until = now() + make_interval(hours => $2) WHERE id = $1`,
-        [request.device_id, BLOCK_HOURS],
-      );
+      // The group gets its list back and may send it again (plan next-party 3.5): the submission is rejected, its rows
+      // return to the list unlocked with their version bumped (an old Send is refused), and the session is a draft
+      // again with the same captain and members. No phone is blocked.
       await db.query(`UPDATE public.order_submissions SET status = 'rejected', decided_at = now(), decided_by = $2 WHERE id = $1`, [submissionId, input.userId]);
+      await returnFirstOrderToDraft(db, sessionId, submissionId);
       await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "first_order_declined" });
       return { ok: true, decision: "decline" };
     }
@@ -390,6 +407,34 @@ export async function decideFirstOrder(
       });
     }
     if (unavailable.length > 0) return { ok: false, reason: "dishes_unavailable", unavailable };
+    if (input.decision !== "accept") return { ok: false, reason: "already_answered" };
+
+    // Which bill (plan next-party 6.3). The unpaid bills at the table the group is at now, locked above
+    // (lockSessionOrderFirst). The answer must name one of them; it is never "the table's bill".
+    const tableNow = locked === "gone" ? request.table_id : locked.table_id;
+    type BillRow = { id: string; total: number; gst_rate: number; service_charge_rate: number };
+    const bills = (
+      await db.query<BillRow>(
+        `SELECT id, total, gst_rate, service_charge_rate FROM public.orders
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
+        [input.businessId, tableNow],
+      )
+    ).rows;
+    let choice: { kind: "new" } | { kind: "continue" | "write_off_then_new"; bill: BillRow };
+    if (input.bill !== undefined) {
+      const named = bills.find((b) => b.id === input.bill?.orderId);
+      const known = input.bill.kind === "continue" || input.bill.kind === "write_off_then_new";
+      if (!known || !named) return { ok: false, reason: "table_changed" };
+      choice = { kind: input.bill.kind as "continue" | "write_off_then_new", bill: named };
+    } else if (input.unpaidTab !== undefined) {
+      if (bills.length !== 1) return { ok: false, reason: "table_changed" };
+      choice = { kind: input.unpaidTab === "continue" ? "continue" : "write_off_then_new", bill: bills[0] };
+    } else if (bills.length > 0) {
+      // Accept over an unpaid bill without a choice: the owner is asked (the card shows the choices).
+      return { ok: false, reason: "unpaid_tab", tabTotal: Number(bills[0].total) };
+    } else {
+      choice = { kind: "new" };
+    }
 
     // The rates the lines will be billed at: the open tab's own when the owner continues it (the order bills
     // everything on it at its stored rates), the restaurant's current rates for a fresh order or after a
@@ -398,16 +443,7 @@ export async function decideFirstOrder(
     const restaurantRates = (
       await db.query<Rates>(`SELECT gst_rate, service_charge_rate FROM public.business_information WHERE id = $1`, [input.businessId])
     ).rows[0];
-    const tabRates =
-      input.decision === "accept" && input.unpaidTab === "continue"
-        ? (
-            await db.query<Rates>(
-              `SELECT gst_rate, service_charge_rate FROM public.orders
-                WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
-              [input.businessId, request.table_id],
-            )
-          ).rows[0]
-        : undefined;
+    const tabRates: Rates | undefined = choice.kind === "continue" ? choice.bill : undefined;
     const subtotal = lines.reduce((sum, l) => sum + l.unit_price * l.quantity, 0);
     const totalAt = (rates: Rates | undefined) => totalWithCharges(subtotal, Number(rates?.gst_rate ?? 0), Number(rates?.service_charge_rate ?? 0));
     const newTotal = totalAt(tabRates ?? restaurantRates); // what will be billed
@@ -416,31 +452,34 @@ export async function decideFirstOrder(
     // (total_if_continued on the card) and, for callers that send the card's main total, the total at the
     // restaurant's rates, but only if that is not LESS than what will be billed: the owner is never asked
     // to approve a smaller number than the one the customer is charged.
-    if (input.decision !== "accept") return { ok: false, reason: "price_changed", newTotal };
     const confirmed =
       close(newTotal, input.expectedTotal) ||
       (tabRates !== undefined && close(totalAt(restaurantRates), input.expectedTotal) && newTotal <= totalAt(restaurantRates) + 0.005);
     if (!confirmed) return { ok: false, reason: "price_changed", newTotal };
 
-    if (input.unpaidTab === "write_off") {
+    if (choice.kind === "write_off_then_new") {
       await db.query(
-        `UPDATE public.orders
+        // ONLY the bill the answer named (6.3 rule 2), never every bill at the table. What it held is kept on the bill
+        // (migration 039): the amount and the dishes. No reason is asked on this card.
+        `UPDATE public.orders o
             SET payment_status = 'written_off', written_off_at = now(), written_off_by = $3,
-                write_off_reason = 'new_party', updated_at = now()
-          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
-        [input.businessId, request.table_id, input.userId],
+                write_off_reason = 'new_party', written_off_amount = o.total, write_off_dishes = ${BILL_DISHES_SQL},
+                updated_at = now()
+          WHERE o.id = $4 AND o.business_id = $1 AND o.table_id = $2 AND o.payment_status = 'pending'`,
+        [input.businessId, tableNow, input.userId, choice.bill.id],
       );
     }
     const placed = await placeAcceptedCustomerLines(db, {
       businessId: input.businessId,
-      tableId: request.table_id,
+      tableId: tableNow,
       submissionId,
       decidedBy: input.userId,
       lines,
-      continueExistingTab: input.unpaidTab === "continue",
+      billId: choice.kind === "continue" ? choice.bill.id : null,
     });
     if (!placed.ok) {
       if (placed.code === "unpaid_tab") return { ok: false, reason: "unpaid_tab", tabTotal: placed.tabTotal };
+      if (placed.code === "bill_gone") return { ok: false, reason: "table_changed" };
       return { ok: false, reason: "order_conflict" };
     }
 

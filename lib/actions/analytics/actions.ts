@@ -20,6 +20,11 @@ import {
   revenueBucketKey,
 } from "@/lib/utils/analytics-dates";
 import { APP_TIME_ZONE } from "@/lib/utils/timezone";
+import {
+  countCombinations,
+  DEFAULT_COMBINATION_SIZE,
+  type CombinationSize,
+} from "@/lib/analytics/combinations";
 import { readMenuDishes } from "@/lib/analytics/dish-catalog";
 import { DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
 
@@ -435,8 +440,8 @@ export async function getPeakHoursAnalytics(
         const supabase = supabaseAdmin;
     const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
 
-    // Aggregate by hour of creation in Postgres (see migrations/20260421_peak_hours_rpc.sql).
-    // The hour is bucketed in the restaurant's time zone, not the server's (Vercel runs in UTC).
+    // Aggregate by hour of creation in Postgres (db/local/041_peak_hours_real_orders.sql): real orders only, no practice
+    // or empty ones. The hour is bucketed in the restaurant's time zone, not the server's.
     const { data: rows, error: rpcError } = await supabase.rpc("get_peak_hours", {
       p_business_id: businessId,
       p_start: startDate.toISOString(),
@@ -446,12 +451,12 @@ export async function getPeakHoursAnalytics(
 
     if (rpcError) throw rpcError;
 
+    // The function also returns a revenue column for the previous app version; nothing here shows it.
     const analytics: PeakHoursAnalytics[] = (
-      (rows ?? []) as Array<{ hour: number; order_count: number; revenue: number }>
+      (rows ?? []) as Array<{ hour: number; order_count: number }>
     ).map((row) => ({
       hour: Number(row.hour),
       order_count: Number(row.order_count),
-      revenue: Number(row.revenue),
     }));
 
             return { success: true, analytics };
@@ -480,6 +485,7 @@ export async function getPeakHoursAnalytics(
 export async function getItemCombinations(
   timeRange: AnalyticsTimeRange,
   limit?: number,
+  size: CombinationSize = DEFAULT_COMBINATION_SIZE,
 ): Promise<{
   success: boolean;
   combinations?: ItemCombinationAnalytics[];
@@ -489,89 +495,15 @@ export async function getItemCombinations(
     const businessId = await getCurrentUserBusinessId();
     if (!businessId) return { success: false, error: "Business not found" };
 
+    const limitValue = limit || 10;
     const getCachedStats = unstable_cache(
       async () => {
-    const ordersList = await fetchCompletedOrders(businessId, timeRange);
-
-    if (ordersList.length === 0) {
-      return { success: true, combinations: [] };
-    }
-
-    // Create a map to track item combinations
-    // Key: "item1_id:item2_id" (sorted to avoid duplicates)
-    const combinationMap = new Map<
-      string,
-      {
-        item1_id: string;
-        item1_name: string;
-        item2_id: string;
-        item2_name: string;
-        count: number;
-        revenue: number;
-      }
-    >();
-
-    // Analyze each order for item combinations
-    ordersList.forEach((order) => {
-      const items = order.items;
-
-      // For each pair of items in the order
-      for (let i = 0; i < items.length; i++) {
-        for (let j = i + 1; j < items.length; j++) {
-          const item1 = items[i];
-          const item2 = items[j];
-
-          // Create a consistent key (alphabetically sorted by ID)
-          const [first, second] =
-            item1.menu_item_id < item2.menu_item_id
-              ? [item1, item2]
-              : [item2, item1];
-
-          const key = `${first.menu_item_id}:${second.menu_item_id}`;
-
-          const existing = combinationMap.get(key) || {
-            item1_id: first.menu_item_id,
-            item1_name: first.item_name,
-            item2_id: second.menu_item_id,
-            item2_name: second.item_name,
-            count: 0,
-            revenue: 0,
-          };
-
-          combinationMap.set(key, {
-            ...existing,
-            count: existing.count + 1,
-            revenue: existing.revenue + Number(order.total),
-          });
-        }
-      }
-    });
-
-    // Convert to array and calculate percentages
-    const combinations: ItemCombinationAnalytics[] = Array.from(
-      combinationMap.entries(),
-    ).map(([, data]) => ({
-      item1_id: data.item1_id,
-      item1_name: data.item1_name,
-      item2_id: data.item2_id,
-      item2_name: data.item2_name,
-      combination_count: data.count,
-      percentage: (data.count / ordersList.length) * 100,
-      total_revenue: data.revenue,
-    }));
-
-    // Sort by combination count (most frequent first)
-    const sortedCombinations = combinations.sort(
-      (a, b) => b.combination_count - a.combination_count,
-    );
-
-    // Apply limit
-    const limitValue = limit || 10;
-    const result = sortedCombinations.slice(0, limitValue);
-
-            return { success: true, combinations: result };
+        const ordersList = await fetchCompletedOrders(businessId, timeRange);
+        // Dishes are counted once per order and per combination: see lib/analytics/combinations.ts.
+        return { success: true, combinations: countCombinations(ordersList, size, limitValue) };
       },
-      [`item-combinations-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || 10}`],
+      // The size is part of the key: a cached list of pairs must never be shown as triples.
+      [`item-combinations-analytics-${businessId}-${JSON.stringify(timeRange)}-${limitValue}-${size}`],
       { revalidate: 300, tags: [`item-combinations-analytics-${businessId}`] }
     );
 

@@ -45,7 +45,10 @@ export interface TableWithOrder {
   qr_code_url?: string;
   created_at: string;
   updated_at: string;
+  /** The oldest unpaid bill at the table (kept for the screens of this build; PR 4 shows every bill). */
   active_order?: Order | null;
+  /** Every unpaid bill at the table, oldest first (plan next-party 6.1). One today; two once PR 5 seats a next group. */
+  active_orders?: Order[];
 }
 
 // DTOs for API requests
@@ -188,6 +191,37 @@ export interface Payment {
   order?: { total: number };
 }
 
+/** Portions on a bill by where they were when it was written off (orders.write_off_dishes). */
+export interface WriteOffDishes {
+  waiting: number;
+  preparing: number;
+  ready: number;
+  served: number;
+}
+
+/** A bill written off as a loss, as the Transactions page lists it (never revenue). */
+export interface WriteOffRecord {
+  /** The bill (orders.id). */
+  id: string;
+  written_off_at: string;
+  /** When the bill was started, to tell two bills of one table apart ("Table 1 · since 3:30 pm"). */
+  bill_started_at: string;
+  table_number: string | null;
+  /** What was not received: the bill's total when it was written off. */
+  amount: number;
+  /** owner: the owner wrote it off; new_party: written off to seat a new group on a first order; empty: a reset recorded by an older version. */
+  reason: "owner" | "new_party" | "empty";
+  note: string | null;
+  dishes: WriteOffDishes | null;
+  /** "Owner", a staff username, or null when nobody is recorded. */
+  written_off_by: string | null;
+}
+
+/** One row of the Transactions page: a payment, or a write-off. */
+export type TransactionEntry =
+  | { kind: "payment"; payment: Payment }
+  | { kind: "written_off"; writeOff: WriteOffRecord };
+
 export interface ReceiptLineItem {
   line_id?: string;
   item_name: string;
@@ -262,18 +296,14 @@ export interface MenuItemAnalytics {
 
 export interface PeakHoursAnalytics {
   hour: number; // 0-23
-  order_count: number;
-  revenue: number;
+  order_count: number; // orders placed in that hour: real orders, no practice or empty ones
 }
 
 export interface ItemCombinationAnalytics {
-  item1_id: string;
-  item1_name: string;
-  item2_id: string;
-  item2_name: string;
-  combination_count: number; // How many times ordered together
-  percentage: number; // Percentage of orders containing both items
-  total_revenue: number; // Revenue from orders containing both items
+  key: string; // the dish ids, sorted and joined: the same combination always has the same key
+  items: Array<{ id: string; name: string }>; // 2 or 3 different dishes
+  combination_count: number; // Orders that held every dish of the combination (once per order)
+  percentage: number; // Percentage of all paid orders in the period that held the combination
 }
 
 export interface AnalyticsTimeRange {

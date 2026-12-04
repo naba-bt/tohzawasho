@@ -1,4 +1,5 @@
-// The owner's "Cancel and write off unpaid bill" (the old Reset): what it asks for and how it describes the bill.
+// The owner's "Cancel order" on Requests (once "Cancel and write off unpaid bill", the old Reset) and "Write off this
+// bill" on Orders -> Tables: what they ask for and how they describe the bill.
 // Kept apart from the screen and the action so both use the same rules and they can be tested without a browser.
 
 export const WRITE_OFF_NOTE_MIN = 3;
