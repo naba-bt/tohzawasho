@@ -535,7 +535,8 @@ export default function TableRequests({
                   </Primary>
                 )}
                 {s.status === "settling" && <p className="min-w-0 flex-1 text-sm text-gray-500">Paying at the counter. Ends when the bill is paid.</p>}
-                <DropdownMenu>
+                {/* modal={false}: a dialog opened from a menu item must not leave the page unclickable (pointer-events: none on the body) */}
+                <DropdownMenu modal={false}>
                   <DropdownMenuTrigger
                     aria-label={`More for Table ${s.table_number}`}
                     disabled={busy === s.session_id}
