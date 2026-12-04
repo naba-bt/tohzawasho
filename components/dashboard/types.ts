@@ -1,7 +1,7 @@
 import type { CombinationSize } from "@/lib/analytics/combinations";
 import type {
+  DashboardMenuItems,
   ItemCombinationAnalytics,
-  MenuItemAnalytics,
   PeakHoursAnalytics,
   RevenueAnalytics,
 } from "@/lib/types/order";
@@ -19,10 +19,7 @@ export type LoadedAnalytics = {
   period: TimePeriod;
   range: DateRange | null;
   revenue: RevenueAnalytics;
-  menuItems: {
-    best_sellers: MenuItemAnalytics[];
-    worst_sellers: MenuItemAnalytics[];
-  };
+  menuItems: DashboardMenuItems;
   peakHours: PeakHoursAnalytics[];
   combinations: ItemCombinationAnalytics[];
   /** How many dishes each combination holds: the size this response was loaded for. */
