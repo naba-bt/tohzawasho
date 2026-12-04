@@ -8,12 +8,19 @@ import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
-import { Palette, Plus, Search, X, QrCode } from "lucide-react";
+import { Download, Info, Palette, Plus, Search, X, QrCode } from "lucide-react";
+import { TableFormDialog } from "@/components/table/TableFormDialog";
+import { DownloadQrDialog } from "@/components/table/DownloadQrDialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TablesError } from "@/components/ui/dashboard-error";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { TablesSkeleton } from "@/components/table/tables-skeleton";
 import { QrCardEditor } from "@/components/qr-card/qr-card-editor";
+
+// Header buttons: touch-sized on a phone, the same 36px as the info button on a desktop.
+const HEADER_BUTTON = "h-11 py-0 md:h-9";
 
 // Search only helps once the list is long enough to need it.
 const SEARCH_FROM = 9;
@@ -38,9 +45,10 @@ export default function TablesClient({
   const [isLoading, setIsLoading] = useState(initialTables === null);
   const [error, setError] = useState<string | null>(null);
   const [showNewTable, setShowNewTable] = useState(false);
+  const [editingTable, setEditingTable] = useState<RestaurantTable | null>(null);
   const [showQrEditor, setShowQrEditor] = useState(false);
+  const [showDownload, setShowDownload] = useState(false);
   const [query, setQuery] = useState("");
-  const newTableRef = useRef<HTMLDivElement>(null);
   // table id -> the pending bill total (occupied) or null (free). Empty until it has loaded, and left
   // empty if it cannot load: the cards then simply show no status.
   const [occupancy, setOccupancy] = useState<Record<string, number | null>>({});
@@ -105,15 +113,6 @@ export default function TablesClient({
     setShowNewTable(true);
   };
 
-  useEffect(() => {
-    if (showNewTable && newTableRef.current) {
-      newTableRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
-  }, [showNewTable]);
-
   const handleDeleteTable = (id: string) => {
     setTables((prevTables) => prevTables.filter((table) => table.id !== id));
   };
@@ -165,17 +164,60 @@ export default function TablesClient({
         count={tables.length > 0 ? tables.length : undefined}
         actions={
           <>
+            {tables.length > 0 ? (
+              <Popover>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-muted-foreground hover:bg-transparent hover:text-primary-ink data-[state=open]:text-primary-ink"
+                        aria-label="How QR cards work"
+                      >
+                        <Info className="size-5" />
+                      </Button>
+                    </PopoverTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent>How QR cards work</TooltipContent>
+                </Tooltip>
+                <PopoverContent align="start" sideOffset={6} className="w-80 p-4">
+                  <p className="mb-3 text-sm font-semibold">How QR cards work</p>
+                  <ol className="space-y-2.5 text-sm text-muted-foreground">
+                    {[
+                      "Choose QR card on a table to open its card",
+                      "Download the card, or pick several and download them together",
+                      "Print it and place it on that table",
+                      "Guests scan it to see your menu and order",
+                    ].map((step, i) => (
+                      <li key={step} className="flex items-start gap-3">
+                        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary-ink">
+                          {i + 1}
+                        </span>
+                        <span className="pt-0.5">{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </PopoverContent>
+              </Popover>
+            ) : null}
             {canCustomizeQrCard ? (
-              <Button variant="outline" onClick={() => setShowQrEditor(true)}>
+              <Button variant="outline" className={HEADER_BUTTON} onClick={() => setShowQrEditor(true)}>
                 <Palette className="h-4 w-4" />
                 Customize QR card
               </Button>
             ) : null}
             {tables.length > 0 ? (
+              <Button variant="outline" className={HEADER_BUTTON} onClick={() => setShowDownload(true)}>
+                <Download className="h-4 w-4" />
+                Download QR cards
+              </Button>
+            ) : null}
+            {tables.length > 0 ? (
               <Button
                 variant="default"
+                className={HEADER_BUTTON}
                 onClick={handleAddTable}
-                disabled={showNewTable}
               >
                 <Plus className="h-4 w-4" />
                 Add table
@@ -185,8 +227,7 @@ export default function TablesClient({
         }
       />
 
-      {/* From 1280px the tables take the page and the QR card steps sit in a column on the right. */}
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_18rem] xl:items-start">
+      <div>
         <div className="min-w-0 space-y-6">
           {/* Search, once there are enough tables to need it */}
           {showSearch && (
@@ -213,13 +254,6 @@ export default function TablesClient({
             </div>
           )}
 
-          {/* New table: right under the header, where you can see it, not below a long list */}
-          {showNewTable && (
-            <div ref={newTableRef} className="max-w-md">
-              <TableCard isNew onUpdate={handleTableUpdate} />
-            </div>
-          )}
-
           {/* Tables */}
           {groups.map((group) => (
             <section key={group.name || "tables"} className="space-y-2.5">
@@ -231,13 +265,14 @@ export default function TablesClient({
                   </span>
                 </h2>
               )}
-              <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(12.5rem,1fr))]">
+              <div className="grid grid-cols-1 gap-3 min-[480px]:grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]">
                 {group.items.map((table) => (
                   <TableCard
                     key={table.id}
                     table={table}
                     occupiedTotal={occupancy[table.id]}
                     onDelete={handleDeleteTable}
+                    onEdit={setEditingTable}
                     onUpdate={handleTableUpdate}
                   />
                 ))}
@@ -270,27 +305,20 @@ export default function TablesClient({
             </div>
           )}
         </div>
-          {/* Instructions: open for a new restaurant, tucked away once there are many tables */}
-          {tables.length > 0 && (
-            <details
-              className="group rounded-lg bg-muted/50 px-4 py-2 xl:sticky xl:top-4"
-              open={tables.length < SEARCH_FROM}
-            >
-              <summary className="flex min-h-11 cursor-pointer list-none items-center font-semibold">
-                How QR cards work
-                <span className="ml-2 text-xs font-normal text-muted-foreground group-open:hidden">
-                  (show)
-                </span>
-              </summary>
-              <ul className="mt-2 space-y-1 text-sm text-muted-foreground">
-                <li>1. Choose QR card on a table to open its card</li>
-                <li>2. Download the card</li>
-                <li>3. Print it and place it on that table</li>
-                <li>4. Guests scan it to see your menu and order</li>
-              </ul>
-            </details>
-          )}
       </div>
+
+      <TableFormDialog
+        open={showNewTable || editingTable !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setShowNewTable(false);
+            setEditingTable(null);
+          }
+        }}
+        table={editingTable}
+        onSaved={handleTableUpdate}
+      />
+      <DownloadQrDialog tables={tables} open={showDownload} onOpenChange={setShowDownload} />
       {canCustomizeQrCard ? <QrCardEditor open={showQrEditor} onOpenChange={setShowQrEditor} /> : null}
     </PageShell>
   );
