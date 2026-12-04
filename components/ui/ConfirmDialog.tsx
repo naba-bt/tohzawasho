@@ -17,8 +17,6 @@ interface ConfirmDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
-  /** For a notice with nothing to confirm: only the close button is shown. */
-  hideConfirm?: boolean;
   isPending?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -33,16 +31,12 @@ export function ConfirmDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   destructive = false,
-  hideConfirm = false,
   isPending = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => !next && !isPending && onCancel()}
-    >
+    <Dialog open={open} onOpenChange={(next) => !next && !isPending && onCancel()}>
       <DialogContent hideClose className="max-w-sm gap-5 rounded-xl p-6">
         <DialogHeader className="space-y-2 text-left">
           <DialogTitle className="text-base font-semibold">{title}</DialogTitle>
@@ -53,24 +47,17 @@ export function ConfirmDialog({
           )}
         </DialogHeader>
         <DialogFooter className="flex-row gap-3 sm:space-x-0">
-          <Button
-            variant="outline"
-            className="flex-1"
-            onClick={onCancel}
-            disabled={isPending}
-          >
+          <Button variant="outline" className="flex-1" onClick={onCancel} disabled={isPending}>
             {cancelLabel}
           </Button>
-          {!hideConfirm && (
-            <Button
-              variant={destructive ? "destructive" : "default"}
-              className="flex-1"
-              onClick={onConfirm}
-              disabled={isPending}
-            >
-              {isPending ? "Please wait..." : confirmLabel}
-            </Button>
-          )}
+          <Button
+            variant={destructive ? "destructive" : "default"}
+            className="flex-1"
+            onClick={onConfirm}
+            disabled={isPending}
+          >
+            {isPending ? "Please wait..." : confirmLabel}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
