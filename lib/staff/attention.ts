@@ -38,7 +38,7 @@ export type AttentionItem = {
   by?: string | null;
 };
 
-export type AttentionRole = "restaurant-owner" | "waiter" | "kitchen" | "bar";
+export type AttentionRole = "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar";
 
 /** A request needs an answer and stays until it is answered; a new order only needs to be seen. */
 export const isRequest = (kind: AttentionKind) => kind !== "new_order";
@@ -87,7 +87,7 @@ async function calls(businessId: string, userId: string): Promise<AttentionItem[
 export async function readAttention(who: { businessId: string; userId: string; role: AttentionRole }): Promise<AttentionItem[]> {
   if (who.role === "kitchen" || who.role === "bar") return [];
   const [requests, tableCalls, orders] = await Promise.all([
-    who.role === "restaurant-owner" ? ownerRequests(who.businessId) : Promise.resolve([]),
+    who.role === "restaurant-owner" || who.role === "restaurant-admin" ? ownerRequests(who.businessId) : Promise.resolve([]),
     calls(who.businessId, who.userId),
     newOrders(who.businessId, who.userId),
   ]);

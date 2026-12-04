@@ -18,7 +18,7 @@ import { OPEN_REQUESTS_EVENT } from "@/components/staff/StaffAlerts";
 import { CallsStrip } from "@/components/staff/CallsStrip";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
-import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isManagerRole, isStationRole } from "@/lib/types/order";
 import {
   playItemReadySound,
   playNewOrderSound,
@@ -497,7 +497,7 @@ export default function OrderClient({
       }
 
       // Detect: any individual item that just became ready
-      if (existingOrder && (role === "waiter" || role === "restaurant-owner")) {
+      if (existingOrder && (role === "waiter" || isManagerRole(role))) {
         const oldByLineId = new Map(
           existingOrder.items
             .filter((i) => !!i.line_id)
@@ -721,7 +721,7 @@ export default function OrderClient({
               } table${tables.length !== 1 ? "s" : ""} occupied`
         }
         actions={
-          role === "restaurant-owner" && !activePanel && requests.visible ? (
+          isManagerRole(role) && !activePanel && requests.visible ? (
           <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
             {(
               [
@@ -753,7 +753,7 @@ export default function OrderClient({
         }
       />
 
-      {role === "restaurant-owner" && (
+      {isManagerRole(role) && (
         <TableRequests
           businessId={businessId}
           active={!activePanel && view === "requests"}
@@ -770,7 +770,7 @@ export default function OrderClient({
       {/* Content */}
       <div
         className={`${activePanel ? "max-w-5xl" : ""} ${
-          role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
+          isManagerRole(role) && !activePanel && view !== "tables" ? "hidden" : ""
         }`}
       >
         {activePanel && !isStationRole(role) ? (
@@ -778,7 +778,7 @@ export default function OrderClient({
             tableId={activePanel.tableId}
             tableNumber={activePanel.tableNumber}
             existingOrder={activePanel.existingOrder}
-            canEditMenu={role === "restaurant-owner"}
+            canEditMenu={isManagerRole(role)}
             onBack={() => setActivePanel(null)}
             onOrderPlaced={handleOrderPlaced}
             onOrderSubmitting={handleOrderSubmitting}

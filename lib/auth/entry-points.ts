@@ -124,11 +124,11 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/user/actions.ts#getSidebarData`]: X("self", "reads the signed-in user's own role and business for the menu"),
 
   // --- push ---
-  [`${A}/push/actions.ts#getPushConfig`]: L("push:receive", "requireRole(PUSH_ROLES)"),
-  [`${A}/push/actions.ts#isPushSubscribed`]: L("push:receive", "requireRole(PUSH_ROLES)"),
-  [`${A}/push/actions.ts#savePushSubscription`]: L("push:receive", "requireRole(PUSH_ROLES)"),
-  [`${A}/push/actions.ts#removePushSubscription`]: L("push:receive", "requireRole(PUSH_ROLES)"),
-  [`${A}/push/actions.ts#sendPushTest`]: L("push:receive", "requireRole(PUSH_ROLES)"),
+  [`${A}/push/actions.ts#getPushConfig`]: P("push:receive"),
+  [`${A}/push/actions.ts#isPushSubscribed`]: P("push:receive"),
+  [`${A}/push/actions.ts#savePushSubscription`]: P("push:receive"),
+  [`${A}/push/actions.ts#removePushSubscription`]: P("push:receive"),
+  [`${A}/push/actions.ts#sendPushTest`]: P("push:receive"),
 
   // --- qr card ---
   [`${A}/qr-card/actions.ts#getQrCardEditorData`]: P("qr-card:edit"),
@@ -158,11 +158,11 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/settings/actions.ts#setOrderingPaused`]: P("settings:manage"),
 
   // --- stations ---
-  [`${A}/station/actions.ts#getStationQueue`]: L("station:view", "requireRole(STATION_SCREEN_ROLES) in stationCaller"),
-  [`${A}/station/actions.ts#advanceLines`]: L("station:advance", "requireRole(STATION_SCREEN_ROLES) in stationCaller"),
-  [`${A}/station/actions.ts#undoLines`]: L("station:advance", "requireRole(STATION_SCREEN_ROLES) in stationCaller"),
-  [`${A}/station/actions.ts#serveTable`]: L("order:serve", "requireRole(OWNER_OR_WAITER)"),
-  [`${A}/station/actions.ts#undoServe`]: L("order:serve", "requireRole(OWNER_OR_WAITER)"),
+  [`${A}/station/actions.ts#getStationQueue`]: P("station:view"),
+  [`${A}/station/actions.ts#advanceLines`]: P("station:advance"),
+  [`${A}/station/actions.ts#undoLines`]: P("station:advance"),
+  [`${A}/station/actions.ts#serveTable`]: P("order:serve"),
+  [`${A}/station/actions.ts#undoServe`]: P("order:serve"),
 
   // --- tables and QR codes ---
   [`${A}/table/actions.ts#getTables`]: P("table:manage"),
@@ -252,11 +252,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/order/[orderId]/route.ts#PATCH"]: D(`${A}/order/actions.ts#updateOrder`, "updateOrder"),
   ["app/api/order/create/route.ts#POST"]: D(`${A}/order/actions.ts#createOrder`, "createOrder"),
   ["app/api/order/update-item-status/route.ts#PATCH"]: D(`${A}/order/actions.ts#updateItemStatus`, "updateItemStatus"),
-  ["app/api/orders/stream/route.ts#GET"]: L(
-    "order:view",
-    "session cookie, business from the profile; any role with a business receives the full order JSON of every change, kitchen and bar included (to be reviewed: what they may see)",
-  ),
-  ["app/api/staff/attention/route.ts#GET"]: L("order:view", "requireRole(STAFF): owner, waiter, kitchen and bar"),
+  ["app/api/orders/stream/route.ts#GET"]: P("order:view"), // kitchen and bar still receive the full order JSON of every change (to be reviewed: what they may see)
+  ["app/api/staff/attention/route.ts#GET"]: P("order:view"),
   ["app/api/staff/order-page/route.ts#GET"]: D(`${A}/order/actions.ts#getOrderPageBootstrap`, "getOrderPageBootstrap"),
   ["app/api/staff/session-board/route.ts#GET"]: D(`${A}/session/actions.ts#getSessionBoard`, "getSessionBoard"),
   ["app/api/staff/station-queue/route.ts#GET"]: D(`${A}/station/actions.ts#getStationQueue`, "getStationQueue"),

@@ -41,6 +41,9 @@ vi.mock("@/lib/supabase/server", () => {
 import * as sessions from "@/lib/actions/session/actions";
 import * as orders from "@/lib/actions/order/actions";
 import * as payments from "@/lib/actions/payment/actions";
+import * as station from "@/lib/actions/station/actions";
+import * as push from "@/lib/actions/push/actions";
+import { GET as readAttentionRoute } from "@/app/api/staff/attention/route";
 import { can, ROLES, type Permission } from "@/lib/auth/permissions";
 
 const ID = "44444444-4444-4444-8444-444444444444";
@@ -75,6 +78,14 @@ const actions: Array<{ name: string; permission: Permission; call: Call }> = [
   { name: "updatePaymentParticipant", permission: "payment:record", call: () => payments.updatePaymentParticipant(ID, "p1", {}) },
   { name: "getPaymentHistory", permission: "payment:history", call: () => payments.getPaymentHistory({}) },
   { name: "getReceiptData", permission: "receipt:view", call: () => payments.getReceiptData(ID) },
+  // the station screens and serving
+  { name: "getStationQueue", permission: "station:view", call: () => station.getStationQueue("kitchen") },
+  { name: "advanceLines", permission: "station:advance", call: () => station.advanceLines({ moves: [{ orderId: ID, lineIds: [ID] }], to: "preparing", station: "kitchen" }) },
+  { name: "undoLines", permission: "station:advance", call: () => station.undoLines({ moves: [{ orderId: ID, lineIds: [ID] }], undo_of: "preparing", station: "kitchen" }) },
+  { name: "serveTable", permission: "order:serve", call: () => station.serveTable({ order_id: ID }) },
+  { name: "undoServe", permission: "order:serve", call: () => station.undoServe({ order_id: ID, line_ids: [ID] }) },
+  // notifications
+  { name: "isPushSubscribed", permission: "push:receive", call: () => push.isPushSubscribed("https://example.test/endpoint").catch(() => null) }, // it has no catch of its own
 ];
 
 const errorOf = (r: Awaited<ReturnType<Call>>) => (r && typeof r === "object" ? r.error : undefined);
@@ -138,5 +149,45 @@ describe("the split between taking an order and taking payment", () => {
       expect(can(role, "order:view")).toBe(true);
       expect(["order:create", "order:edit", "receipt:view", "payment:record"].some((p) => can(role, p as Permission))).toBe(false);
     }
+  });
+});
+
+describe("getPushConfig (push:receive)", () => {
+  it("answers every restaurant role and refuses everyone else", async () => {
+    for (const role of ROLES) {
+      asRole(role);
+      expect((await push.getPushConfig()).success).toBe(can(role, "push:receive"));
+    }
+    asRole(null);
+    expect((await push.getPushConfig()).success).toBe(false);
+  });
+});
+
+describe("the staff attention feed (order:view)", () => {
+  it("refuses nobody signed in and every role without the permission with 403", async () => {
+    for (const role of [null, ...ROLES.filter((r) => !can(r, "order:view"))]) {
+      asRole(role);
+      expect((await readAttentionRoute()).status).toBe(403);
+    }
+    expect(state.reached).toBe(0);
+  });
+
+  it("reads the restaurant's feed for the owner, a restaurant admin and a waiter", async () => {
+    for (const role of ["restaurant-owner", "restaurant-admin", "waiter"]) {
+      state.reached = 0;
+      asRole(role);
+      await readAttentionRoute();
+      expect(state.reached, role).toBeGreaterThan(0);
+    }
+  });
+
+  it("gives kitchen and bar an empty feed without reading anything", async () => {
+    for (const role of ["kitchen", "bar"]) {
+      asRole(role);
+      const response = await readAttentionRoute();
+      expect(response.status).toBe(200);
+      expect((await response.json()).items).toEqual([]);
+    }
+    expect(state.reached).toBe(0);
   });
 });

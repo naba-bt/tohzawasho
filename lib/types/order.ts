@@ -94,7 +94,13 @@ export interface MenuSearchResult {
 }
 
 // Role scope for the order page — derived from UserProfile.role
-export type OrderRole = "restaurant-owner" | "waiter" | "kitchen" | "bar";
+export type OrderRole = "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar";
+
+// The roles that run the restaurant from the order page: the owner and a restaurant admin see prices and totals,
+// take payment, write off a bill and edit the menu. The server decides the same thing with the permission map.
+export function isManagerRole(role: string | null | undefined): role is "restaurant-owner" | "restaurant-admin" {
+  return role === "restaurant-owner" || role === "restaurant-admin";
+}
 
 // Kitchen and bar staff see the preparation view: no adding orders, no payment, no bills. Until the
 // stations arrive (plan phase 4) a bar user sees the same orders as the kitchen and cannot change them.

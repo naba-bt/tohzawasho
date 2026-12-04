@@ -114,7 +114,7 @@ export async function pushOutboxRow(row: OutboxRow, deps: PushDeps = {}): Promis
   const { rows } = await pool.query<SubscriptionRow>(
     `SELECT id, endpoint, p256dh, auth FROM public.push_subscriptions
       WHERE business_id = $1
-        AND (($2::boolean AND station IS NULL AND coalesce(role, 'restaurant-owner') = 'restaurant-owner')
+        AND (($2::boolean AND station IS NULL AND coalesce(role, 'restaurant-owner') IN ('restaurant-owner', 'restaurant-admin'))
           OR ($4::boolean AND station IS NULL AND role = 'waiter')
           OR ($3::text IS NOT NULL AND station = $3::text))`,
     [row.business_id, audience.owner, audience.station, audience.waiters === true],
@@ -145,7 +145,7 @@ export async function saveSubscription(input: {
   businessId: string;
   station: "kitchen" | "bar" | null;
   /** Who the device belongs to (037). Optional only for callers written before it. */
-  role?: "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role?: "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar";
   subscription: PushTarget;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   const { endpoint, keys } = input.subscription;

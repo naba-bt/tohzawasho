@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { AlertCircle, Edit, CheckCircle, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
-import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
+import { Order, OrderRole, ItemStatus, isManagerRole, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
 import { serveTable, undoServe } from "@/lib/actions/station/actions";
@@ -52,7 +52,7 @@ export default function OrderSummary({
   const serviceChargeAmount = subtotal * (serviceChargeRate / 100);
   const total = subtotal + gstAmount + serviceChargeAmount;
 
-  const isOwner = role === "restaurant-owner";
+  const isOwner = isManagerRole(role); // the owner or a restaurant admin
   const allServed = order.items.every((i) => i.status === "served");
   // portions, like the pills in the card header
   const unservedCount = order.items.filter((i) => i.status !== "served").reduce((n, i) => n + i.quantity, 0);

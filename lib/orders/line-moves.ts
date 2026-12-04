@@ -4,20 +4,21 @@
 // check and the customer's undo time apply exactly as they always did, and an order that has moved on meanwhile
 // is skipped without stopping the rest. The moves come back so the screen can offer an Undo for exactly them.
 //
-// Kitchen and bar move their own station's lines only, the owner either.
+// Kitchen and bar move their own station's lines only; the owner and a restaurant admin either.
 
 import { randomUUID } from "node:crypto";
 import {
   advanceStationTicket,
+  type ManagerRole,
   undoStationTicket,
   type ServiceError,
   type Station,
   type StationRole,
 } from "@/lib/orders/service";
 
-type Role = "restaurant-owner" | StationRole;
+type Role = ManagerRole | StationRole;
 
-const wrongStation = (role: Role, station: Station) => role !== "restaurant-owner" && role !== station;
+const wrongStation = (role: Role, station: Station) => role !== "restaurant-owner" && role !== "restaurant-admin" && role !== station;
 
 // The lines of one order a press moved (or is asked to move).
 // `at` is the stamp the press put on that order's lines; the Undo of the press sends it back (audit F11).

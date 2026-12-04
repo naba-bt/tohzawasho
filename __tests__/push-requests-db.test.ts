@@ -106,7 +106,7 @@ suite("push for requests and the outbox worker (real database)", () => {
     return { calls, client };
   }
   // A device, saved as the app saves it; `legacy` leaves role empty, as rows saved before 037 are.
-  const device = async (name: string, station: "kitchen" | "bar" | null, role: "restaurant-owner" | "waiter" | "kitchen" | "bar" | null) => {
+  const device = async (name: string, station: "kitchen" | "bar" | null, role: "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar" | null) => {
     await db.query(
       `INSERT INTO public.push_subscriptions (user_id, business_id, endpoint, p256dh, auth, station, role)
        VALUES ($1, $2, $3, 'p256dh-key-for-test', 'auth-key-for-test', $4, $5)`,
@@ -231,6 +231,17 @@ suite("push for requests and the outbox worker (real database)", () => {
       expect(outcome).toEqual({ sent: 2, removed: 0, failed: 0 });
       expect(fake.calls.map((c) => c.endpoint).sort()).toEqual([legacy, owner].sort());
       expect(JSON.parse(fake.calls[0].payload)).toMatchObject({ title: "Table T1: First order", body: "Waiting for your answer.", urgent: true });
+    });
+
+    it("reaches a restaurant admin's devices too, the same as the owner's", async () => {
+      const owner = await device("owner", null, "restaurant-owner");
+      const admin = await device("admin", null, "restaurant-admin");
+      await device("waiter", null, "waiter");
+      await ask(await session(), "first_order");
+      const fake = fakeClient();
+      const outcome = await push.pushOutboxRow(claimedRow((await outboxRows("request"))[0]), { client: fake.client, config: CONFIG });
+      expect(outcome).toEqual({ sent: 2, removed: 0, failed: 0 });
+      expect(fake.calls.map((c) => c.endpoint).sort()).toEqual([admin, owner].sort());
     });
 
     it("never reaches another restaurant's devices", async () => {

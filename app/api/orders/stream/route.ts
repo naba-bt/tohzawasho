@@ -2,8 +2,8 @@
 // Server-sent events for live order changes. The business comes from the session, never from
 // the request, so a client can only ever receive its own business's orders.
 import { cookies } from "next/headers";
-import { queryOne } from "@/lib/db";
-import { getContextByToken, getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
+import { requirePermission } from "@/lib/auth/roles";
+import { getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import { subscribeToOrderChanges } from "@/lib/realtime/orderChanges";
 import { onRealtimeResync } from "@/lib/realtime/resync";
 import { coalesce, subscribeToSessionChanges } from "@/lib/realtime/sessionChanges";
@@ -12,27 +12,11 @@ import { subscribeToStationEvents } from "@/lib/realtime/stationEvents";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-async function resolveBusinessId(userId: string): Promise<string | null> {
-  const owned = await queryOne<{ id: string }>(
-    "SELECT id FROM business_information WHERE user_id = $1",
-    [userId],
-  );
-  if (owned) return owned.id;
-
-  const profile = await queryOne<{ employer_business_id: string | null }>(
-    "SELECT employer_business_id FROM user_profiles WHERE id = $1",
-    [userId],
-  );
-  return profile?.employer_business_id ?? null;
-}
-
 export async function GET(request: Request) {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const user = token ? await getContextByToken(token) : null;
-  if (!token || !user) return new Response("Unauthorized", { status: 401 });
-
-  const businessId = await resolveBusinessId(user.id);
-  if (!businessId) return new Response("Unauthorized", { status: 401 });
+  const access = await requirePermission("order:view");
+  if (!token || !access.ok) return new Response("Unauthorized", { status: 401 });
+  const { businessId, role } = access;
 
   const encoder = new TextEncoder();
   let cleanup = () => {};
@@ -58,8 +42,9 @@ export async function GET(request: Request) {
         () => sessionsChanged.call(),
       );
       // A station announcement: ids only, and only for the station the account works. The kitchen hears the
-      // kitchen, the bar the bar, the owner both and the restaurant-wide ones (a table's request); a waiter none.
-      const station = user.role === "kitchen" || user.role === "bar" ? user.role : user.role === "restaurant-owner" ? null : undefined;
+      // kitchen, the bar the bar, the owner and a restaurant admin both and the restaurant-wide ones (a table's request); a waiter none.
+      const station =
+        role === "kitchen" || role === "bar" ? role : role === "restaurant-owner" || role === "restaurant-admin" ? null : undefined;
       const unsubscribeStation =
         station === undefined
           ? () => {}

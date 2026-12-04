@@ -13,7 +13,7 @@ import OrderSummary from "./OrderSummary";
 import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
 import { OrderNotification } from "./OrderNotificationBanner";
-import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isManagerRole, isStationRole } from "@/lib/types/order";
 import {
   Tooltip,
   TooltipContent,
@@ -72,7 +72,7 @@ export default function TableAccordionList({
         <p className="text-sm font-medium text-foreground">No tables yet.</p>
         <p className="mt-1 text-sm">
           Orders appear here as tables order.{" "}
-          {role === "restaurant-owner" && (
+          {isManagerRole(role) && (
             <Link
               href="/owner-dashboard/tables"
               className="font-medium text-primary-ink underline underline-offset-2"

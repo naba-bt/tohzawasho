@@ -167,6 +167,21 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       expect(await statuses()).toEqual(["preparing", "pending"]);
     });
 
+    it("lets a restaurant admin work either station, the way the owner does, and a kitchen login only its own", async () => {
+      const order = await place([momo(1), beer(1)], T1);
+      const admin = { businessId: BIZ_A, role: "restaurant-admin" as const };
+      const kitchenLine = { orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") };
+      const started = await lineMoves.advanceLines({ ...admin, station: "kitchen", to: "preparing", moves: [kitchenLine] });
+      expect(started.ok && started.moves).toHaveLength(1);
+      expect(await statuses()).toEqual(["preparing", "pending"]);
+      const undone = await lineMoves.undoLineMoves({ ...admin, station: "kitchen", undoOf: "preparing", moves: started.ok ? started.moves : [] });
+      expect(undone.ok).toBe(true);
+      expect(await statuses()).toEqual(["pending", "pending"]);
+
+      const kitchen = { businessId: BIZ_A, role: "kitchen" as const };
+      expect(await lineMoves.advanceLines({ ...kitchen, station: "bar", to: "preparing", moves: [kitchenLine] })).toMatchObject({ ok: false });
+    });
+
     it("starts one dish across tables together, and then marks it ready together", async () => {
       const t1 = await place([momo(2), beer(1)], T1);
       const t2 = await place([momo(3)], T2);
