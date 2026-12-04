@@ -41,7 +41,8 @@ import {
   closeIfExpired,
   deviceByToken,
   liveSession,
-  lockAndReconcileTableOrders,
+  lockBill,
+  lockTableOrders,
   MAX_OPEN_REQUESTS_PER_TABLE,
   MAX_REQUESTS_PER_TABLE,
   TABLE_WINDOW_MINUTES,
@@ -203,7 +204,8 @@ export async function requestResume(input: {
 
     // THE session's tab (not whichever order is at the table now), brought up to date with anything the
     // previous app version wrote (locked by liveSession above)
-    const { reconciled } = await lockAndReconcileTableOrders(db, old.table_id);
+    // only that bill is brought up to date: another group's bill at the table is none of this phone's business
+    const { reconciled } = old.order_id ? await lockBill(db, old.order_id, { reconcile: true }) : { reconciled: true };
     const tab = await db.query<{ id: string }>(
       `SELECT o.id FROM public.orders o
         WHERE o.id = $1 AND o.business_id = $2 AND o.table_id = $3 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
@@ -355,7 +357,7 @@ export async function decideResume(input: {
     // (FOR NO KEY UPDATE: see startDraft. An Accept that writes off a tab and opens a fresh order holds the old
     // order and needs a KEY SHARE on this row; FOR UPDATE here made the two wait for each other.)
     await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR NO KEY UPDATE`, [tableId, input.businessId]);
-    const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
+    await lockTableOrders(db, tableId);
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; status: string; expired: boolean; payload_hash: string;
       nickname: string | null; name_notice: number | null;
@@ -386,11 +388,13 @@ export async function decideResume(input: {
       return { ok: true, decision: "decline" };
     }
 
-    if (!reconciled) return { ok: false, reason: "order_conflict" };
     // a phone's request is valid for 6 hours from the session's last activity, at the answer as well
     const resumable = await resumableSession(db, request.session_id);
     if (!resumable.ok) return { ok: false, reason: resumable.why === "not_eligible" ? "too_late" : resumable.why };
     const old = resumable.session;
+    // the old session's own bill (locked above with the table's bills), brought up to date with anything the
+    // previous app version wrote; another group's bill at the table is not looked at
+    if (old.order_id && !(await lockBill(db, old.order_id, { reconcile: true })).reconciled) return { ok: false, reason: "order_conflict" };
     // A session that ordered would make this one "superseded" above. A draft that has not sent anything yet does
     // not, but it holds the table while it lives: an expired one is closed first, a live one blocks the answer.
     // The table row is locked, so a draft cannot start between this check and the insert below.

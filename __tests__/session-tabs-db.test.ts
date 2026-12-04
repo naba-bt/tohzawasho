@@ -443,13 +443,17 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         expect((await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Next" })).ok).toBe(true);
       });
 
-      it("also wipes a tab with no live session over it, a served line included", async () => {
+      // Plan next-party 6.1: a Reset wipes THE GROUP's bill only. With no group live at the table there is no group's
+      // bill, so nothing is wiped: once a table can hold a paying group (PR 5), "the table's bill" may be theirs. A bill
+      // nobody is ordering over is written off on its own card (Orders -> Tables, Write off). The owner's screen only
+      // offers Reset on a live group's card, so this is a server rule, not a screen change.
+      it("leaves a bill with no live session over it alone (it is written off on its own card)", async () => {
         const { orderId } = await openTable();
         await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
         await setDish(orderId, "served");
         await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
-        expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset_served" }]);
-        expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
+        expect((await lineStates(orderId)).map((l) => l.status)).toEqual(["served"]);
+        expect(await order(orderId)).toMatchObject({ payment_status: "pending" });
       });
 
       // #100 (F15): the wipe leaves the order at Nu. 0, so what was thrown away is recorded with who and why.
@@ -761,7 +765,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const { orderId } = await openTable();
         await idle();
         const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
-        const parked = parkedClient("SELECT table_id FROM public.table_sessions");
+        const parked = parkedClient("SELECT table_id, order_id FROM public.table_sessions");
         await parked.client.connect();
         let payer: pg.Client | undefined;
         try {

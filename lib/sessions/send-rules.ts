@@ -5,12 +5,13 @@
 //                    so a table is never stuck when the person who started it has left. The owner still Accepts it.
 //   awaiting_staff   the first order is with the owner and the list is locked: nobody sends.
 //   open             later rounds: anyone, or only the captain, as the restaurant chose (who_can_send).
+//   settling         the group has finished ordering and is paying (PR 5 of the next-party plan): nobody sends.
 
 export type WhoCanSend = "anyone" | "captain";
-export type SessionStatus = "draft" | "awaiting_staff" | "open";
+export type SessionStatus = "draft" | "awaiting_staff" | "open" | "settling";
 
 export function canSend(input: { status: SessionStatus; isCaptain: boolean; whoCanSend: WhoCanSend }): boolean {
-  if (input.status === "awaiting_staff") return false;
+  if (input.status === "awaiting_staff" || input.status === "settling") return false;
   if (input.status === "open") return input.isCaptain || input.whoCanSend === "anyone";
   return true;
 }

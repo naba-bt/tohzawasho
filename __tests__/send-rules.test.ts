@@ -17,6 +17,8 @@ describe("who may send", () => {
     ["open", "anyone", false, true],
     ["open", "captain", true, true],
     ["open", "captain", false, false],
+    ["settling", "anyone", true, false], // paying (PR 5 of the next-party plan): nobody, the captain neither
+    ["settling", "anyone", false, false],
   ];
   it.each(cases)("%s, who_can_send=%s, captain=%s -> %s", (status, whoCanSend, isCaptain, expected) => {
     expect(canSend({ status, whoCanSend, isCaptain })).toBe(expected);

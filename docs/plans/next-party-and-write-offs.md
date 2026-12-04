@@ -608,6 +608,33 @@ Rules, checked under the locks:
 - **Accept** takes `bill: { kind: "continue" | "write_off_then_new", orderId }`. The rules 1 to 4 above are enforced and answered `table_changed` ("This table has changed. Look at it again.") with nothing changed. The owner's card sends the bill.
 - **One deliberate change.** A group's first order is quoted at the restaurant's rates, not at the rates of a waiter's bill already at the table. Until the owner answers, the group has no bill of its own. The owner's card still shows what Accept costs on that bill.
 
+**Done in PR 3b** (`refactor/bill-locks`):
+- **Locks.** `lockSessionOrderFirst` locks the group's own bill (`table_sessions.order_id`) and then the session. A group with no bill yet (a draft, a first order waiting, or an open group from before migration 021) still locks every unpaid bill at its table, because its first order may go on, or name, any of them. A change of the link while it waits is retried like a table move. The table-wide decisions (a new group, a join, a resume, Reset) keep locking the table's bills through `liveSession`.
+- **One bill each:**
+  - `writeOffEmptyBill(orderId)` and `readBillAtStake(orderId)` replace the table-wide `writeOffEmptyTab` and `readTabAtStake`;
+  - `cancelBillLines(orderId)` replaces `cancelTableLines`;
+  - Reset, the plain Close, "Nobody at this table?", the expiry sweep and the owner's Write off each act on the group's own bill (`billOfGroup`), and Reset is bound to that bill (rule 5);
+  - Write off closes only the bill's own group;
+  - resume brings only the old group's bill up to date.
+- **Statuses.** `settling` is handled although this build never creates it:
+  - the sweep closes it;
+  - the owner's list and its people include it;
+  - `liveSession` and the start screen leave it out;
+  - `resolveMember` refuses every change from a settling phone and lets it read its list and send status;
+  - join answers and Remove are refused;
+  - `canSend` is false;
+  - the member view shows it as open, without Send, until PR 5's own view.
+- **The owner's list** (`readStaffSessions`) has one entry per group with its own bill and `since`.
+- **Order actions:**
+  - `getTablesWithOrderStatus` adds `active_orders` (oldest first), and `active_order` is the oldest;
+  - `createOrder` and `switchOrderTable` read "has a bill" with `.limit(1)` and no longer ignore an error;
+  - `getActiveOrderForTable` is deleted.
+- **One deliberate change.** A Reset with no live group at the table no longer wipes the table's bill (before, it wiped every unpaid bill there). Once a paying group can stay at a table, that bill may be theirs. Such a bill is written off on its own card (Orders → Tables, Write off). It still takes resume back and lets blocked phones in. The owner's screen offers Reset only on a live group's card, so nothing on screen changes.
+- **Left for PR 5**, as they need migration 041:
+  - `startDraft` beside an ordering group (3.2);
+  - Switch table into a table with a bill (3.4);
+  - the settling screens.
+
 ---
 
 ## 7. Pull requests

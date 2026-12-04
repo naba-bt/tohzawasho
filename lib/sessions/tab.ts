@@ -3,7 +3,7 @@
 
 import { withTransaction } from "@/lib/db";
 import { cancelSessionLines } from "@/lib/orders/service";
-import { audit, BILL_DISHES_SQL, closeSession, lockAndReconcileTableOrders, NOBODY_THERE_MINUTES, writeOffEmptyTab } from "@/lib/sessions/service";
+import { audit, billOfGroup, BILL_DISHES_SQL, closeSession, lockBill, lockSessionOrderFirst, NOBODY_THERE_MINUTES, writeOffEmptyBill } from "@/lib/sessions/service";
 import { reconcileOrderForChange } from "@/lib/orders/service";
 
 const BLOCK_HOURS = 24;
@@ -19,7 +19,8 @@ export type WriteOffResult =
 // The owner clears an unpaid bill (Orders -> Tables, "Write off"): it becomes 'written_off' (shown as a loss on
 // Transactions, never as revenue) and keeps what it held: the amount, the owner's reason and the dishes (migration 039).
 // Its dishes stay on it as they were; the stations only show unpaid bills, so they leave the kitchen and bar screens.
-// If a session is still open over it, that session closes too ('unpaid_walkout'). A bill with no live lines is cleared
+// The group whose bill it is closes too ('unpaid_walkout'), and only that group (plan next-party 6.1): another group at
+// the same table, with its own bill, keeps ordering. A bill with no live lines is cleared
 // as 'empty' at Nu. 0 instead. `expectedTotal` is the amount the owner confirmed: a bill that differs is not touched.
 export async function writeOffTab(input: {
   businessId: string;
@@ -49,17 +50,24 @@ export async function writeOffTab(input: {
       return { ok: false, reason: "bill_changed", tabTotal: Number(order.total) };
     }
 
-    // Close the open session first, so its members are cleared whatever else happens.
-    const open = await db.query<{ id: string }>(
-      `SELECT id FROM public.table_sessions WHERE table_id = $1 AND business_id = $2 AND status = 'open' FOR UPDATE`,
-      [order.table_id, input.businessId],
+    // Close the bill's own group first, so its members are cleared whatever else happens: the group linked to this bill,
+    // or an open group from before bills were linked when this is the only unpaid bill at its table (groupBill).
+    const own = await db.query<{ id: string }>(
+      `SELECT s.id FROM public.table_sessions s
+        WHERE s.business_id = $2 AND s.status <> 'closed'
+          AND (s.order_id = $1
+               OR (s.order_id IS NULL AND s.status = 'open' AND s.table_id = $3
+                   AND NOT EXISTS (SELECT 1 FROM public.orders o
+                                    WHERE o.business_id = $2 AND o.table_id = $3 AND o.payment_status = 'pending' AND o.id <> $1)))
+        ORDER BY s.id FOR UPDATE`,
+      [input.orderId, input.businessId, order.table_id],
     );
-    for (const s of open.rows) await closeSession(db, s.id, "unpaid_walkout", { userId: input.userId });
+    for (const s of own.rows) await closeSession(db, s.id, "unpaid_walkout", { userId: input.userId });
 
     if (order.live_lines === 0) {
       // Nothing to lose: cleared at Nu. 0 as 'empty' (not a transaction, D8). The owner's reason and name are still kept.
       // Nothing cleared: the bill could not be brought up to date just now. Say so, never "closed" (Hemanth, #167).
-      if ((await writeOffEmptyTab(db, input.businessId, order.table_id, input.userId)) === 0) return { ok: false, reason: "busy" };
+      if ((await writeOffEmptyBill(db, input.businessId, input.orderId, input.userId)) === 0) return { ok: false, reason: "busy" };
       await db.query(
         `UPDATE public.orders SET write_off_note = $3
           WHERE id = $1 AND business_id = $2 AND payment_status = 'written_off' AND write_off_reason = 'empty'`,
@@ -85,22 +93,32 @@ export type NobodyThereResult =
 
 // "Nobody at this table?" (plan 7.5): for two minutes after a table's first order was accepted, one
 // tap cancels the lines that session sent, closes the session and blocks the captain's browser for a
-// day. If nothing else is on the tab it is closed at Nu. 0 as written off ('empty').
+// day. If nothing else is on the group's bill it is closed at Nu. 0 as written off ('empty'). Only that group and its
+// bill (plan next-party 6.1): another group at the table is left alone.
 export async function nobodyAtTable(input: {
   businessId: string;
   userId: string;
   tableId: string;
 }): Promise<NobodyThereResult> {
   return withTransaction(async (db): Promise<NobodyThereResult> => {
-    // order before session (payment locks them in that order too)
-    const { reconciled } = await lockAndReconcileTableOrders(db, input.tableId);
-    if (!reconciled) return { ok: false, reason: "busy" };
+    // The group ordering at this table (one at most: the index of 017 until PR 5 lets a paying group stay beside it).
+    const ordering = await db.query<{ id: string }>(
+      `SELECT id FROM public.table_sessions WHERE table_id = $1 AND business_id = $2 AND status = 'open'`,
+      [input.tableId, input.businessId],
+    );
+    if (!ordering.rows[0]) return { ok: false, reason: "no_session" };
+    // its bill before the session (payment locks them in that order too), then brought up to date
+    const locked = await lockSessionOrderFirst(db, ordering.rows[0].id);
+    if (locked === "busy") return { ok: false, reason: "busy" };
+    if (locked === "gone" || locked.table_id !== input.tableId || locked.status !== "open") return { ok: false, reason: "no_session" };
+    const bill = await billOfGroup(db, ordering.rows[0].id, locked);
+    if (bill && !(await lockBill(db, bill, { reconcile: true })).reconciled) return { ok: false, reason: "busy" };
     const found = await db.query<{ id: string; captain_device_id: string | null; recent: boolean }>(
       `SELECT s.id, s.captain_device_id,
-              (s.first_sent_at IS NOT NULL AND s.first_sent_at > now() - make_interval(mins => $3)) AS recent
+              (s.first_sent_at IS NOT NULL AND s.first_sent_at > now() - make_interval(mins => $2)) AS recent
          FROM public.table_sessions s
-        WHERE s.table_id = $1 AND s.business_id = $2 AND s.status = 'open' FOR UPDATE`,
-      [input.tableId, input.businessId, NOBODY_THERE_MINUTES],
+        WHERE s.id = $1 AND s.status = 'open' FOR UPDATE`,
+      [ordering.rows[0].id, NOBODY_THERE_MINUTES],
     );
     const session = found.rows[0];
     if (!session) return { ok: false, reason: "no_session" };
@@ -117,7 +135,7 @@ export async function nobodyAtTable(input: {
     }
     await audit(db, { businessId: input.businessId, sessionId: session.id, userId: input.userId, kind: "nobody_there", detail: { cancelled: cancelled.cancelled } });
     await closeSession(db, session.id, "nobody_there", { userId: input.userId });
-    await writeOffEmptyTab(db, input.businessId, input.tableId);
+    await writeOffEmptyBill(db, input.businessId, bill);
     return { ok: true, cancelledLines: cancelled.cancelled };
   });
 }

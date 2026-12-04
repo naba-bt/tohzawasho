@@ -341,7 +341,8 @@ export type SendStatusResult =
 // ask about another's send, and nothing is placed by asking. It answers for the first order and for later rounds.
 export async function readSendStatus(input: { cookieToken: string | undefined; clientRequestId: string }): Promise<SendStatusResult> {
   if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
-  const member = await withTransaction((db) => resolveMember(db, input.cookieToken));
+  // a paying group (settling, PR 5) may still ask what happened to its send
+  const member = await withTransaction((db) => resolveMember(db, input.cookieToken, { settling: "read" }));
   if (!member) return { ok: false, reason: "not_a_member" };
   const { rows } = await pool.query<{ id: string; status: string; order_id: string | null }>(
     `SELECT id, status, order_id FROM public.order_submissions WHERE actor_device_id = $1 AND client_request_id = $2`,
