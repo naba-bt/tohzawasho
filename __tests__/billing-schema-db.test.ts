@@ -423,7 +423,7 @@ suite("billing schema over existing data that disagrees, migration 043 (real dat
     // Older code never checked it: a payment saved under another restaurant's id than its order's.
     const order = await newOrder(db.client, BIZ_A, T_A);
     await oldPayment(db.client, order, BIZ_B);
-    db.client.on("notice", (n) => notices.push(n.message));
+    db.client.on("notice", (n) => notices.push(n.message ?? ""));
   }, 180_000);
 
   afterAll(async () => {
