@@ -6,7 +6,7 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
-import { SUPER_ADMIN_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { invalidateAvailability } from "@/lib/menu/availability";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,16 +14,16 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * Allows or removes customer ordering for one restaurant. Off: the menu becomes view-only for guests and the server
  * refuses every guest order. On: the restaurant's owner can use it and pause it for a rush. Either way an old pause
- * is cleared, so "On" means on and a later "On" never starts out paused. Super admin only.
+ * is cleared, so "On" means on and a later "On" never starts out paused. Platform staff only (restaurant:features.manage).
  */
 export async function setRestaurantCustomerOrdering(
   businessId: string,
   enabled: boolean,
 ): Promise<{ success: boolean; data?: { businessId: string; enabled: boolean }; error?: string }> {
   try {
-    // A super admin has no business of their own, so none is required; the target comes from the request,
-    // which is exactly why the role check is the only thing standing between an owner and this.
-    const access = await requireRole(SUPER_ADMIN_ONLY, { needBusiness: false });
+    // Platform roles have no business of their own; the target comes from the request, which is exactly why
+    // the permission check is the only thing standing between an owner and this.
+    const access = await requirePermission("restaurant:features.manage");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof businessId !== "string" || !UUID.test(businessId) || typeof enabled !== "boolean") {
       return { success: false, error: "Choose a restaurant and on or off" };

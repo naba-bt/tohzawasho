@@ -87,8 +87,8 @@ function entrySpan(found: Found): string {
 
 const callsRequirePermission = (code: string, permission?: string) =>
   permission
-    ? new RegExp(`requirePermission\\(\\s*["']${permission.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(code)
-    : /requirePermission\(/.test(code);
+    ? new RegExp(`requirePermission(?:ForRoute)?\\(\\s*["']${permission.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(code)
+    : /requirePermission(?:ForRoute)?\(/.test(code);
 
 const { entries: discovered, unscannable } = discover();
 const discoveredIds = discovered.map((e) => e.id).sort();
@@ -158,7 +158,7 @@ describe("entry point manifest: policies", () => {
       const found = byId.get(id);
       if (!found) continue;
       const span = entrySpan(found);
-      if (/requireRole\(|requirePermission\(/.test(span)) {
+      if (/requireRole\(|requirePermission(?:ForRoute)?\(/.test(span)) {
         problems.push(`${id}: marked ${policy.kind} but calls a role guard; list it as permission or legacy`);
       }
     }
@@ -230,10 +230,10 @@ describe("entry point manifest: delegating entries", () => {
 });
 
 // The ratchet. Lower these numbers as entries are converted; raising one needs a reason in the PR.
-const MAX_LEGACY = 69;
+const MAX_LEGACY = 63;
 const MAX_GAP = 2;
 // legacy + gap together: promoting a gap to legacy (a fix) moves one between the two, never adds to the total.
-const MAX_UNCONVERTED = 71;
+const MAX_UNCONVERTED = 65;
 
 describe("entry point manifest: progress", () => {
   it("never has more legacy or gap entries than the recorded ceiling", () => {

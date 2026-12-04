@@ -1,10 +1,8 @@
 // app/api/admin/signup-requests/route.ts - Approach 1: Auto-delete on rejection
 import { extractStoragePath } from "@/lib/storage/local";
 import { sendApprovalEmail, sendRejectionEmail } from "@/lib/email/service";
-import {
-  createSupabaseServerClient,
-  supabaseAdmin,
-} from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/server";
+import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -16,36 +14,8 @@ function extractFilePathFromUrl(url: string): string | null {
 // Get pending signup requests
 export async function GET() {
   try {
-    const supabase = await createSupabaseServerClient();
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // Check if user is a super-admin
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("role, status")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      !profile ||
-      profile.role !== "super-admin" ||
-      profile.status !== "approved"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
-      );
-    }
+    const access = await requirePermissionForRoute("signup:review");
+    if (!access.ok) return access.response;
 
     // Fetch pending signup requests
     const { data, error } = await supabaseAdmin
@@ -74,7 +44,8 @@ export async function GET() {
 // Approve or reject signup request
 export async function POST(request: NextRequest) {
   try {
-    const supabase = await createSupabaseServerClient();
+    const access = await requirePermissionForRoute("signup:review");
+    if (!access.ok) return access.response;
 
     // Parse request body
     const body = await request.json();
@@ -86,36 +57,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: "Invalid request data" },
         { status: 400 }
-      );
-    }
-
-    // Verify user is authenticated
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // Check if user is a super-admin
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("role, status")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      !profile ||
-      profile.role !== "super-admin" ||
-      profile.status !== "approved"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
       );
     }
 
@@ -147,7 +88,7 @@ export async function POST(request: NextRequest) {
       .update({
         status,
         reviewed_at: new Date().toISOString(),
-        reviewed_by: user.id,
+        reviewed_by: access.userId,
         updated_at: new Date().toISOString(),
       })
       .eq("id", requestId);

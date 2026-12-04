@@ -144,7 +144,9 @@ function seed() {
   if (result.status !== 0) fail(`seed failed:\n${result.stderr}`);
   console.log("seeded. Dev logins (password Password123!):");
   console.log("  super admin   admin@tohzawasho.test");
+  console.log("  platform admin padmin@tohzawasho.test  (sub admin of the platform; cannot suspend restaurants)");
   console.log("  owner         owner@tohzawasho.test");
+  console.log("  rest. admin   radmin@tohzawasho.test   (sub admin of Druk Cafe; only the pages already converted show up)");
   console.log("  waiter        waiter1   (username)");
   console.log("  kitchen       kitchen1  (username)");
   console.log("  pending owner pending@tohzawasho.test (cannot sign in until approved)");

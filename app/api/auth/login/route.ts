@@ -1,5 +1,6 @@
 // app/api/auth/login/route.ts
 import { authenticate, createSession } from "@/lib/auth/session";
+import type { Role } from "@/lib/auth/permissions";
 import {
   clearAttempts,
   clientIp,
@@ -12,7 +13,7 @@ import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
 
 interface LoginProfile {
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role: Role;
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;

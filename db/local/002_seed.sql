@@ -33,21 +33,26 @@ INSERT INTO public.users (id, email, password_hash) VALUES
   ('11111111-0000-0000-0000-000000000002', 'owner@tohzawasho.test',   crypt('Password123!', gen_salt('bf', 10))),
   ('11111111-0000-0000-0000-000000000003', 'waiter1@tzs.internal',    crypt('Password123!', gen_salt('bf', 10))),
   ('11111111-0000-0000-0000-000000000004', 'kitchen1@tzs.internal',   crypt('Password123!', gen_salt('bf', 10))),
-  ('11111111-0000-0000-0000-000000000005', 'pending@tohzawasho.test', crypt('Password123!', gen_salt('bf', 10)));
+  ('11111111-0000-0000-0000-000000000005', 'pending@tohzawasho.test', crypt('Password123!', gen_salt('bf', 10))),
+  ('11111111-0000-0000-0000-000000000006', 'padmin@tohzawasho.test',  crypt('Password123!', gen_salt('bf', 10))),
+  ('11111111-0000-0000-0000-000000000007', 'radmin@tohzawasho.test',  crypt('Password123!', gen_salt('bf', 10)));
 
+-- Order: platform and owner profiles first, then the business, then everyone who works for it with
+-- employer_business_id already set (the planned scope check on user_profiles will require that).
 INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login, username) VALUES
   ('11111111-0000-0000-0000-000000000001', 'Tohzawasho Admin', '17000001', 'super-admin',      'approved', false, NULL),
   ('11111111-0000-0000-0000-000000000002', 'Druk Cafe',        '17000002', 'restaurant-owner', 'approved', false, NULL),
-  ('11111111-0000-0000-0000-000000000003', 'waiter1',          '17000003', 'waiter',           'approved', false, 'waiter1'),
-  ('11111111-0000-0000-0000-000000000004', 'kitchen1',         '17000004', 'kitchen',          'approved', false, 'kitchen1'),
-  ('11111111-0000-0000-0000-000000000005', 'Pending Bistro',   '17000005', 'restaurant-owner', 'pending',  true,  NULL);
+  ('11111111-0000-0000-0000-000000000005', 'Pending Bistro',   '17000005', 'restaurant-owner', 'pending',  true,  NULL),
+  ('11111111-0000-0000-0000-000000000006', 'Platform Admin',   '17000006', 'platform-admin',   'approved', false, NULL);
 
 INSERT INTO public.business_information (id, user_id, business_type, location, description, gst_rate, service_charge_rate) VALUES
   ('22222222-0000-0000-0000-000000000001', '11111111-0000-0000-0000-000000000002',
    'cafe', 'Thimphu', 'Local dev seed business', 5, 10);
 
-UPDATE public.user_profiles SET employer_business_id = '22222222-0000-0000-0000-000000000001'
-WHERE id IN ('11111111-0000-0000-0000-000000000003', '11111111-0000-0000-0000-000000000004');
+INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login, username, employer_business_id) VALUES
+  ('11111111-0000-0000-0000-000000000003', 'waiter1',  '17000003', 'waiter',  'approved', false, 'waiter1',  '22222222-0000-0000-0000-000000000001'),
+  ('11111111-0000-0000-0000-000000000004', 'kitchen1', '17000004', 'kitchen', 'approved', false, 'kitchen1', '22222222-0000-0000-0000-000000000001'),
+  ('11111111-0000-0000-0000-000000000007', 'Druk Cafe', '17000007', 'restaurant-admin', 'approved', false, NULL, '22222222-0000-0000-0000-000000000001');
 
 INSERT INTO public.signup_requests (user_id, business_name, email, phone_number, status) VALUES
   ('11111111-0000-0000-0000-000000000005', 'Pending Bistro', 'pending@tohzawasho.test', '17000005', 'pending');

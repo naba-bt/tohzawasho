@@ -1,5 +1,12 @@
 // proxy.ts (Next.js 16 renamed middleware to proxy; runs on the Node.js runtime, so the pg driver is available)
 import { getContextByToken, SESSION_COOKIE } from "@/lib/auth/session";
+import {
+  homeFor,
+  isPlatformRole,
+  isRestaurantManagerRole,
+  isStaffRole,
+  needsFirstLoginSetup,
+} from "@/lib/auth/routing";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -20,14 +27,10 @@ const publicRoutes = [
   "/api/health", // container health check; answers ok/not ok only
 ];
 
-// Staff roles. Waiter, kitchen and bar staff only ever reach the order page.
-const STAFF_ROLES = new Set(["waiter", "kitchen", "bar"]);
-const isStaffRole = (role: string | null | undefined) => !!role && STAFF_ROLES.has(role);
-
-// Routes that require super-admin role
+// Routes for the platform roles (super admin and platform admin)
 const superAdminRoutes = ["/super-admin-dashboard", "/api/admin"];
 
-// Routes that require restaurant-owner role
+// Routes for the restaurant roles (owner and restaurant admin get all of it; waiter, kitchen and bar only the order page)
 const restaurantOwnerRoutes = [
   "/owner-dashboard",
   "/restaurant-dashboard",
@@ -126,7 +129,7 @@ export async function proxy(request: NextRequest) {
   // Waiters skip this — they never have first_login=true
   if (
     profile?.first_login &&
-    !isStaffRole(profile?.role) &&
+    needsFirstLoginSetup(profile?.role) &&
     path !== "/information-setup" &&
     !path.startsWith("/api/")
   ) {
@@ -134,38 +137,23 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
-  // Check if super-admin routes and not API routes
+  // Platform pages are for the platform roles. Anyone else goes to their own area (or to /login if the role is unknown).
   if (
     superAdminRoutes.some((route) => path.startsWith(route)) &&
-    profile?.role !== "super-admin" &&
+    !isPlatformRole(profile?.role) &&
     !path.startsWith("/api/")
   ) {
-    if (profile?.role === "restaurant-owner") {
-      return NextResponse.redirect(
-        new URL("/owner-dashboard", request.url),
-      );
-    }
-    if (isStaffRole(profile?.role)) {
-      return NextResponse.redirect(
-        new URL("/owner-dashboard/order", request.url),
-      );
-    }
-    return NextResponse.redirect(new URL("/login", request.url));
+    return NextResponse.redirect(new URL(homeFor(profile?.role) ?? "/login", request.url));
   }
 
-  // Check if restaurant-owner routes and not API routes
+  // Restaurant pages are for the restaurant roles. A platform user goes to the platform area; an unknown role to /login.
   if (
     restaurantOwnerRoutes.some((route) => path.startsWith(route)) &&
-    profile?.role !== "restaurant-owner" &&
+    !isRestaurantManagerRole(profile?.role) &&
     !isStaffRole(profile?.role) &&
     !path.startsWith("/api/")
   ) {
-    if (profile?.role === "super-admin") {
-      return NextResponse.redirect(
-        new URL("/super-admin-dashboard/dashboard", request.url),
-      );
-    }
-    return NextResponse.redirect(new URL("/login", request.url));
+    return NextResponse.redirect(new URL(isPlatformRole(profile?.role) ? (homeFor(profile?.role) as string) : "/login", request.url));
   }
 
   // Waiters/kitchen/bar can ONLY access the order page — redirect everything else to it

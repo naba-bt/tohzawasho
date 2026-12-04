@@ -1,42 +1,12 @@
-import {
-  createSupabaseServerClient,
-  supabaseAdmin,
-} from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/server";
+import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { NextRequest, NextResponse } from "next/server";
 
 // Get all restaurants for super admin
 export async function GET() {
   try {
-    const supabase = await createSupabaseServerClient();
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // Check if user is a super-admin
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("role, status")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      !profile ||
-      profile.role !== "super-admin" ||
-      profile.status !== "approved"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
-      );
-    }
+    const access = await requirePermissionForRoute("restaurant:list");
+    if (!access.ok) return access.response;
 
     // Fetch all restaurant owners that have completed business setup
     const { data: profiles, error: restaurantsError } = await supabaseAdmin
@@ -155,36 +125,8 @@ export async function GET() {
 // Update restaurant status
 export async function PATCH(request: NextRequest) {
   try {
-    const supabase = await createSupabaseServerClient();
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // Check if user is a super-admin
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("role, status")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      !profile ||
-      profile.role !== "super-admin" ||
-      profile.status !== "approved"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
-      );
-    }
+    const access = await requirePermissionForRoute("restaurant:suspend");
+    if (!access.ok) return access.response;
 
     const { restaurantId, newStatus } = await request.json();
 

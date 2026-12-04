@@ -58,7 +58,7 @@ const A = "lib/actions";
 export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   // ===== server actions ======================================================================
   // --- admin (platform) ---
-  [`${A}/admin/actions.ts#setRestaurantCustomerOrdering`]: L("restaurant:features.manage", "requireRole(SUPER_ADMIN_ONLY)"),
+  [`${A}/admin/actions.ts#setRestaurantCustomerOrdering`]: P("restaurant:features.manage"),
 
   // --- analytics ---
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),
@@ -191,11 +191,11 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
 
   // ===== API routes ==========================================================================
   // --- platform admin ---
-  ["app/api/admin/dashboard-stats/route.ts#GET"]: L("platform:dashboard.view", "inline check: role super-admin and approved"),
-  ["app/api/admin/restaurants/route.ts#GET"]: L("restaurant:list", "inline check: role super-admin and approved"),
-  ["app/api/admin/restaurants/route.ts#PATCH"]: L(["restaurant:features.manage", "restaurant:suspend"], "inline check: role super-admin and approved"),
-  ["app/api/admin/signup-requests/route.ts#GET"]: L("signup:review", "inline check: role super-admin and approved"),
-  ["app/api/admin/signup-requests/route.ts#POST"]: L("signup:review", "inline check: role super-admin and approved"),
+  ["app/api/admin/dashboard-stats/route.ts#GET"]: P("platform:dashboard.view"),
+  ["app/api/admin/restaurants/route.ts#GET"]: P("restaurant:list"),
+  ["app/api/admin/restaurants/route.ts#PATCH"]: P("restaurant:suspend"),
+  ["app/api/admin/signup-requests/route.ts#GET"]: P("signup:review"),
+  ["app/api/admin/signup-requests/route.ts#POST"]: P("signup:review"),
 
   // --- analytics ---
   ["app/api/analytics/revenue/route.ts#GET"]: D(`${A}/analytics/actions.ts#getRevenueAnalytics`, "getRevenueAnalytics"),

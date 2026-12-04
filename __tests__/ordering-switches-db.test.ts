@@ -20,8 +20,15 @@ const cache = vi.hoisted(() => ({ paths: [] as string[], tags: [] as string[] })
 
 vi.mock("@/lib/auth/roles", async (original) => {
   const real = await original<typeof import("@/lib/auth/roles")>();
+  const { can } = await import("@/lib/auth/permissions");
   return {
     ...real,
+    // Same idea for a permission: the test says who is calling, and the permission map is the real one.
+    requirePermission: async (permission: Parameters<typeof can>[1]) => {
+      const c = caller.value;
+      if (!c.ok) return c;
+      return can(c.role, permission) ? c : { ok: false as const, error: "You do not have access to this." };
+    },
     // The real check reads the signed-in user; here the test says who is calling, and the role list is still the real one.
     requireRole: async (allowed: readonly string[]) => {
       const c = caller.value;

@@ -33,6 +33,8 @@ import { RestaurantsLoading } from "@/components/ui/dashboard-loading";
 import { RestaurantsError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { setRestaurantCustomerOrdering } from "@/lib/actions/admin/actions";
+import { useAuthProfile } from "@/components/AuthProvider";
+import { can } from "@/lib/auth/permissions";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -60,6 +62,7 @@ interface Restaurant {
 }
 
 export default function RestaurantsPage() {
+  const { profile } = useAuthProfile();
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterType, setFilterType] = useState<string>("all");
@@ -451,6 +454,8 @@ export default function RestaurantsPage() {
                           : "Enable ordering"}
                       </Button>
                     )}
+                    {/* Changing a restaurant's status is the platform owner's alone; the server refuses anyone else too. */}
+                    {can(profile?.role, "restaurant:suspend") && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="outline" size="sm">
@@ -513,6 +518,7 @@ export default function RestaurantsPage() {
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    )}
                   </div>
                 </div>
               </CardContent>

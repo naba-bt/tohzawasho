@@ -5,6 +5,7 @@
 // over time (the planned `bar` role, for example) and a rolled-back or older code path must never
 // treat an unfamiliar role as trusted. Unknown, missing or unreadable roles are refused, and so is
 // a user with no business. The business always comes from the signed-in user, never from the request.
+import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/business";
 import { can, isRole, ROLE_SCOPE, type Permission } from "@/lib/auth/permissions";
 
@@ -55,6 +56,22 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
   if (!context.businessId) return { ok: false, error: "Business not found" };
 
   return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
+}
+
+/**
+ * `requirePermission` for API route handlers: the same decision, answered the way the platform routes always did
+ * (401 "Unauthorized" when nobody is signed in, 403 "Access denied" when the role may not do it).
+ */
+export async function requirePermissionForRoute(
+  permission: Permission,
+): Promise<{ ok: true; userId: string; businessId: string; role: string } | { ok: false; response: NextResponse }> {
+  const guard = await requirePermission(permission);
+  if (guard.ok) return guard;
+  const signedOut = guard.error === "User not authenticated";
+  return {
+    ok: false,
+    response: NextResponse.json({ success: false, error: signedOut ? "Unauthorized" : "Access denied" }, { status: signedOut ? 401 : 403 }),
+  };
 }
 
 export type RoleCheck =

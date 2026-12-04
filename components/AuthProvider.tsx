@@ -8,11 +8,13 @@ import {
   useState,
 } from "react";
 
+import type { Role } from "@/lib/auth/permissions";
+
 // Define types
 interface UserProfile {
   id: string;
   business_name: string;
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role: Role;
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   employer_business_id?: string;

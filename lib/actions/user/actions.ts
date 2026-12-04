@@ -70,8 +70,8 @@ export const getSidebarData = cache(async (): Promise<SidebarData> => {
       profile.role === "kitchen" ||
       profile.role === "bar";
 
-    // ── Staff path ──────────────────────────────────────────────────────────
-    if (isStaff) {
+    // ── Staff and restaurant admins: the business is their employer's ─────────
+    if (isStaff || profile.role === "restaurant-admin") {
       if (!profile.employer_business_id) {
         return { success: false, error: "No employer linked to this account" };
       }
@@ -104,7 +104,7 @@ export const getSidebarData = cache(async (): Promise<SidebarData> => {
           businessName: employerProfile.business_name,
           businessType: employerBiz.business_type,
           logoUrl: employerBiz.logo_url ?? undefined,
-          email: "",
+          email: isStaff ? "" : user.email || "",
           initials: generateInitials(employerProfile.business_name),
           role: profile.role,
           username: profile.username ?? undefined,

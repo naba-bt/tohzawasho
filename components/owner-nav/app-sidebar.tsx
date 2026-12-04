@@ -8,7 +8,7 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { getSidebarData } from "@/lib/actions/user/actions";
-import { OWNER_NAV_GROUPS, STAFF_NAV_GROUPS } from "@/lib/owner/pages";
+import { ADMIN_NAV_GROUPS, OWNER_NAV_GROUPS, STAFF_NAV_GROUPS } from "@/lib/owner/pages";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { StaffLogoutButton } from "./staff-logout-button";
@@ -37,7 +37,7 @@ export async function AppSidebar({
     sidebarData.role === "waiter" ||
     sidebarData.role === "kitchen" ||
     sidebarData.role === "bar";
-  const navGroups = isStaff ? STAFF_NAV_GROUPS : OWNER_NAV_GROUPS;
+  const navGroups = isStaff ? STAFF_NAV_GROUPS : sidebarData.role === "restaurant-admin" ? ADMIN_NAV_GROUPS : OWNER_NAV_GROUPS;
 
   const formatBusinessType = (type: string): string =>
     type
