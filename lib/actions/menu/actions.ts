@@ -22,9 +22,8 @@ import {
 } from "@/lib/types/menu-management";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
 import { invalidateAvailability } from "@/lib/menu/availability";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { sortMenuByName } from "@/lib/utils/menu-sort";
 import { isValidPrice, MAX_PRICE } from "@/lib/utils/price-input";
 
@@ -82,9 +81,9 @@ export async function uploadMenuItemImage(
   file: File,
 ): Promise<{ success: boolean; url?: string; error?: string }> {
   try {
-    // Menu photos are the owner's to upload (the menu setup page is owner-only); a kitchen, waiter
-    // or unknown role may not put files in the menu-items bucket.
-    const access = await requireRole(OWNER_ONLY);
+    // Menu photos go with editing the menu (`menu:edit`): a kitchen, waiter or unknown role may not
+    // put files in the menu-items bucket.
+    const access = await requirePermission("menu:edit");
     if (!access.ok) return { success: false, error: access.error };
     const user = { id: access.userId };
 
@@ -138,14 +137,11 @@ export async function checkMenuSetupStatus(): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return {
-        success: false,
-        isSetupComplete: false,
-        error: "Business not found",
-      };
+    const access = await requirePermission("menu:view");
+    if (!access.ok) {
+      return { success: false, isSetupComplete: false, error: access.error };
     }
+    const businessId = access.businessId;
 
     const getCachedSetupStatus = unstable_cache(
       async () => {
@@ -190,10 +186,9 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     if (data.kind !== undefined && !isMenuCategoryKind(data.kind)) {
       return { success: false, error: "Invalid category kind" };
@@ -232,11 +227,8 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -258,10 +250,9 @@ export async function getMenuCategories(): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("menu:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const getCachedCategories = unstable_cache(
       async () => {
@@ -306,8 +297,11 @@ export async function updateMenuCategory(
 
     const supabase = await createSupabaseServerClient();
 
-    const guardBusinessId = await getCurrentUserBusinessId();
-    if (!guardBusinessId || !(await ownsCategory(categoryId, guardBusinessId))) {
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+
+    if (!(await ownsCategory(categoryId, businessId))) {
       return { success: false, error: "Category not found" };
     }
 
@@ -325,11 +319,8 @@ export async function updateMenuCategory(
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -352,8 +343,11 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
-    const guardBusinessId = await getCurrentUserBusinessId();
-    if (!guardBusinessId || !(await ownsCategory(categoryId, guardBusinessId))) {
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+
+    if (!(await ownsCategory(categoryId, businessId))) {
       return { success: false, error: "Category not found" };
     }
 
@@ -385,11 +379,8 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -422,8 +413,11 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
-    const guardBusinessId = await getCurrentUserBusinessId();
-    if (!guardBusinessId || !(await ownsCategory(data.category_id, guardBusinessId))) {
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+
+    if (!(await ownsCategory(data.category_id, businessId))) {
       return { success: false, error: "Category not found" };
     }
 
@@ -492,11 +486,8 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -520,8 +511,11 @@ export async function getMenuItems(categoryId: string): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
-    const guardBusinessId = await getCurrentUserBusinessId();
-    if (!guardBusinessId || !(await ownsCategory(categoryId, guardBusinessId))) {
+    const access = await requirePermission("menu:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+
+    if (!(await ownsCategory(categoryId, businessId))) {
       return { success: false, error: "Category not found" };
     }
 
@@ -556,8 +550,11 @@ export async function updateMenuItem(
   try {
     const supabase = await createSupabaseServerClient();
 
-    const guardBusinessId = await getCurrentUserBusinessId();
-    if (!guardBusinessId || !(await ownsItem(itemId, guardBusinessId))) {
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+
+    if (!(await ownsItem(itemId, businessId))) {
       return { success: false, error: "Item not found" };
     }
 
@@ -652,11 +649,8 @@ export async function updateMenuItem(
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -680,8 +674,11 @@ export async function deleteMenuItem(itemId: string): Promise<{
   try {
     const supabase = await createSupabaseServerClient();
 
-    const guardBusinessId = await getCurrentUserBusinessId();
-    if (!guardBusinessId || !(await ownsItem(itemId, guardBusinessId))) {
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+
+    if (!(await ownsItem(itemId, businessId))) {
       return { success: false, error: "Item not found" };
     }
 
@@ -710,11 +707,8 @@ export async function deleteMenuItem(itemId: string): Promise<{
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -736,10 +730,9 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
   message?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("menu:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -826,11 +819,8 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
-      const bId = await getCurrentUserBusinessId();
-      if (bId) {
-        invalidateMenuCache(bId);
-        notifyAnalyticsUpdate(bId);
-      }
+      invalidateMenuCache(businessId);
+      notifyAnalyticsUpdate(businessId);
     } catch (error) {
       console.error("Cache revalidation failed:", error);
     }
@@ -858,10 +848,9 @@ export async function getCompleteMenu(): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("menu:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const getCachedMenu = unstable_cache(
         async () => {

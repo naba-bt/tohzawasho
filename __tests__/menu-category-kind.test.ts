@@ -15,8 +15,10 @@ vi.mock("next/cache", () => ({
   revalidateTag: vi.fn(),
   unstable_cache: (fn: () => Promise<unknown>) => fn,
 }));
-vi.mock("@/lib/auth/business", () => ({ getOwnedBusinessId: vi.fn(async () => "biz-1") }));
-vi.mock("@/lib/auth/roles", () => ({ OWNER_ONLY: [], requireRole: vi.fn() }));
+// The signed-in owner of biz-1. (Who may use the menu actions at all is tested in menu-access.test.ts.)
+vi.mock("@/lib/auth/roles", () => ({
+  requirePermission: vi.fn(async () => ({ ok: true, userId: "u1", businessId: "biz-1", role: "restaurant-owner" })),
+}));
 vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn() }));
 vi.mock("@/lib/menu/availability", () => ({ invalidateAvailability: vi.fn() }));
 vi.mock("@/lib/storage/local", () => ({ extractStoragePath: vi.fn() }));
