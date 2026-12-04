@@ -302,7 +302,7 @@ suite("account recovery and the sign-in rollout (real database)", () => {
       const claims = { recoveryId: preview!.id, subject: "new-sub", email: "a@gmail.test" };
       await db.query(`UPDATE public.user_profiles SET status = 'rejected' WHERE id = $1`, [OWNER]);
       expect(await recovery.completeRecovery(claims)).toEqual({ ok: false, code: "recover_unavailable" });
-      await db.query(`UPDATE public.user_profiles SET status = 'approved', role = 'waiter' WHERE id = $1`, [OWNER]); // no longer a Google role
+      await db.query(`UPDATE public.user_profiles SET status = 'approved', role = 'waiter', employer_business_id = $2 WHERE id = $1`, [OWNER, BIZ]); // no longer a Google role
       expect(await recovery.completeRecovery(claims)).toEqual({ ok: false, code: "recover_unavailable" });
       await db.query(`UPDATE public.user_profiles SET role = 'restaurant-owner' WHERE id = $1`, [OWNER]);
       process.env.GOOGLE_LOGIN_ROLES = "super-admin";

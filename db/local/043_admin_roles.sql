@@ -11,8 +11,8 @@
 --
 -- Deliberately NOT here: a CHECK tying each role to a restaurant (staff and restaurant admins have an
 -- employer, platform roles have none). Even as NOT VALID it rejects later updates to old rows that break
--- it, so it needs the preflight query below run against production data first, and its own migration.
--- Until then the app enforces the same rule when it creates an account (lib/auth/accounts.ts).
+-- it, so it is its own migration with its own preflight: 053_profile_scope_check.sql. Until that is applied
+-- the app enforces the same rule when it creates an account (lib/auth/accounts.ts).
 --
 -- Safe to run again.
 
