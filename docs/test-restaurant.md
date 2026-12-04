@@ -92,10 +92,56 @@ step fails, note what you saw and the time, and do not switch a feature on for r
       On the second phone the question says who started the order ("Pema started this order") and the button says **Ask to join Pema**;
       waiting says "Waiting for Pema to let you in", and a No says "Pema said no".
 - [ ] Take payment on the Tables screen and close the table. The customer's phone goes back to the menu. Paid stays off while a dish is not served, and a payment sent anyway is refused with "N items not served yet".
-- [ ] Send an order from a second table, start one dish on the kitchen phone, then on the owner's Requests tab tap **Cancel and write off
-      unpaid bill** on that table. The box shows the bill and says food is already being made; the red button stays off until you
-      type a reason. Confirm. Within a couple of seconds the Tables screen shows the table as Empty, the kitchen phone shows a red
-      "cancelled by the owner" notice for the dish (tap **Got it**), and the dish is gone from its columns. It is not in Transactions.
+- [ ] **Cancel order.** Send an order of two dishes from a second table and accept it. Start one dish on the kitchen phone.
+      On the owner's Requests tab, under *At the tables*, tap **⋯** on that table, then **Cancel order**. The box lists the
+      dish nobody started as cancelled and the started one as staying on the bill; it asks for no reason. Confirm: the table
+      stays open (the started dish is still charged), and the page still responds after the box closes. The kitchen phone shows
+      one grey "Cancelled by the owner" panel listing the dish under *Taken off the screen (not started)*, with no red and no
+      sound (tap **Got it**; reload the phone: it stays gone). Nothing is in Transactions.
+- [ ] **Write off this bill.** On the Orders screen's *Tables* view, open that table's card and tap **Write off this bill**; the
+      red button stays off until you type a reason. Confirm: the table is Empty within a couple of seconds, and the kitchen
+      phone shows a red panel with the started dish under **Stop making** (it rings once), one **Got it**, and it stays gone after a
+      reload. The write-off is in Transactions with its amount and reason.
+
+**The next group at the same table** (release R3: needs migrations 042, 043 and 044; the deploy log lists them as applied once)
+Use two customer phones (or a phone and a private tab), the owner's laptop, the kitchen phone and a free table, **T3**.
+- [ ] **Still eating.** Phone A: open T3's link, add a dish, give a name, send; **Accept** it on the owner's Requests tab. Do
+      not serve the dish yet. Phone B: open T3's link, tap Add on a dish and give a name. It says "Table T3 already has an
+      order" with **Ask to join**; there is no "New at Table" question. Close phone B's question with **Not now**.
+- [ ] **Finished eating.** On the kitchen phone Start and Ready the dish, and on the owner's Tables card tap **Serve all ready**.
+      Phone B: tap Add again. It asks "**New at Table T3?** The group before you has finished eating." with **Yes, start our own
+      order** and **No, join Pema's table**. (**No** asks to join as in the step above.) Tap **Yes** and send.
+- [ ] **Owner, Requests.** B's card is a *First order* whose note reads "A new bill. Pema's group (since …, Nu. …) stops
+      ordering and pays its own bill." with **Accept** and **Decline** only. **Accept**. *At the tables* now shows two cards for T3:
+      the first says "Paying · Nu. …" with no **Seat the next group**, the second has **Seat the next group**.
+- [ ] **Two bills on the staff screens.** Orders → Tables shows two cards for T3, each with its own "since" time. The kitchen
+      ticket says "T3 · 4:30 pm" and a Bulk group lists the two bills apart.
+- [ ] **Phone A is paying.** It still shows its bill; the sheet says "Your order is closed. Pay at the counter when you're
+      ready." Tapping **+** on a dish says "Your order is closed. Please ask the staff if you'd like anything else. They add it
+      to your bill." Nothing can be sent.
+- [ ] **Pay only A's bill** on the Tables screen (first card). A's phone goes back to the menu ("Your visit … has ended"); B's
+      group, bill and kitchen tickets are unchanged and B can still order.
+- [ ] **Seat the next group.** With a dish of B's still being made, tap **Seat the next group** on B's card. The box says
+      "1 dish is still being made for this group (…). They stay on their bill." and its button is not red. Confirm: B's card says
+      "Paying"; the dish stays in the kitchen. A third phone scans T3 and tapping Add starts its own order at once (no question).
+      Pay or **Write off this bill** to finish.
+- [ ] **A waiter's bill, then a phone.** Owner or waiter places an order on T4 from the Orders screen. A phone then sends a first
+      order from T4: the card says "This table already has a bill from … (Nu. …), taken by a waiter. **Is this the same group?**"
+      with **Same group: add to that bill** and **New group: separate bill** (and no write-off button). Try **New group**: T4 has two
+      bills; the waiter's is untouched.
+- [ ] **A new group: new bill.** On Orders → Tables open a bill's card (T4): **A new group: new bill** opens *Add Order · new bill*.
+      Place an order: the table has a third card. (**Edit** on a card still changes only that bill.)
+- [ ] **Switch table.** The ⇄ icon on a card lists every other table, empty ones first, with "(has a bill)" on those that have
+      one; moving a bill into T4 puts it beside T4's bills. With a phone group *ordering* on both tables, the move is refused:
+      "Table N has a group ordering from their phones. Move this bill after one of the groups has finished."
+- [ ] **Seat as a new group.** Phone A orders on a fresh table and is accepted (dish not served). Phone B asks to join. After
+      about a minute with no answer the owner's Requests tab gets the join card with **Allow**, **Seat as a new group** and
+      **Decline**. **Seat as a new group**: the box names the group and any dish still being made; confirm. A's group is
+      "Paying" and phone B is at its own new order, as its starter.
+- [ ] **The ⋯ menu.** Right after an Accept (within 2 minutes) tap **⋯**, then **Nobody here?**, then **Cancel** in the box. The
+      page must still respond (tap **⋯** again). Then confirm **Nobody here?**: the table closes.
+- [ ] **A replaced QR.** With an ordering group and a paying group at one table, open the table's QR on the Tables page, tap **Replace QR** and
+      confirm: both groups end, their names are gone, and both bills are still unpaid on Orders → Tables.
 
 **Call a waiter** (laptop, waiter phone, customer phone; the switch is on, see setup step 6)
 - [ ] Customer phone: open table T2's QR link. **Call waiter** sits at the right end of the Food / Drinks row (on a
@@ -147,7 +193,7 @@ step fails, note what you saw and the time, and do not switch a feature on for r
 
 ## Keeping it tidy
 
-- Close the tables when you finish (the Requests tab, *Stop phone orders*, or *Cancel order*).
+- Close the tables when you finish: on the Requests tab **Seat the next group** (the group pays at the counter) or ⋯, **Cancel order**; then **Paid** or **Write off this bill** on Orders → Tables. A group that is paying stays until its bill is paid or written off.
 - The test restaurant's payments are real rows for it alone. They do not affect any other restaurant's reports.
 - If its data gets messy, run the seed script again (it adds what is missing), or archive tables from the Tables screen.
 - If a login is ever lost, reset the password the normal way (the *Forgot password* link); do not edit the database.
