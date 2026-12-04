@@ -16,8 +16,7 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
-import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { query } from "@/lib/db";
 import { isKnownRestaurant } from "@/lib/menu/availability";
 import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
@@ -64,10 +63,9 @@ function buildMenuUrl(publicToken: string): string {
 // Get all tables for the current restaurant
 export async function getTables(): Promise<TableResponse> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -100,10 +98,9 @@ export async function createTable(
   tableData: CreateTableDTO,
 ): Promise<TableResponse> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -148,10 +145,9 @@ export async function updateTable(
   updates: UpdateTableDTO,
 ): Promise<TableResponse> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -200,10 +196,9 @@ export async function deleteTable(tableId: string): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -259,10 +254,9 @@ export async function replaceTableQR(tableId: string): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -309,10 +303,9 @@ export async function generateTableQRCode(
   tableId: string,
 ): Promise<QRCodeGenerationResult> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -361,10 +354,9 @@ export async function generateTableQRCodeWithTemplate(
   tableId: string,
 ): Promise<QRCodeTemplateResult> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Business not found" };
-    }
+    const access = await requirePermission("table:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
 
@@ -808,7 +800,7 @@ export async function getPublicRestaurantMenu(
 
 /**
  * The guest menu exactly as a scan of this restaurant's QR shows it, for the preview on the owner's
- * Menu page. Owner only. It reads through the same cached loader as the QR page, which a menu edit
+ * Menu page (menu:view). It reads through the same cached loader as the QR page, which a menu edit
  * clears, so the preview is as fresh as what a guest would get. It borrows the restaurant's first
  * active table only to build the page; ordering is switched off, so nothing in the preview can start
  * an order.
@@ -821,7 +813,7 @@ export async function getMenuPreviewData(): Promise<{
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("menu:view");
     if (!access.ok) return { success: false, error: access.error };
 
     const supabase = await createSupabaseServerClient();

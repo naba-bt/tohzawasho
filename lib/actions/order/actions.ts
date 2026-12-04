@@ -18,7 +18,7 @@ import {
   getCurrentUserBusinessId,
   getCurrentUserContext,
 } from "@/lib/auth/business";
-import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
+import { OWNER_OR_WAITER, requirePermission, requireRole } from "@/lib/auth/roles";
 import {
   cleanNote,
   editStaffOrder,
@@ -206,8 +206,10 @@ export async function getTablesWithOrderStatus(): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Every restaurant role may see the tables; the check comes before the cache, which is keyed by restaurant.
+    const access = await requirePermission("order:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const getCachedTables = unstable_cache(
       async () => {

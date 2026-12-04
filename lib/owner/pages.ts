@@ -42,7 +42,8 @@ export const OWNER_NAV_GROUPS: NavGroup[] = [
 // A restaurant admin sees only the pages whose server actions already accept the admin role (they ask for a
 // permission instead of "owner"). The rest are added here as each is converted; until then they would only refuse.
 export const ADMIN_NAV_GROUPS: NavGroup[] = [
-  { label: "Business", items: ["dashboard", "menu-setup", "employee"] },
+  { label: "Business", items: ["dashboard", "tables", "menu-setup", "employee"] },
+  { label: "Restaurant", items: ["settings"] },
   { label: "Help", items: ["guide"] },
 ];
 

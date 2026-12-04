@@ -3,7 +3,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import {
   isDefaultStyle,
   sanitizeQrCardStyle,
@@ -16,14 +16,14 @@ export interface QrCardEditorData {
   logoUrl?: string;
 }
 
-/** What the "Customize QR card" editor opens with: the saved look, the restaurant's name and its logo. Owner only. */
+/** What the "Customize QR card" editor opens with: the saved look, the restaurant's name and its logo (qr-card:edit). */
 export async function getQrCardEditorData(): Promise<{
   success: boolean;
   data?: QrCardEditorData;
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("qr-card:edit");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -56,7 +56,7 @@ export async function getQrCardEditorData(): Promise<{
 }
 
 /**
- * Save the card's look. Owner only. Whatever arrives is checked field by field first, so the database
+ * Save the card's look (qr-card:edit). Whatever arrives is checked field by field first, so the database
  * only ever holds valid colours and known options. Saving the standard look clears the value.
  */
 export async function saveQrCardStyle(input: unknown): Promise<{
@@ -65,10 +65,8 @@ export async function saveQrCardStyle(input: unknown): Promise<{
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
-    if (!access.ok) {
-      return { success: false, error: "Only the business owner can change the QR card" };
-    }
+    const access = await requirePermission("qr-card:edit");
+    if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
     const style = sanitizeQrCardStyle(input);

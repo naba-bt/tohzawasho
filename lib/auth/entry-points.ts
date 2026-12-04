@@ -106,7 +106,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
 
   // --- orders ---
   [`${A}/order/actions.ts#searchMenuItems`]: L("order:view", IMPLICIT_ANY_STAFF),
-  [`${A}/order/actions.ts#getTablesWithOrderStatus`]: L("order:view", IMPLICIT_ANY_STAFF),
+  [`${A}/order/actions.ts#getTablesWithOrderStatus`]: P("order:view"),
   [`${A}/order/actions.ts#getBusinessIdForClient`]: L("order:view", IMPLICIT_ANY_STAFF),
   [`${A}/order/actions.ts#getOrderPageBootstrap`]: D(`${A}/order/actions.ts#getTablesWithOrderStatus`, "getTablesWithOrderStatus"),
   [`${A}/order/actions.ts#getOrder`]: L("order:view", IMPLICIT_ANY_STAFF),
@@ -136,8 +136,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/push/actions.ts#sendPushTest`]: L("push:receive", "requireRole(PUSH_ROLES)"),
 
   // --- qr card ---
-  [`${A}/qr-card/actions.ts#getQrCardEditorData`]: L("qr-card:edit", OWNER_ROLE),
-  [`${A}/qr-card/actions.ts#saveQrCardStyle`]: L("qr-card:edit", OWNER_ROLE),
+  [`${A}/qr-card/actions.ts#getQrCardEditorData`]: P("qr-card:edit"),
+  [`${A}/qr-card/actions.ts#saveQrCardStyle`]: P("qr-card:edit"),
 
   // --- table sessions (the owner's cards: join, resume, large orders, close, write off) ---
   [`${A}/session/actions.ts#getSessionBoard`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
@@ -153,14 +153,14 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/session/actions.ts#writeOffUnpaidTab`]: L("session:manage", `${OWNER_ROLE} in the file's guard helper`),
 
   // --- settings ---
-  [`${A}/settings/actions.ts#getTaxSettings`]: L("order:view", IMPLICIT_ANY_STAFF),
-  [`${A}/settings/actions.ts#updateTaxSettings`]: L("settings:manage", OWNER_ROLE),
-  [`${A}/settings/actions.ts#getPaymentQr`]: L("order:view", IMPLICIT_ANY_STAFF),
-  [`${A}/settings/actions.ts#updatePaymentQr`]: L("settings:manage", IMPLICIT_OWNER),
-  [`${A}/settings/actions.ts#getStationSettings`]: L("settings:manage", OWNER_ROLE),
-  [`${A}/settings/actions.ts#updateStationSettings`]: L("settings:manage", OWNER_ROLE),
-  [`${A}/settings/actions.ts#getCustomerOrdering`]: L("settings:manage", OWNER_ROLE),
-  [`${A}/settings/actions.ts#setOrderingPaused`]: L("settings:manage", OWNER_ROLE),
+  [`${A}/settings/actions.ts#getTaxSettings`]: P("order:view"),
+  [`${A}/settings/actions.ts#updateTaxSettings`]: P("finance-settings:manage"),
+  [`${A}/settings/actions.ts#getPaymentQr`]: P("order:view"),
+  [`${A}/settings/actions.ts#updatePaymentQr`]: P("finance-settings:manage"),
+  [`${A}/settings/actions.ts#getStationSettings`]: P("settings:manage"),
+  [`${A}/settings/actions.ts#updateStationSettings`]: P("settings:manage"),
+  [`${A}/settings/actions.ts#getCustomerOrdering`]: P("settings:manage"),
+  [`${A}/settings/actions.ts#setOrderingPaused`]: P("settings:manage"),
 
   // --- stations ---
   [`${A}/station/actions.ts#getStationQueue`]: L("station:view", "requireRole(STATION_SCREEN_ROLES) in stationCaller"),
@@ -170,14 +170,14 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/station/actions.ts#undoServe`]: L("order:serve", "requireRole(OWNER_OR_WAITER)"),
 
   // --- tables and QR codes ---
-  [`${A}/table/actions.ts#getTables`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#createTable`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#updateTable`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#deleteTable`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#replaceTableQR`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#generateTableQRCode`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#generateTableQRCodeWithTemplate`]: L("table:manage", IMPLICIT_OWNER),
-  [`${A}/table/actions.ts#getMenuPreviewData`]: L("menu:view", OWNER_ROLE),
+  [`${A}/table/actions.ts#getTables`]: P("table:manage"),
+  [`${A}/table/actions.ts#createTable`]: P("table:manage"),
+  [`${A}/table/actions.ts#updateTable`]: P("table:manage"),
+  [`${A}/table/actions.ts#deleteTable`]: P("table:manage"),
+  [`${A}/table/actions.ts#replaceTableQR`]: P("table:manage"),
+  [`${A}/table/actions.ts#generateTableQRCode`]: P("table:manage"),
+  [`${A}/table/actions.ts#generateTableQRCodeWithTemplate`]: P("table:manage"),
+  [`${A}/table/actions.ts#getMenuPreviewData`]: P("menu:view"),
   [`${A}/table/actions.ts#resolveTableToken`]: X("customer", `reads what a guest scanning a QR needs, from ${TABLE_TOKEN}`),
   [`${A}/table/actions.ts#getTableTokenByIds`]: X("customer", `returns the QR token of a table the caller names; the token is what the QR already shows (to be reviewed: who may ask)`),
   [`${A}/table/actions.ts#getPublicMenuDataByToken`]: X("public", `the public menu behind a QR, from ${TABLE_TOKEN}`),
@@ -185,9 +185,9 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/table/actions.ts#getPublicRestaurantMenu`]: X("public", "the public menu of one restaurant (menu and prices are public to guests)"),
 
   // --- waiter calls ---
-  [`${A}/waiter-call/actions.ts#answerWaiterCall`]: L("waiter-call:answer", "requireRole(OWNER_OR_WAITER)"),
-  [`${A}/waiter-call/actions.ts#getWaiterCallSetting`]: L("settings:manage", OWNER_ROLE),
-  [`${A}/waiter-call/actions.ts#setWaiterCallEnabled`]: L("settings:manage", OWNER_ROLE),
+  [`${A}/waiter-call/actions.ts#answerWaiterCall`]: P("waiter-call:answer"),
+  [`${A}/waiter-call/actions.ts#getWaiterCallSetting`]: P("settings:manage"),
+  [`${A}/waiter-call/actions.ts#setWaiterCallEnabled`]: P("settings:manage"),
 
   // ===== API routes ==========================================================================
   // --- platform admin ---

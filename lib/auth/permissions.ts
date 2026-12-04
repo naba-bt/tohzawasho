@@ -68,7 +68,8 @@ export const PERMISSION_ROLES = {
   "menu:edit": OWNER_ADMIN, // categories, items, images
   "table:manage": OWNER_ADMIN, // tables and their QR codes
   "qr-card:edit": OWNER_ADMIN,
-  "settings:manage": OWNER_ADMIN, // tax, payment QR, stations, ordering on/off, waiter calls on/off
+  "settings:manage": OWNER_ADMIN, // stations (separate bar), pausing customer ordering, waiter calls on/off
+  "finance-settings:manage": ["restaurant-owner"], // tax rates and the payment QR: what is charged and where the money goes
   "analytics:view": OWNER_ADMIN, // revenue and menu analytics
   "staff:manage": OWNER_ADMIN, // waiter, kitchen, bar accounts (who may touch whom: canManageRole)
   "restaurant-admin:manage": ["restaurant-owner"], // create, remove, reset restaurant admins
