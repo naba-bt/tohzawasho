@@ -1200,6 +1200,9 @@ export type MemberView =
   | {
       state: "member";
       status: "draft" | "awaiting_staff" | "open";
+      // The group has stopped ordering and is paying (settling, plan next-party 3.3): the phone reads the bill and the
+      // dishes, and a tap on + says to ask the staff. `status` stays "open" for it.
+      paying: boolean;
       // this visit (the session's id): the tab records it, and asks later whether it ended (lib/sessions/visit.ts, 3.8)
       visitId: string;
       tableId: string;
@@ -1333,9 +1336,10 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   const lastStatus = lastFirst.rows[0]?.status;
   return {
     state: "member",
-    // A settling group (paying, PR 5) has no screen of its own in this build: it shows as open, with no Send (canSend is
-    // false for it), and the server refuses anything it asks to change (resolveMember). PR 5 adds its own view.
+    // A settling group (paying) shows as open with no Send (canSend is false for it), and `paying` tells the screen to say
+    // so; the server refuses anything it asks to change (resolveMember).
     status: session.status === "settling" ? "open" : session.status,
+    paying: session.status === "settling",
     visitId: device.session_id,
     tableId: session.table_id,
     tableNumber: session.table_number,
@@ -1363,6 +1367,8 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
 export type OwnerRequestCard = {
   request_id: string;
   kind: "join";
+  /** The group the phone asked to join: the card's "Seat as a new group" settles it (plan next-party 3.3, D27). */
+  session_id: string;
   table_id: string;
   table_number: string;
   guest_number: number;
@@ -1374,7 +1380,7 @@ export type OwnerRequestCard = {
 // for 60 seconds. Explicit columns: nothing here can carry a name (T24).
 export async function listOwnerRequests(businessId: string): Promise<OwnerRequestCard[]> {
   const { rows } = await pool.query<OwnerRequestCard>(
-    `SELECT r.id AS request_id, r.kind, r.table_id, coalesce(t.table_number, '?') AS table_number,
+    `SELECT r.id AS request_id, r.kind, r.session_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
             d.guest_number, r.created_at AS asked_at, r.expires_at
        FROM public.table_access_requests r
        JOIN public.table_session_devices d ON d.id = r.device_id

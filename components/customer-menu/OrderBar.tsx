@@ -526,7 +526,12 @@ export function OrderSheet({
                 onCancelLine={shared.cancelLine}
               />
             )}
-            {onOrders && shared && !showList && !awaiting && (
+            {onOrders && shared?.paying && (
+              <p role="status" className="mb-3 rounded-xl bg-copper-50 px-3.5 py-3 text-sm leading-relaxed text-copper-900">
+                Your order is closed. Pay at the counter when you&apos;re ready.
+              </p>
+            )}
+            {onOrders && shared && !shared.paying && !showList && !awaiting && (
               <div className="flex items-center border-t border-stone-100 py-1">
                 <Dialog.Close className="-ml-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700">
                   <Plus className="size-4" strokeWidth={2.5} aria-hidden />

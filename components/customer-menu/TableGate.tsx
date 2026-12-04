@@ -27,10 +27,11 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
   // A phone that already has an order at another table is told before it gives a name here. Never a block, and it can be
   // put away (a host may order for two tables).
   const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const elsewhere = noticeDismissed || (gate !== "name" && gate !== "join") ? null : elsewhereNotice(order.snapshot?.elsewhere);
+  const elsewhere = noticeDismissed || (gate !== "name" && gate !== "join" && gate !== "newGroup") ? null : elsewhereNotice(order.snapshot?.elsewhere);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void order.submitName(name);
+    // On "New at Table X?" the main button (Yes) is the one a Return key press means.
+    void order.submitName(name, gate === "newGroup" ? "newGroup" : undefined);
   };
   const resumeWaiting = order.resumeWaiting;
   // Who started the order, in the words of each screen: by name when it is known, else as "the person who started it".
@@ -73,6 +74,31 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
           {/* the name says which group this is (a friend recognises it), not who decides: anyone there lets them in */}
           {captain ? `Ask to join ${captain}'s table` : "Ask to join"}
         </button>
+      </>
+    );
+  } else if (gate === "newGroup") {
+    // The group before them has finished eating (decided on the server; the phone only learns yes or no, plan next-party
+    // 3.2, D24). A wrong tap costs nothing: the new group's first order still goes to the owner for Accept.
+    title = `New at Table ${tableNumber}?`;
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">The group before you has finished eating.</p>
+        <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
+          Yes, start our own order
+        </button>
+        <button
+          type="button"
+          disabled={order.busy}
+          onClick={() => void order.submitName(name, "join")}
+          className={`${quietButtonClass} mt-1`}
+        >
+          {captain ? `No, join ${captain}'s table` : "No, join their table"}
+        </button>
+        {order.gateError && (
+          <p role="alert" className="mt-2 text-sm font-medium text-red-700">
+            {order.gateError}
+          </p>
+        )}
       </>
     );
   } else if (gate === "waiting") {

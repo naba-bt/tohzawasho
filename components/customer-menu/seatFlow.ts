@@ -7,10 +7,19 @@ import { isAtTable, type ApiResult } from "./tableSessionApi";
 type Post = (path: string, method: "POST", body: unknown) => Promise<ApiResult>;
 
 /** Start or join, once the phone holds its identity. If that first step fails, nothing else is sent. */
-export async function askForPlace(api: Post, tableToken: string, kind: "draft" | "join", nickname: string): Promise<ApiResult> {
+export async function askForPlace(
+  api: Post,
+  tableToken: string,
+  kind: "draft" | "join",
+  nickname: string,
+  // The phone answered Yes to "New at Table 1?": start a group of its own beside the one that has finished eating
+  // (the server decides again).
+  newGroup = false,
+): Promise<ApiResult> {
   const base = `/api/t/${encodeURIComponent(tableToken)}`;
   const ready = await api(`${base}/identity`, "POST", {});
-  return ready.ok ? api(`${base}/${kind}`, "POST", { nickname }) : ready;
+  if (!ready.ok) return ready;
+  return api(`${base}/${kind}`, "POST", newGroup && kind === "draft" ? { nickname, newGroup: true } : { nickname });
 }
 
 /** The server says this phone already has what it asked for: an earlier try went through. */
