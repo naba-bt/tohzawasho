@@ -25,6 +25,8 @@ import {
   audit,
   closeExpiredSession,
   customerOrderingOn,
+  groupBill,
+  linkGroupBill,
   lockSessionOrderFirst,
   MAX_OPEN_REQUESTS_PER_TABLE,
   resolveMember,
@@ -258,7 +260,11 @@ export async function sendRound(input: {
     // What the guest saw is compared with the prices of the lines that are about to be placed (not a second read of the
     // menu, which could have moved in between), and with the rates they will be billed at (the restaurant's row is held
     // until the end of this transaction, so a table with no tab yet is opened at the rates compared here).
-    const ratesNow = input.rates ? await ratesFor(db, businessId, tableId, true) : null;
+    // The group's own bill (plan next-party 6.1): its rates, and where the lines go. At a table whose bills cannot be
+    // told apart for a group from before they were linked, nothing is sent.
+    const bill = await groupBill(db, member.session);
+    if (bill === "unknown") return { ok: false, reason: "order_conflict" };
+    const ratesNow = input.rates ? await ratesFor(db, businessId, bill, true) : null;
     const moved = quoteDifference({ reviewed: input.rows as ReviewedRow[], prices, reviewedRates: input.rates, ratesNow });
     if (moved) return { ok: false, reason: "price_changed", ...moved };
 
@@ -306,8 +312,9 @@ export async function sendRound(input: {
       return { ok: true, status: "waiting", submissionId, requestId: request.rows[0].id, expiresAt: request.rows[0].expires_at, replayed: false };
     }
 
-    const placed = await placeAcceptedCustomerLines(db, { businessId, tableId, submissionId, decidedBy: null, lines, continueExistingTab: true });
+    const placed = await placeAcceptedCustomerLines(db, { businessId, tableId, submissionId, decidedBy: null, lines, billId: bill });
     if (!placed.ok) return { ok: false, reason: "order_conflict" };
+    await linkGroupBill(db, member.session.id, placed.order.id);
     await audit(db, { businessId, sessionId: member.session.id, deviceId: member.device.id, kind: "round_sent" });
     return { ok: true, status: "placed", submissionId, orderId: placed.order.id, undoSeconds: settings.undo_seconds, replayed: false };
   });
@@ -334,7 +341,8 @@ export type SendStatusResult =
 // ask about another's send, and nothing is placed by asking. It answers for the first order and for later rounds.
 export async function readSendStatus(input: { cookieToken: string | undefined; clientRequestId: string }): Promise<SendStatusResult> {
   if (input.clientRequestId.length < 8 || input.clientRequestId.length > 64) return { ok: false, reason: "bad_request_id" };
-  const member = await withTransaction((db) => resolveMember(db, input.cookieToken));
+  // a paying group (settling, PR 5) may still ask what happened to its send
+  const member = await withTransaction((db) => resolveMember(db, input.cookieToken, { settling: "read" }));
   if (!member) return { ok: false, reason: "not_a_member" };
   const { rows } = await pool.query<{ id: string; status: string; order_id: string | null }>(
     `SELECT id, status, order_id FROM public.order_submissions WHERE actor_device_id = $1 AND client_request_id = $2`,
@@ -473,7 +481,8 @@ export async function listLargeOrderCards(businessId: string): Promise<LargeOrde
     request_id: string; table_id: string; table_number: string; asked_at: string; expires_at: string;
     submission_id: string; gst_rate: number; service_charge_rate: number;
   }>(
-    // the tab's own rates when the table has one: that is what the lines are billed at (see ratesFor)
+    // the rates of the group's own bill: that is what the lines are billed at (groupBill, ratesFor). One card per request,
+    // never one per unpaid bill at the table. A group from before bills were linked uses the table's one unpaid bill.
     `SELECT r.id AS request_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
             r.created_at AS asked_at, r.expires_at, r.submission_id,
             coalesce(o.gst_rate, bi.gst_rate) AS gst_rate,
@@ -481,7 +490,14 @@ export async function listLargeOrderCards(businessId: string): Promise<LargeOrde
        FROM public.table_access_requests r
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status = 'open'
        JOIN public.business_information bi ON bi.id = r.business_id
-       LEFT JOIN public.orders o ON o.business_id = r.business_id AND o.table_id = r.table_id AND o.payment_status = 'pending'
+       LEFT JOIN LATERAL (
+         SELECT b.gst_rate, b.service_charge_rate FROM public.orders b
+          WHERE b.business_id = r.business_id AND b.table_id = s.table_id AND b.payment_status = 'pending'
+            AND (b.id = s.order_id
+                 OR (s.order_id IS NULL
+                     AND (SELECT count(*) FROM public.orders c
+                           WHERE c.business_id = r.business_id AND c.table_id = s.table_id AND c.payment_status = 'pending') = 1))
+       ) o ON true
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
       WHERE r.business_id = $1 AND r.kind = 'large_order' AND r.status = 'pending' AND r.expires_at > now()
         AND NOT public.table_session_expired(s)
@@ -598,7 +614,13 @@ export async function decideLargeOrder(input: {
     );
     const { lines, bad } = await linesFor(db, input.businessId, held.rows);
     if (bad.length > 0) return { ok: false, reason: "dishes_unavailable", unavailable: [...new Set(bad.map((b) => b.name))] };
-    const rates = await ratesFor(db, input.businessId, request.table_id);
+    // The group's own bill (plan next-party 6.1), at the table the group is at now (the request's may be stale after a
+    // move): its rates, and where the lines go.
+    const own = await db.query<{ order_id: string | null }>(`SELECT order_id FROM public.table_sessions WHERE id = $1`, [sessionId]);
+    const tableNow = locked.table_id;
+    const bill = await groupBill(db, { id: sessionId, businessId: input.businessId, tableId: tableNow, status: "open", orderId: own.rows[0]?.order_id ?? null });
+    if (bill === "unknown") return { ok: false, reason: "order_conflict" };
+    const rates = await ratesFor(db, input.businessId, bill);
     const newTotal = totalWithCharges(subtotalOf(lines), rates.gst, rates.service);
     if (input.expectedTotal === undefined || Math.abs(newTotal - input.expectedTotal) > 0.005) {
       return { ok: false, reason: "price_changed", newTotal };
@@ -606,13 +628,14 @@ export async function decideLargeOrder(input: {
 
     const placed = await placeAcceptedCustomerLines(db, {
       businessId: input.businessId,
-      tableId: request.table_id,
+      tableId: tableNow,
       submissionId,
       decidedBy: input.userId,
       lines,
-      continueExistingTab: true,
+      billId: bill,
     });
     if (!placed.ok) return { ok: false, reason: "order_conflict" };
+    await linkGroupBill(db, sessionId, placed.order.id);
     await db.query(
       `UPDATE public.table_access_requests SET status = 'approved', decided_at = now(), decided_by = $2 WHERE id = $1`,
       [request.id, input.userId],

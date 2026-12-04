@@ -235,13 +235,14 @@ export async function getTablesWithOrderStatus(): Promise<{
           activeOrders = (orders || []) as Order[];
         }
 
-        const tablesWithOrders: TableWithOrder[] = (tables || []).map(
-          (table) => ({
-            ...table,
-            active_order:
-              activeOrders.find((o) => o.table_id === table.id) ?? null,
-          }),
-        );
+        // Every unpaid bill per table, oldest first (plan next-party 6.1): `active_order` is the oldest, so a table
+        // with two bills never shows whichever one the database happened to return first.
+        const byAge = (a: Order, b: Order) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id);
+        const tablesWithOrders: TableWithOrder[] = (tables || []).map((table) => {
+          const bills = activeOrders.filter((o) => o.table_id === table.id).sort(byAge);
+          return { ...table, active_orders: bills, active_order: bills[0] ?? null };
+        });
 
         // Sort: occupied tables first (oldest order first), then empty tables by table_number
         tablesWithOrders.sort((a, b) => {
@@ -346,39 +347,6 @@ export async function getOrder(orderId: string): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// Get active order for a specific table
-// ---------------------------------------------------------------------------
-
-export async function getActiveOrderForTable(tableId: string): Promise<{
-  success: boolean;
-  order?: Order | null;
-  error?: string;
-}> {
-  try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
-
-    const supabase = await createSupabaseServerClient();
-    const { data: order, error } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("business_id", businessId)
-      .eq("table_id", tableId)
-      .eq("payment_status", "pending")
-      .maybeSingle();
-
-    if (error) throw error;
-    return { success: true, order: order as Order | null };
-  } catch (error) {
-    console.error("Error fetching active order for table:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch order",
-    };
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Create a new order
 // ---------------------------------------------------------------------------
 
@@ -442,13 +410,17 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (tableError || !tableData)
       return { success: false, error: "Invalid table" };
 
-    const { data: existingOrder } = await supabase
+    // Any unpaid bill at the table, however many (plan next-party 6.1): with two, a "single row" read errors, and an
+    // ignored error read as "no bill" (PR 5 adds "Start a new bill"; until then a table with a bill is edited instead).
+    const { data: existingOrders, error: existingError } = await supabase
       .from("orders")
       .select("id")
+      .eq("business_id", businessId)
       .eq("table_id", data.table_id)
       .eq("payment_status", "pending")
-      .maybeSingle();
-    if (existingOrder) {
+      .limit(1);
+    if (existingError) throw existingError;
+    if (existingOrders && existingOrders.length > 0) {
       return {
         success: false,
         error: "This table already has an active order. Use edit instead.",
@@ -672,15 +644,18 @@ export async function switchOrderTable(
       return { success: false, error: "Target table is inactive" };
     }
 
-    const { data: targetActiveOrder } = await supabase
+    // Any unpaid bill at the target, however many (plan next-party 6.1): a "single row" read errors with two, and the
+    // error was ignored. (PR 5 lets a bill move to a table that has one; until then the target must be free.)
+    const { data: targetOrders, error: targetError } = await supabase
       .from("orders")
       .select("id")
       .eq("business_id", businessId)
       .eq("table_id", targetTableId)
       .eq("payment_status", "pending")
-      .maybeSingle();
+      .limit(1);
+    if (targetError) throw targetError;
 
-    if (targetActiveOrder) {
+    if (targetOrders && targetOrders.length > 0) {
       return {
         success: false,
         error: "Target table is already occupied",

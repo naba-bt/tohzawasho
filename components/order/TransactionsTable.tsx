@@ -23,7 +23,11 @@ import {
   BankName,
   Payment,
   PaymentParticipant,
+  type TransactionEntry,
+  type WriteOffRecord,
 } from "@/lib/types/order";
+import { foodSummary } from "@/lib/utils/write-off";
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 import {
   ArrowDown,
   ArrowUp,
@@ -44,6 +48,7 @@ import toast from "react-hot-toast";
 import {
   TRANSACTIONS_PAGE_SIZE,
   TransactionsQuery,
+  TransactionsType,
   transactionsQueryString,
 } from "@/lib/utils/transactions-query";
 
@@ -72,6 +77,26 @@ function formatNu(amount: number) {
   return `Nu. ${amount.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 }
 
+// "Table 4 · since 3:30 PM": the bill's table and when it started, so two bills of one table can be told apart.
+function billLabel(w: WriteOffRecord) {
+  const since = new Date(w.bill_started_at)
+    .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: APP_TIME_ZONE });
+  return w.table_number ? `Table ${w.table_number} · since ${since}` : `Bill since ${since}`;
+}
+
+// Why a bill was written off, in the owner's words, or what the screen knows when none were asked for.
+function writeOffReason(w: WriteOffRecord) {
+  if (w.note) return w.note;
+  if (w.reason === "new_party") return "Written off to seat a new group";
+  return "No reason recorded";
+}
+
+const TYPE_LABELS: Record<TransactionsType, string> = {
+  all: "All",
+  payments: "Payments",
+  written_off: "Write-offs",
+};
+
 function peopleLabel(count: number) {
   return count === 1 ? "1 person" : `${count} people`;
 }
@@ -84,23 +109,26 @@ function titleCase(value: string) {
 }
 
 interface Props {
-  /** The rows of the page being viewed. */
-  payments: Payment[];
-  /** Payments matching the filters, across all pages. */
+  /** The rows of the page being viewed: payments and write-offs. */
+  entries: TransactionEntry[];
+  /** Rows matching the filters, across all pages. */
   total: number;
-  /** Every payment, ignoring the filters. */
+  /** Every row, ignoring the filters. */
   allTotal: number;
-  /** Sum of the matching payments' amounts while filters are active. */
-  filteredAmount?: number;
+  /** What the matching payments brought in. */
+  received: number;
+  /** What the matching write-offs did not bring in (never revenue). */
+  writtenOff: number;
   /** Filters, sort and page; they come from the URL. */
   query: TransactionsQuery;
 }
 
 export default function TransactionsTable({
-  payments,
+  entries,
   total,
   allTotal,
-  filteredAmount,
+  received,
+  writtenOff,
   query,
 }: Props) {
   const router = useRouter();
@@ -114,6 +142,7 @@ export default function TransactionsTable({
   const searchId = useId();
   const dateId = useId();
   const methodId = useId();
+  const typeId = useId();
 
   // Filters, sort and page live in the URL; the server loads just that page.
   const navigate = (next: Partial<TransactionsQuery>) => {
@@ -234,10 +263,10 @@ export default function TransactionsTable({
 
   const totalPages = Math.max(1, Math.ceil(total / TRANSACTIONS_PAGE_SIZE));
   const safePage = Math.min(query.page, totalPages);
-  const paginated = payments;
+  const paginated = entries;
 
   const SortIcon = query.sortDir === "desc" ? ArrowDown : ArrowUp;
-  const isFiltered = !!(query.search || query.bank !== "all" || query.date);
+  const isFiltered = !!(query.search || query.bank !== "all" || query.date || query.type !== "all");
 
   useEffect(() => {
     if (!expandedId) return;
@@ -446,6 +475,134 @@ export default function TransactionsTable({
     );
   };
 
+  // A write-off's details: who, why, and the dishes that were on the bill. No guest is ever named here.
+  const renderWriteOffDetails = (w: WriteOffRecord) => {
+    const dishes = w.dishes ? foodSummary(w.dishes) : "";
+    return (
+      <div className="space-y-3 py-2">
+        <div className="rounded-lg bg-background px-4 py-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h4 className="text-sm font-semibold text-foreground">Written off</h4>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {w.written_off_by ? `By ${w.written_off_by}` : "Nobody recorded"} &middot; {formatDate(w.written_off_at)}
+              </p>
+            </div>
+            <span className="inline-flex items-center self-start rounded-full bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 sm:self-auto">
+              Not received: {formatNu(w.amount)}
+            </span>
+          </div>
+        </div>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-1 text-sm">
+          <dt className="text-muted-foreground">Reason</dt>
+          <dd className="text-foreground">{writeOffReason(w)}</dd>
+          <dt className="text-muted-foreground">Bill</dt>
+          <dd className="text-foreground">{billLabel(w)}</dd>
+          {dishes && (
+            <>
+              <dt className="text-muted-foreground">Dishes</dt>
+              <dd className="text-foreground">{dishes}</dd>
+            </>
+          )}
+        </dl>
+      </div>
+    );
+  };
+
+  const writtenOffBadge = (
+    <span className="inline-flex items-center whitespace-nowrap rounded-full bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">
+      Written off
+    </span>
+  );
+
+  const renderWriteOffCard = (w: WriteOffRecord) => {
+    const isExpanded = expandedId === w.id;
+    return (
+      <li
+        key={w.id}
+        className={`rounded-xl border bg-background p-4 shadow-sm ${isExpanded ? "border-l-4 border-l-red-300" : ""}`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">{formatDate(w.written_off_at)}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums text-red-700">{formatNu(w.amount)}</p>
+            <p className="text-xs text-muted-foreground">not received</p>
+          </div>
+          {writtenOffBadge}
+        </div>
+        <p className="mt-1 truncate text-xs text-muted-foreground" title={writeOffReason(w)}>
+          {w.table_number ? `Table ${w.table_number}` : "No table"} &middot; {writeOffReason(w)}
+        </p>
+        <div className="mt-3 flex gap-2">
+          <Button
+            variant="ghost"
+            className="h-11 flex-1 text-muted-foreground hover:text-foreground"
+            onClick={() => toggleExpanded(w.id)}
+            aria-expanded={isExpanded}
+            aria-controls={`payment-details-card-${w.id}`}
+          >
+            {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            {isExpanded ? "Hide details" : "Details"}
+          </Button>
+        </div>
+        {isExpanded && (
+          <div id={`payment-details-card-${w.id}`} className="mt-3 border-t pt-3">
+            {renderWriteOffDetails(w)}
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const renderWriteOffRows = (w: WriteOffRecord) => {
+    const isExpanded = expandedId === w.id;
+    return (
+      <Fragment key={w.id}>
+        <TableRow className={isExpanded ? "border-l-4 border-l-red-300" : undefined}>
+          <TableCell className="text-muted-foreground whitespace-nowrap text-xs">{formatDate(w.written_off_at)}</TableCell>
+          <TableCell className="whitespace-nowrap">{writtenOffBadge}</TableCell>
+          <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+            {w.table_number ? `Table ${w.table_number}` : "No table"}
+          </TableCell>
+          <TableCell className="truncate text-sm text-muted-foreground" title={writeOffReason(w)}>
+            {writeOffReason(w)}
+          </TableCell>
+          <TableCell className="text-right whitespace-nowrap">
+            <span className="font-semibold tabular-nums text-red-700">{formatNu(w.amount)}</span>
+            <span className="block text-xs text-muted-foreground">not received</span>
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-right">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => toggleExpanded(w.id)}
+              aria-expanded={isExpanded}
+              aria-controls={`payment-details-${w.id}`}
+              className="h-8 px-2 text-muted-foreground hover:text-foreground justify-end"
+            >
+              {isExpanded ? (
+                <>
+                  <ChevronUp className="h-3.5 w-3.5 mr-1" /> Hide
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5 mr-1" /> Details
+                </>
+              )}
+            </Button>
+          </TableCell>
+        </TableRow>
+        {isExpanded && (
+          <TableRow id={`payment-details-${w.id}`}>
+            <TableCell colSpan={6} className="border-l-4 border-l-red-300">
+              {renderWriteOffDetails(w)}
+            </TableCell>
+          </TableRow>
+        )}
+      </Fragment>
+    );
+  };
+
   return (
     <div
       className={`space-y-4 transition-opacity ${isPending ? "opacity-60" : ""}`}
@@ -453,7 +610,7 @@ export default function TransactionsTable({
       {/* Filters row */}
       <div className="flex flex-col sm:flex-row gap-3 flex-wrap sm:items-end">
         {/* Search: journal no. or phone */}
-        <div className="w-full sm:w-56">
+        <div className="w-full sm:w-72">
           <label
             htmlFor={searchId}
             className="mb-1 block text-xs font-medium text-muted-foreground"
@@ -464,7 +621,7 @@ export default function TransactionsTable({
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
             <Input
               id={searchId}
-              placeholder="Journal no. or phone"
+              placeholder="Journal no., phone, table or reason"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
               className="pl-9 pr-11 h-11 md:h-9"
@@ -542,18 +699,52 @@ export default function TransactionsTable({
             </SelectContent>
           </Select>
         </div>
+
+        {/* Type: payments, write-offs or both. A bank shows payments only (a write-off has no bank). */}
+        <div className="w-full sm:w-40">
+          <label
+            htmlFor={typeId}
+            className="mb-1 block text-xs font-medium text-muted-foreground"
+          >
+            Type
+          </label>
+          <Select
+            value={query.type}
+            onValueChange={(v) => navigate({ type: v as TransactionsType })}
+          >
+            <SelectTrigger id={typeId} className="w-full h-11 md:h-10">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="bg-white">
+              {(Object.keys(TYPE_LABELS) as TransactionsType[]).map((t) => (
+                <SelectItem key={t} value={t}>
+                  {TYPE_LABELS[t]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
-      {isFiltered && (
-        <p className="text-sm text-muted-foreground">
-          Showing {total} of {allTotal} transactions &middot;{" "}
-          <span className="font-medium text-foreground">
-            {formatNu(filteredAmount ?? 0)}
-          </span>
-        </p>
-      )}
+      {/* What came in and what was written off, for the rows that match. Write-offs are never revenue. */}
+      <p className="text-sm text-muted-foreground">
+        {isFiltered && <>Showing {total} of {allTotal} &middot; </>}
+        {query.type !== "written_off" && (
+          <>
+            Received{" "}
+            <span className="whitespace-nowrap font-medium text-foreground tabular-nums">{formatNu(received)}</span>
+          </>
+        )}
+        {query.type !== "written_off" && writtenOff > 0 && <> &middot; </>}
+        {(writtenOff > 0 || query.type === "written_off") && (
+          <>
+            Written off{" "}
+            <span className="whitespace-nowrap font-medium text-red-700 tabular-nums">{formatNu(writtenOff)}</span>
+          </>
+        )}
+      </p>
 
-      {payments.length === 0 ? (
+      {entries.length === 0 ? (
         <div className="rounded-xl border border-dashed py-12 text-center text-sm text-muted-foreground">
           <p>No transactions in this range.</p>
           <Button
@@ -561,7 +752,7 @@ export default function TransactionsTable({
             className="mt-4"
             onClick={() => {
               setSearchInput("");
-              navigate({ search: "", bank: "all", date: "" });
+              navigate({ search: "", bank: "all", date: "", type: "all" });
             }}
           >
             Clear filters
@@ -571,7 +762,9 @@ export default function TransactionsTable({
         <>
           {/* Phone: one card per payment */}
           <ul className="space-y-3 sm:hidden">
-            {paginated.map((p) => {
+            {paginated.map((entry) => {
+              if (entry.kind === "written_off") return renderWriteOffCard(entry.writeOff);
+              const p = entry.payment;
               const isExpanded = expandedId === p.id;
               const participants = getParticipants(p);
               const amount = amountOf(p);
@@ -676,9 +869,10 @@ export default function TransactionsTable({
                         </span>
                       </button>
                     </TableHead>
-                    <TableHead className="w-1/6">Payment type</TableHead>
-                    <TableHead className="w-1/6">Method</TableHead>
-                    <TableHead className="w-1/6">Payers</TableHead>
+                    <TableHead className="w-1/6">Type</TableHead>
+                    {/* a write-off row shows its table and its reason in these two columns */}
+                    <TableHead className="w-1/6">Method or table</TableHead>
+                    <TableHead className="w-1/6">Payers or reason</TableHead>
                     <TableHead className="w-1/6 text-right whitespace-nowrap">
                       Amount
                     </TableHead>
@@ -688,7 +882,9 @@ export default function TransactionsTable({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {paginated.map((p) => {
+                  {paginated.map((entry) => {
+                    if (entry.kind === "written_off") return renderWriteOffRows(entry.writeOff);
+                    const p = entry.payment;
                     const isExpanded = expandedId === p.id;
                     const participants = getParticipants(p);
                     const amount = amountOf(p);

@@ -12,11 +12,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import type { BasketRow } from "@/lib/sessions/basket";
+import type { RecordedVisitAnswer } from "@/lib/sessions/visit";
 import type { MenuItem } from "@/lib/types/menu";
 import { priceSummary } from "./price";
 import {
   callApi as requestApi,
+  type ApiResult,
   explain,
+  firstOrderNotice,
   isAtTable,
   resumeHere,
   takeBackWords,
@@ -24,6 +27,7 @@ import {
 import { addDish, newRequestKey } from "./addFlow";
 import { browserDishStore, clearPending, dishFate, loadPending, savePending, settleAfterAdd } from "./pendingDish";
 import { browserSendStorage, hasUnsettledSend, runSend, settleEarlierSend, type SendOutcome } from "./sendFlow";
+import { alreadyAsked, askForPlace, placeNow } from "./seatFlow";
 import { useTableSession, type SessionSnapshot } from "./useTableSession";
 import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderList";
 
@@ -46,6 +50,8 @@ export type SharedOrder = OrderList & {
   canResume: boolean;
   /** This table's own resume request is waiting for the owner. */
   resumeWaiting: boolean;
+  /** The visit this tab was in ended (paid, written off, closed): the screen thanks the guests and leaves the table. */
+  visitEnded: RecordedVisitAnswer | null;
   submitName: (name: string) => Promise<void>;
   closeGate: () => void;
   reopenWaiting: () => void;
@@ -73,7 +79,6 @@ export function useSharedOrder(
   /** The table whose menu is on screen: the shared list is only this table's list. */
   tableId: string,
 ): SharedOrder {
-  const callApi = (...args: Parameters<typeof requestApi>) => requestApi(args[0], args[1], args[2], tableId);
   const [gate, setGate] = useState<Gate>(null);
   const [gateError, setGateError] = useState<string | null>(null);
   // Who started the order this phone is about to ask to join: told with "already has an order", then by the visitor view.
@@ -115,7 +120,7 @@ export function useSharedOrder(
   // The same rows as `overlay`, readable straight away by a second tap that comes before the next render.
   const overlayRef = useRef<{ base: SessionSnapshot | null; rows: BasketRow[] } | null>(null);
 
-  const { snapshot, snapshotRef, refresh, run } = useTableSession(enabled, tableId, (before, after) => {
+  const { snapshot, snapshotRef, refresh, run, hasEnded, visitEnded } = useTableSession(enabled, tableId, (before, after) => {
     const was = before?.view.state;
     const is = after.view.state;
     if (after.view.state === "member" && was !== "member" && was !== undefined) {
@@ -132,7 +137,7 @@ export function useSharedOrder(
       if (after.view.status === "open") {
         toast(`Table ${after.view.tableNumber} is open and your order was sent.`, { duration: 6000 });
       } else if (after.view.status === "draft") {
-        toast("We could not confirm your table. Please ask the owner.", { duration: 8000 });
+        toast(firstOrderNotice(after.view.lastFirstOrder) ?? firstOrderNotice("expired")!, { duration: 8000 });
       }
     }
     if (pending.current) {
@@ -144,6 +149,12 @@ export function useSharedOrder(
       } else if (fate === "forget") holdDish(null);
     }
   });
+
+  // Every call to the table from here goes through this. Once the visit this tab was in has ended (plan next-party 3.8),
+  // nothing more is sent, not even a tap in the instant before the thank-you covers the screen, or a change still
+  // waiting its turn in `run`: it is refused here, as the server would refuse it (the table's session is closed).
+  const callApi = (...args: Parameters<typeof requestApi>): Promise<ApiResult> =>
+    hasEnded() ? Promise.resolve({ ok: false, status: 0, reason: "visit_ended" }) : requestApi(args[0], args[1], args[2], tableId);
 
   const itemsById = useMemo(() => new Map(menuItems.map((i) => [i.id, i])), [menuItems]);
   const view = snapshot?.view;
@@ -446,11 +457,11 @@ export function useSharedOrder(
     setBusy(true);
     setGateError(null);
     const canResume = resumeHere(snapshotRef.current?.resume, tableId)?.state === "can_resume";
-    const start = () => callApi(`/api/t/${encodeURIComponent(token)}/draft`, "POST", { nickname });
+    const start = () => askForPlace(callApi, token, "draft", nickname);
     let result = canResume
       ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
       : gate === "join" || access === "declined"
-        ? await callApi(`/api/t/${encodeURIComponent(token)}/join`, "POST", { nickname })
+        ? await askForPlace(callApi, token, "join", nickname)
         : await start();
     // If the session ended since the guest was told no, start a new draft instead of asking to join.
     if (!result.ok && result.reason === "no_session") result = await start();
@@ -461,14 +472,15 @@ export function useSharedOrder(
       setGate("join");
       return;
     }
-    if (!result.ok && result.reason === "already_member") {
-      // Another tab admitted this browser while this tab still showed the join question.
-      // Refresh with the unchanged cookie; the normal apply step adds any pending dish once.
+    if (!result.ok && alreadyAsked(result.reason)) {
+      // An earlier try went through but its answer was lost, or another tab got here first.
+      // Look again; the normal apply step adds any pending dish once.
       const next = await refresh();
       setBusy(false);
-      if (isAtTable(next?.view, tableId)) {
+      const place = placeNow(next?.view, tableId);
+      if (place) {
         setAckDeclined(false);
-        setGate(null);
+        setGate(place === "waiting" ? "waiting" : null);
       } else {
         setGateError(explain(result.reason));
       }
@@ -543,6 +555,8 @@ export function useSharedOrder(
             return dish ? { image: dish.image, kind: dish.kind === "drink" ? "drink" : "food", sized: dish.sizes.length > 1 } : null;
           },
           canSend: member.you.canSend,
+          // Why the last first order did not go ahead, shown on the list until the next Send (plan next-party 3.5).
+          notice: member.status === "draft" ? firstOrderNotice(member.lastFirstOrder) : null,
           sending,
           sendError,
           sendChoice,
@@ -566,5 +580,6 @@ export function useSharedOrder(
     respondToJoin,
     removeMember,
     snapshot,
+    visitEnded,
   };
 }

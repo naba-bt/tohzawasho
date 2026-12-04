@@ -463,10 +463,14 @@ async function insertLines(
 // Customer orders: the lines of an accepted submission (plan 7.2, 8.2)
 // ---------------------------------------------------------------------------
 
-// What the owner's Accept does to the orders: the held submission's lines become the table's order.
+// What the owner's Accept (or a round the table's rules let through) does to the orders: the held submission's lines
+// go on ONE named bill, or on a new one. Never on "the table's unpaid bill" (plan next-party 6.1): the caller says which
+// bill, the group's own (groupBill) or the one the owner's answer named (6.3).
 // Runs inside the caller's transaction, so Accept, the order and the session change together.
-// A table that already has an unpaid tab (a staff order, or an earlier party's) is not silently added
-// to: the owner has to choose to continue it (plan 7.4), so the answer is "unpaid_tab" with the sum.
+//   - `billId` given: that bill, locked, must still be an unpaid bill of this restaurant at this table, or nothing is
+//     placed ("bill_gone").
+//   - `billId` null: a new bill. While a table can hold only one unpaid bill (the index of 001, until migration 042),
+//     a bill created at this very moment by someone else makes this "unpaid_tab" with that bill's total.
 export async function placeAcceptedCustomerLines(
   client: PoolClient,
   input: {
@@ -476,25 +480,23 @@ export async function placeAcceptedCustomerLines(
     // the owner who accepted it; null when the table's own rules let it through (a later round)
     decidedBy: string | null;
     lines: Array<NewLine & { addedByDeviceId: string }>;
-    continueExistingTab: boolean;
+    billId: string | null;
   },
 ): Promise<
   | { ok: true; order: Order; appended: boolean }
   | { ok: false; code: "unpaid_tab"; tabTotal: number }
+  | { ok: false; code: "bill_gone" }
   | ServiceError
 > {
-  const existing = await client.query<{ id: string; total: number }>(
-    `SELECT id, total FROM public.orders
-      WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' FOR UPDATE`,
-    [input.businessId, input.tableId],
-  );
-
   let orderId: string;
   let appended = false;
-  if (existing.rows[0]) {
-    if (!input.continueExistingTab) {
-      return { ok: false, code: "unpaid_tab", tabTotal: Number(existing.rows[0].total) };
-    }
+  if (input.billId) {
+    const existing = await client.query<{ id: string }>(
+      `SELECT id FROM public.orders
+        WHERE id = $1 AND business_id = $2 AND table_id = $3 AND payment_status = 'pending' FOR UPDATE`,
+      [input.billId, input.businessId, input.tableId],
+    );
+    if (!existing.rows[0]) return { ok: false, code: "bill_gone" };
     orderId = existing.rows[0].id;
     const conflict = await syncFromLegacyWriter(client, orderId);
     if (conflict) return conflict;
@@ -521,7 +523,7 @@ export async function placeAcceptedCustomerLines(
       await client.query("ROLLBACK TO SAVEPOINT place_customer_order");
       const raced = await client.query<{ total: number }>(
         `SELECT total FROM public.orders
-          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending'`,
+          WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id LIMIT 1`,
         [input.businessId, input.tableId],
       );
       return { ok: false, code: "unpaid_tab", tabTotal: Number(raced.rows[0]?.total ?? 0) };
@@ -544,44 +546,61 @@ export async function placeAcceptedCustomerLines(
   return { ok: true, order, appended };
 }
 
-// The owner's Reset wipes the table (plan 7.4): every line on the table's open order is cancelled in
-// whatever state it is, a served one too, because the owner is starting over and nothing on it is charged.
-// Runs inside the caller's transaction. Returns the number of lines cancelled.
+// The owner's Reset wipes the group's bill (plan 7.4; plan next-party 6.1: ONE bill, never another group's at the same
+// table): every line on it is cancelled in whatever state it is, a served one too, because the owner is starting over
+// and nothing on it is charged. Runs inside the caller's transaction. Returns the number of lines cancelled; a bill
+// that is no longer unpaid cancels nothing.
 //
 // What state each line was in when it was cancelled is kept in its reason, because status and the "when" columns
 // cannot say it afterwards (a dish moved back from Served keeps its served_at): `reason` for a dish not started,
 // `reason_started` for one being made or ready, `reason_served` for one already served, `reason_held` for a large
 // order's dish that never reached the kitchen. The station's cancellation notice reads these.
-export async function cancelTableLines(
+export async function cancelBillLines(
   client: PoolClient,
-  input: { businessId: string; tableId: string; reason: string; cancelledBy?: string },
+  input: { businessId: string; orderId: string; reason: string; cancelledBy?: string },
 ): Promise<{ ok: true; cancelled: number } | ServiceError> {
-  const orders = await client.query<{ id: string }>(
-    `SELECT id FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' ORDER BY id`,
-    [input.businessId, input.tableId],
+  const order = await lockOrder(client, input.businessId, input.orderId);
+  if (!order || order.payment_status !== "pending") return { ok: true, cancelled: 0 };
+  const conflict = await syncFromLegacyWriter(client, input.orderId);
+  if (conflict) return conflict;
+  const result = await client.query(
+    `UPDATE public.order_items
+        SET status = 'cancelled', cancelled_at = now(), cancelled_by = $4,
+            cancel_reason = CASE status
+                              WHEN 'preparing' THEN $3 || '_started'
+                              WHEN 'ready'     THEN $3 || '_started'
+                              WHEN 'served'    THEN $3 || '_served'
+                              WHEN 'held'      THEN $3 || '_held'
+                              ELSE $3
+                            END
+      WHERE business_id = $1 AND order_id = $2 AND status <> 'cancelled'`,
+    [input.businessId, input.orderId, input.reason, input.cancelledBy ?? null],
   );
-  let cancelled = 0;
-  for (const { id } of orders.rows) {
-    if (!(await lockOrder(client, input.businessId, id))) continue;
-    const conflict = await syncFromLegacyWriter(client, id);
-    if (conflict) return conflict;
-    const result = await client.query(
-      `UPDATE public.order_items
-          SET status = 'cancelled', cancelled_at = now(), cancelled_by = $4,
-              cancel_reason = CASE status
-                                WHEN 'preparing' THEN $3 || '_started'
-                                WHEN 'ready'     THEN $3 || '_started'
-                                WHEN 'served'    THEN $3 || '_served'
-                                WHEN 'held'      THEN $3 || '_held'
-                                ELSE $3
-                              END
-        WHERE business_id = $1 AND order_id = $2 AND status <> 'cancelled'`,
-      [input.businessId, id, input.reason, input.cancelledBy ?? null],
-    );
-    cancelled += result.rowCount ?? 0;
-    await refreshOrder(client, input.businessId, id);
-  }
-  return { ok: true, cancelled };
+  await refreshOrder(client, input.businessId, input.orderId);
+  return { ok: true, cancelled: result.rowCount ?? 0 };
+}
+
+// The owner's "Cancel order" on a phone group (plan next-party D33): only the dishes nobody has started are cancelled.
+// A dish being made, ready or served stays on the bill and is charged (the same rule as Remove on the bill's card);
+// not charging it is a write-off of the bill, with a reason. A large order's dish held for the owner's answer is left
+// to that answer. Runs inside the caller's transaction. Returns the number of lines cancelled; a bill that is no longer
+// unpaid cancels nothing. The reason is the Reset's (`table_reset`), so the kitchen and bar are told the same way.
+export async function cancelUnstartedBillLines(
+  client: PoolClient,
+  input: { businessId: string; orderId: string; cancelledBy: string },
+): Promise<{ ok: true; cancelled: number } | ServiceError> {
+  const order = await lockOrder(client, input.businessId, input.orderId);
+  if (!order || order.payment_status !== "pending") return { ok: true, cancelled: 0 };
+  const conflict = await syncFromLegacyWriter(client, input.orderId);
+  if (conflict) return conflict;
+  const result = await client.query(
+    `UPDATE public.order_items
+        SET status = 'cancelled', cancelled_at = now(), cancelled_by = $3, cancel_reason = 'table_reset'
+      WHERE business_id = $1 AND order_id = $2 AND status = 'pending'`,
+    [input.businessId, input.orderId, input.cancelledBy],
+  );
+  if (result.rowCount) await refreshOrder(client, input.businessId, input.orderId);
+  return { ok: true, cancelled: result.rowCount ?? 0 };
 }
 
 // "Nobody at this table?" (plan 7.5): every line that the session's submissions put on the order(s) is
@@ -1151,7 +1170,7 @@ export type StationCancellation = {
 };
 
 // The dishes of this station cancelled by a write-off in the last CANCELLATION_NOTICE_MINUTES, newest table
-// first. What each dish was doing when it was cancelled comes from its cancel reason (see cancelTableLines), not
+// first. What each dish was doing when it was cancelled comes from its cancel reason (see cancelBillLines), not
 // from the status columns, which keep old values: a dish that was not started or was being made or ready is listed
 // (`started` for the last two); one already served, or held back for approval, is left out: nobody is cooking it.
 export async function readStationCancellations(businessId: string, station: Station): Promise<StationCancellation[]> {

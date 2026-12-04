@@ -1,8 +1,10 @@
 "use client";
 
-// "Cancel and write off unpaid bill" (it used to be a bare Reset): the owner sees what is thrown away, the amount and
-// the food already made, and must say why before the button works. The reason, the amount and who did it are recorded.
-// The screen only asks; the server checks the reason again and refuses if the bill is not the one that was shown.
+// "Write off this bill" on Orders -> Tables: the owner sees what is thrown away, the amount and the food already made,
+// and must say why before the button works. The bill is closed unpaid and keeps its dishes; the reason, the amount, the
+// dishes and who did it are recorded and listed on Transactions. (Requests' "Cancel order" never writes money off: it
+// has its own dialog, CancelOrderDialog.) The screen only asks; the server checks the reason again and refuses if the
+// bill is not the one that was shown.
 
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/shadcn-button";
@@ -27,9 +29,10 @@ export default function WriteOffDialog({
   const summary = foodSummary(tab);
   return (
     <Dialog open onOpenChange={(next) => !next && onCancel()}>
-      <DialogContent className="max-w-md">
+      {/* Only Escape or Keep the bill close it: a tap that misses the box (easy on a phone) would lose the reason. */}
+      <DialogContent className="max-w-md" onInteractOutside={(e) => e.preventDefault()}>
         <DialogHeader>
-          <DialogTitle>Cancel Table {tableNumber} and write off its bill?</DialogTitle>
+          <DialogTitle>{`Write off Table ${tableNumber}'s bill?`}</DialogTitle>
           <DialogDescription className="sr-only">Write off the unpaid bill of Table {tableNumber}</DialogDescription>
         </DialogHeader>
 
@@ -40,12 +43,13 @@ export default function WriteOffDialog({
             <p className="font-semibold">There is nothing on this bill yet</p>
           )}
           {summary && <p className="mt-0.5">On the bill: {summary}.</p>}
-          {foodAlreadyMade(tab) && <p className="mt-1 font-semibold">Food has already been made for this table. The kitchen and the bar are told to stop.</p>}
+          {foodAlreadyMade(tab) && <p className="mt-1 font-semibold">Food has already been made for this table.</p>}
         </div>
 
         <p className="text-sm text-muted-foreground">
-          Every dish is cancelled, the table is closed and its phones are signed out. This cannot be undone. To end the
-          guests&rsquo; phone access and keep the bill, use Close instead.
+          {tab.total <= 0
+            ? "Nothing is on this bill, so it is only closed: there is no loss to list on Transactions. Your reason is still kept."
+            : "The bill is closed as not paid and listed on Transactions as written off. Dishes not served yet leave the kitchen and bar screens. This cannot be undone."}
         </p>
 
         <div>
@@ -70,7 +74,7 @@ export default function WriteOffDialog({
             Keep the bill
           </Button>
           <Button variant="destructive" disabled={!note} onClick={() => note && onConfirm(note)}>
-            Cancel and write off
+            Write off
           </Button>
         </DialogFooter>
       </DialogContent>

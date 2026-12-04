@@ -93,7 +93,8 @@ export default function TableGridView({
         const isOpen = openTable === table.id;
         // something ready to serve: the card is outlined in green so it is seen at a glance
         const hasReady = hasOrder && statusCounts(table.active_order!.items).ready > 0;
-        const unread = unreadCounts[table.id] ?? 0;
+        // an empty table cannot be opened to read its updates, so it never shows a count
+        const unread = hasOrder ? (unreadCounts[table.id] ?? 0) : 0;
         const availableTargetTables = tables
           .filter((t) => !t.active_order && t.id !== table.id)
           .map((t) => ({ id: t.id, table_number: t.table_number }));
@@ -285,6 +286,7 @@ export default function TableGridView({
                   <OrderSummary
                     order={table.active_order!}
                     role={role}
+                    tableNumber={table.table_number}
                     onEdit={() =>
                       onEditOrder(
                         table.id,

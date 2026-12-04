@@ -3,10 +3,11 @@ import { NextRequest } from "next/server";
 
 const lookup = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/db", () => ({ pool: {}, withTransaction: vi.fn() }));
-vi.mock("@/lib/sessions/service", () => ({ deviceByToken: lookup, resolveMember: vi.fn() }));
+vi.mock("@/lib/sessions/service", () => ({ devicesByTokens: lookup, resolveMember: vi.fn() }));
 vi.mock("@/lib/actions/table/actions", () => ({ resolveTableToken: vi.fn() }));
 
 import { fromResult, tableCookie } from "@/lib/sessions/http";
+import { hashTableToken } from "@/lib/sessions/token";
 import { callApi } from "@/components/customer-menu/tableSessionApi";
 
 const A = "33333333-1111-0000-0000-000000000001";
@@ -18,15 +19,19 @@ const request = (table?: string, cookies = "tzs_table=legacy", stream = false) =
 
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllGlobals(); });
 
+// The lookup takes every token the phone holds at once. `of` says which device is behind each.
+const devices = (of: (token: string) => { table_id: string; role?: string }) =>
+  lookup.mockImplementation(async (_db, tokens: string[]) => tokens.map((token) => ({ ...of(token), token_hash: hashTableToken(token), live: true })));
+
 describe("table identity isolation", () => {
   it.each(["captain", "member", "visitor", "removed"])("never restores a legacy %s on another table", async (role) => {
-    lookup.mockResolvedValue({ table_id: A, role });
+    devices(() => ({ table_id: A, role }));
     expect(await tableCookie(request(B))).toBeUndefined();
     expect(await tableCookie(request(A))).toBe("legacy");
   });
 
   it("selects each tab's own cookie, including the realtime stream", async () => {
-    lookup.mockImplementation(async (_db, token) => ({ table_id: token === "a" ? A : B }));
+    devices((token) => ({ table_id: token === "a" ? A : B }));
     const cookies = `tzs_table=legacy; tzs_table_${A}=a; tzs_table_${B}=b`;
     expect(await tableCookie(request(A, cookies))).toBe("a");
     expect(await tableCookie(request(B, cookies))).toBe("b");
@@ -34,7 +39,7 @@ describe("table identity isolation", () => {
   });
 
   it("rejects a mismatched scoped credential and invalid table selector", async () => {
-    lookup.mockResolvedValue({ table_id: A });
+    devices(() => ({ table_id: A }));
     expect(await tableCookie(request(B, `tzs_table_${B}=wrong`))).toBeUndefined();
     expect(await tableCookie(request("invalid"))).toBeUndefined();
     expect(lookup).toHaveBeenCalledTimes(1);

@@ -23,6 +23,17 @@ if (!globalForPg.pgPool) {
   pool.on("error", (error) => {
     console.error("Postgres pool: idle client error", error.message);
   });
+  // Push notifications go out as soon as they are written (lib/jobs/outbox-listener.ts). The listener starts with the
+  // app server's first database connection, so it runs from the first request on (the tick calls the app every
+  // minute, so a server never waits long for one). Not from instrumentation.ts: importing the app's server modules
+  // there makes the dev server rebuild and reload every open page in a loop. Only inside the Next.js server (tests
+  // and scripts have no NEXT_RUNTIME), never during `next build`; starting it again is a no-op.
+  pool.on("connect", () => {
+    if (process.env.NEXT_RUNTIME !== "nodejs" || process.env.NEXT_PHASE === "phase-production-build") return;
+    import("@/lib/jobs/outbox-listener")
+      .then((listener) => listener.startOutboxListener())
+      .catch((error) => console.error("[outbox] could not start the listener:", (error as Error).message));
+  });
 }
 
 if (process.env.NODE_ENV !== "production") globalForPg.pgPool = pool;

@@ -41,7 +41,8 @@ import {
   closeIfExpired,
   deviceByToken,
   liveSession,
-  lockAndReconcileTableOrders,
+  lockBill,
+  lockTableOrders,
   MAX_OPEN_REQUESTS_PER_TABLE,
   MAX_REQUESTS_PER_TABLE,
   TABLE_WINDOW_MINUTES,
@@ -167,6 +168,8 @@ export type RequestResumeResult =
 export async function requestResume(input: {
   cookieToken: string | undefined;
   nickname: string;
+  /** Which words the name screen showed (lib/sessions/name-notice.ts); null for an older page. */
+  nameNotice?: number | null;
   tableId?: string;
 }): Promise<RequestResumeResult> {
   const nickname = cleanName(input.nickname);
@@ -201,7 +204,8 @@ export async function requestResume(input: {
 
     // THE session's tab (not whichever order is at the table now), brought up to date with anything the
     // previous app version wrote (locked by liveSession above)
-    const { reconciled } = await lockAndReconcileTableOrders(db, old.table_id);
+    // only that bill is brought up to date: another group's bill at the table is none of this phone's business
+    const { reconciled } = old.order_id ? await lockBill(db, old.order_id, { reconcile: true }) : { reconciled: true };
     const tab = await db.query<{ id: string }>(
       `SELECT o.id FROM public.orders o
         WHERE o.id = $1 AND o.business_id = $2 AND o.table_id = $3 AND o.payment_status = 'pending' AND ${HAS_LIVE_LINE("o")}`,
@@ -235,12 +239,12 @@ export async function requestResume(input: {
 
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
-         (business_id, table_id, session_id, device_id, kind, payload_hash, nickname, status, expires_at)
-       VALUES ($1, $2, $3, $4, 'resume', $5, $6, 'pending',
+         (business_id, table_id, session_id, device_id, kind, payload_hash, nickname, name_notice, status, expires_at)
+       VALUES ($1, $2, $3, $4, 'resume', $5, $6, $7, 'pending',
                now() + make_interval(mins => coalesce(
                  (SELECT request_expiry_minutes FROM public.business_settings WHERE business_id = $1), 5)))
        RETURNING id, expires_at`,
-      [businessId, device.table_id, old.id, device.id, tabHash(device.table_id, tab.rows[0].id), nickname],
+      [businessId, device.table_id, old.id, device.id, tabHash(device.table_id, tab.rows[0].id), nickname, input.nameNotice ?? null],
     );
     await audit(db, { businessId, sessionId: old.id, deviceId: device.id, kind: "resume_requested" });
     return { ok: true, requestId: request.rows[0].id, expiresAt: request.rows[0].expires_at, replayed: false };
@@ -353,12 +357,12 @@ export async function decideResume(input: {
     // (FOR NO KEY UPDATE: see startDraft. An Accept that writes off a tab and opens a fresh order holds the old
     // order and needs a KEY SHARE on this row; FOR UPDATE here made the two wait for each other.)
     await db.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR NO KEY UPDATE`, [tableId, input.businessId]);
-    const { reconciled } = await lockAndReconcileTableOrders(db, tableId);
+    await lockTableOrders(db, tableId);
     const found = await db.query<{
       id: string; session_id: string | null; device_id: string; status: string; expired: boolean; payload_hash: string;
-      nickname: string | null;
+      nickname: string | null; name_notice: number | null;
     }>(
-      `SELECT id, session_id, device_id, status, (expires_at <= now()) AS expired, payload_hash, nickname
+      `SELECT id, session_id, device_id, status, (expires_at <= now()) AS expired, payload_hash, nickname, name_notice
          FROM public.table_access_requests WHERE id = $1 AND business_id = $2 FOR UPDATE`,
       [input.requestId, input.businessId],
     );
@@ -384,11 +388,13 @@ export async function decideResume(input: {
       return { ok: true, decision: "decline" };
     }
 
-    if (!reconciled) return { ok: false, reason: "order_conflict" };
     // a phone's request is valid for 6 hours from the session's last activity, at the answer as well
     const resumable = await resumableSession(db, request.session_id);
     if (!resumable.ok) return { ok: false, reason: resumable.why === "not_eligible" ? "too_late" : resumable.why };
     const old = resumable.session;
+    // the old session's own bill (locked above with the table's bills), brought up to date with anything the
+    // previous app version wrote; another group's bill at the table is not looked at
+    if (old.order_id && !(await lockBill(db, old.order_id, { reconcile: true })).reconciled) return { ok: false, reason: "order_conflict" };
     // A session that ordered would make this one "superseded" above. A draft that has not sent anything yet does
     // not, but it holds the table while it lives: an expired one is closed first, a live one blocks the answer.
     // The table row is locked, so a draft cannot start between this check and the insert below.
@@ -426,9 +432,10 @@ export async function decideResume(input: {
     await db.query(
       `UPDATE public.table_session_devices
           SET session_id = $2, role = 'captain', verified_by = 'owner', admitted_by_device = NULL,
-              nickname = $3, guest_number = 1, blocked_until = NULL, last_seen_at = now()
+              nickname = $3, name_notice = $4, guest_number = 1, blocked_until = NULL, last_seen_at = now(),
+              admitted_at = now()
         WHERE id = $1`,
-      [request.device_id, sessionId, request.nickname],
+      [request.device_id, sessionId, request.nickname, request.name_notice],
     );
     await db.query(
       `UPDATE public.table_access_requests SET status = 'approved', decided_at = now(), decided_by = $2 WHERE id = $1`,
