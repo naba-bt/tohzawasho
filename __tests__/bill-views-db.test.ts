@@ -6,8 +6,8 @@ import pg from "pg";
 
 // The staff screens' read side for two groups' bills at one table (plan next-party 3.4, 6.2 and S5, PR 4), against a REAL
 // Postgres: each bill's "since" time (the time of its first dish), carried on the kitchen and bar tickets, the cancelled
-// notices and the live order change, and never mixed between the bills of one table. THIS test database drops the
-// one-bill index so a table can hold two unpaid bills, as it will after migration 042. Runs only with
+// notices and the live order change, and never mixed between the bills of one table. Migration 042 lets a table hold
+// two unpaid bills. Runs only with
 // TEST_DATABASE_ADMIN_URL (`npm run test:db`).
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
@@ -46,8 +46,6 @@ suite("staff screens read each bill's start time (real database)", () => {
     await db.connect();
     const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
-    // THIS test database only: a table may hold two unpaid bills, as after migration 042.
-    await db.query(`DROP INDEX public.orders_one_pending_order_per_table_idx`);
     service = await import("@/lib/orders/service");
     since = await import("@/lib/orders/bill-since");
     closePool = (await import("@/lib/db")).pool.end.bind((await import("@/lib/db")).pool);
@@ -106,6 +104,7 @@ suite("staff screens read each bill's start time (real database)", () => {
   // "3:30 pm" and "4:30 pm" and not "now".
   async function bill(tableId: string, lines: ReturnType<typeof line>[], placedAt: string, specialNote: string | null = null) {
     const result = await service.placeStaffOrder({
+      newBill: true,
       businessId: BIZ_A,
       userId: USER_A,
       tableId,

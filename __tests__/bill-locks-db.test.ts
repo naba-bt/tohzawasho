@@ -5,8 +5,7 @@ import pg from "pg";
 
 // PR 3b of the next-party plan (docs/plans/next-party-and-write-offs.md, 6.1): the locks, Reset, the write-offs,
 // "Nobody at this table?", the expiry sweep and the staff session list act on ONE group's bill, never on "the table's"
-// bills, against a REAL Postgres. A table cannot hold two unpaid bills until migration 042 (PR 5), so THIS test database
-// drops the one-bill index after the migrations, and lets a session be "settling" (paying) as 042 will. The second
+// bills, against a REAL Postgres. Migration 042 (PR 5) lets a table hold two unpaid bills and a group be "settling" (paying), so these tests can build both. The second
 // bill is a waiter's, at the same table as a group ordering by phone. Runs only with TEST_DATABASE_ADMIN_URL
 // (`npm run test:db`).
 
@@ -46,13 +45,6 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
     await db.connect();
     const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
-    // THIS test database only: a table may hold two unpaid bills, and a group may be settling, as after migration 042.
-    await db.query(`DROP INDEX public.orders_one_pending_order_per_table_idx`);
-    await db.query(`ALTER TABLE public.table_sessions DROP CONSTRAINT table_sessions_status_check`);
-    await db.query(
-      `ALTER TABLE public.table_sessions ADD CONSTRAINT table_sessions_status_check
-         CHECK (status IN ('draft','awaiting_staff','open','settling','closed'))`,
-    );
     sessions = await import("@/lib/sessions/service");
     tabs = await import("@/lib/sessions/tab");
     basket = await import("@/lib/sessions/basket");
@@ -104,7 +96,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
 
   // A bill a waiter took (no phones): Suja × quantity.
   async function waiterBill(quantity = 1) {
-    const placed = await orders.placeStaffOrder({
+    const placed = await orders.placeStaffOrder({ newBill: true,
       businessId: BIZ_A, userId: USER_A, tableId: T1, gstRate: 5, serviceChargeRate: 10, specialNote: null, clientRequestId: key(),
       lines: [{ menu_item_id: TEA, size_id: TEA_R, item_name: "Suja", size_name: "Cup", unit_price: 40, quantity }],
     });

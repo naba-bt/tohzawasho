@@ -63,6 +63,9 @@ export interface CreateOrderDTO {
     note?: string; // optional per-line note, at most 200 characters
   }>;
   special_note?: string;
+  // A bill for a group of its own at a table that already has one (plan next-party 3.4, D30: "A new group: new bill").
+  // Without it, a table that has a bill refuses and the order is edited instead.
+  new_bill?: boolean;
   // One key per place-order press (8 to 64 letters, digits, - or _). A retry with the same key and the
   // same order returns the first result instead of creating a second order.
   client_request_id?: string;

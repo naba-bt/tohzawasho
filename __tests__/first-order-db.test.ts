@@ -473,12 +473,12 @@ suite("shared list and first order (real database)", () => {
       expect(again.ok && !again.replayed).toBe(true);
     });
 
-    it("turns a staff order created at the same moment into an unpaid-tab answer, not a crash", async () => {
+    // Migration 042: a table can hold several bills, so a staff order created at the same moment is no conflict. Accept
+    // finds no bill at the table, starts the group's own, and the staff order is a second bill beside it.
+    it("a staff order created at the same moment is a second bill, not a conflict and not a crash", async () => {
       const { request } = await sentFirstOrder();
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
 
-      // A staff order for the same table that is not committed yet: Accept finds no tab, then its
-      // insert waits on the one-open-order index and fails once the staff order commits.
       const staff = new pg.Client({ connectionString: process.env.DATABASE_URL });
       await staff.connect();
       try {
@@ -488,16 +488,15 @@ suite("shared list and first order (real database)", () => {
            VALUES ($1, $2, '[]'::jsonb, 0, 0, 0, 77, 'pending')`,
           [BIZ_A, T1],
         );
-        const pending = first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
-        await new Promise((r) => setTimeout(r, 400));
+        const answered = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+        expect(answered.ok).toBe(true);
         await staff.query("COMMIT");
-        expect(await pending).toEqual({ ok: false, reason: "unpaid_tab", tabTotal: 77 });
       } finally {
         await staff.end();
       }
-      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
-      expect(await count("order_items")).toBe(0);
-      expect((await db.query(`SELECT status FROM public.table_access_requests WHERE kind = 'first_order'`)).rows[0].status).toBe("pending");
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("open");
+      expect(await count("orders")).toBe(2);
+      expect((await db.query(`SELECT status FROM public.table_access_requests WHERE kind = 'first_order'`)).rows[0].status).toBe("approved");
     });
 
     it("refuses Accept when prices moved since the card, and accepts the new total once the owner has seen it", async () => {

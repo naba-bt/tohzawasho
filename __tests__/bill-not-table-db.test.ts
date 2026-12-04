@@ -4,8 +4,7 @@ import path from "node:path";
 import pg from "pg";
 
 // A group's bill is found by the bill, never by the table (docs/plans/next-party-and-write-offs.md, 6.1 and 6.3; PR 3a)
-// against a REAL Postgres. A table cannot hold two unpaid bills until migration 042 (PR 5), so THIS test database drops
-// the one-bill index after the migrations and builds the second bill directly: each service must then touch only the
+// against a REAL Postgres. Migration 042 (PR 5) lets a table hold two unpaid bills; the second bill is built directly: each service must then touch only the
 // bill it was meant for, and every answer of the owner must name its bill. Runs only with TEST_DATABASE_ADMIN_URL
 // (`npm run test:db`).
 
@@ -47,8 +46,6 @@ suite("a group's bill, not the table's (real database)", () => {
     await db.connect();
     const files = readdirSync(path.join(process.cwd(), "db", "local")).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
-    // THIS test database only: a table may hold two unpaid bills, as it will after migration 042.
-    await db.query(`DROP INDEX public.orders_one_pending_order_per_table_idx`);
     sessions = await import("@/lib/sessions/service");
     basket = await import("@/lib/sessions/basket");
     first = await import("@/lib/sessions/first-order");
@@ -101,7 +98,7 @@ suite("a group's bill, not the table's (real database)", () => {
 
   // A bill a waiter took (no phones): Suja × quantity, at the given rates.
   async function waiterBill(tableId = T1, quantity = 1, rates: { gst: number; service: number } = { gst: 5, service: 10 }) {
-    const placed = await orders.placeStaffOrder({
+    const placed = await orders.placeStaffOrder({ newBill: true,
       businessId: BIZ_A, userId: USER_A, tableId, gstRate: rates.gst, serviceChargeRate: rates.service, specialNote: null,
       clientRequestId: key(),
       lines: [{ menu_item_id: TEA, size_id: TEA_R, item_name: "Suja", size_name: "Cup", unit_price: 40, quantity }],
@@ -257,7 +254,7 @@ suite("a group's bill, not the table's (real database)", () => {
 
       expect(await accept({ unpaidTab: "continue" })).toEqual({ ok: false, reason: "table_changed" }); // which of the two?
       expect(await accept({ unpaidTab: "write_off" })).toEqual({ ok: false, reason: "table_changed" });
-      expect(await accept({ bill: { kind: "new" } })).toEqual({ ok: false, reason: "table_changed" }); // a later build's
+      expect(await accept({ bill: { kind: "merge", orderId: older } })).toEqual({ ok: false, reason: "table_changed" }); // a kind this build does not know
       expect(await accept({ bill: { kind: "continue", orderId: elsewhere } })).toEqual({ ok: false, reason: "table_changed" });
       expect(await accept({ bill: { kind: "write_off_then_new", orderId: elsewhere } })).toEqual({ ok: false, reason: "table_changed" });
       expect(await accept({})).toMatchObject({ ok: false, reason: "unpaid_tab" }); // no choice over a bill: the owner is asked

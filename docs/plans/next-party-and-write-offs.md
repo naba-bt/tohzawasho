@@ -639,6 +639,20 @@ Rules, checked under the locks:
   - Switch table into a table with a bill (3.4);
   - the settling screens.
 
+**Done in PR 5a** (`feat/next-group`, the rules; PR 5b is the screens):
+- **Migration 042** as in 4.4, with two deliberate choices:
+  - the write-off trigger (item 6) does **not** act on an `empty` bill: the code that clears an empty bill (Cancel order, Nobody here, the sweep) closes the group with its own reason, and a trigger that closed it first would change that reason. The callers that write a non-empty bill off (Reset, the owner's Write off) close the group first, so their reason stays too; the trigger is a safety net for any other writer;
+  - the unpaid bill of a group from before bills were linked (no `order_id`) is still "the table's bill" in `table_session_empty_since`, but only while it is the table's only unpaid bill.
+- **A table has up to two live groups to meet**: one starting (draft or waiting for Accept) and one ordering (open), plus any number paying. `liveSessions` lists them starting group first; `liveSession` is what a newcomer meets (the starting group, else the ordering one). Locks are taken in that order (bills, then the starting group, then the ordering group).
+- **`startDraft`** answers `session_exists` with `allServed` (yes or no, nothing else) when a group is ordering and nobody is starting. With `newGroup: true` (the phone answered Yes to "New at Table 1?") it starts a draft beside the group before it, but only if `groupAllServed` (3.2) holds at that moment; else the answer is the same `session_exists`. A group starting at the table is joined, never started beside. The draft route accepts `newGroup`.
+- **Accept** (`decideFirstOrder`) takes `bill: { kind: "new" }`: the dishes go on a new bill, the bills already at the table stay, and **a group still ordering at the table becomes settling in the same transaction, before the new group opens**. `continue` over a bill a group holds by phone is refused (`table_changed`). `write_off_then_new` is kept for an owner screen of the previous build. The first-order card's `unpaid_bills` say which group (session id and status) holds each bill, so the card can tell D25 from D26.
+- **`settleGroup`** (`lib/sessions/next-group.ts`) is the one place a group stops ordering: its status becomes `settling`, its waiting large order goes back to its list, and anyone asking to join is let go. Its bill and the dishes being made are untouched.
+- **Seat the next group** is the owner action `seatNextGroup({ sessionId, expectedOrderId })`, bound to the bill the card showed. `readStaffSessions` returns `not_served` (the dishes still being made, in portions) for the D13 sentence.
+- **Seat as a new group** is the owner's `answerJoin` decision `seat_new`: the group asked of settles, the phone that asked becomes the captain of a new draft at the same table, in one transaction. Only the owner may; refused when a group is already starting, or the group asked of is not ordering.
+- **`closeTable`** takes the `sessionId` of the card the owner tapped. Without it, a table with two live groups changes nothing and says so.
+- **Staff**: `createOrder` takes `new_bill` (D30, "A new group: new bill"); without it a table that has a bill refuses, now decided by the service under the table's lock (two staff at once: one wins). `switchOrderTable` lets a bill move into a table that has bills, and refuses, in plain words, only when the bill's own group is ordering and the target already has a group ordering (`billMoveBlocked`).
+- **Tests**: `__tests__/next-group-db.test.ts` (35). Four older tests that built the second bill by dropping the one-bill index now rely on the migration, and three old-model tests were rewritten to the new rule (a draft at the target of a move stays; a staff order at the same moment as Accept is a second bill; a kind `new` is no longer unknown).
+
 ---
 
 ## 7. Pull requests

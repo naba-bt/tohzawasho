@@ -30,6 +30,7 @@ import {
   type StaffSession,
 } from "@/lib/sessions/service";
 import { cancelGroupOrder, nobodyAtTable, writeOffTab } from "@/lib/sessions/tab";
+import { seatNextGroup as seatGroup, type DishNotServed } from "@/lib/sessions/next-group";
 import { cleanWriteOffNote, money, WRITE_OFF_NOTE_MAX, WRITE_OFF_NOTE_MIN } from "@/lib/utils/write-off";
 
 export type SessionActionResult<T = object> =
@@ -156,7 +157,7 @@ export async function answerFirstOrder(data: {
   requestId: string;
   decision: "accept" | "decline" | "undo_decline";
   expectedTotal?: number;
-  bill?: { kind: string; orderId: string };
+  bill?: { kind: string; orderId?: string };
   unpaidTab?: "continue" | "write_off";
 }): Promise<SessionActionResult<{ decision: string; orderId?: string }>> {
   try {
@@ -172,12 +173,15 @@ export async function answerFirstOrder(data: {
       }
       // The bill's shape is checked here; its kind is checked by the service, which refuses a kind it does not know
       // with nothing changed (an answer from a later build after a rollback).
-      let bill: { kind: string; orderId: string } | undefined;
+      // A new bill ("new", plan next-party D25) names none: it is for this group, whatever is at the table.
+      let bill: { kind: string; orderId?: string } | undefined;
       if (data.bill !== undefined) {
-        if (typeof data.bill?.kind !== "string" || data.bill.kind.length > 40 || !isId(data.bill.orderId)) {
+        if (typeof data.bill?.kind !== "string" || data.bill.kind.length > 40) {
           return { success: false, error: "Choose what to do with the unpaid bill." };
         }
-        bill = { kind: data.bill.kind, orderId: data.bill.orderId };
+        if (data.bill.kind === "new") bill = { kind: "new" };
+        else if (!isId(data.bill.orderId)) return { success: false, error: "Choose what to do with the unpaid bill." };
+        else bill = { kind: data.bill.kind, orderId: data.bill.orderId };
       }
       result = await decideFirstOrder({ ...base, decision: "accept", expectedTotal: data.expectedTotal, bill, unpaidTab: data.unpaidTab });
     } else if (data.decision === "decline" || data.decision === "undo_decline") {
@@ -237,14 +241,14 @@ export async function answerResume(data: {
 // A join the captain did not answer for 60 seconds. "give_table" hands the table to that phone.
 export async function answerJoin(data: {
   requestId: string;
-  decision: "allow" | "decline" | "give_table";
-}): Promise<SessionActionResult<{ decision: string }>> {
+  decision: "allow" | "decline" | "give_table" | "seat_new";
+}): Promise<SessionActionResult<{ decision: string; sessionId?: string }>> {
   try {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.requestId)) return { success: false, error: "That request is not valid." };
-    if (data.decision !== "allow" && data.decision !== "decline" && data.decision !== "give_table") {
-      return { success: false, error: "Choose allow, decline or give the table." };
+    if (data.decision !== "allow" && data.decision !== "decline" && data.decision !== "give_table" && data.decision !== "seat_new") {
+      return { success: false, error: "Choose allow, decline, give the table or seat them as a new group." };
     }
     const result = await decideJoinRequest({
       requestId: data.requestId,
@@ -253,7 +257,7 @@ export async function answerJoin(data: {
     });
     if (!result.ok) return refused(result);
     revalidatePath("/owner-dashboard/order");
-    return { success: true, data: { decision: result.decision } };
+    return { success: true, data: { decision: result.decision, sessionId: result.sessionId } };
   } catch (error) {
     return unexpected("answering a join request", error);
   }
@@ -290,6 +294,8 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
 // came in, or another party's bill took its place), so a late or repeated confirmation cannot hit a different bill.
 export async function closeTable(data: {
   tableId: string;
+  /** The group on the card the owner tapped (a table can hold a group starting and one ordering). */
+  sessionId?: string;
   reset?: boolean;
   note?: string;
   expectedTotal?: number;
@@ -300,6 +306,7 @@ export async function closeTable(data: {
     const who = await owner();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
+    if (data.sessionId !== undefined && !isId(data.sessionId)) return { success: false, error: "That table is not valid." };
     let note: string | undefined;
     let expectedTotal: number | undefined;
     let expectedOrderId: string | null | undefined;
@@ -324,6 +331,7 @@ export async function closeTable(data: {
     const result = await closeTableSession({
       ...who,
       tableId: data.tableId,
+      sessionId: data.sessionId,
       reason: data.reset ? "owner_reset" : "owner_closed",
       note,
       expectedTotal,
@@ -389,6 +397,36 @@ export async function cancelOrder(data: {
     return { success: true, data: { cancelled: result.cancelled, kept: result.kept, closed: result.closed } };
   } catch (error) {
     return unexpected("cancelling an order", error);
+  }
+}
+
+// "Seat the next group" (plan next-party 3.3, D28): the group stops ordering from its phones and pays its own bill at the
+// counter, and the next group that scans starts a new order. Nothing is cancelled: the bill stays open, and the dishes
+// still being made stay on it and in the kitchen (they are returned, for the owner's message). `expectedOrderId` is the
+// group's bill as the card showed it (null: none yet); a different bill by now changes nothing.
+export async function seatNextGroup(data: {
+  sessionId: string;
+  expectedOrderId: string | null;
+}): Promise<SessionActionResult<{ notServed: DishNotServed[] }>> {
+  try {
+    const who = await owner();
+    if ("error" in who) return { success: false, error: who.error };
+    if (!isId(data?.sessionId)) return { success: false, error: "That table is not valid." };
+    if (data.expectedOrderId !== null && !isId(data.expectedOrderId)) {
+      return { success: false, error: "Reload the screen and try again: it did not say which bill." };
+    }
+    const result = await seatGroup({ ...who, sessionId: data.sessionId, expectedOrderId: data.expectedOrderId });
+    if (!result.ok && result.reason === "changed") {
+      return { success: false, reason: "changed", error: "This table has a different bill now. Nothing was changed. Look at it again." };
+    }
+    if (!result.ok && (result.reason === "not_ordering" || result.reason === "not_found")) {
+      return { success: false, reason: "no_session", error: "This group is no longer ordering. Nothing was changed." };
+    }
+    if (!result.ok) return refused(result);
+    invalidate(who.businessId);
+    return { success: true, data: { notServed: result.notServed } };
+  } catch (error) {
+    return unexpected("seating the next group", error);
   }
 }
 
