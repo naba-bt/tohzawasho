@@ -738,6 +738,7 @@ None are open. Revision 1's questions became D8 to D11, D13 and D14; revision 2'
   - only dishes that were **being made** call for "Stop making"; a dish nobody started simply leaves the New column, with at most a quiet line;
   - one compact "Cancelled" panel listing the tables, one **Got it** for all, rather than one banner each;
   - a dismissal that survives a reload.
+  - **Done** (`feat/kitchen-cancelled-banner`): `components/station/CancelledPanel.tsx` is one compact panel with one **Got it**. Only a dish that was being made (or ready) is listed under **Stop making** (red, with the alarm sound); a dish nobody started is a quiet line ("Also taken off the screen (not started)"), and a panel with nothing to stop is grey and silent. A dismissal is kept in the browser's local storage per restaurant and station (`lib/client/station-notices.ts`) and forgotten after 30 minutes, so a reload does not bring the notices back. **Also** (found while testing): the owner's **Write off this bill** cancels no line (it keeps the dishes and only ends the bill, which hides it from the stations), so the cook lost the card with no notice, even with a dish on the stove. `readStationCancellations` now also lists the unfinished dishes (waiting, being made, ready) of a bill written off as `owner` or `new_party` in the last 15 minutes, by their status (`started` for being made or ready); an empty bill and a paid bill have nothing to tell.
 
 ---
 
