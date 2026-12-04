@@ -4,8 +4,8 @@
 // (GET /api/auth/providers), and it explains why a sign-in came back (?error=…). Google is only for accounts that
 // already exist and have linked Google from their account page; there is no sign-up through it here.
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/shadcn-button";
+import { useProviders } from "@/components/auth/useProviders";
 
 export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   google_disabled: "Google sign-in is not available right now. Please use your password.",
@@ -34,25 +34,23 @@ export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   invite_google_in_use: "That Google account already belongs to another account here.",
 };
 
-export function GoogleSignIn() {
-  const [available, setAvailable] = useState(false);
+// When Google is the way in for owners and admins, an error must not send them to a password that no longer works.
+const GOOGLE_ONLY_MESSAGES: Record<string, string> = {
+  google_disabled: "Google sign-in is not available right now. Please try again in a few minutes.",
+  google_failed: "We could not confirm your Google account. Please try again.",
+  google_session: "Sign in again, then link your Google account from your account page.",
+  google_not_linked: "This Google account is not linked to a Tohzawasho account. Use the Google account your invitation was sent to, or contact support.",
+  google_not_allowed: "Google sign-in is not available for this account. Contact support.",
+};
+
+/** `leading`: Google is the main way in (owners and admins have no password), so the button comes first, without an "or". */
+export function GoogleSignIn({ leading = false }: { leading?: boolean }) {
+  const { google: available } = useProviders();
   // Reads the address, so the login page wraps this in <Suspense>.
   const params = useSearchParams();
-  const message = GOOGLE_ERROR_MESSAGES[params.get("error") ?? ""] ?? null;
+  const errorCode = params.get("error") ?? "";
+  const message = (leading ? GOOGLE_ONLY_MESSAGES[errorCode] : undefined) ?? GOOGLE_ERROR_MESSAGES[errorCode] ?? null;
   const notice = params.get("notice") === "signup_pending" ? "Thanks! Your email is confirmed and your request is waiting for approval. We will email you when it is approved." : null;
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/auth/providers")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { google?: boolean } | null) => {
-        if (!cancelled) setAvailable(body?.google === true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   return (
     <>
@@ -67,12 +65,14 @@ export function GoogleSignIn() {
         </div>
       )}
       {available && (
-        <div className="mt-6">
-          <div className="mb-4 flex items-center gap-3 text-xs text-gray-500">
-            <span className="h-px flex-1 bg-gray-200" />
-            or
-            <span className="h-px flex-1 bg-gray-200" />
-          </div>
+        <div className={leading ? "mb-2" : "mt-6"}>
+          {!leading && (
+            <div className="mb-4 flex items-center gap-3 text-xs text-gray-500">
+              <span className="h-px flex-1 bg-gray-200" />
+              or
+              <span className="h-px flex-1 bg-gray-200" />
+            </div>
+          )}
           {/* A full page navigation: the server redirects on to Google. */}
           <Button asChild variant="outline" className="w-full">
             <a href="/api/auth/google/start">

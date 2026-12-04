@@ -5,6 +5,7 @@ import { SuperAdminSidebar } from "@/components/super-admin-nav/super-admin-side
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Separator } from "@/components/ui/separator";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
 import { PLATFORM_ROLES } from "@/lib/auth/routing";
 
 import {
@@ -43,6 +44,7 @@ export default function SuperAdminLayout({
               <Breadcrumbs />
             </div>
           </header>
+          <GoogleLinkBanner />
           {children}
         </SidebarInset>
       </SidebarProvider>

@@ -209,9 +209,9 @@ suite("Google sign-up for a new restaurant (real database)", () => {
     });
 
     it("the login and sign-up pages learn from /api/auth/providers whether Google sign-up is open", async () => {
-      expect(await (await providers.GET()).json()).toEqual({ google: true, googleSignup: true, passwordSignup: true });
+      expect(await (await providers.GET()).json()).toEqual({ google: true, googleSignup: true, passwordSignup: true, passwordForOthers: true });
       process.env.GOOGLE_LOGIN_ROLES = "super-admin";
-      expect(await (await providers.GET()).json()).toEqual({ google: true, googleSignup: false, passwordSignup: true });
+      expect(await (await providers.GET()).json()).toEqual({ google: true, googleSignup: false, passwordSignup: true, passwordForOthers: true });
     });
   });
 

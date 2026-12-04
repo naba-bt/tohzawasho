@@ -5,6 +5,7 @@ import { AppSidebar } from "@/components/owner-nav/app-sidebar";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import UpdateNotice from "@/components/staff/UpdateNotice";
 import { AlertsBell } from "@/components/staff/AlertsBell";
+import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
 import { SoundBar } from "@/components/staff/SoundBar";
 import { StaffAlertsProvider } from "@/components/staff/StaffAlerts";
 import { Separator } from "@/components/ui/separator";
@@ -58,6 +59,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </div>
           </header>
           <SoundBar />
+          <GoogleLinkBanner />
           {children}
         </SidebarInset>
       </StaffAlertsProvider>

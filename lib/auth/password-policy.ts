@@ -27,3 +27,8 @@ export function mayUsePassword(role: string | null | undefined, env: Env = proce
 }
 
 export const PASSWORD_OFF_MESSAGE = "Password sign-in is turned off for this account. Use Continue with Google.";
+
+/** Does any role other than staff still take a password? False once owners, admins and the platform team have all moved to Google. */
+export function passwordForNonStaff(env: Env = process.env): boolean {
+  return passwordLoginRoles(env).some((role) => !ALWAYS_PASSWORD.includes(role));
+}
