@@ -1,3 +1,4 @@
+import { parseCombinationLimit, parseCombinationSize } from "@/lib/analytics/combinations";
 import { loadDashboardAnalytics } from "@/lib/analytics/dashboard-data";
 import { AnalyticsTimeRange } from "@/lib/types/order";
 import { NextRequest, NextResponse } from "next/server";
@@ -6,7 +7,15 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const timeRangeString = searchParams.get("timeRange");
-    const limit = Number(searchParams.get("limit")) || 5;
+    const limit = parseCombinationLimit(searchParams.get("limit"), 5);
+    const size = parseCombinationSize(searchParams.get("size"));
+
+    if (limit === null || size === null) {
+      return NextResponse.json(
+        { success: false, error: "limit must be a whole number from 1 to 50 and size must be 2 or 3" },
+        { status: 400 },
+      );
+    }
 
     if (!timeRangeString) {
       return NextResponse.json(
@@ -28,7 +37,7 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const result = await loadDashboardAnalytics(timeRange, limit);
+    const result = await loadDashboardAnalytics(timeRange, limit, size);
     if (!result.success)
       return NextResponse.json(
         { success: false, error: result.error },

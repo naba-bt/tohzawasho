@@ -16,21 +16,25 @@ export type LiveOrdering = { enabled: boolean; paused: boolean; /** Guests may c
  * phone is on and paused. Both are null until the first answer, so the cached page is what shows meanwhile (and
  * what keeps showing if the endpoint cannot be reached).
  */
-export function useLiveMenu(token?: string): { soldOutIds: Set<string> | null; ordering: LiveOrdering | null } {
+export function useLiveMenu(token?: string, businessId?: string): { soldOutIds: Set<string> | null; ordering: LiveOrdering | null } {
   const [soldOutIds, setSoldOutIds] = useState<Set<string> | null>(null);
   const [ordering, setOrdering] = useState<LiveOrdering | null>(null);
 
   useEffect(() => {
-    if (!token) return;
+    // A table's page asks by its token; the restaurant's own menu (view only, no table) asks by the restaurant and
+    // learns only what is sold out (plan next-party 3.8).
+    const url = token
+      ? `/api/t/${encodeURIComponent(token)}/availability`
+      : businessId
+        ? `/api/r/${encodeURIComponent(businessId)}/availability`
+        : null;
+    if (!url) return;
     let cancelled = false;
 
     const load = async () => {
       if (document.visibilityState !== "visible") return;
       try {
-        const response = await fetch(
-          `/api/t/${encodeURIComponent(token)}/availability`,
-          { cache: "no-store" },
-        );
+        const response = await fetch(url, { cache: "no-store" });
         if (!response.ok) return;
         const body = (await response.json()) as { soldOut?: unknown; ordering?: { enabled?: unknown; paused?: unknown; waiterCall?: unknown } };
         if (cancelled) return;
@@ -55,7 +59,7 @@ export function useLiveMenu(token?: string): { soldOutIds: Set<string> | null; o
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [token]);
+  }, [token, businessId]);
 
   return { soldOutIds, ordering };
 }

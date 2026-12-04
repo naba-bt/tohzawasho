@@ -25,6 +25,8 @@ interface MenuItemSheetProps {
   ordering: boolean;
   /** Adds the dish to the order (or the picks list); size is null for a dish with one size, note null when empty. */
   onAdd: (item: MenuItem, size: string | null, qty: number, note: string | null) => void;
+  /** The restaurant's menu without a table (plan next-party 3.8): the dish and its prices only, nothing to add. */
+  viewOnly?: boolean;
 }
 
 export default function MenuItemSheet({
@@ -33,6 +35,7 @@ export default function MenuItemSheet({
   returnFocusRef,
   ordering,
   onAdd,
+  viewOnly = false,
 }: MenuItemSheetProps) {
   return (
     <Dialog.Root open={item !== null} onOpenChange={(open) => !open && onClose()}>
@@ -43,6 +46,7 @@ export default function MenuItemSheet({
             key={item.id}
             item={item}
             ordering={ordering}
+            viewOnly={viewOnly}
             onClose={onClose}
             onAdd={(size, qty, note) => {
               onAdd(item, size, qty, note);
@@ -64,18 +68,22 @@ export default function MenuItemSheet({
 function SheetBody({
   item,
   ordering,
+  viewOnly,
   onClose,
   onAdd,
   onCloseAutoFocus,
 }: {
   item: MenuItem;
   ordering: boolean;
+  viewOnly: boolean;
   onClose: () => void;
   onAdd: (size: string | null, qty: number, note: string | null) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const { from, sizeCount } = priceSummary(item);
   const available = item.isAvailable ?? true;
+  // view only: the dish and its prices, no quantity, note or Add
+  const canAdd = available && !viewOnly;
   // Several sizes: the cheapest is picked to start with, so Add never waits on a choice.
   const cheapest =
     item.sizes.find((size) => sizePrice(item, size) === from) ?? item.sizes[0] ?? null;
@@ -186,7 +194,7 @@ function SheetBody({
             </fieldset>
           )}
 
-          {available && (
+          {canAdd && (
             <div className="mt-6 flex items-center justify-between gap-4">
               <span id={`qty-${item.id}`} className="text-[0.9375rem] font-bold text-text">
                 Quantity
@@ -202,7 +210,7 @@ function SheetBody({
             </div>
           )}
 
-          {available && (
+          {canAdd && (
             <div className="mt-6">
               <label htmlFor={noteId} className="text-[0.9375rem] font-bold text-text">
                 Special request{" "}
@@ -231,7 +239,7 @@ function SheetBody({
 
       {/* One floating pill over a soft fade, like the order bar: no panel, no rule. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-white via-white/90 to-transparent px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-8">
-        {available ? (
+        {viewOnly && available ? null : available ? (
           <button
             type="button"
             onClick={() => onAdd(size, qty, cleanNote(note))}

@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   // What the popular-dishes count query returns: [menu item id, live order lines].
   popularCounts: [] as Array<{ menu_item_id: string; n: number }>,
   popularSql: [] as Array<{ text: string; params: unknown[] }>,
+  // Every table read, in order.
+  reads: [] as string[],
+  // Tables whose read fails as a database error would.
+  failing: [] as string[],
 }));
 
 vi.mock("next/cache", () => ({
@@ -38,6 +42,7 @@ vi.mock("@/lib/db", () => ({
 vi.mock("@/lib/supabase/server", () => {
   const makeClient = () => ({
     from(table: string) {
+      state.reads.push(table);
       const filters: Record<string, unknown> = {};
       let inFilter: [string, unknown[]] | null = null;
       let gteFilter: [string, string] | null = null;
@@ -64,11 +69,17 @@ vi.mock("@/lib/supabase/server", () => {
         },
         order: () => query,
         single: async () => {
+          if (state.failing.includes(table)) return { data: null, error: new Error(`${table}: connection timeout`) };
           const found = rows()[0];
           return found
             ? { data: found, error: null }
             : { data: null, error: { message: "no rows" } };
         },
+        // no row is not an error; a failed read is
+        maybeSingle: async () =>
+          state.failing.includes(table)
+            ? { data: null, error: new Error(`${table}: connection timeout`) }
+            : { data: rows()[0] ?? null, error: null },
         then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
           Promise.resolve({ data: rows(), error: null }).then(resolve, reject),
       };
@@ -90,6 +101,8 @@ function seed() {
   state.cacheCalls = [];
   state.popularCounts = [];
   state.popularSql = [];
+  state.reads = [];
+  state.failing = [];
   state.tables = {
     business_information: [
       {
@@ -202,6 +215,25 @@ describe("getPublicMenuData", () => {
       success: false,
       error: "Table not found or inactive",
     });
+  });
+
+  it("never reports a database error as 'not found' (review of #170)", async () => {
+    // the table read fails: the error is passed on, and is not a 404 message
+    state.failing = ["restaurant_tables"];
+    expect(await getPublicMenuData(BUSINESS, TABLE)).toEqual({ success: false, error: "restaurant_tables: connection timeout" });
+    // the table is missing and the restaurant read fails: still the error, not "Restaurant not found"
+    state.failing = ["business_information"];
+    expect(await getPublicMenuData(BUSINESS, "missing")).toEqual({ success: false, error: "business_information: connection timeout" });
+    // the table is there and the restaurant read (the menu build) fails: the error, not "Restaurant not found"
+    expect(await getPublicMenuData(BUSINESS, TABLE)).toEqual({ success: false, error: "business_information: connection timeout" });
+  });
+
+  it("checks the table before loading the menu, so a switched-off table's QR costs no menu load", async () => {
+    expect(await getPublicMenuData(BUSINESS, "table-off")).toEqual({ success: false, error: "Table not found or inactive" });
+    expect(state.reads[0]).toBe("restaurant_tables");
+    expect(state.reads).not.toContain("menu_categories");
+    expect(state.reads).not.toContain("menu_items");
+    expect(state.popularSql).toHaveLength(0);
   });
 
   it("caches under the key and tags that the owner's edits invalidate", async () => {

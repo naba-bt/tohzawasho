@@ -480,7 +480,7 @@ export default function TableRequests({
                     setConfirm({
                       title: `Stop phone orders at Table ${s.table_number}?`,
                       description:
-                        "Phones can no longer order here. Nothing is cancelled: the bill stays and is paid as usual.",
+                        "The guests’ phones leave the table and show only your menu. Nothing is cancelled: the bill stays and is paid as usual.",
                       label: "Stop phone orders",
                       cancel: "Keep ordering",
                       run: () => answer(s.session_id, () => closeTable({ tableId: s.table_id }), `Table ${s.table_number}: phone orders stopped`),

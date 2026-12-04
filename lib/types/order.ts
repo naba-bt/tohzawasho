@@ -296,18 +296,14 @@ export interface MenuItemAnalytics {
 
 export interface PeakHoursAnalytics {
   hour: number; // 0-23
-  order_count: number;
-  revenue: number;
+  order_count: number; // orders placed in that hour: real orders, no practice or empty ones
 }
 
 export interface ItemCombinationAnalytics {
-  item1_id: string;
-  item1_name: string;
-  item2_id: string;
-  item2_name: string;
-  combination_count: number; // How many times ordered together
-  percentage: number; // Percentage of orders containing both items
-  total_revenue: number; // Revenue from orders containing both items
+  key: string; // the dish ids, sorted and joined: the same combination always has the same key
+  items: Array<{ id: string; name: string }>; // 2 or 3 different dishes
+  combination_count: number; // Orders that held every dish of the combination (once per order)
+  percentage: number; // Percentage of all paid orders in the period that held the combination
 }
 
 export interface AnalyticsTimeRange {
