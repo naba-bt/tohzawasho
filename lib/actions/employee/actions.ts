@@ -5,7 +5,7 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { getSessionUser } from "@/lib/auth/session";
 import { requirePermission } from "@/lib/auth/roles";
-import { confirmPassword } from "@/lib/auth/reauth";
+import { confirmSensitive } from "@/lib/auth/reauth";
 import {
   createStaffAccount,
   listAccountHistory,
@@ -31,11 +31,10 @@ async function staffActor(): Promise<{ ok: true; actor: Actor } | { ok: false; e
 }
 
 /** The caller's own password, asked again for changes to someone else's login. */
-async function confirmCallerPassword(password: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function confirmCallerPassword(password: string): Promise<{ ok: true } | { ok: false; error: string; needsGoogle?: boolean }> {
   const user = await getSessionUser();
   if (!user) return { ok: false, error: "Not authenticated" };
-  const check = await confirmPassword(user, password, await headers());
-  return check.ok ? check : { ok: false, error: check.error };
+  return confirmSensitive(user, password, await headers()); // a password, or a recent "confirm with Google"
 }
 
 // Fetch all staff (waiter, kitchen, bar) for the current restaurant
@@ -103,11 +102,11 @@ export async function updateWaiterUsername(
   waiterId: string,
   newUsername: string,
   ownerPassword: string,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; needsGoogle?: boolean }> {
   const who = await staffActor();
   if (!who.ok) return { success: false, error: who.error };
   const confirmed = await confirmCallerPassword(ownerPassword);
-  if (!confirmed.ok) return { success: false, error: confirmed.error };
+  if (!confirmed.ok) return { success: false, error: confirmed.error, needsGoogle: confirmed.needsGoogle };
 
   const renamed = await renameStaffAccount(who.actor, waiterId, newUsername);
   if (!renamed.ok) return { success: false, error: renamed.error };
@@ -121,11 +120,11 @@ export async function updateWaiterPassword(
   waiterId: string,
   newPassword: string,
   ownerPassword: string,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; needsGoogle?: boolean }> {
   const who = await staffActor();
   if (!who.ok) return { success: false, error: who.error };
   const confirmed = await confirmCallerPassword(ownerPassword);
-  if (!confirmed.ok) return { success: false, error: confirmed.error };
+  if (!confirmed.ok) return { success: false, error: confirmed.error, needsGoogle: confirmed.needsGoogle };
 
   const reset = await resetAccountPassword(who.actor, waiterId, newPassword);
   if (!reset.ok) return { success: false, error: reset.error };

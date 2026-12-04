@@ -11,7 +11,8 @@
 // docs/plans/rbac-google-oauth-and-roles.md, section 5, phase 3.
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
-import { createSession, getSessionUser, SESSION_COOKIE } from "@/lib/auth/session";
+import { createSession, getSessionUser, markSessionConfirmed, SESSION_COOKIE } from "@/lib/auth/session";
+import { isSameOrigin } from "@/lib/auth/origin";
 import { confirmPassword } from "@/lib/auth/reauth";
 import { clientIp, recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
 import { landingPath, accountPath } from "@/lib/auth/landing";
@@ -167,6 +168,39 @@ export async function linkGoogleAccount(request: NextRequest): Promise<NextRespo
   return response;
 }
 
+// --- confirm with Google -------------------------------------------------------------------------------------
+
+/**
+ * Starts "confirm with Google" for the SIGNED-IN account: the account holder proves it is them again, without a
+ * password, before a sensitive change (resetting a staff password, renaming a staff login). Only an account that already
+ * linked Google can do it, and only the Google account it linked will do: the callback checks the `sub`.
+ */
+export async function startGoogleReauth(request: NextRequest): Promise<NextResponse> {
+  const config = settings();
+  if (!config) return json({ success: false, error: "Google sign-in is not available" }, 404);
+  if (!isSameOrigin(request)) return json({ success: false, error: "Request not allowed" }, 403);
+
+  const user = await getSessionUser();
+  if (!user) return json({ success: false, error: "User not authenticated" }, 401);
+  const profile = await queryOne<{ role: string; status: string }>("SELECT role, status FROM user_profiles WHERE id = $1", [user.id]);
+  if (!profile || profile.status !== "approved" || !mayUseGoogle(profile.role)) {
+    return json({ success: false, error: "Google sign-in is not available for this account" }, 403);
+  }
+  if (!(await findIdentityForUser(user.id))) return json({ success: false, error: "Link your Google account first" }, 409);
+
+  const ip = clientIp(request.headers);
+  if ((await retryAfterSeconds("google_start_ip", ip)) > 0) return json({ success: false, error: "Too many attempts. Please wait a few minutes and try again." }, 429);
+  await recordAttempt("google_start_ip", ip);
+
+  const flow = await createFlow({ purpose: "reauth", userId: user.id, secret: config.flowSecret });
+  const response = json({
+    success: true,
+    url: buildAuthUrl({ clientId: config.clientId, redirectUri: googleRedirectUri(), state: flow.state, nonce: flow.nonce, verifier: flow.verifier, prompt: "login" }),
+  });
+  setFlowCookie(response, flow);
+  return response;
+}
+
 // --- callback -----------------------------------------------------------------------------------------------
 
 export async function handleGoogleCallback(request: NextRequest): Promise<NextResponse> {
@@ -212,6 +246,7 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
   }
 
   if (flow.purpose === "link") return finish(await completeLink(request, flow.userId, claims));
+  if (flow.purpose === "reauth") return finish(await completeReauth(request, flow.userId, claims));
   if (flow.purpose === "sign-in") return finish(await completeSignIn(request, claims));
   if (flow.purpose === "invite") return finish(await completeInvite(request, flow.inviteId, claims));
   if (flow.purpose === "signup") return finish(await completeSignup(request, flow.signupId, claims));
@@ -261,6 +296,22 @@ async function completeSignup(request: NextRequest, signupId: string | null, cla
   if (!result.ok) return loginError(request, result.code);
   return NextResponse.redirect(appUrl(request, "/login?notice=signup_pending"));
 }
+
+/** Google came back for "confirm with Google": the same person, the same Google account, this session. */
+async function completeReauth(request: NextRequest, flowUserId: string | null, claims: Claims): Promise<NextResponse> {
+  const user = await getSessionUser();
+  if (!user || !flowUserId || user.id !== flowUserId) return loginError(request, "google_session");
+  const profile = await queryOne<{ role: string; status: string }>("SELECT role, status FROM user_profiles WHERE id = $1", [user.id]);
+  const back = (result: string) => NextResponse.redirect(appUrl(request, `${returnPath(profile?.role ?? "")}?confirmed=${result}`));
+  if (!profile || profile.status !== "approved" || !mayUseGoogle(profile.role) || !platformDomainAllows(profile.role, claims.hostedDomain)) return back("not_allowed");
+  // Only the Google account this one linked counts: another Google account that is merely signed in proves nothing.
+  const identity = await findIdentityForUser(user.id);
+  if (!identity || identity.subject !== claims.sub) return back("wrong_account");
+  return back((await markSessionConfirmed(user.id)) ? "ok" : "failed");
+}
+
+/** Where "confirm with Google" returns to: the page that asked for it. */
+const returnPath = (role: string): string => (role === "super-admin" || role === "platform-admin" ? accountPath(role) : "/owner-dashboard/employee");
 
 async function completeSignIn(request: NextRequest, claims: Claims): Promise<NextResponse> {
   const identity = await findIdentityBySubject(claims.sub);

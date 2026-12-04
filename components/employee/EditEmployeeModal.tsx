@@ -1,5 +1,6 @@
 "use client";
 
+import ConfirmIdentity, { type Confirmation } from "@/components/employee/ConfirmIdentity";
 import { useState, useTransition, useEffect } from "react";
 import { Eye, EyeOff } from "lucide-react";
 import {
@@ -25,6 +26,8 @@ interface Props {
   open: boolean;
   onClose: () => void;
   onUpdated: (updated: Partial<Waiter> & { id: string }) => void;
+  /** How this person proves it is them: a password, or Google (and whether they just did). */
+  confirmation: Confirmation;
 }
 
 function PasswordInput({
@@ -71,8 +74,13 @@ export default function EditEmployeeModal({
   open,
   onClose,
   onUpdated,
+  confirmation: initialConfirmation,
 }: Props) {
   const [isPending, startTransition] = useTransition();
+  // A Google confirmation lasts a few minutes; if the server says it ran out, the dialog asks for it again.
+  const [expired, setExpired] = useState(false);
+  const confirmation: Confirmation = expired ? { mode: initialConfirmation.mode, confirmed: false } : initialConfirmation;
+  const needsPassword = confirmation.mode === "password";
 
   // Username tab state
   const [newUsername, setNewUsername] = useState("");
@@ -101,8 +109,12 @@ export default function EditEmployeeModal({
       toast.error("Username is required");
       return;
     }
-    if (!usernameOwnerPwd) {
+    if (needsPassword && !usernameOwnerPwd) {
       toast.error("Enter your account password to confirm");
+      return;
+    }
+    if (!needsPassword && !confirmation.confirmed) {
+      toast.error("Confirm with Google first");
       return;
     }
     startTransition(async () => {
@@ -119,6 +131,7 @@ export default function EditEmployeeModal({
         });
         onClose();
       } else {
+        if (result.needsGoogle) setExpired(true);
         toast.error(result.error ?? "Failed to update username");
       }
     });
@@ -135,8 +148,12 @@ export default function EditEmployeeModal({
       toast.error("Passwords do not match");
       return;
     }
-    if (!passwordOwnerPwd) {
+    if (needsPassword && !passwordOwnerPwd) {
       toast.error("Enter your account password to confirm");
+      return;
+    }
+    if (!needsPassword && !confirmation.confirmed) {
+      toast.error("Confirm with Google first");
       return;
     }
     startTransition(async () => {
@@ -149,6 +166,7 @@ export default function EditEmployeeModal({
         toast.success("Password reset successfully");
         onClose();
       } else {
+        if (result.needsGoogle) setExpired(true);
         toast.error(result.error ?? "Failed to reset password");
       }
     });
@@ -164,8 +182,7 @@ export default function EditEmployeeModal({
             <span className="font-medium text-foreground">
               {waiter?.username}
             </span>
-            &apos;s credentials. Your account password is required to confirm
-            changes.
+            &apos;s credentials. {needsPassword ? "Your account password is required to confirm changes." : "Confirm with Google to save changes."}
           </DialogDescription>
         </DialogHeader>
 
@@ -202,18 +219,20 @@ export default function EditEmployeeModal({
                   3–30 characters · letters, numbers, underscores only
                 </p>
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="owner-pwd-username">
-                  Your account password
-                </Label>
-                <PasswordInput
-                  id="owner-pwd-username"
-                  value={usernameOwnerPwd}
-                  onChange={setUsernameOwnerPwd}
-                  placeholder="Confirm with your password"
-                  disabled={isPending}
-                />
-              </div>
+              <ConfirmIdentity
+                confirmation={confirmation}
+                htmlFor="owner-pwd-username"
+                passwordLabel="Your account password"
+                passwordField={
+                  <PasswordInput
+                      id="owner-pwd-username"
+                      value={usernameOwnerPwd}
+                      onChange={setUsernameOwnerPwd}
+                      placeholder="Confirm with your password"
+                      disabled={isPending}
+                  />
+                }
+              />
               <div className="flex justify-end gap-2 pt-1">
                 <Button
                   type="button"
@@ -253,18 +272,20 @@ export default function EditEmployeeModal({
                   disabled={isPending}
                 />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="owner-pwd-password">
-                  Your account password
-                </Label>
-                <PasswordInput
-                  id="owner-pwd-password"
-                  value={passwordOwnerPwd}
-                  onChange={setPasswordOwnerPwd}
-                  placeholder="Confirm with your password"
-                  disabled={isPending}
-                />
-              </div>
+              <ConfirmIdentity
+                confirmation={confirmation}
+                htmlFor="owner-pwd-password"
+                passwordLabel="Your account password"
+                passwordField={
+                  <PasswordInput
+                      id="owner-pwd-password"
+                      value={passwordOwnerPwd}
+                      onChange={setPasswordOwnerPwd}
+                      placeholder="Confirm with your password"
+                      disabled={isPending}
+                  />
+                }
+              />
               <div className="flex justify-end gap-2 pt-1">
                 <Button
                   type="button"

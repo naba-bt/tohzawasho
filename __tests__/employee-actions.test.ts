@@ -24,8 +24,10 @@ vi.mock("@/lib/auth/roles", () => ({
     return state.guard;
   },
 }));
+// The actions ask confirmSensitive (a password, or a recent Google confirmation: reauth tests cover the latter).
+// "confirmPassword" is the name this test has always used for that one check.
 vi.mock("@/lib/auth/reauth", () => ({
-  confirmPassword: async (user: unknown, password: string) => {
+  confirmSensitive: async (user: unknown, password: string) => {
     state.calls.push(["confirmPassword", user, password]);
     return state.password;
   },

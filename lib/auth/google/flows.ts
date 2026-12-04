@@ -10,7 +10,7 @@ import { query, queryOne } from "@/lib/db";
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "@/lib/auth/google/crypto";
 
 export const FLOW_MINUTES = 10;
-export type FlowPurpose = "sign-in" | "link" | "invite" | "signup";
+export type FlowPurpose = "sign-in" | "link" | "invite" | "signup" | "reauth";
 
 /** Each flow has its own cookie, so two tabs started together never overwrite each other. */
 export const flowCookieName = (state: string): string => `tzs_oauth_${sha256Hex(state).slice(0, 16)}`;
@@ -34,7 +34,7 @@ export async function createFlow(input: {
   signupId?: string;
   secret: string;
 }): Promise<StartedFlow> {
-  if (input.purpose === "link" && !input.userId) throw new Error("a link flow needs the local user");
+  if ((input.purpose === "link" || input.purpose === "reauth") && !input.userId) throw new Error(`a ${input.purpose} flow needs the local user`);
   if (input.purpose === "invite" && !input.inviteId) throw new Error("an invite flow needs the invitation");
   if (input.purpose === "signup" && !input.signupId) throw new Error("a signup flow needs the signup request");
   const flow: StartedFlow = {

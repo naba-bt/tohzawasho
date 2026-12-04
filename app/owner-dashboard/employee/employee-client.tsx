@@ -5,6 +5,7 @@ import { Users, Trash2, Pencil } from "lucide-react";
 import { StaffRole, Waiter } from "@/lib/types/employee";
 import { getWaiters, deleteWaiter } from "@/lib/actions/employee/actions";
 import EditEmployeeModal from "@/components/employee/EditEmployeeModal";
+import type { Confirmation } from "@/components/employee/ConfirmIdentity";
 import { EmployeeError } from "@/components/ui/dashboard-error";
 import { AddRoleButton } from "@/components/owner-nav/AddRoleButton";
 import { PageHeader } from "@/components/owner-nav/page-header";
@@ -48,11 +49,13 @@ const STATUS_LABELS: Record<Waiter["status"], string> = {
 export default function EmployeeClient({
   initialWaiters,
   creatableRoles,
+  confirmation,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialWaiters: Waiter[] | null;
   /** The roles the owner can give right now (the server decides; `bar` is off until it is safe). */
   creatableRoles: StaffRole[];
+  confirmation: Confirmation;
 }) {
   const [waiters, setWaiters] = useState<Waiter[]>(initialWaiters ?? []);
   const [isLoading, setIsLoading] = useState(initialWaiters === null);
@@ -80,6 +83,17 @@ export default function EmployeeClient({
 
   // The server already supplied the staff list, so only fetch when it did not.
   const hasInitialData = useRef(initialWaiters !== null);
+
+  // Back from "confirm with Google": say how it went, then take the marker out of the address.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const result = url.searchParams.get("confirmed");
+    if (!result) return;
+    if (result === "ok") toast.success("Confirmed with Google. Open the staff member again to save your change.");
+    else toast.error(result === "wrong_account" ? "That was a different Google account than the one linked to yours." : "Could not confirm with Google. Please try again.");
+    url.searchParams.delete("confirmed");
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }, []);
   useEffect(() => {
     if (hasInitialData.current) {
       hasInitialData.current = false;
@@ -283,6 +297,7 @@ export default function EmployeeClient({
 
       {/* Edit employee modal */}
       <EditEmployeeModal
+        confirmation={confirmation}
         waiter={editingWaiter}
         open={!!editingWaiter}
         onClose={() => setEditingWaiter(null)}

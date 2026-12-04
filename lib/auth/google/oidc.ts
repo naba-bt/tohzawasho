@@ -12,7 +12,7 @@ export const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 export const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
 /** Where the user is sent to approve. Only openid, email and profile are asked for. */
-export function buildAuthUrl(input: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string }): string {
+export function buildAuthUrl(input: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string; prompt?: "select_account" | "login" }): string {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: input.clientId,
@@ -22,7 +22,8 @@ export function buildAuthUrl(input: { clientId: string; redirectUri: string; sta
     nonce: input.nonce,
     code_challenge: pkceChallenge(input.verifier),
     code_challenge_method: "S256",
-    prompt: "select_account",
+    // "login" makes Google ask for the person to sign in again, which is what a re-confirmation is for
+    prompt: input.prompt ?? "select_account",
   });
   return `${GOOGLE_AUTH_URL}?${params.toString()}`;
 }

@@ -62,6 +62,37 @@ export async function hasPassword(userId: string): Promise<boolean> {
   return row?.has === true;
 }
 
+/** The stored hash of the session cookie this request carries, or null. */
+export async function currentSessionHash(): Promise<string | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return token ? hashToken(token) : null;
+}
+
+/** How long a "confirm with Google" counts for a sensitive action. */
+export const REAUTH_MINUTES = 10;
+
+/** Records that the person just confirmed with Google in THIS session (and only for this user). */
+export async function markSessionConfirmed(userId: string): Promise<boolean> {
+  const hash = await currentSessionHash();
+  if (!hash) return false;
+  const rows = await query<{ id: string }>(
+    "UPDATE sessions SET reauthed_at = now() WHERE token_hash = $1 AND user_id = $2 AND expires_at > now() RETURNING id",
+    [hash, userId],
+  );
+  return rows.length === 1;
+}
+
+/** Did this session confirm with Google in the last few minutes? */
+export async function sessionRecentlyConfirmed(userId: string): Promise<boolean> {
+  const hash = await currentSessionHash();
+  if (!hash) return false;
+  const row = await queryOne<{ ok: boolean }>(
+    `SELECT (reauthed_at > now() - make_interval(mins => $3)) AS ok FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`,
+    [hash, userId, REAUTH_MINUTES],
+  );
+  return row?.ok === true;
+}
+
 /** Create a session row and set the cookie. Call from a route handler or server action. */
 export async function createSession(userId: string): Promise<void> {
   const token = randomBytes(32).toString("base64url");

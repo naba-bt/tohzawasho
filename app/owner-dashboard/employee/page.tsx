@@ -6,6 +6,8 @@ import AdminInvitesPanel from "@/components/invites/AdminInvitesPanel";
 import { getRestaurantAdmins, removeRestaurantAdmin } from "@/lib/actions/invites/actions";
 import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 import EmployeeClient from "./employee-client";
+import { confirmationState } from "@/lib/auth/reauth";
+import { getSessionUser } from "@/lib/auth/session";
 
 // Loads the staff list on the server so it arrives with the page. If that fails the
 // client falls back to fetching it itself (and shows the usual retry on error).
@@ -16,9 +18,12 @@ export default async function EmployeePage() {
     getAccountHistory().catch(() => null),
     getRestaurantAdmins().catch(() => null), // only the owner may manage admins; for anyone else this is a refusal and the section is left out
   ]);
+  const user = await getSessionUser();
+  const confirmation = user ? await confirmationState(user.id) : { mode: "password" as const, confirmed: false };
   return (
     <>
       <EmployeeClient
+        confirmation={confirmation}
         initialWaiters={result?.success && result.waiters ? result.waiters : null}
         creatableRoles={creatableStaffRoles()}
       />
