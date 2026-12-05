@@ -114,11 +114,13 @@ export const requestFingerprint = (input: {
   paymentMode: PaymentMode;
   splitStrategy: SplitStrategy;
   participants: PaymentParticipant[];
+  /** Defaults to a single-table checkout; a combined one (#158) is a different request even for the same orders. */
+  type?: "single" | "combined";
 }) =>
   sha256(
     JSON.stringify({
       v: 1,
-      type: "single",
+      type: input.type ?? "single",
       orders: [...input.orderIds].sort(),
       quote: input.quoteFingerprint,
       mode: input.paymentMode,
@@ -159,6 +161,34 @@ export async function insertCompletedRequest(
   return rowCount === 1;
 }
 
+/** Record that a COMBINED request completed (billing 4/5, #158), in the group's own transaction. False when the id already has a row. */
+export async function insertCompletedGroupRequest(
+  db: Db,
+  input: { businessId: string; requestId: string; actorUserId: string; fingerprint: string; groupId: string },
+): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `INSERT INTO public.checkout_requests (business_id, request_id, state, actor_user_id, checkout_type, request_fingerprint, payment_group_id)
+     VALUES ($1, $2, 'completed', $3, 'combined', $4, $5)
+     ON CONFLICT (business_id, request_id) DO NOTHING`,
+    [input.businessId, input.requestId, input.actorUserId, input.fingerprint, input.groupId],
+  );
+  return rowCount === 1;
+}
+
+/**
+ * The payment id a screen opens the receipt with. A single request has its own payment; a combined one has one payment
+ * per table, and the receipt page shows the whole group from any of them, so the first (by time, then id) is used.
+ */
+async function receiptPaymentId(db: Db, businessId: string, row: CheckoutRequestRow): Promise<string | null> {
+  if (row.payment_id) return row.payment_id;
+  if (!row.payment_group_id) return null;
+  const { rows } = await db.query<{ id: string }>(
+    `SELECT id::text FROM public.payments WHERE payment_group_id = $1 AND business_id = $2 ORDER BY created_at, id LIMIT 1`,
+    [row.payment_group_id, businessId],
+  );
+  return rows[0]?.id ?? null;
+}
+
 export type AbandonResult =
   | { ok: true; state: "cancelled" }
   | { ok: true; state: "completed"; paymentId: string | null; paymentGroupId: string | null }
@@ -180,7 +210,7 @@ export async function abandonCheckoutRequest(input: { businessId: string; reques
   const row = await findCheckoutRequest(pool, input.businessId, input.requestId);
   if (!row) return { ok: false, error: "Could not record the answer. Try again." };
   if (row.state === "cancelled") return { ok: true, state: "cancelled" };
-  return { ok: true, state: "completed", paymentId: row.payment_id, paymentGroupId: row.payment_group_id };
+  return { ok: true, state: "completed", paymentId: await receiptPaymentId(pool, input.businessId, row), paymentGroupId: row.payment_group_id };
 }
 
 export type CheckoutLookup =
@@ -193,7 +223,7 @@ export async function lookupCheckoutRequest(businessId: string, requestId: strin
   const row = await findCheckoutRequest(pool, businessId, requestId);
   if (!row) return { state: "none" };
   if (row.state === "cancelled") return { state: "cancelled" };
-  return { state: "completed", paymentId: row.payment_id, paymentGroupId: row.payment_group_id };
+  return { state: "completed", paymentId: await receiptPaymentId(pool, businessId, row), paymentGroupId: row.payment_group_id };
 }
 
 /** A payment row of this business by id (the recorded result of a completed request). */

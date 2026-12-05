@@ -17,7 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { updatePaymentParticipant } from "@/lib/actions/payment/actions";
+import { updateCombinedPayer, updatePaymentParticipant } from "@/lib/actions/payment/actions";
 import {
   BANK_OPTIONS,
   BankName,
@@ -241,6 +241,52 @@ export default function TransactionsTable({
       }
     } catch (error) {
       console.error("Error updating payment:", error);
+      toast.error("Failed to update transaction");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // The payer of a combined payment is edited ONCE, for the whole payment: the server changes the group and every table's
+  // payment together, or none (never an amount). The key is the group's id, so only one thing is edited at a time.
+  const handleEditGroup = (g: CombinedPaymentRecord) => {
+    const payer = g.participants[0];
+    if (!payer) return;
+    setEditingId(g.id);
+    setEditState({
+      phone_number: payer.phone_number,
+      journal_number: payer.journal_number || "",
+      bank_name: payer.bank_name,
+    });
+  };
+
+  const handleSaveGroup = async (groupId: string) => {
+    if (!editState) return;
+    if (editState.bank_name !== "Cash" && !editState.phone_number.trim()) {
+      toast.error("Phone number is required for non-cash methods");
+      return;
+    }
+    if (editState.bank_name !== "Cash" && !editState.journal_number.trim()) {
+      toast.error("Journal number is required for non-cash methods");
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await updateCombinedPayer(groupId, {
+        phone_number: editState.phone_number.trim(),
+        journal_number: editState.bank_name === "Cash" ? "" : editState.journal_number,
+        bank_name: editState.bank_name,
+      });
+      if (result.success) {
+        setEditingId(null);
+        setEditState(null);
+        toast.success("Transaction updated");
+        router.refresh();
+      } else {
+        toast.error(result.error || "Failed to update transaction");
+      }
+    } catch (error) {
+      console.error("Error updating the combined payment:", error);
       toast.error("Failed to update transaction");
     } finally {
       setSaving(false);
@@ -605,7 +651,7 @@ export default function TransactionsTable({
   };
 
   // ---- Several tables paid together: one entry, with each table's share inside. Not edited row by row (the payer
-  // details belong to the whole payment).
+  // details belong to the whole payment, and are edited once for all of it).
   const combinedMethod = (g: CombinedPaymentRecord) => {
     const methods = new Set(g.participants.map((p) => p.bank_name));
     if (methods.size === 1) return g.participants[0].bank_name;
@@ -675,8 +721,107 @@ export default function TransactionsTable({
           </Fragment>
         ))}
       </dl>
+      {g.participants[0] && renderCombinedPayer(g)}
     </div>
   );
+
+  // One payer for the whole payment. Editing it changes every table's payment together.
+  const renderCombinedPayer = (g: CombinedPaymentRecord) => {
+    const payer = g.participants[0];
+    const isEditing = editingId === g.id;
+    const bank = isEditing ? (editState?.bank_name ?? payer.bank_name) : payer.bank_name;
+    return (
+      <div className="rounded-md border bg-background p-3 shadow-sm">
+        <div className="mb-2 flex items-center justify-between">
+          <p className="text-sm font-medium text-foreground">Payer</p>
+          <span className="text-xs text-muted-foreground">One payer for all {g.tables.length} tables</span>
+        </div>
+        <div className="grid grid-cols-1 items-start gap-2 md:grid-cols-4">
+          <Input
+            value={isEditing ? (editState?.phone_number ?? "") : payer.phone_number}
+            disabled={!isEditing}
+            onChange={(e) => setEditState((prev) => ({ ...prev!, phone_number: e.target.value }))}
+            placeholder="Phone number"
+            aria-label="Phone number, combined payment"
+            className="h-11 md:h-8"
+          />
+          {isEditing ? (
+            <Select
+              value={bank}
+              onValueChange={(value) =>
+                setEditState((prev) => ({
+                  ...prev!,
+                  bank_name: value as BankName,
+                  journal_number: value === "Cash" ? "" : prev!.journal_number,
+                }))
+              }
+            >
+              <SelectTrigger className="h-11 md:h-8" aria-label="Method, combined payment">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="bg-white">
+                {BANK_OPTIONS.map((b) => (
+                  <SelectItem key={b} value={b}>
+                    {b}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <div className="flex h-11 items-center rounded-md border px-3 text-sm md:h-8">{payer.bank_name}</div>
+          )}
+          {isEditing && bank === "Cash" ? (
+            <div className="flex h-11 items-center rounded-md border px-3 text-xs text-muted-foreground md:h-8">Journal not required</div>
+          ) : (
+            <Input
+              value={isEditing ? (editState?.journal_number ?? "") : (payer.journal_number ?? "")}
+              disabled={!isEditing}
+              onChange={(e) => setEditState((prev) => ({ ...prev!, journal_number: e.target.value }))}
+              placeholder="Journal number"
+              aria-label="Journal number, combined payment"
+              className="h-11 md:h-8"
+            />
+          )}
+          <div className="flex items-center justify-end gap-1">
+            {isEditing ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => handleSaveGroup(g.id)}
+                  disabled={saving}
+                  aria-label="Save changes"
+                  className="h-11 w-11 p-0 text-green-700 hover:bg-green-50 hover:text-green-800 md:h-8 md:w-8"
+                >
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={handleCancel}
+                  disabled={saving}
+                  aria-label="Cancel editing"
+                  className="h-11 w-11 p-0 text-red-600 hover:bg-red-50 hover:text-red-700 md:h-8 md:w-8"
+                >
+                  <XIcon className="h-4 w-4" />
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => handleEditGroup(g)}
+                aria-label="Edit payer of combined payment"
+                className="h-11 w-11 p-0 text-muted-foreground hover:text-foreground md:h-8 md:w-8"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  };
 
   const renderCombinedCard = (g: CombinedPaymentRecord) => {
     const isExpanded = expandedId === g.id;
