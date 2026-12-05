@@ -21,13 +21,15 @@ const buttonVariants = cva(
         link: "text-primary-ink underline-offset-4 hover:underline disabled:text-gray-400",
       },
       size: {
-        // Touch-sized on a phone, 36px on a desktop: the same height as the inputs and header buttons.
-        default: "h-11 px-4 py-0 md:h-9",
+        // 44px on a phone and on any touch screen (a tablet in a waiter's hand), 36px on a desktop with a mouse: the same
+        // height as the inputs, on every page (page headers too).
+        default: "h-11 px-4 py-0 md:h-9 coarse:h-11",
         sm: "px-3 py-2 text-sm",
         lg: "px-8 py-4",
-        // The buttons beside a page title: touch-sized on a phone, 36px on a desktop, the same on every page.
-        header: "h-11 px-4 py-0 md:h-9",
-        icon: "h-11 w-11 md:h-9 md:w-9",
+        icon: "h-11 w-11 md:h-9 md:w-9 coarse:h-11 coarse:w-11",
+        // The waiter's main buttons (the payment dialog): 44px at every width, and the label may wrap onto a second
+        // line (the button grows) instead of running past the edges.
+        touch: "min-h-11 whitespace-normal px-4 py-2 text-center",
       },
     },
     defaultVariants: {

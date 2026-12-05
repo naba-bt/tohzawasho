@@ -195,7 +195,7 @@ function TakeawayDialog({
               Takeaway · {t.name}
             </DialogTitle>
             {onChange && stage !== "handed" && (
-              <Button type="button" variant="outline" size="sm" className="h-11 shrink-0 gap-1.5 md:h-8" onClick={onChange}>
+              <Button type="button" variant="outline" size="sm" className="h-11 shrink-0 gap-1.5 md:h-8 coarse:h-11" onClick={onChange}>
                 <Plus className="size-3.5" aria-hidden="true" />
                 Add dishes
               </Button>
@@ -234,7 +234,7 @@ function TakeawayDialog({
                   <p className="text-xs text-muted-foreground">{DISH_LABEL[i.status]}</p>
                 </div>
                 {next && (
-                  <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-9" onClick={() => actions.setItemStatus(t.id, i.line_id!, next)}>
+                  <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-9 coarse:h-11" onClick={() => actions.setItemStatus(t.id, i.line_id!, next)}>
                     {NEXT_LABEL[i.status]}
                   </Button>
                 )}
@@ -260,7 +260,7 @@ function TakeawayDialog({
             <button
               type="button"
               onClick={() => actions.toggleWaive(t.id)}
-              className="min-h-11 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
+              className="min-h-11 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 coarse:min-h-11"
             >
               {t.packagingWaived ? "Charge packaging again" : "Give packaging free"}
             </button>
@@ -281,7 +281,7 @@ function TakeawayDialog({
               id="takeaway-method"
               value={method}
               onChange={(e) => setMethod(e.target.value)}
-              className="h-11 rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm"
+              className="h-11 rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm coarse:h-11"
             >
               {BANK_OPTIONS.map((b) => (
                 <option key={b}>{b}</option>
@@ -379,7 +379,7 @@ export default function TakeawaySection({
             Orders for collection or delivery will show up here.
           </p>
           {canAdd && (
-            <Button type="button" onClick={onNew} className="mt-3 h-11 md:h-9">
+            <Button type="button" onClick={onNew} className="mt-3 h-11 md:h-9 coarse:h-11">
               <Plus className="mr-1.5 size-4" aria-hidden="true" />
               New takeaway
             </Button>
@@ -406,7 +406,7 @@ export default function TakeawaySection({
         <button
           type="button"
           onClick={onSeeAll}
-          className="mt-2 min-h-11 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline md:min-h-9"
+          className="mt-2 min-h-11 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline md:min-h-9 coarse:min-h-11"
         >
           Show all {list.length} takeaways
         </button>

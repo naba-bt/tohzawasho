@@ -478,7 +478,7 @@ export default function AddOrderPanel({
           type="button"
           variant="ghost"
           size="icon"
-          className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9"
+          className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9 coarse:size-11"
           onClick={handleBack}
           aria-label="Back to tables"
         >
@@ -589,7 +589,7 @@ export default function AddOrderPanel({
                 <button
                   type="button"
                   onClick={() => setNoteOpen(true)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9 coarse:min-h-11"
                 >
                   <Plus className="size-4" aria-hidden />
                   Add a note

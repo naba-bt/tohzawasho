@@ -283,7 +283,7 @@ export default function TableGridView({
                           type="button"
                           onClick={() => onAddOrder(t.id, t.table_number)}
                           aria-label={`Add order at table ${t.table_number}`}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-dashed px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-primary-ink md:min-h-9"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-dashed px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-primary-ink md:min-h-9 coarse:min-h-11"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           {t.table_number}
@@ -339,7 +339,7 @@ export default function TableGridView({
                   <DialogTitle className="pr-9">{writeOffQuestion(open.table.table_number)}</DialogTitle>
                   <DialogClose
                     aria-label="Close"
-                    className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9"
+                    className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9 coarse:size-11"
                   >
                     <X className="size-5" aria-hidden="true" />
                   </DialogClose>
@@ -363,7 +363,7 @@ export default function TableGridView({
                           ref={moreButton}
                           type="button"
                           aria-label={`More for Table ${open.table.table_number}`}
-                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9"
+                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9 coarse:size-11"
                         >
                           <MoreHorizontal className="size-5" aria-hidden="true" />
                         </button>
@@ -371,12 +371,12 @@ export default function TableGridView({
                       {/* Drawn outside the pop-up, which turns off taps on everything outside itself: this menu takes
                           them back. (Not modal, so a dialog it opens, Switch table, cannot leave the page frozen.) */}
                       <DropdownMenuContent align="end" className="pointer-events-auto w-56 p-1.5">
-                        <DropdownMenuItem className="min-h-11 gap-2.5 md:min-h-9" onSelect={() => askSwitch(open)}>
+                        <DropdownMenuItem className="min-h-11 gap-2.5 md:min-h-9 coarse:min-h-11" onSelect={() => askSwitch(open)}>
                           <ArrowLeftRight className="size-4 text-muted-foreground" aria-hidden="true" />
                           Switch table
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          className="min-h-11 gap-2.5 md:min-h-9"
+                          className="min-h-11 gap-2.5 md:min-h-9 coarse:min-h-11"
                           onSelect={() => {
                             onOpenTableChange(null);
                             onAddOrder(open.table.id, open.table.table_number, true);
@@ -389,7 +389,7 @@ export default function TableGridView({
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              className="min-h-11 gap-2.5 text-red-700 focus:bg-red-50 focus:text-red-800 md:min-h-9"
+                              className="min-h-11 gap-2.5 text-red-700 focus:bg-red-50 focus:text-red-800 md:min-h-9 coarse:min-h-11"
                               onSelect={() => setWritingOff(true)}
                             >
                               <Receipt className="size-4" aria-hidden="true" />
@@ -402,7 +402,7 @@ export default function TableGridView({
                   )}
                   <DialogClose
                     aria-label="Close"
-                    className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9"
+                    className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9 coarse:size-11"
                   >
                     <X className="size-5" aria-hidden="true" />
                   </DialogClose>

@@ -42,6 +42,9 @@ export function RevenueChart({ points, period }: { points: Point[]; period: Time
   const areaRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  // The bars' height: it follows the card from 1280px (it fills the height Best sellers gives the row), so the label
+  // is placed again when it changes.
+  const [areaHeight, setAreaHeight] = useState(0);
   // The bar the pointer or keyboard is on; with none, the label rests on the best bar.
   const [sel, setSel] = useState<number | null>(null);
   const [pos, setPos] = useState({ x: 0, y: 0, stem: 0 });
@@ -54,9 +57,13 @@ export function RevenueChart({ points, period }: { points: Point[]; period: Time
     setWidth(el.clientWidth);
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
     observer.observe(el);
+    const area = areaRef.current;
+    const heightWatch = area ? new ResizeObserver(([entry]) => setAreaHeight(entry.contentRect.height)) : null;
+    if (area) heightWatch?.observe(area);
     const timer = setTimeout(() => setReady(true), 1000);
     return () => {
       observer.disconnect();
+      heightWatch?.disconnect();
       clearTimeout(timer);
     };
   }, []);
@@ -90,7 +97,7 @@ export function RevenueChart({ points, period }: { points: Point[]; period: Time
     const x = Math.min(Math.max(centre - tip.offsetWidth / 2, 0), Math.max(w - tip.offsetWidth, 0));
     const top = h * (1 - (bar.revenue > 0 ? bar.revenue / max : 0));
     setPos({ x, y: top - tip.offsetHeight - 10, stem: centre - x });
-  }, [shown, width, count, max, bar]);
+  }, [shown, width, areaHeight, count, max, bar]);
 
   const long = bar ? chartLabelLong(bar.date, period) : "";
   const summary = (b: Point) =>
@@ -101,13 +108,13 @@ export function RevenueChart({ points, period }: { points: Point[]; period: Time
       ref={wrapRef}
       role="group"
       aria-label={revenueChartTitle(period)}
-      className="w-full"
+      className="w-full xl:flex xl:flex-1 xl:flex-col"
       onPointerLeave={() => setSel(null)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSel(null);
       }}
     >
-      <div ref={areaRef} className="relative mt-16 h-48 border-b border-border">
+      <div ref={areaRef} className="relative mt-16 h-48 border-b border-border xl:h-auto xl:min-h-48 xl:max-h-72 xl:flex-1">
         {/* Gridlines with their values */}
         <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-border" />
         <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border" />
