@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   forgetLeftNote,
+  forgetLeftTable,
   forgetVisit,
   leftNoteFor,
+  leftTableFor,
   loadLeftNote,
   loadVisit,
+  rememberLeftTable,
   restaurantMenuPath,
+  returnedToLeftTable,
   saveLeftNote,
   saveVisit,
   visitToRecord,
@@ -48,6 +52,48 @@ describe("which visit a tab records", () => {
     expect(loadVisit(store)).toEqual({ tableId: "t1", visitId: "v2" });
     forgetVisit(store);
     expect(loadVisit(store)).toBeNull();
+  });
+});
+
+describe("going back to a table the tab left", () => {
+  const left = { businessId: "biz-a", tableNumber: "4" };
+
+  it("leaves again at once on Back, forward or a page restored from the browser's memory", () => {
+    expect(returnedToLeftTable({ navigation: "back_forward", left })).toEqual(left);
+    expect(returnedToLeftTable({ navigation: "navigate", restored: true, left })).toEqual(left); // bfcache: the page was not reloaded
+  });
+
+  it("does not stop a link that is typed or scanned again, or a reload: that is a new visit", () => {
+    expect(returnedToLeftTable({ navigation: "navigate", left })).toBeNull();
+    expect(returnedToLeftTable({ navigation: "reload", left })).toBeNull();
+    expect(returnedToLeftTable({ navigation: undefined, left })).toBeNull();
+  });
+
+  it("does nothing for a table the tab never left", () => {
+    expect(returnedToLeftTable({ navigation: "back_forward", left: null })).toBeNull();
+  });
+
+  it("remembers each table the tab left, and forgets one when a fresh visit starts there", () => {
+    const store = memoryStore();
+    expect(leftTableFor(store, "t1")).toBeNull();
+    rememberLeftTable(store, "t1", left);
+    rememberLeftTable(store, "t2", { businessId: "biz-a", tableNumber: "5" });
+    expect(leftTableFor(store, "t1")).toEqual(left);
+    forgetLeftTable(store, "t1");
+    expect(leftTableFor(store, "t1")).toBeNull();
+    expect(leftTableFor(store, "t2")).toEqual({ businessId: "biz-a", tableNumber: "5" }); // the other table is kept
+    forgetLeftTable(store, "t2");
+    expect(store.getItem("tzs-left-tables")).toBeNull();
+  });
+
+  it("survives broken or blocked storage, and a wrong shape", () => {
+    const broken = { getItem: () => "{not json", setItem: () => { throw new Error("blocked"); }, removeItem: () => { throw new Error("blocked"); } };
+    expect(leftTableFor(broken, "t1")).toBeNull();
+    expect(() => rememberLeftTable(broken, "t1", left)).not.toThrow();
+    expect(() => forgetLeftTable(broken, "t1")).not.toThrow();
+    expect(leftTableFor(null, "t1")).toBeNull();
+    const wrongShape = { ...memoryStore(), getItem: () => JSON.stringify({ t1: { businessId: 1 } }) };
+    expect(leftTableFor(wrongShape, "t1")).toBeNull();
   });
 });
 

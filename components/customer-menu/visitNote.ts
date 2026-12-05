@@ -68,6 +68,64 @@ export const browserTabStore = (): Store | null => {
   }
 };
 
+// The tables this tab has left, so that BACK (or forward, or a page restored from the browser's memory) to a table page it
+// already left does not bring the live table back. Typing or scanning the table's link again is a new visit: it forgets
+// the table (the browser tells the two apart: the page was reached by "back_forward", or by "navigate"/"reload").
+const LEFT_TABLES_KEY = "tzs-left-tables";
+export type LeftTable = { businessId: string; tableNumber: string };
+type LeftTables = Record<string, LeftTable>;
+
+const isLeftTables = (v: unknown): v is LeftTables =>
+  !!v &&
+  typeof v === "object" &&
+  !Array.isArray(v) &&
+  Object.values(v as object).every(
+    (e) => !!e && typeof e === "object" && typeof (e as LeftTable).businessId === "string" && typeof (e as LeftTable).tableNumber === "string",
+  );
+
+const loadLeftTables = (store: Store | null): LeftTables => read(store, LEFT_TABLES_KEY, isLeftTables) ?? {};
+
+export function rememberLeftTable(store: Store | null, tableId: string, left: LeftTable): void {
+  write(store, LEFT_TABLES_KEY, { ...loadLeftTables(store), [tableId]: left });
+}
+
+export const leftTableFor = (store: Store | null, tableId: string): LeftTable | null => loadLeftTables(store)[tableId] ?? null;
+
+export function forgetLeftTable(store: Store | null, tableId: string): void {
+  const all = loadLeftTables(store);
+  if (!(tableId in all)) return;
+  const rest = { ...all };
+  delete rest[tableId];
+  write(store, LEFT_TABLES_KEY, Object.keys(rest).length ? rest : null);
+}
+
+/**
+ * Whether this page reached a table the tab already left by going BACK or FORWARD (or was restored from the browser's
+ * memory): then it leaves again at once. A page reached any other way ("navigate": a typed or scanned link, "reload")
+ * is a new visit, as before, so the table is forgotten there.
+ */
+export function returnedToLeftTable(input: { navigation: string | undefined; restored?: boolean; left: LeftTable | null }): LeftTable | null {
+  if (!input.left) return null;
+  return input.navigation === "back_forward" || input.restored ? input.left : null;
+}
+
+/**
+ * How this page was reached ("navigate", "reload", "back_forward", "prerender"), or undefined where the browser does not say.
+ *
+ * Careful: this describes how the DOCUMENT was first loaded, not the latest move inside it. A table page reached by a
+ * client-side Next <Link> or router.push from a document that was itself opened by Back would read as "back_forward" and
+ * wrongly leave. Nothing does that today (the one in-app link to a table page is a plain <a>, a real navigation); a later
+ * change that links to a table page client-side must not rely on this.
+ */
+export const navigationType = (): string | undefined => {
+  try {
+    const entry = typeof performance === "undefined" ? undefined : (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined);
+    return entry?.type;
+  } catch {
+    return undefined;
+  }
+};
+
 export const loadVisit = (store: Store | null) => read(store, VISIT_KEY, isVisitNote);
 export const saveVisit = (store: Store | null, note: VisitNote) => write(store, VISIT_KEY, note);
 export const forgetVisit = (store: Store | null) => write(store, VISIT_KEY, null);

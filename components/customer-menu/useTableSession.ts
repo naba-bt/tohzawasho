@@ -16,7 +16,17 @@ import type { MemberView } from "@/lib/sessions/service";
 import type { TableOrderView } from "@/lib/sessions/table-order";
 import type { RecordedVisitAnswer } from "@/lib/sessions/visit";
 import { callApi, REQUEST_TIMEOUT_MS } from "./tableSessionApi";
-import { browserTabStore, loadVisit, saveVisit, visitToRecord, visitToSend } from "./visitNote";
+import {
+  browserTabStore,
+  forgetLeftTable,
+  leftTableFor,
+  loadVisit,
+  navigationType,
+  returnedToLeftTable,
+  saveVisit,
+  visitToRecord,
+  visitToSend,
+} from "./visitNote";
 
 export type SessionSnapshot = {
   view: MemberView;
@@ -57,8 +67,37 @@ export function useTableSession(
     appliedRef.current = onApplied;
   });
 
+  // The tab is on a table it left: stop using the table and thank the guests (nothing else is applied or read).
+  const markEnded = useCallback((ended: RecordedVisitAnswer): SessionSnapshot => {
+    endedRef.current = true;
+    const left: SessionSnapshot = {
+      ...(snapshotRef.current ?? { view: { state: "none" }, basket: null, order: null, resume: null, elsewhere: [] }),
+      visitEnded: ended,
+    };
+    snapshotRef.current = left;
+    setSnapshot(left);
+    return left;
+  }, []);
+
+  // Set when the browser brings this page back from its memory (the Back button): such a page may show a table the tab left.
+  const restoredRef = useRef(false);
+
+  // Back, forward or a restored page at a table this tab already left: it leaves again at once. A link typed or scanned
+  // again ("navigate", "reload") is a new visit, so the table is forgotten there.
+  const leaveIfReturned = useCallback((): SessionSnapshot | null => {
+    const store = browserTabStore();
+    const navigation = navigationType();
+    const left = leftTableFor(store, tableId);
+    const returned = returnedToLeftTable({ navigation, restored: restoredRef.current, left });
+    if (returned) return markEnded({ ended: true, businessId: returned.businessId, tableNumber: returned.tableNumber });
+    if (left && navigation !== "back_forward" && !restoredRef.current) forgetLeftTable(store, tableId);
+    return null;
+  }, [tableId, markEnded]);
+
   const refresh = useCallback(async (): Promise<SessionSnapshot | null> => {
     if (endedRef.current) return snapshotRef.current;
+    const returned = leaveIfReturned();
+    if (returned) return returned;
     if (inflight.current > 0) return snapshotRef.current; // the last change asks again when it is done
     const ticket = ++asked.current;
     const mark = epoch.current;
@@ -69,14 +108,7 @@ export function useTableSession(
     if (ended?.ended) {
       // Before anything else at the table is used: the guests are thanked, and nothing of this answer is applied
       // (onApplied is not called, so no dish waiting to be added is added).
-      endedRef.current = true;
-      const left: SessionSnapshot = {
-        ...(snapshotRef.current ?? { view: { state: "none" }, basket: null, order: null, resume: null, elsewhere: [] }),
-        visitEnded: ended,
-      };
-      snapshotRef.current = left;
-      setSnapshot(left);
-      return left;
+      return markEnded(ended);
     }
     if (!result.ok || !result.view) return snapshotRef.current;
     if (ticket !== asked.current || inflight.current > 0 || epoch.current !== mark) return snapshotRef.current;
@@ -95,7 +127,7 @@ export function useTableSession(
     setSnapshot(next);
     appliedRef.current?.(before, next);
     return next;
-  }, [tableId]);
+  }, [tableId, markEnded, leaveIfReturned]);
 
   // One change at a time, in the order the guest made them.
   const run = useCallback(
@@ -122,8 +154,18 @@ export function useTableSession(
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
+    // The browser brought this page back from its memory (Back button): ask again at once, so a table this tab left leaves.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      restoredRef.current = true;
+      void refresh();
+    };
     document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
+    window.addEventListener("pageshow", onPageShow);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pageshow", onPageShow);
+    };
   }, [enabled, refresh]);
 
   const state = snapshot?.view.state;
