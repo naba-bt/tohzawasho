@@ -716,7 +716,8 @@ export default function OrderClient({
                 canTakeaway ? ` · ${takeaways.takeaways.length} takeaway` : ""
               }`}
         actions={
-          !activePanel && (canTakeaway || (view === "tables" && tables.length > 0)) ? (
+          // The Guest ordering button counts too: in that view it is the way back to the tables.
+          !activePanel && (canTakeaway || (canAnswerRequests && requests.reachable) || (view === "tables" && tables.length > 0)) ? (
             <>
               {/* Find table sits first in the header's actions: on a phone it is a full-width field above the buttons. */}
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
