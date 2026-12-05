@@ -47,6 +47,29 @@ describe("the Roles and permissions view", () => {
     expect(html).toContain("Nothing extra is allowed yet.");
   });
 
+  it("wires each tab to its panel, keeps only the selected tab in the tab order, and puts the count in the tab's own text", () => {
+    const html = render([admin, waiter]);
+    expect(html).toContain('id="role-tab-restaurant-admin"');
+    expect(html).toContain('aria-controls="role-panel-restaurant-admin"');
+    expect(html).toContain('id="role-panel-restaurant-admin"');
+    expect(html).toContain('aria-labelledby="role-tab-restaurant-admin"');
+    expect(html).toContain('tabindex="-1"');
+    expect(html).toContain("extra allowed</span>");
+    expect(html).not.toContain('aria-label="1 extra allowed"');
+  });
+
+  it("lists only the selected role's recent changes", () => {
+    const history = [
+      { id: "1", at: "2026-12-01T10:00:00Z", actor_role: "restaurant-owner", role: "restaurant-admin", permission: "analytics:view", granted: true },
+      { id: "2", at: "2026-12-01T11:00:00Z", actor_role: "restaurant-owner", role: "waiter", permission: "menu:edit", granted: true },
+    ];
+    const html = renderToStaticMarkup(
+      createElement(RoleGrantsView, { roles: [admin, waiter], history, activeRole: "restaurant-admin", pending: false, onSelect: noop, onFlip: noop }),
+    );
+    expect(html).toContain("Recent changes to restaurant admins");
+    expect(html.match(/Allowed<\/span>/g)?.length).toBe(1);
+  });
+
   it("says there is nothing to choose with no roles", () => {
     expect(render([])).toContain("nothing to choose");
   });

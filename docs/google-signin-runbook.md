@@ -111,7 +111,7 @@ the check finishes (a few milliseconds of work). Those writes go through the com
 
 ## 10. Who holds what by default
 
-Restaurant admins start with `analytics:view`, `payment:record` and `session:answer` / `session:write-off`, the same as the owner for those. Whether
+Restaurant admins start with `payment:record` and `session:answer` / `session:write-off`, the same as the owner for those. The Dashboard (`analytics:view`) is the owner's unless the owner allows it for admins (Settings → Roles and permissions), the same way as Activity. Whether
 that is the right default is a decision for the owners, not the code: narrowing it means changing the permission table in
 `lib/auth/permissions.ts`. Waiters get nothing extra until an owner turns it on (`DELEGATED_PERMISSIONS_ENABLED`), and only `session:answer`
 (see and answer guests' requests) can be turned on; cancelling, closing, clearing a table and writing off a bill stay with the owner and admins.

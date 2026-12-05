@@ -1,6 +1,7 @@
 // The look of the Roles and permissions screen, with no state of its own: it draws what it is given and calls back
 // when something is flipped or a role is picked. RoleGrantsPanel owns the loading and saving; keeping the drawing here
 // lets a test render it from plain data.
+import type { KeyboardEvent } from "react";
 import type { GrantHistoryRow } from "@/lib/auth/grants";
 import type { RoleGrantRow } from "@/lib/actions/permissions/actions";
 import { GRANTEE_LABELS, PERMISSION_GROUPS, PERMISSION_LABELS, type PermissionGroup } from "@/lib/auth/permission-labels";
@@ -11,6 +12,9 @@ const GROUP_ORDER: PermissionGroup[] = ["money", "service", "oversight"];
 
 const roleTitle = (role: string) => GRANTEE_LABELS[role]?.title ?? role;
 const count = (row: RoleGrantRow) => row.permissions.filter((p) => p.granted).length;
+
+const tabId = (role: string) => `role-tab-${role}`;
+const panelId = (role: string) => `role-panel-${role}`;
 
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
@@ -37,19 +41,38 @@ export function RoleGrantsView({
     items: row.permissions.filter((p) => PERMISSION_LABELS[p.permission].group === group),
   })).filter((g) => g.items.length > 0);
   const on = count(row);
+  const changes = history.filter((h) => h.role === row.role);
+
+  // Arrow keys, Home and End move between the tabs, as in any tab list; only the selected tab is in the tab order.
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = roles.findIndex((r) => r.role === row.role);
+    const to =
+      event.key === "ArrowRight" ? (at + 1) % roles.length
+      : event.key === "ArrowLeft" ? (at - 1 + roles.length) % roles.length
+      : event.key === "Home" ? 0
+      : event.key === "End" ? roles.length - 1
+      : -1;
+    if (to < 0) return;
+    event.preventDefault();
+    onSelect(roles[to].role);
+    document.getElementById(tabId(roles[to].role))?.focus();
+  };
 
   return (
     <div className="space-y-6">
       {roles.length > 1 && (
-        <div role="tablist" aria-label="Role" className="flex flex-wrap gap-2">
+        <div role="tablist" aria-label="Role" onKeyDown={move} className="flex flex-wrap gap-2">
           {roles.map((r) => {
             const selected = r.role === row.role;
             return (
               <button
                 key={r.role}
+                id={tabId(r.role)}
                 type="button"
                 role="tab"
                 aria-selected={selected}
+                aria-controls={panelId(r.role)}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => onSelect(r.role)}
                 className={cn(
                   "inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition-colors",
@@ -63,9 +86,9 @@ export function RoleGrantsView({
                     "rounded-full px-1.5 text-xs tabular-nums",
                     selected ? "bg-white/20" : "bg-muted",
                   )}
-                  aria-label={`${count(r)} extra allowed`}
                 >
                   {count(r)}
+                  <span className="sr-only"> extra allowed</span>
                 </span>
               </button>
             );
@@ -73,7 +96,7 @@ export function RoleGrantsView({
         </div>
       )}
 
-      <div role="tabpanel" className="space-y-6">
+      <div role="tabpanel" id={panelId(row.role)} aria-labelledby={roles.length > 1 ? tabId(row.role) : undefined} className="space-y-6">
         <div className="rounded-xl bg-muted/50 p-4">
           <p className="text-sm font-semibold">{roleTitle(row.role)}</p>
           <p className="mt-1 text-sm text-muted-foreground">{GRANTEE_LABELS[row.role]?.by_default ?? ""}</p>
@@ -119,17 +142,16 @@ export function RoleGrantsView({
         ))}
       </div>
 
-      {history.length > 0 && (
+      {changes.length > 0 && (
         <section aria-label="Recent changes">
-          <h4 className="text-sm font-semibold">Recent changes</h4>
+          <h4 className="text-sm font-semibold">Recent changes to {roleTitle(row.role).toLowerCase()}</h4>
           <ul className="mt-2 divide-y text-sm">
-            {history.slice(0, 8).map((h) => (
+            {changes.slice(0, 8).map((h) => (
               <li key={h.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
                 <span className="flex items-center gap-2">
                   <StatusPill tone={h.granted ? "good" : "neutral"}>{h.granted ? "Allowed" : "Removed"}</StatusPill>
                   <span>
                     {PERMISSION_LABELS[h.permission as keyof typeof PERMISSION_LABELS]?.title ?? h.permission}
-                    <span className="text-muted-foreground"> · {roleTitle(h.role).toLowerCase()}</span>
                   </span>
                 </span>
                 <time dateTime={h.at} className="text-muted-foreground">
