@@ -316,8 +316,12 @@ export const AUDIT_EVENTS = {
   }),
   "order.update": def({
     category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",
-    changes: ["total", "table", "lines_added", "lines_removed"], detail: ["added", "removed", "table", "added_with_status"],
+    changes: ["total", "table", "lines_added", "lines_removed", "packaging_waived"], detail: ["added", "removed", "table", "added_with_status"],
     template: "edited an order at {target}",
+  }),
+  "order.packaging.waive": def({
+    category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",
+    template: "waived the packaging on a takeaway for {target}",
   }),
   "order.table.switch": def({
     category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",

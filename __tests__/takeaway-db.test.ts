@@ -333,6 +333,77 @@ suite("takeaway orders (real database)", () => {
       expect((await row(order.id)).customer_name).toBe("Karma");
     });
 
+    it("cannot lose a dish after it is paid, from any station", async () => {
+      const order = await place([momo(1), suja(1)]);
+      await pay(order.id);
+      const [line] = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [order.id])).rows;
+      for (const role of ["restaurant-owner", "kitchen"] as const) {
+        const refused = await service.cancelPendingLine({
+          businessId: BIZ_A, orderId: order.id, userId: USER_A, role, lineId: line.id, reason: "out of stock", audit: ownerAudit(),
+        });
+        expect(refused).toMatchObject({ ok: false, code: "not_pending" });
+      }
+      expect((await db.query(`SELECT 1 FROM public.order_items WHERE order_id = $1 AND status = 'cancelled'`, [order.id])).rowCount).toBe(0);
+      const saved = await row(order.id);
+      const paid = (await db.query(`SELECT net_due::float8 AS due FROM public.payments WHERE order_id = $1`, [order.id])).rows[0].due;
+      expect(Number(saved.total)).toBe(paid);
+    });
+
+    it("still lets a dish of an unpaid takeaway be cancelled", async () => {
+      const order = await place([momo(1), suja(1)]);
+      const [line] = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [order.id])).rows;
+      const done = await service.cancelPendingLine({
+        businessId: BIZ_A, orderId: order.id, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "out of stock", audit: ownerAudit(),
+      });
+      expect(done).toMatchObject({ ok: true });
+    });
+
+    it("keeps the stored packaging figure and the lines in step after every change, including waive and un-waive", async () => {
+      const cup = await box("Cup", 5);
+      const bag = await box("Bag", 20);
+      const agree = async (orderId: string, expected: number) => {
+        const stored = Number((await row(orderId)).packaging_amount);
+        const lines = Number((await db.query(
+          `SELECT coalesce(sum(unit_price * quantity), 0)::float8 AS s FROM public.order_packaging_lines WHERE order_id = $1`, [orderId],
+        )).rows[0].s);
+        const waived = (await row(orderId)).packaging_waived as boolean;
+        expect(stored).toBe(expected);
+        // The figure on the bill is the lines' sum, or nothing while the packaging is waived.
+        expect(waived ? 0 : lines).toBe(expected);
+      };
+      const order = await place([momo(1)], details({ packaging: [{ optionId: cup.id, quantity: 2 }] }));
+      await agree(order.id, 10);
+      const change = (over: Partial<import("@/lib/orders/service").TakeawayInput>) =>
+        takeaways.updateTakeawayDetails({ businessId: BIZ_A, userId: USER_A, orderId: order.id, audit: ownerAudit(), details: details(over) });
+      await change({ packaging: [{ optionId: cup.id, quantity: 2 }, { optionId: bag.id, quantity: 1 }] });
+      await agree(order.id, 30);
+      await change({ waived: true, packaging: [{ optionId: cup.id, quantity: 2 }, { optionId: bag.id, quantity: 1 }] });
+      await agree(order.id, 0);
+      await change({ waived: false, packaging: [{ optionId: bag.id, quantity: 1 }] });
+      await agree(order.id, 20);
+      // and the quote the customer pays reads the same figure as the order's total
+      const quote = await checkout.buildQuote(db, BIZ_A, order.id);
+      expect(Number((await row(order.id)).total)).toBe(quote?.total);
+    });
+
+    it("records who waived the packaging, when it is switched on or off", async () => {
+      const cup = await box("Cup", 5);
+      const order = await place([momo(1)], details({ packaging: [{ optionId: cup.id, quantity: 1 }] }));
+      const update = (waived: boolean, name = "Karma") =>
+        takeaways.updateTakeawayDetails({ businessId: BIZ_A, userId: USER_A, orderId: order.id, audit: ownerAudit(), details: details({ name, waived, packaging: [{ optionId: cup.id, quantity: 1 }] }) });
+      await update(true);
+      await update(true, "Karma D"); // an edit that leaves it waived records no waiver change
+      await update(false);
+      const log = (await db.query(
+        `SELECT actor_id, changes FROM public.audit_log WHERE action = 'order.update' AND target_id = $1 ORDER BY id`, [order.id],
+      )).rows;
+      expect(log).toHaveLength(3);
+      expect(log[0].actor_id).toBe(USER_A);
+      expect(log[0].changes.packaging_waived).toEqual({ from: false, to: true });
+      expect(log[1].changes.packaging_waived).toBeUndefined();
+      expect(log[2].changes.packaging_waived).toEqual({ from: true, to: false });
+    });
+
     it("never touches a table's order", async () => {
       const tableOrder = await service.placeStaffOrder({
         businessId: BIZ_A, userId: USER_A, tableId: T1, lines: [momo(1)], specialNote: null, gstRate: 5, serviceChargeRate: 10, clientRequestId: `req-${randomUUID()}`,

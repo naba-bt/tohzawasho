@@ -195,7 +195,10 @@ export async function updateTakeawayDetails(input: {
       }
       const resolved = await resolvePackaging(client, input.businessId, input.orderId, input.details.packaging);
       if (!resolved.ok) return { ok: false as const, code: "conflict" as const, error: resolved.error };
-      const before = await client.query<{ total: number }>(`SELECT total::float8 AS total FROM public.orders WHERE id = $1`, [input.orderId]);
+      const before = await client.query<{ total: number; waived: boolean }>(
+        `SELECT total::float8 AS total, packaging_waived AS waived FROM public.orders WHERE id = $1`,
+        [input.orderId],
+      );
       await client.query(
         `UPDATE public.orders
             SET customer_name = $3, customer_phone = $4, handover = $5, delivery_location = $6, updated_at = now()
@@ -207,7 +210,13 @@ export async function updateTakeawayDetails(input: {
       await recordAudit(client, input.audit, {
         action: "order.update",
         target: { type: "order", id: input.orderId, label: label(input.details.name) },
-        changes: { total: { from: before.rows[0]?.total ?? null, to: refreshed.total } },
+        changes: {
+          total: { from: before.rows[0]?.total ?? null, to: refreshed.total },
+          // Waiving the packaging is a discount: say so when it is switched on or off.
+          ...(before.rows[0] && before.rows[0].waived !== input.details.waived
+            ? { packaging_waived: { from: before.rows[0].waived, to: input.details.waived } }
+            : {}),
+        },
         detail: { table: "Takeaway" },
       });
       return { ok: true as const };

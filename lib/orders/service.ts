@@ -1723,6 +1723,15 @@ export async function cancelPendingLine(input: {
       }
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
+      // A takeaway that has been paid is a settled bill (it stays open only until it is handed over): dropping a dish would lower
+      // the order below what the customer paid, and nothing records a refund. The owner settles it by hand.
+      if (await takeawayIsPaid(client, input.businessId, input.orderId)) {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "This takeaway has been paid, so a dish cannot be cancelled. Ask the owner to settle it.",
+        };
+      }
 
       const lines = await readLines(client, input.businessId, input.orderId);
       const line = lines.find((l) => l.id === input.lineId);

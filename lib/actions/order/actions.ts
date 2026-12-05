@@ -30,7 +30,8 @@ import { randomUUID } from "node:crypto";
 import { readBillSince } from "@/lib/orders/bill-since";
 import { withTransaction } from "@/lib/db";
 import { auditContextFrom } from "@/lib/audit/context";
-import { recordAudit } from "@/lib/audit/record";
+import { recordAudit, recordAuditAfter } from "@/lib/audit/record";
+import { takeawayEnabled } from "@/lib/billing/switches";
 import { readBillHosts } from "@/lib/orders/bill-host";
 import { billMoveBlocked } from "@/lib/sessions/next-group";
 import { byBillAge } from "@/lib/utils/table-bills";
@@ -347,7 +348,14 @@ export async function getOrder(orderId: string): Promise<{
       .single();
 
     if (error) throw error;
-    return { success: true, order: order as Order };
+    const found = { ...(order as Order) };
+    // The customer's phone and the delivery place are for the people who hand a takeaway over, not the kitchen or the bar
+    // (the same rule as getTakeaways and the live stream); both see an order's id on their screens.
+    if (access.role === "kitchen" || access.role === "bar") {
+      delete (found as unknown as Record<string, unknown>).customer_phone;
+      delete (found as unknown as Record<string, unknown>).delivery_location;
+    }
+    return { success: true, order: found };
   } catch (error) {
     console.error("Error fetching order:", error);
     return {
@@ -503,6 +511,7 @@ export async function createTakeaway(data: {
   try {
     const access = await requirePermission("order:create");
     if (!access.ok) return { success: false, error: access.error };
+    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
     const businessId = access.businessId;
 
     const details = cleanTakeawayInput({
@@ -566,6 +575,13 @@ export async function createTakeaway(data: {
       takeaway: details.value,
     });
     if (!placed.ok) return { success: false, error: placed.error };
+    // Waiving the packaging is a discount: record who did it. (Placing a takeaway is otherwise routine and not an event.)
+    if (details.value.waived) {
+      recordAuditAfter(await auditContextFrom(access), {
+        action: "order.packaging.waive",
+        target: { type: "order", id: placed.order.id, label: details.value.name },
+      });
+    }
 
     revalidatePath("/owner-dashboard/order");
     invalidateOrderTablesCache(businessId);

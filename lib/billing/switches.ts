@@ -9,5 +9,12 @@
 /** New combined payments (several tables paid at once). */
 export const combinedBillingEnabled = (): boolean => process.env.COMBINED_BILLING_ENABLED === "true";
 
+/**
+ * Takeaway orders (issue: takeaway, parts 1 to 3). OFF by default: while it is off nobody can place a takeaway or change the
+ * packaging list, so merging the backend changes nothing anyone sees. Turn it on together with the screens. Off blocks only NEW
+ * takeaways and list changes: reading, paying, handing over or cancelling a takeaway that already exists keeps working.
+ */
+export const takeawayEnabled = (): boolean => process.env.TAKEAWAY_ENABLED === "true";
+
 /** New discounted checkouts. A combined payment WITH a discount needs both switches. */
 export const checkoutDiscountsEnabled = (): boolean => process.env.CHECKOUT_DISCOUNTS_ENABLED === "true";

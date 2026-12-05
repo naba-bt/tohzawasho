@@ -9,6 +9,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { requirePermission } from "@/lib/auth/roles";
 import { auditContextFrom } from "@/lib/audit/context";
 import { recordAuditAfter } from "@/lib/audit/record";
+import { takeawayEnabled } from "@/lib/billing/switches";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import {
   archivePackagingOption,
@@ -164,6 +165,7 @@ export async function createPackaging(data: { name: string; price: number }): Pr
   try {
     const access = await requirePermission("menu:edit");
     if (!access.ok) return { success: false, error: access.error };
+    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
     const checked = cleanPackaging(data?.name, data?.price);
     if (!checked.ok) return { success: false, error: checked.error };
     const made = await createPackagingOption({ businessId: access.businessId, name: checked.name, price: checked.price });
@@ -185,6 +187,7 @@ export async function updatePackaging(data: { id: string; name: string; price: n
   try {
     const access = await requirePermission("menu:edit");
     if (!access.ok) return { success: false, error: access.error };
+    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
     if (typeof data?.id !== "string" || !UUID.test(data.id)) return { success: false, error: "That is not a valid request" };
     const checked = cleanPackaging(data.name, data.price);
     if (!checked.ok) return { success: false, error: checked.error };
@@ -211,6 +214,7 @@ export async function deletePackaging(data: { id: string }): Promise<OptionResul
   try {
     const access = await requirePermission("menu:edit");
     if (!access.ok) return { success: false, error: access.error };
+    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
     if (typeof data?.id !== "string" || !UUID.test(data.id)) return { success: false, error: "That is not a valid request" };
     const gone = await archivePackagingOption({ businessId: access.businessId, id: data.id });
     if (!gone.ok) return { success: false, error: gone.error };
