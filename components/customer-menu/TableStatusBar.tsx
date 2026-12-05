@@ -26,12 +26,28 @@ function JoinRequestPopup({ order, requests, tableNumber }: { order: SharedOrder
     // A short buzz where the phone allows it, so the pop-up is noticed even when the screen is in a pocket glance.
     if (firstId) navigator.vibrate?.(200);
   }, [firstId]);
+  // The pop-up can open under a thumb that is adding a dish or typing a note. For a moment after it appears (or when the next
+  // request replaces this one) the buttons ignore taps, so Allow, which lets a stranger into the table's order, is never
+  // pressed by accident.
+  const [armedFor, setArmedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!firstId) return;
+    const timer = setTimeout(() => setArmedFor(firstId), 700);
+    return () => clearTimeout(timer);
+  }, [firstId]);
+  const armed = !!firstId && armedFor === firstId;
   const hideAll = () => setHidden((prev) => new Set([...prev, ...pending.map((r) => r.requestId)]));
   return (
     <Dialog.Root open={!!first} onOpenChange={(open) => !open && hideAll()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0" />
-        <Dialog.Content className="font-menu fixed inset-x-4 top-1/2 z-[51] mx-auto w-auto max-w-sm -translate-y-1/2 rounded-3xl bg-white p-6 text-center shadow-[0_8px_32px_rgba(4,4,3,0.22)] outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
+        <Dialog.Content
+          // Focus stays on the pop-up itself, not on a button, so a key press that was meant for a note does not answer it.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement).focus();
+          }}
+          className="font-menu fixed inset-x-4 top-1/2 z-[51] mx-auto w-auto max-w-sm -translate-y-1/2 rounded-3xl bg-white p-6 text-center shadow-[0_8px_32px_rgba(4,4,3,0.22)] outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95">
           {first && (
             <>
               <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-copper-100 text-copper-800">
@@ -47,15 +63,17 @@ function JoinRequestPopup({ order, requests, tableNumber }: { order: SharedOrder
               <div className="mt-5 flex gap-2.5">
                 <button
                   type="button"
+                  disabled={!armed}
                   onClick={() => void order.respondToJoin(first.requestId, "decline")}
-                  className="h-12 flex-1 rounded-full border border-stone-300 text-base font-semibold text-text hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                  className="h-12 flex-1 rounded-full border border-stone-300 text-base font-semibold text-text hover:bg-stone-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 disabled:opacity-50"
                 >
                   No
                 </button>
                 <button
                   type="button"
+                  disabled={!armed}
                   onClick={() => void order.respondToJoin(first.requestId, "allow")}
-                  className="h-12 flex-1 rounded-full bg-copper-700 text-base font-bold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+                  className="h-12 flex-1 rounded-full bg-copper-700 text-base font-bold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2 disabled:opacity-50"
                 >
                   Allow
                 </button>

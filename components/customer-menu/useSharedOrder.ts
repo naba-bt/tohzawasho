@@ -165,7 +165,6 @@ export function useSharedOrder(
   const member = view?.state === "member" && isAtTable(view, tableId) ? view : null;
   const serverRows = member ? snapshot?.basket?.rows : undefined;
   const rows = overlay && overlay.base === snapshot ? overlay.rows : (serverRows ?? []);
-  const locked = member ? (snapshot?.basket?.locked ?? false) : false;
 
   const hereNow = (): SessionSnapshot | null => {
     const now = snapshotRef.current;
@@ -549,7 +548,6 @@ export function useSharedOrder(
       ? {
           youGuestNumber,
           isCaptain,
-          locked,
           members: member.members,
           removeMember,
           status: member.status,

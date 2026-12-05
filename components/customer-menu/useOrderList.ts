@@ -220,8 +220,6 @@ export interface OrderList {
   shared?: {
     youGuestNumber: number;
     isCaptain: boolean;
-    /** The first order waits for the owner: the list stays open, but nothing can be sent until they answer. */
-    locked: boolean;
     /** canRemove: this phone may remove that guest (they joined after it, plan next-party 3.9). The server decides. */
     members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean; canRemove: boolean }>;
     removeMember: (guestNumber: number) => Promise<void>;

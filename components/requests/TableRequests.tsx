@@ -151,7 +151,9 @@ export default function TableRequests({
   // (Only in the column: the full Guest ordering view is not where the owner is waiting to be called.)
   const calls = useMemo(() => (column ? alerts.filter((a) => a.kind === "waiter_call") : []), [alerts, column]);
   // Everything that is waiting for an answer in this box, a waiter's call included: it opens the bar and widens the box.
-  const waiting = count + calls.length;
+  // A call someone has already said On my way to needs nobody (lib/utils/attention.ts), so it does not count: its card stays
+  // until Done, but the box does not stay wide, nor announce it again, for a table that is being seen to.
+  const waiting = count + calls.filter((c) => c.state !== "on_the_way").length;
   // Only a restaurant that takes orders from guests' phones gets the Requests column (and the Guest ordering button).
   // With guest ordering off in Settings, or not part of the restaurant's plan, there is nothing to answer, so it is not
   // shown and the tables get the full width. A request that arrived before ordering was switched off still shows until
