@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { Bike, Check, MapPin, Phone, Plus, ShoppingBag } from "lucide-react";
+import { Bike, Check, CheckCheck, ChevronDown, Circle, Clock, MapPin, Phone, Plus, ShoppingBag, X } from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "@/components/ui/shadcn-button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import SectionHeading from "@/components/order/SectionHeading";
 import { useFillToBottom } from "@/components/order/useFillToBottom";
 import { BANK_OPTIONS, type ItemStatus } from "@/lib/types/order";
@@ -15,7 +15,6 @@ import {
   GST_RATE,
   SERVICE_RATE,
   minutesSince,
-  nextStatus,
   takeawayBill,
   takeawayStage,
   type Takeaway,
@@ -25,7 +24,15 @@ import {
 type Actions = ReturnType<typeof useTakeaways>;
 
 const DISH_LABEL: Record<ItemStatus, string> = { pending: "Not started", preparing: "Preparing", ready: "Ready", served: "Handed over" };
-const NEXT_LABEL: Record<ItemStatus, string> = { pending: "Start", preparing: "Mark ready", ready: "Hand over", served: "" };
+const STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
+// A dish's status as a pill, in the same colours as the chips on the cards (and the status pill on a table's order).
+const PILL: Record<ItemStatus, string> = {
+  pending: "bg-status-idle-soft text-status-idle-ink",
+  preparing: "bg-copper-100 text-copper-900",
+  ready: "bg-status-ready-soft text-status-ready-ink",
+  served: "bg-status-idle-soft text-status-idle-ink",
+};
+const PILL_ICON: Record<ItemStatus, typeof Circle> = { pending: Circle, preparing: Clock, ready: Check, served: CheckCheck };
 
 const CHIP = {
   ready: "bg-status-ready-soft text-status-ready-ink",
@@ -179,14 +186,16 @@ function TakeawayDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
         className="max-h-[90dvh] max-w-md overflow-y-auto"
+        hideClose
         // The payment's Undo toast sits outside the pop-up; tapping it should not also close the pop-up.
         onPointerDownOutside={(e) => {
           if (e.target instanceof Element && e.target.closest("[data-takeaway-undo]")) e.preventDefault();
         }}
       >
-        <DialogHeader className="pr-8 text-left">
-          <div className="flex items-center justify-between gap-3">
-            <DialogTitle className="flex items-center gap-2">
+        <DialogHeader className="text-left">
+          {/* The title, then Add dishes and the close button on one line, centred on each other. */}
+          <div className="flex items-center gap-2">
+            <DialogTitle className="mr-auto flex min-w-0 items-center gap-2">
               {t.handover === "delivery" ? (
                 <Bike className="size-4 text-muted-foreground" aria-hidden="true" />
               ) : (
@@ -200,6 +209,12 @@ function TakeawayDialog({
                 Add dishes
               </Button>
             )}
+            <DialogClose
+              aria-label="Close"
+              className="-mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9 coarse:size-11"
+            >
+              <X className="size-5" aria-hidden="true" />
+            </DialogClose>
           </div>
           <DialogDescription>
             {t.handover === "delivery" ? "Delivery" : "Pick up"} · ordered {minutesSince(t.created_at)} min ago
@@ -223,21 +238,31 @@ function TakeawayDialog({
         </div>
 
         <ul className="divide-y rounded-lg border">
+          {/* Each dish's status follows what the kitchen or bar sets on their screens; it is a pill that can also be
+              changed here, to any status (a dish set too far by mistake can be put back). */}
           {t.items.map((i) => {
-            const next = nextStatus(i.status);
+            const Icon = PILL_ICON[i.status];
             return (
               <li key={i.line_id} className="flex items-center gap-3 px-3 py-2">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
-                    {i.quantity} × {i.item_name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{DISH_LABEL[i.status]}</p>
-                </div>
-                {next && (
-                  <Button variant="outline" size="sm" className="h-11 shrink-0 md:h-9 coarse:h-11" onClick={() => actions.setItemStatus(t.id, i.line_id!, next)}>
-                    {NEXT_LABEL[i.status]}
-                  </Button>
-                )}
+                <p className="min-w-0 flex-1 truncate text-sm font-medium">
+                  {i.quantity} × {i.item_name}
+                </p>
+                <span className={cn("relative inline-flex shrink-0 items-center rounded-full text-xs font-semibold focus-within:ring-2 focus-within:ring-ring", PILL[i.status])}>
+                  <Icon className="pointer-events-none absolute left-2 h-3 w-3" aria-hidden />
+                  <select
+                    aria-label={`Status of ${i.item_name}`}
+                    value={i.status}
+                    onChange={(e) => actions.setItemStatus(t.id, i.line_id!, e.target.value as ItemStatus)}
+                    className="h-8 cursor-pointer appearance-none rounded-full bg-transparent pl-6 pr-6 focus:outline-none coarse:h-11"
+                  >
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {DISH_LABEL[s]}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 opacity-70" aria-hidden />
+                </span>
               </li>
             );
           })}
@@ -256,15 +281,8 @@ function TakeawayDialog({
             <span>Total</span>
             <span className="tabular-nums">{formatNu(bill.total)}</span>
           </div>
-          {bill.packagingFull > 0 && (
-            <button
-              type="button"
-              onClick={() => actions.toggleWaive(t.id)}
-              className="min-h-11 rounded-md text-sm font-medium text-primary-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 coarse:min-h-11"
-            >
-              {t.packagingWaived ? "Charge packaging again" : "Give packaging free"}
-            </button>
-          )}
+          {/* Free packaging is chosen when the takeaway is taken (and changed with Add dishes), so it is not offered
+              again here: the bill only shows the result. */}
         </div>
 
         {t.paid ? (
