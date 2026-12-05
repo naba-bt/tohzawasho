@@ -679,7 +679,6 @@ export default function OrderClient({
     <Button
       type="button"
       variant="outline"
-      size="header"
       onClick={() => setView(view === "tables" ? "requests" : "tables")}
       aria-pressed={view === "requests"}
       className="aria-pressed:border-transparent aria-pressed:bg-primary-strong aria-pressed:text-white aria-pressed:hover:bg-copper-800 aria-pressed:hover:text-white"
@@ -717,7 +716,7 @@ export default function OrderClient({
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
               {role === "restaurant-owner" && requests.reachable && guestOrderingButton}
               {canTakeaway && view === "tables" && (
-                <Button type="button" size="header" onClick={() => setActivePanel({ mode: "takeaway" })}>
+                <Button type="button" onClick={() => setActivePanel({ mode: "takeaway" })}>
                   <ShoppingBag className="mr-1.5 size-4" aria-hidden="true" />
                   New takeaway
                 </Button>

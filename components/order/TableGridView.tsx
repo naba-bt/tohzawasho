@@ -357,12 +357,12 @@ export default function TableGridView({
                       {/* Drawn outside the pop-up, which turns off taps on everything outside itself: this menu takes
                           them back. (Not modal, so a dialog it opens, Switch table, cannot leave the page frozen.) */}
                       <DropdownMenuContent align="end" className="pointer-events-auto w-56 p-1.5">
-                        <DropdownMenuItem className="min-h-11 gap-2.5 md:min-h-9" onSelect={() => askSwitch(open)}>
+                        <DropdownMenuItem className="min-h-11 gap-2.5 md:min-h-9 coarse:min-h-11" onSelect={() => askSwitch(open)}>
                           <ArrowLeftRight className="size-4 text-muted-foreground" aria-hidden="true" />
                           Switch table
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          className="min-h-11 gap-2.5 md:min-h-9"
+                          className="min-h-11 gap-2.5 md:min-h-9 coarse:min-h-11"
                           onSelect={() => {
                             onOpenTableChange(null);
                             onAddOrder(open.table.id, open.table.table_number, true);
@@ -375,7 +375,7 @@ export default function TableGridView({
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
-                              className="min-h-11 gap-2.5 text-red-700 focus:bg-red-50 focus:text-red-800 md:min-h-9"
+                              className="min-h-11 gap-2.5 text-red-700 focus:bg-red-50 focus:text-red-800 md:min-h-9 coarse:min-h-11"
                               onSelect={() => setWritingOff(true)}
                             >
                               <Receipt className="size-4" aria-hidden="true" />
