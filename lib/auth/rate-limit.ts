@@ -21,7 +21,7 @@ const LIMITS: Record<AttemptKind, { max: number; windowMinutes: number }> = {
   google_start_ip: { max: 30, windowMinutes: 15 },
   google_callback_ip: { max: 30, windowMinutes: 15 },
   // Sending an invitation mails a stranger: bounded per person who sends and per address that receives, whatever the outcome.
-  invite_actor: { max: 20, windowMinutes: 60 },
+  invite_actor: { max: 60, windowMinutes: 60 },
   invite_address: { max: 3, windowMinutes: 60 },
 };
 
