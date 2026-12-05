@@ -191,12 +191,12 @@ export default function ReadyToServe({
                 // The wait in the label (and in the row's colour and time below) is read from the clock, which the server
                 // and the browser read a moment apart: the minute can differ by one.
                 suppressHydrationWarning
-                className="relative flex min-w-0 flex-1 flex-col gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-5"
+                className="flex min-w-0 flex-1 flex-col gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-5"
               >
                 {/* The table and how long it has waited, together: that is what the waiter needs to place the row. On a phone
                     they share one line, so the dishes below get the row's whole width. */}
-                <span className="flex min-w-0 items-center gap-2 sm:block sm:w-28 sm:shrink-0">
-                  <span className="truncate text-[0.9375rem] font-semibold sm:block">{name}</span>
+                <span className="flex min-w-0 flex-wrap items-center gap-x-2 sm:block sm:w-28 sm:shrink-0">
+                  <span className="text-[0.9375rem] font-semibold sm:block sm:truncate">{name}</span>
                   <span
                     suppressHydrationWarning
                     className={cn("shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums sm:mt-0.5 sm:block", tone.text)}
@@ -231,8 +231,6 @@ export default function ReadyToServe({
                     </span>
                   )}
                 </span>
-                {/* The row opens the table: the arrow says so. */}
-                <ChevronRight className="absolute right-0 top-1 size-5 shrink-0 text-muted-foreground sm:static sm:top-auto" aria-hidden />
               </button>
               <Button
                 className="w-[9.5rem] shrink-0 whitespace-nowrap"
@@ -242,6 +240,17 @@ export default function ReadyToServe({
               >
                 {isServing ? <Loader2 className="h-4 w-4 animate-spin" /> : stillToCome ? `Serve ${count} ready` : "Serve all"}
               </Button>
+              {/* The row opens the table: the arrow, at the right edge, says so. A second target for the same action, so it is
+                  hidden from keyboards and screen readers (the row's own button is the one they use). */}
+              <button
+                type="button"
+                tabIndex={-1}
+                aria-hidden="true"
+                onClick={() => onOpenTable(orderId)}
+                className="-mr-1 flex size-5 shrink-0 sm:size-8 items-center justify-center rounded-md text-muted-foreground"
+              >
+                <ChevronRight className="size-5" />
+              </button>
             </li>
           );
         })}
