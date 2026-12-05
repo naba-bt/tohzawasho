@@ -12,11 +12,11 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        // The app's text face. Poppins is loaded in app/layout.tsx; this makes it the default.
-        sans: ["var(--font-poppins)", ...defaultTheme.fontFamily.sans],
-        poppins: ["var(--font-poppins)"],
-        // Customer menu only (app/t/layout.tsx); falls back to Poppins elsewhere.
-        menu: ["var(--font-menu, var(--font-poppins))", "system-ui", "sans-serif"],
+        // The app's text face (Inter) and heading face (Plus Jakarta Sans); both are loaded in app/layout.tsx.
+        sans: ["var(--font-ui)", ...defaultTheme.fontFamily.sans],
+        heading: ["var(--font-heading)", ...defaultTheme.fontFamily.sans],
+        // Customer menu only (app/t/layout.tsx); falls back to the app's text face elsewhere.
+        menu: ["var(--font-menu, var(--font-ui))", "system-ui", "sans-serif"],
       },
       colors: {
         // Brand copper. #C78853 is for fills that carry no text (icons, chart bars, active markers):
@@ -47,6 +47,7 @@ export default {
           ready: { soft: "#E8F1E6", ink: "#2E5E37", dot: "#3F7A49" }, // ready to serve
           pay: { soft: "#F6ECD2", ink: "#6B4A0E", dot: "#9A6A14" }, // all served, bill next
           idle: { soft: "#EEF0F1", ink: "#4B5558", dot: "#9AA3A6" }, // not started, served
+          late: { soft: "#F7E3DE", ink: "#8E2F1E", dot: "#B8432C" }, // waited too long: a warm red, like the copper
         },
         screen: "#FBFEF9",
         buttonText: "#FCFAF9",

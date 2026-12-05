@@ -1,7 +1,7 @@
 // app/t/layout.tsx
-// The customer menu's typeface. Plus Jakarta Sans is narrower and calmer than Poppins at small
-// sizes, has clear figures for prices and a heavy weight for category headings; the rest of the app
-// keeps Poppins.
+// The customer menu's typeface. Plus Jakarta Sans is narrow and calm at small sizes, has clear figures for prices and
+// a heavy weight for category headings; the rest of the app is set in Inter (text) and Plus Jakarta Sans (headings), see
+// app/layout.tsx.
 import type { Viewport } from "next";
 import { Plus_Jakarta_Sans } from "next/font/google";
 
@@ -18,7 +18,7 @@ export default function CustomerMenuLayout({ children }: { children: React.React
   return (
     <>
       {/* On :root, not a wrapper, so dialogs (rendered in portals at the end of body) get it too. */}
-      <style>{`:root{--font-menu:${menuFont.style.fontFamily};}`}</style>
+      <style>{`:root{--font-menu:${menuFont.style.fontFamily}}`}</style>
       {children}
     </>
   );
