@@ -3,7 +3,8 @@
 //   QUOTE        The server works out what a bill costs from the LIVE lines and the order's stored rates, never from
 //                orders.total or a figure the browser sends, and gives it a fingerprint covering the order, the order's
 //                CURRENT table, every billable dish (item, size, price, quantity, status), the charges and the discount
-//                (none yet). The owner confirms a payment against that fingerprint.
+//                (applyDiscount below, #159: none unless the owner gave one). The owner confirms a payment against that
+//                fingerprint.
 //   CONFIRM      The server rebuilds the quote under the order's lock and refuses any material change, even if the total
 //                is the same (a table move or a swapped dish forces a new review).
 //   REQUEST ROW  checkout_requests holds the outcome of one browser request id: 'completed' (it links to its payment) or
@@ -16,6 +17,7 @@ import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool } from "@/lib/db";
 import { chargesFor, toCents, CALC_POLICY_VERSION } from "@/lib/billing/money";
+import { discountOrders, type CheckedDiscount } from "@/lib/billing/discount";
 import type { Payment, PaymentMode, PaymentParticipant, SplitStrategy } from "@/lib/types/order";
 
 type Db = Pick<PoolClient, "query">;
@@ -32,7 +34,10 @@ export type CheckoutQuote = {
   table_id: string | null;
   /** The bill before any discount. */
   subtotal: number;
+  /** This order's share of the checkout discount (0 when there is none). */
   discount: number;
+  /** What the owner entered (the whole discount, not this order's share); null when there is no discount. */
+  discount_info: CheckedDiscount | null;
   gst_rate: number;
   service_charge_rate: number;
   gst: number;
@@ -68,7 +73,7 @@ export async function buildQuote(db: Db, businessId: string, orderId: string): P
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
   const subtotalCents = canonicalLines.reduce((sum, l) => sum + l[2] * l[3], 0);
   const charges = chargesFor(subtotalCents / 100, order.gst_rate, order.service_charge_rate);
-  const discount = 0; // checkout discounts arrive with #159
+  const discount = 0; // a discount is applied on top of this quote by applyDiscount (billing 5/5, #159)
   const fingerprint = sha256(
     JSON.stringify({
       v: 1,
@@ -89,6 +94,7 @@ export async function buildQuote(db: Db, businessId: string, orderId: string): P
     payment_status: order.payment_status,
     subtotal: charges.subtotal,
     discount,
+    discount_info: null,
     gst_rate: order.gst_rate,
     service_charge_rate: order.service_charge_rate,
     gst: charges.gst,
@@ -97,6 +103,55 @@ export async function buildQuote(db: Db, businessId: string, orderId: string): P
     calc_policy_version: CALC_POLICY_VERSION,
     fingerprint,
   };
+}
+
+export type DiscountApplied<Q> = { ok: true; quotes: Q[]; totalDiscount: number } | { ok: false; error: string };
+
+/**
+ * Put a checkout discount on the quotes of one or several orders (billing 5/5, #159). Pure: the discount is worked out once
+ * on the combined subtotal and divided between the orders (lib/billing/discount.ts); each order's GST and service charge are
+ * then worked out on ITS discounted subtotal at ITS stored rates, so the payable total is discounted subtotal + both
+ * charges. Each quote keeps its subtotal (the bill before discount) and gets its share in `discount`.
+ *
+ * The fingerprint of a discounted quote covers the undiscounted one (the lines, the table, the rates) AND the discount that
+ * was typed and this order's share, so any change to either needs a new review. A quote without a discount is returned as
+ * it was, with its fingerprint untouched.
+ */
+export function applyDiscount<Q extends CheckoutQuote>(
+  quotes: Q[],
+  discount: CheckedDiscount | null,
+  label: (quote: Q) => string,
+): DiscountApplied<Q> {
+  if (!discount) return { ok: true, quotes, totalDiscount: 0 };
+  const worked = discountOrders(quotes.map((q) => ({ id: q.order_id, subtotal: q.subtotal })), discount);
+  if (!worked.ok) {
+    const blamed = worked.orderId ? quotes.find((q) => q.order_id === worked.orderId) : undefined;
+    return { ok: false, error: blamed && quotes.length > 1 ? `${label(blamed)} would be left with nothing to pay. Enter a smaller discount` : worked.error };
+  }
+  const byId = new Map(worked.orders.map((o) => [o.id, o]));
+  const discounted = quotes.map((q) => {
+    const share = byId.get(q.order_id)!;
+    const charges = chargesFor(share.discountedSubtotal, q.gst_rate, q.service_charge_rate);
+    return {
+      ...q,
+      discount: share.discount,
+      discount_info: discount,
+      gst: charges.gst,
+      service_charge: charges.service_charge,
+      total: charges.total,
+      fingerprint: sha256(
+        JSON.stringify({
+          v: 1,
+          base: q.fingerprint,
+          discount: { type: discount.type, value: discount.value, reason: discount.reason },
+          share: toCents(share.discount),
+          gst: toCents(charges.gst),
+          service: toCents(charges.service_charge),
+        }),
+      ),
+    };
+  });
+  return { ok: true, quotes: discounted, totalDiscount: worked.totalDiscount };
 }
 
 /** Who paid what and how, ignoring the ids the dialog makes up: two attempts are "the same payment" when this matches. */
@@ -116,6 +171,8 @@ export const requestFingerprint = (input: {
   participants: PaymentParticipant[];
   /** Defaults to a single-table checkout; a combined one (#158) is a different request even for the same orders. */
   type?: "single" | "combined";
+  /** The discount that was typed (#159). Part of what a request IS: the same id with another discount is a different payment. */
+  discount?: CheckedDiscount | null;
 }) =>
   sha256(
     JSON.stringify({
@@ -126,6 +183,8 @@ export const requestFingerprint = (input: {
       mode: input.paymentMode,
       strategy: input.splitStrategy,
       payers: payerFingerprint(input.participants),
+      // Added only when there is a discount, so a request without one has the same fingerprint it always had.
+      ...(input.discount ? { discount: { type: input.discount.type, value: input.discount.value, reason: input.discount.reason } } : {}),
     }),
   );
 

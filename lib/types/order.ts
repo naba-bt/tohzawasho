@@ -174,6 +174,15 @@ export interface RecordPaymentDTO {
   payment_mode: PaymentMode;
   split_strategy: SplitStrategy;
   participants: RecordPaymentParticipantDTO[];
+  /** An occasional checkout discount (#159): only what was typed. The server works out the amounts and checks it all. */
+  discount?: CheckoutDiscountDTO | null;
+}
+
+/** What the owner typed for a checkout discount: Nu. or %, the value, and a short reason. */
+export interface CheckoutDiscountDTO {
+  type: "fixed" | "percent";
+  value: number;
+  reason: string;
 }
 
 /** Paying several tables in one payment (billing 4/5, #158): one payer for the combined total. */
@@ -184,6 +193,8 @@ export interface RecordCombinedPaymentDTO {
   /** The fingerprint of the GROUP quote the owner reviewed (getCombinedReview). */
   quote_fingerprint?: string;
   participants: RecordPaymentParticipantDTO[];
+  /** A discount over the whole combined bill (#159): only what was typed. */
+  discount?: CheckoutDiscountDTO | null;
 }
 
 export interface PaymentParticipant {

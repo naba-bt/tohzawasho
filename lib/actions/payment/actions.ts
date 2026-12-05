@@ -18,9 +18,12 @@ import {
   updateGroupPayer,
   type CombinedTableView,
 } from "@/lib/orders/combined-payment";
-import { combinedBillingEnabled } from "@/lib/billing/switches";
+import { can } from "@/lib/auth/permissions";
+import { checkoutDiscountsEnabled, combinedBillingEnabled } from "@/lib/billing/switches";
+import { parseDiscountInput, type CheckedDiscount } from "@/lib/billing/discount";
 import {
   abandonCheckoutRequest,
+  applyDiscount,
   buildQuote,
   isValidRequestId,
   lookupCheckoutRequest,
@@ -132,11 +135,23 @@ function invalidateOrderTablesCache(businessId: string) {
 // amount this payment was worked out for; a repeat of the same payment returns the one already recorded.
 // ---------------------------------------------------------------------------
 // What an action was let through on, handed to the service so it can check it again inside its transaction.
-const entitlementOf = (access: { role: string; businessId: string }, permission: "payment:record" | "payment:correct" | "payment:combine" = "payment:record"): Entitlement => ({
+const entitlementOf = (access: { role: string; businessId: string }, permission: "payment:record" | "payment:correct" | "payment:combine" | "payment:discount" = "payment:record"): Entitlement => ({
   role: access.role,
   businessId: access.businessId,
   permission,
 });
+
+// A discount at checkout (billing 5/5, #159) needs its own permission (payment:discount: owner and restaurant admin, never
+// handed to anyone else) on top of the one for taking the payment. Returns the refusal, or null when all is well.
+// Parsing and the amounts are the service's job (lib/orders/payment.ts, combined-payment.ts); this is only "may they".
+async function discountRefusal(discount: unknown): Promise<string | null> {
+  if (discount === undefined || discount === null) return null;
+  const access = await requirePermission("payment:discount");
+  return access.ok ? null : access.error;
+}
+
+/** Whether this person may add a discount right now: the permission and the server switch. The screens show the control only then. */
+const mayDiscount = (role: string) => can(role, "payment:discount") && checkoutDiscountsEnabled();
 
 export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
@@ -161,6 +176,8 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     // can skip it), then everything that depends on the order itself (open, served, the amount, the split) under its lock.
     const problem = payerProblem(dto.payment_mode, dto.split_strategy, participantsJson);
     if (problem) return { success: false, error: problem };
+    const refused = await discountRefusal(dto.discount);
+    if (refused) return { success: false, error: refused };
 
     const recorded = await recordOrderPayment({
       businessId,
@@ -173,6 +190,8 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
       entitlement: entitlementOf(access),
+      discount: dto.discount,
+      discountEntitlement: entitlementOf(access, "payment:discount"),
       audit: await auditContextFrom(access),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
@@ -185,6 +204,8 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     notifyAnalyticsUpdate(businessId);
     return { success: true, payment: recorded.payment };
   } catch (error) {
+    // The discount permission was taken away while the request was running: nothing was paid, and the person is told why.
+    if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error recording payment:", error);
     return {
       success: false,
@@ -201,15 +222,35 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 //   lookupCheckout         what the server recorded for a request id: nothing, completed (with its payment), cancelled
 //   abandonCheckout        records "cancelled" for a request id (or returns the row already there). Returns no money.
 // ---------------------------------------------------------------------------
-export async function getCheckoutQuote(orderId: string): Promise<{ success: boolean; quote?: CheckoutQuote; error?: string }> {
+export async function getCheckoutQuote(
+  orderId: string,
+  discount?: unknown,
+): Promise<{
+  success: boolean;
+  quote?: CheckoutQuote;
+  /** May this person add a discount here now (permission and server switch)? The dialog shows "Add discount" only when true. */
+  discounts?: boolean;
+  error?: string;
+}> {
   try {
     const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const quote = await buildQuote(pool, access.businessId, orderId);
     if (!quote) return { success: false, error: "Order not found" };
-    const { payment_status, ...rest } = quote;
+    const discounts = mayDiscount(access.role);
+    const { payment_status, ...undiscounted } = quote;
     void payment_status;
-    return { success: true, quote: rest };
+    if (discount === undefined || discount === null) return { success: true, quote: undiscounted, discounts };
+
+    // The bill with a discount on it: what the owner would be asked to confirm. The same arithmetic the payment uses.
+    const refused = await discountRefusal(discount);
+    if (refused) return { success: false, error: refused, discounts };
+    if (!checkoutDiscountsEnabled()) return { success: false, error: "Discounts are switched off.", discounts };
+    const parsed = parseDiscountInput(discount);
+    if (!parsed.ok) return { success: false, error: parsed.error, discounts };
+    const applied = applyDiscount([undiscounted], parsed.discount, () => "This bill");
+    if (!applied.ok) return { success: false, error: applied.error, discounts };
+    return { success: true, quote: applied.quotes[0], discounts };
   } catch (error) {
     console.error("Error reading the checkout quote:", error);
     return { success: false, error: "Could not read the bill" };
@@ -283,15 +324,22 @@ export async function getCombineOptions(orderId: string): Promise<{ success: boo
 
 export type CombinedReview = {
   enabled: boolean;
+  /** May this person add a discount here now (permission and server switch)? */
+  discounts: boolean;
   tables: CombinedTableView[];
   total: number;
   subtotal: number;
+  /** The discount over all the tables (0 when none), divided between them (each table's share is in `tables`). */
+  discount: number;
   gst: number;
   service_charge: number;
   fingerprint: string;
 };
 
-export async function getCombinedReview(orderIds: string[]): Promise<{ success: boolean; review?: CombinedReview; error?: string }> {
+export async function getCombinedReview(
+  orderIds: string[],
+  discount?: unknown,
+): Promise<{ success: boolean; review?: CombinedReview; error?: string }> {
   try {
     const access = await requirePermission("payment:combine");
     if (!access.ok) return { success: false, error: access.error };
@@ -302,16 +350,28 @@ export async function getCombinedReview(orderIds: string[]): Promise<{ success: 
     if (ids.length < MIN_COMBINED_TABLES || ids.length > MAX_COMBINED_TABLES) {
       return { success: false, error: `Choose from ${MIN_COMBINED_TABLES} to ${MAX_COMBINED_TABLES} tables` };
     }
-    const review = await readCombinedReview(access.businessId, ids);
+    let checked: CheckedDiscount | null = null;
+    if (discount !== undefined && discount !== null) {
+      const refused = await discountRefusal(discount);
+      if (refused) return { success: false, error: refused };
+      if (!checkoutDiscountsEnabled()) return { success: false, error: "Discounts are switched off." };
+      const parsed = parseDiscountInput(discount);
+      if (!parsed.ok) return { success: false, error: parsed.error };
+      checked = parsed.discount;
+    }
+    const review = await readCombinedReview(access.businessId, ids, checked);
     if (!review) return { success: false, error: "One of the tables was not found" };
+    if ("error" in review) return { success: false, error: review.error };
     const { quote } = review;
     return {
       success: true,
       review: {
         enabled: true,
+        discounts: mayDiscount(access.role),
         tables: review.tables,
         total: quote.total,
         subtotal: quote.subtotal,
+        discount: quote.discount,
         gst: quote.gst,
         service_charge: quote.service_charge,
         fingerprint: quote.fingerprint,
@@ -337,6 +397,8 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
     const businessId = access.businessId;
     if (!dto.participants?.length) return { success: false, error: "At least one participant is required" };
     const participants = sanitizeParticipantArray(dto.participants);
+    const refused = await discountRefusal(dto.discount);
+    if (refused) return { success: false, error: refused };
 
     const recorded = await recordCombinedPayment({
       businessId,
@@ -347,6 +409,8 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
       participants,
       audit: await auditContextFrom(access),
       entitlement: entitlementOf(access, "payment:combine"),
+      discount: dto.discount,
+      discountEntitlement: entitlementOf(access, "payment:discount"),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 

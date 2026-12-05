@@ -52,7 +52,7 @@ describe("permission map", () => {
   it("matches what the existing guards allow today (owner and staff roles)", () => {
     const staff = (p: Permission) => [...roleSet(p)].filter((r) => ["restaurant-owner", "waiter", "kitchen", "bar"].includes(r)).sort();
     // OWNER_ONLY
-    for (const p of ["menu:edit", "table:manage", "qr-card:edit", "settings:manage", "session:answer", "session:write-off", "payment:correct", "payment:combine", "payment:record", "payment:history"] as Permission[]) {
+    for (const p of ["menu:edit", "table:manage", "qr-card:edit", "settings:manage", "session:answer", "session:write-off", "payment:correct", "payment:combine", "payment:discount", "payment:record", "payment:history"] as Permission[]) {
       expect(staff(p), p).toEqual(["restaurant-owner"]);
     }
     // OWNER_OR_WAITER

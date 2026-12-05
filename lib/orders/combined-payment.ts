@@ -29,7 +29,8 @@ import { recordAudit } from "@/lib/audit/record";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { pool, withTransaction } from "@/lib/db";
 import { fromCents, toCents, CALC_POLICY_VERSION } from "@/lib/billing/money";
-import { combinedBillingEnabled } from "@/lib/billing/switches";
+import { checkoutDiscountsEnabled, combinedBillingEnabled } from "@/lib/billing/switches";
+import { parseDiscountInput, type CheckedDiscount } from "@/lib/billing/discount";
 import { lockOrderRow, reconcileOrderForChange } from "@/lib/orders/service";
 import { payerProblem } from "@/lib/orders/split-validation";
 import {
@@ -38,6 +39,7 @@ import {
   insertCompletedGroupRequest,
   isValidRequestId,
   requestFingerprint,
+  applyDiscount,
   type CheckoutQuote,
   type CheckoutRequestRow,
 } from "@/lib/orders/checkout";
@@ -93,6 +95,8 @@ export type CombinedTableView = {
   service_charge_rate: number;
   lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number }>;
   subtotal: number;
+  /** This table's share of a discount (#159); 0 when there is none. */
+  discount: number;
   gst: number;
   service_charge: number;
   total: number;
@@ -104,7 +108,10 @@ export type CombinedTableView = {
 export type GroupQuote = {
   tables: Array<CheckoutQuote & { table_number: string; payment_status: string }>;
   subtotal: number;
+  /** The discount over all the tables (#159), divided between them; 0 when none. */
   discount: number;
+  /** What the owner typed (kind, value, reason), or null when there is no discount. */
+  discount_info: CheckedDiscount | null;
   gst: number;
   service_charge: number;
   /** The one figure the payer pays: the sum of each table's own rounded total. */
@@ -161,21 +168,40 @@ async function readLines(db: Db, businessId: string, orderIds: string[]): Promis
 /**
  * The quote for several orders: each order's own quote (live lines, its stored rates, rounded on its own), added up.
  * Null when any id is not an order of this business. Reads only; the confirm calls it again under the locks.
+ *
+ * With a discount (#159) it is worked out ONCE on the combined subtotal and divided between the tables (applyDiscount);
+ * each table's GST and service charge are then worked out on its own discounted subtotal. A discount that cannot be applied
+ * (more than the bill, or one table left at Nu. 0) comes back as `{ error }` instead of a quote.
  */
-export async function buildGroupQuote(db: Db, businessId: string, orderIds: string[]): Promise<GroupQuote | null> {
+export async function buildGroupQuote(db: Db, businessId: string, orderIds: string[], discount: CheckedDiscount | null = null): Promise<GroupQuote | null> {
+  const quote = await quoteGroup(db, businessId, orderIds, discount);
+  return quote && !("error" in quote) ? quote : null;
+}
+
+/** buildGroupQuote, but a discount that cannot be applied says why instead of returning null. */
+export async function quoteGroup(
+  db: Db,
+  businessId: string,
+  orderIds: string[],
+  discount: CheckedDiscount | null,
+): Promise<GroupQuote | { error: string } | null> {
   const facts = await readFacts(db, businessId, orderIds);
-  const tables: GroupQuote["tables"] = [];
+  const plain: GroupQuote["tables"] = [];
   for (const id of orderIds) {
     const fact = facts.get(id);
     const quote = fact ? await buildQuote(db, businessId, id) : null;
     if (!fact || !quote) return null;
-    tables.push({ ...quote, table_number: fact.table_number });
+    plain.push({ ...quote, table_number: fact.table_number });
   }
+  const applied = applyDiscount(plain, discount, (q) => `Table ${q.table_number}`);
+  if (!applied.ok) return { error: applied.error };
+  const tables = applied.quotes;
   const sum = (pick: (q: CheckoutQuote) => number) => fromCents(tables.reduce((total, q) => total + toCents(pick(q)), 0));
   return {
     tables,
     subtotal: sum((q) => q.subtotal),
     discount: sum((q) => q.discount),
+    discount_info: discount,
     gst: sum((q) => q.gst),
     service_charge: sum((q) => q.service_charge),
     total: sum((q) => q.total),
@@ -243,6 +269,7 @@ function viewOf(
     service_charge_rate: quote.service_charge_rate,
     lines: lines ?? [],
     subtotal: quote.subtotal,
+    discount: quote.discount,
     gst: quote.gst,
     service_charge: quote.service_charge,
     total: quote.total,
@@ -296,13 +323,19 @@ export async function listCombineOptions(businessId: string, orderId: string): P
   return views.sort((a, b) => compareTableNumbers(a.table_number, b.table_number) || a.order_id.localeCompare(b.order_id));
 }
 
-/** The review the owner sees before confirming: every selected table's dishes and charges, and the one combined total. */
+/**
+ * The review the owner sees before confirming: every selected table's dishes and charges, and the one combined total.
+ * With a discount (#159, already checked by the caller) each table shows its share and the charges on what is left; a
+ * discount that cannot be applied comes back as `{ error }` with the reason in plain words.
+ */
 export async function readCombinedReview(
   businessId: string,
   orderIds: string[],
-): Promise<{ tables: CombinedTableView[]; quote: GroupQuote } | null> {
-  const quote = await buildGroupQuote(pool, businessId, orderIds);
+  discount: CheckedDiscount | null = null,
+): Promise<{ tables: CombinedTableView[]; quote: GroupQuote } | { error: string } | null> {
+  const quote = await quoteGroup(pool, businessId, orderIds, discount);
   if (!quote) return null;
+  if ("error" in quote) return { error: quote.error };
   const [facts, lines, leftovers] = await Promise.all([
     readFacts(pool, businessId, orderIds),
     readLines(pool, businessId, orderIds),
@@ -336,6 +369,10 @@ type CombinedInput = {
   audit: AuditContext;
   /** What the caller was let through on, checked again inside the transaction (lib/auth/entitlement.ts). */
   entitlement?: Entitlement;
+  /** A checkout discount over the whole combined bill as the browser sent it (#159): checked here, never trusted. */
+  discount?: unknown;
+  /** The permission a discount needs (payment:discount), checked again inside the transaction when there is a discount. */
+  discountEntitlement?: Entitlement;
 };
 
 const RELOAD: CombinedFailure = {
@@ -397,6 +434,14 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
   if (badPayers) return { ok: false, code: "invalid", error: badPayers };
   const payer = input.participants[0];
 
+  // A discount, if any: strictly checked from the request alone (each table's share is worked out under the locks).
+  let discount: CheckedDiscount | null = null;
+  if (input.discount !== undefined && input.discount !== null) {
+    const parsed = parseDiscountInput(input.discount);
+    if (!parsed.ok) return { ok: false, code: "invalid", error: parsed.error };
+    discount = parsed.discount;
+  }
+
   const fingerprint = requestFingerprint({
     type: "combined",
     orderIds,
@@ -404,12 +449,15 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
     paymentMode: "pay_all",
     splitStrategy: "none",
     participants: input.participants,
+    discount,
   });
 
   try {
     return await withTransaction(async (client): Promise<RecordedCombined | CombinedFailure> => {
       // 0. The permission (if this person acts on one) is checked again where the money moves, before anything is locked.
+      // A discount needs its own permission (payment:discount), checked here too.
       await assertEntitled(client, input.entitlement);
+      if (discount) await assertEntitled(client, input.discountEntitlement);
       // 1. Lock EVERY order first, in id order, before reconciling or reading any of them.
       for (const id of orderIds) {
         if (!(await lockOrderRow(client, input.businessId, id))) {
@@ -425,6 +473,10 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
       if (!combinedBillingEnabled()) {
         return { ok: false, code: "disabled", error: "Paying several tables together is switched off. Pay each table on its own." };
       }
+      // A recorded discounted payment was answered above; only NEW ones need the discount switch.
+      if (discount && !checkoutDiscountsEnabled()) {
+        return { ok: false, code: "disabled", error: "Discounts are switched off. Take the payment without a discount." };
+      }
 
       // 4. Bring every order up to date (anything the previous app version wrote), in the same id order.
       for (const id of orderIds) {
@@ -437,8 +489,10 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
       }
 
       // 5. The bill as it is now, from live lines and each order's own stored rates.
-      const quote = await buildGroupQuote(client, input.businessId, orderIds);
-      if (!quote) return { ok: false, code: "not_found", error: "One of the tables was not found. Nothing was paid." };
+      const worked = await quoteGroup(client, input.businessId, orderIds, discount);
+      if (!worked) return { ok: false, code: "not_found", error: "One of the tables was not found. Nothing was paid." };
+      if ("error" in worked) return { ok: false, code: "invalid", error: `${worked.error}. Nothing was paid.` };
+      const quote = worked;
       const facts = await readFacts(client, input.businessId, orderIds);
       const leftovers = await leftoverPaymentIds(client, input.businessId, orderIds);
 
@@ -472,6 +526,8 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
       const snapshot = {
         version: 1,
         calc_policy_version: quote.calc_policy_version,
+        // What was typed for the whole bill; each table's own share is in its `discount` below.
+        discount: discount ? { type: discount.type, value: discount.value, reason: discount.reason, total: quote.discount } : null,
         tables: quote.tables.map((table) => ({
           order_id: table.order_id,
           table_number: table.table_number,
@@ -526,9 +582,11 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
              (order_id, business_id, payment_mode, split_strategy, total_amount, participant_count,
               participants_json, phone_number, journal_number, bank_name, payment_group_id, created_at,
               calc_policy_version, subtotal_before_discount, discount_amount, gst_base, service_charge_base,
-              gst_amount, service_charge_amount, net_due)
+              gst_amount, service_charge_amount, net_due,
+              discount_type, discount_entered_value, discount_reason, discount_by)
            VALUES ($1, $2, 'pay_all', 'none', $3, 1, $4::jsonb, $5, $6, $7, $8, $9,
-                   $10, $11, $12, $13, $14, $15, $16, $17)`,
+                   $10, $11, $12, $13, $14, $15, $16, $17,
+                   $18, $19, $20, $21)`,
           [
             table.order_id,
             input.businessId,
@@ -542,11 +600,17 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
             table.calc_policy_version,
             table.subtotal,
             table.discount,
-            table.subtotal,
-            table.subtotal,
+            round2(table.subtotal - table.discount), // GST and service charge are worked out on the discounted subtotal
+            round2(table.subtotal - table.discount),
             table.gst,
             table.service_charge,
             table.total,
+            // The discount that was typed is on every table's row (its own share is in discount_amount), so any one
+            // receipt and the group receipt can show the reason.
+            discount?.type ?? null,
+            discount?.value ?? null,
+            discount?.reason ?? null,
+            discount ? input.actorUserId : null,
           ],
         );
         const done = await client.query(
@@ -569,6 +633,15 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
         },
         detail: { tables: tableList, table_count: quote.tables.length },
       });
+      // A discount is its own record, in the same transaction: who gave how much off the whole bill, and why.
+      if (discount) {
+        await recordAudit(client, input.audit, {
+          action: "payment.discount.apply",
+          target: { type: "payment", id: groupId, label: tableList },
+          changes: { amount: { from: null, to: quote.discount } },
+          detail: { reason: discount.reason },
+        });
+      }
 
       // The request row is written LAST. If the id already has a row (Abandon or another attempt won), everything rolls
       // back, the record of the payment with it, and the answer comes from the row that is there.

@@ -9,7 +9,7 @@
 // request id per attempt (the same contract as the single-table payment, #157) and asks the server before another confirm
 // when an answer was lost. If any table fails a check the server pays nothing.
 
-import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -27,9 +27,10 @@ import type { CombinedTableView } from "@/lib/orders/combined-payment";
 import { useAuthProfile } from "@/components/AuthProvider";
 import { attempt } from "@/lib/client/stale-build";
 import { clearStoredCheckout, newRequestId, readStoredCheckout, writeStoredCheckout } from "@/lib/client/checkout-request";
-import { BANK_OPTIONS, type BankName, type RecordCombinedPaymentDTO } from "@/lib/types/order";
+import { BANK_OPTIONS, type BankName, type CheckoutDiscountDTO, type RecordCombinedPaymentDTO } from "@/lib/types/order";
 import { getPaymentQr } from "@/lib/actions/settings/actions";
 import PaymentQr from "@/components/order/PaymentQr";
+import DiscountControl from "@/components/order/DiscountControl";
 import toast from "react-hot-toast";
 
 const MAX_TABLES = 10;
@@ -56,6 +57,12 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
   const [review, setReview] = useState<CombinedReview | null>(null);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewing, setReviewing] = useState(false);
+
+  // What the owner typed for a discount over the whole bill (#159), kept in a ref too so a reload of the review sends it.
+  const [discount, setDiscount] = useState<CheckoutDiscountDTO | null>(null);
+  const discountRef = useRef<CheckoutDiscountDTO | null>(null);
+  const [discountBusy, setDiscountBusy] = useState(false);
+  const [discountError, setDiscountError] = useState<string | null>(null);
 
   const [phone, setPhone] = useState("");
   const [bank, setBank] = useState<BankName | "">("");
@@ -85,7 +92,8 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
     void loadOptions();
   }, [loadOptions]);
 
-  // The review of the chosen tables, read from the server every time the choice changes.
+  // The review of the chosen tables, read from the server every time the choice changes. A discount (#159), when one is
+  // on, goes along: the server divides it between the tables and sends back each table's share and the new total.
   const loadReview = useCallback(async (others: string[]) => {
     if (others.length === 0) {
       setReview(null);
@@ -94,7 +102,15 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
     }
     setReviewing(true);
     setReviewError(null);
-    const called = await attempt(() => getCombinedReview([startOrderId, ...others]));
+    const ids = [startOrderId, ...others];
+    let called = await attempt(() => getCombinedReview(ids, discountRef.current));
+    if (discountRef.current && called.ok && !called.value.success) {
+      // The tables changed so that the discount no longer fits (or the switch went off): drop it, say why, show the plain bill.
+      setDiscountError(`The discount was removed: ${called.value.error ?? "it no longer fits these bills"}.`);
+      discountRef.current = null;
+      setDiscount(null);
+      called = await attempt(() => getCombinedReview(ids, null));
+    }
     setReviewing(false);
     if (!called.ok || !called.value.success || !called.value.review) {
       setReview(null);
@@ -103,6 +119,27 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
     }
     setReview(called.value.review);
   }, [startOrderId]);
+
+  // Put a discount (or none) over the whole combined bill to the server and show its answer. The review on screen stays
+  // until the answer arrives, and stays if the server refuses (more than the bill, one table left with nothing to pay ...).
+  const askDiscount = async (next: CheckoutDiscountDTO | null): Promise<boolean> => {
+    setDiscountBusy(true);
+    setDiscountError(null);
+    const called = await attempt(() => getCombinedReview([startOrderId, ...selected], next));
+    setDiscountBusy(false);
+    if (!called.ok) {
+      setDiscountError("Could not reach the server. Try again.");
+      return false;
+    }
+    if (!called.value.success || !called.value.review) {
+      setDiscountError(called.value.error ?? "That discount could not be applied.");
+      return false;
+    }
+    discountRef.current = next;
+    setDiscount(next);
+    setReview(called.value.review);
+    return true;
+  };
 
   useEffect(() => {
     void loadReview(selected);
@@ -186,6 +223,8 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
     startTransition(async () => {
       const dto: RecordCombinedPaymentDTO = {
         order_ids: [startOrderId, ...selected],
+        // Only what was typed: the server divides it between the tables and the fingerprint covers it.
+        ...(discount ? { discount } : {}),
         participants: [
           {
             participant_id: `p-${Date.now().toString(36)}-1`,
@@ -270,6 +309,7 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
       </ul>
       <dl className="text-xs text-muted-foreground space-y-0.5 border-t pt-2">
         <div className="flex justify-between"><dt>Subtotal</dt><dd className="tabular-nums">{money(table.subtotal)}</dd></div>
+        {table.discount > 0 && <div className="flex justify-between text-emerald-700"><dt>Discount share</dt><dd className="tabular-nums">− {money(table.discount)}</dd></div>}
         {table.gst_rate > 0 && <div className="flex justify-between"><dt>GST ({rate(table.gst_rate)})</dt><dd className="tabular-nums">{money(table.gst)}</dd></div>}
         {table.service_charge_rate > 0 && <div className="flex justify-between"><dt>Service charge ({rate(table.service_charge_rate)})</dt><dd className="tabular-nums">{money(table.service_charge)}</dd></div>}
       </dl>
@@ -347,6 +387,18 @@ export default function CombinedPaymentDialog({ startOrderId, onBack, onClose, o
                 {tableCard(startTable, false)}
                 {chosenTables.map((table) => tableCard(table, true))}
               </div>
+              {review.discounts && (
+                <DiscountControl
+                  combined
+                  applied={discount}
+                  amountOff={review.discount}
+                  error={discountError}
+                  busy={discountBusy}
+                  disabled={isPending || checking || !!unresolved || reviewing}
+                  onApply={askDiscount}
+                  onRemove={async () => void (await askDiscount(null))}
+                />
+              )}
               <div className="rounded-md bg-muted p-3 flex items-center justify-between">
                 <span className="font-semibold">Combined total ({review.tables.length} tables)</span>
                 <span className="text-lg font-bold tabular-nums" data-testid="combined-total">{money(review.total)}</span>
