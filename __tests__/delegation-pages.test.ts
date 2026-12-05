@@ -78,7 +78,7 @@ describe("the pages a grant can open", () => {
   it("cover every permission that can be granted to a waiter and has a page of its own", () => {
     const withoutPage = Object.keys(DELEGABLE).filter((p) => isDelegable("waiter", p) && !(Object.values(GRANTABLE_PAGES) as string[]).includes(p));
     // These act inside the order page: closing tables and taking payment.
-    expect(withoutPage.sort()).toEqual(["payment:record", "session:manage"]);
+    expect(withoutPage.sort()).toEqual(["payment:record", "session:answer"]);
   });
 });
 
@@ -86,7 +86,7 @@ describe("the waiter's sidebar", () => {
   it("is Orders alone with nothing granted, or with grants that open no page", () => {
     expect(staffNavGroups(undefined)).toEqual(STAFF_NAV_GROUPS);
     expect(staffNavGroups([])).toEqual(STAFF_NAV_GROUPS);
-    expect(staffNavGroups(["session:manage", "payment:record", "order:create"])).toEqual(STAFF_NAV_GROUPS);
+    expect(staffNavGroups(["session:answer", "payment:record", "order:create"])).toEqual(STAFF_NAV_GROUPS);
   });
 
   it("adds exactly the pages whose permission was granted", () => {

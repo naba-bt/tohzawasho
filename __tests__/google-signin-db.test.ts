@@ -151,7 +151,7 @@ suite("Google sign-in (real database)", () => {
 
   const startLink = async (password = PASSWORD) => {
     const response = await handlers.linkGoogleAccount(
-      new NextRequest(`${APP}/api/auth/google/link`, { method: "POST", body: JSON.stringify({ password }), headers: { "content-type": "application/json" } }),
+      new NextRequest(`${APP}/api/auth/google/link`, { method: "POST", body: JSON.stringify({ password }), headers: { "content-type": "application/json", origin: APP } }),
     );
     const body = (await response.clone().json()) as { success: boolean; url?: string };
     const google = body.url ? new URL(body.url) : null;
@@ -394,9 +394,20 @@ suite("Google sign-in (real database)", () => {
 
   describe("linking", () => {
     it("needs a signed-in user", async () => {
-      const response = await handlers.linkGoogleAccount(new NextRequest(`${APP}/api/auth/google/link`, { method: "POST", body: JSON.stringify({ password: PASSWORD }) }));
+      const response = await handlers.linkGoogleAccount(new NextRequest(`${APP}/api/auth/google/link`, { method: "POST", body: JSON.stringify({ password: PASSWORD }), headers: { origin: APP } }));
       expect(response.status).toBe(401);
       expect(await count("oauth_flows")).toBe(0);
+    });
+
+    it("refuses a request from another site or from no browser at all, before it looks at the password", async () => {
+      for (const origin of ["https://evil.example", undefined]) {
+        const headers: Record<string, string> = { "content-type": "application/json" };
+        if (origin) headers.origin = origin;
+        const response = await handlers.linkGoogleAccount(new NextRequest(`${APP}/api/auth/google/link`, { method: "POST", body: JSON.stringify({ password: PASSWORD }), headers }));
+        expect(response.status, String(origin)).toBe(403);
+      }
+      expect(await count("oauth_flows")).toBe(0);
+      expect(await count("auth_attempts")).toBe(0); // the password was never looked at
     });
 
     it("needs the password again, throttles guesses and creates no flow for a wrong one", async () => {

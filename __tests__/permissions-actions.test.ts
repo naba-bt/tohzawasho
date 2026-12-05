@@ -29,7 +29,7 @@ import { GRANTEE_LABELS, PERMISSION_LABELS } from "@/lib/auth/permission-labels"
 const asRole = (role: string | null) => {
   state.context = role ? { userId: "u1", role, businessId: ["super-admin", "platform-admin"].includes(role) ? null : "biz-1" } : null;
 };
-const change = { role: "waiter", permission: "session:manage", granted: true };
+const change = { role: "waiter", permission: "session:answer", granted: true };
 
 const surfaces = [
   { name: "restaurant", allowed: "restaurant-owner", read: () => getRoleGrants(), write: () => setRoleGrant(change) },
@@ -100,7 +100,7 @@ describe("the wording", () => {
       expect(PERMISSION_LABELS[p].title.length, p).toBeGreaterThan(3);
       expect(PERMISSION_LABELS[p].description.length, p).toBeGreaterThan(10);
     }
-    for (const p of ["payment:record", "payment:history", "analytics:view", "restaurant:suspend", "session:manage"] as const) {
+    for (const p of ["payment:record", "payment:history", "analytics:view", "restaurant:suspend"] as const) {
       expect(PERMISSION_LABELS[p].warning, p).toBeTruthy();
     }
   });

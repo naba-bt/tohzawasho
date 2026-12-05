@@ -13,6 +13,7 @@
 // written off (migration 044), when the table's QR is replaced, or after session_idle_minutes. Nothing it still has
 // waiting (a large order, someone asking to join) goes ahead.
 
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { withTransaction } from "@/lib/db";
 import { audit, billOfGroup, lockSessionOrderFirst, returnRowsToList, type Db } from "@/lib/sessions/service";
 
@@ -132,8 +133,11 @@ export async function seatNextGroup(input: {
   sessionId: string;
   /** The group's bill as the owner was shown it (null: none yet). */
   expectedOrderId: string | null;
+  /** What the owner screen was let through on; checked again inside the transaction, like every other owner action. */
+  entitlement?: Entitlement;
 }): Promise<SeatNextGroupResult> {
   return withTransaction(async (db): Promise<SeatNextGroupResult> => {
+    await assertEntitled(db, input.entitlement);
     const locked = await lockSessionOrderFirst(db, input.sessionId);
     if (locked === "busy") return { ok: false, reason: "busy" };
     if (locked === "gone" || locked.business_id !== input.businessId) return { ok: false, reason: "not_found" };

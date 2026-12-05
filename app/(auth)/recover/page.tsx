@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/shadcn-button";
 import Link from "next/link";
 import { isGoogleConfigured, mayUseGoogle } from "@/lib/auth/google/config";
 import { findOpenRecovery } from "@/lib/auth/recovery";
+import StripTokenFromUrl from "./StripTokenFromUrl";
 
 export const metadata: Metadata = { title: "Recover your account", referrer: "no-referrer" };
 
@@ -29,6 +30,7 @@ export default async function RecoverPage({ searchParams }: { searchParams: Prom
   }
   return (
     <AuthLayout>
+      <StripTokenFromUrl />
       <FormContainer title="Recover your account" subtitle={`This reopens the account ${recovery.email}.`}>
         <p className="mb-6 text-center text-sm text-gray-600">
           Sign in with the Google account you want to use for it from now on. It replaces the one linked before.

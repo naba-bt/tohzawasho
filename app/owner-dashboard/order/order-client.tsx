@@ -75,7 +75,7 @@ export default function OrderClient({
     (profile?.role as OrderRole | undefined) ?? (initialRole as OrderRole | null | undefined) ?? "waiter";
   // What this person may do on the page beyond their role's usual work: the owner and a restaurant admin hold both, a
   // waiter only what the owner has granted. The server checks every action again.
-  const canAnswerRequests = useCan("session:manage");
+  const canAnswerRequests = useCan("session:answer");
   const canEditMenu = useCan("menu:edit");
 
   // For waiter/kitchen the profile already carries employer_business_id, so we

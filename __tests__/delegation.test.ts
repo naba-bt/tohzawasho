@@ -61,7 +61,7 @@ describe("the ceiling", () => {
   it("is the plan's first cut", () => {
     expect(delegablePermissionsFor("platform-admin")).toEqual(["restaurant:suspend"]);
     expect(delegablePermissionsFor("restaurant-admin")).toEqual(["billing:manage"]);
-    expect(delegablePermissionsFor("waiter")).toEqual(["session:manage", "payment:record", "payment:history", "analytics:view", "table:manage", "menu:edit"]);
+    expect(delegablePermissionsFor("waiter")).toEqual(["session:answer", "payment:record", "payment:history", "analytics:view", "table:manage", "menu:edit"]);
   });
 });
 
@@ -71,10 +71,10 @@ describe("canWith", () => {
   });
 
   it("adds a granted permission to the role it was granted to, and to nobody else", () => {
-    expect(canWith("waiter", "session:manage", ["session:manage"])).toBe(true);
-    expect(canWith("waiter", "payment:record", ["session:manage"])).toBe(false);
-    expect(canWith("kitchen", "session:manage", ["session:manage"])).toBe(false);
-    expect(canWith("bar", "session:manage", ["session:manage"])).toBe(false);
+    expect(canWith("waiter", "session:answer", ["session:answer"])).toBe(true);
+    expect(canWith("waiter", "payment:record", ["session:answer"])).toBe(false);
+    expect(canWith("kitchen", "session:answer", ["session:answer"])).toBe(false);
+    expect(canWith("bar", "session:answer", ["session:answer"])).toBe(false);
     expect(canWith("platform-admin", "restaurant:suspend", ["restaurant:suspend"])).toBe(true);
     expect(canWith("restaurant-admin", "restaurant:suspend", ["restaurant:suspend"])).toBe(false);
   });
@@ -84,9 +84,9 @@ describe("canWith", () => {
       for (const role of ROLES) if (!can(role, fixed as Permission)) expect(canWith(role, fixed as Permission, [fixed]), `${role} ${fixed}`).toBe(false);
     }
     expect(canWith("waiter", "restaurant:suspend", ["restaurant:suspend"])).toBe(false);
-    expect(canWith("platform-admin", "session:manage", ["session:manage"])).toBe(false);
+    expect(canWith("platform-admin", "session:answer", ["session:answer"])).toBe(false);
     expect(canWith("kitchen", "menu:edit", ["menu:edit"])).toBe(false);
-    expect(canWith("unknown", "session:manage", ["session:manage"])).toBe(false);
+    expect(canWith("unknown", "session:answer", ["session:answer"])).toBe(false);
   });
 
   it("lets menu:edit bring menu:view with it, and nothing else", () => {
@@ -133,14 +133,14 @@ describe("canGrant: the three-part rule", () => {
 
   it("refuses a permission that is not delegable to that target, or one the grantor does not hold", () => {
     expect(canGrant("restaurant-owner", [], "waiter", "restaurant:suspend")).toBe(false);
-    expect(canGrant("restaurant-owner", [], "kitchen", "session:manage")).toBe(false);
+    expect(canGrant("restaurant-owner", [], "kitchen", "session:answer")).toBe(false);
     expect(canGrant("restaurant-owner", [], "waiter", "permissions:delegate")).toBe(false);
     expect(canGrant("restaurant-owner", [], "restaurant-admin", "restaurant-admin:manage")).toBe(false);
     expect(canGrant("restaurant-owner", [], "restaurant-admin", "staff:manage")).toBe(false);
     expect(canGrant("super-admin", [], "platform-admin", "platform-admin:manage")).toBe(false);
     expect(canGrant("restaurant-owner", [], "waiter", "no-such-permission")).toBe(false);
-    expect(canGrant(null, [], "waiter", "session:manage")).toBe(false);
-    expect(canGrant("restaurant-owner", [], null, "session:manage")).toBe(false);
+    expect(canGrant(null, [], "waiter", "session:answer")).toBe(false);
+    expect(canGrant("restaurant-owner", [], null, "session:answer")).toBe(false);
   });
 
   it("is consistent with the management hierarchy", () => {
@@ -164,5 +164,16 @@ describe("the flag", () => {
   it("knows which permissions can be granted at all", () => {
     expect(isDelegable("waiter", "payment:record")).toBe(true);
     expect(isDelegable("waiter", "order:create")).toBe(false);
+  });
+});
+
+describe("what is never handed over", () => {
+  it("cancelling, closing, clearing and writing off stay with the owner and an admin: session:write-off is not delegable", () => {
+    for (const role of ["waiter", "kitchen", "bar", "restaurant-admin", "restaurant-owner", "platform-admin"]) {
+      expect(isDelegable(role, "session:write-off"), role).toBe(false);
+    }
+    expect(Object.keys(DELEGABLE)).not.toContain("session:write-off");
+    expect(canWith("waiter", "session:write-off", ["session:answer"])).toBe(false);
+    expect(canWith("waiter", "session:write-off", ["session:write-off"])).toBe(false);
   });
 });

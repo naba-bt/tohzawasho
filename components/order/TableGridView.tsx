@@ -92,7 +92,7 @@ export default function TableGridView({
   onTableSwitched,
 }: TableGridViewProps) {
   const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
-  const canWriteOff = useCan("session:manage"); // closing a bill that will not be paid: the same permission as in OrderSummary
+  const canWriteOff = useCan("session:write-off"); // closing a bill that will not be paid: the same permission as in OrderSummary
   // A tick every half minute keeps the "12 min" on each card true without a new order arriving.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {

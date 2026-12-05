@@ -134,7 +134,7 @@ suite("what is waiting for staff (real database)", () => {
     expect(await read("bar")).toEqual([]);
   });
 
-  it("shows a waiter the owner's requests only when the waiter may answer them (session:manage)", async () => {
+  it("shows a waiter the owner's requests only when the waiter may answer them (session:answer)", async () => {
     const requestId = await guestSendsFirstOrder();
     expect(await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter" })).toEqual([]);
     expect(await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter", answersRequests: true })).toEqual([
