@@ -16,6 +16,7 @@ const OWNER = "11111111-0000-0000-0000-00000000000a";
 const WAITER = "11111111-0000-0000-0000-00000000000c";
 const T1 = "33333333-1111-0000-0000-000000000001";
 const ID = "44444444-4444-4444-8444-444444444444";
+const ID2 = "55555555-5555-4555-8555-555555555555";
 const ORDER = "77777777-0000-0000-0000-000000000001";
 const PAYMENT = "88888888-0000-0000-0000-000000000001";
 
@@ -121,6 +122,9 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
     // Correcting a payment already taken: taking payment does not include it
     ["updatePayment", () => payments.updatePayment(ID, { payment_mode: "pay_all" })],
     ["updatePaymentParticipant", () => payments.updatePaymentParticipant(ID, "p1", { bank_name: "Cash" })],
+    // Combined billing: taking one payment for several tables, and correcting its payer, both re-check inside their transaction
+    ["recordCombined", () => payments.recordCombined({ order_ids: [ID, ID2], request_id: "req-combined-1", quote_fingerprint: "fingerprint", participants: [{ participant_id: "p1", person_index: 1, bank_name: "Cash", amount: 10 }] } as never)],
+    ["updateCombinedPayer", () => payments.updateCombinedPayer(ID, { bank_name: "Cash" })],
   ] as const;
   const cases = [
     ...money.map(([name, call]) => [name, "payment:record", call] as const),
@@ -178,7 +182,7 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
 
   describe.each(writeOff)("%s (owner and admin only, never granted)", (_name, call) => {
     it("is refused for a waiter even with a stored grant for it", async () => {
-      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off'), ($1, 'waiter', 'payment:correct')`, [BIZ]);
+      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off'), ($1, 'waiter', 'payment:correct'), ($1, 'waiter', 'payment:combine')`, [BIZ]);
       await grant("session:answer");
       expect(errorOf(await call())).toBe(DENIED);
     });
