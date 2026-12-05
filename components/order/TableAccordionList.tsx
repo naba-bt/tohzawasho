@@ -238,7 +238,7 @@ export default function TableAccordionList({
                       <Button
                         type="button"
                         variant="outline"
-                        className="h-11 md:h-9"
+                        className="h-11 md:h-9 coarse:h-11"
                         disabled={availableTargetTables.length === 0}
                         onClick={() => askSwitch(bill!, table, availableTargetTables)}
                       >

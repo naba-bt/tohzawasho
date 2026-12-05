@@ -273,7 +273,7 @@ export default function TableRequests({
           <button
             type="button"
             onClick={() => void refresh()}
-            className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9"
+            className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9 coarse:min-h-11"
           >
             Try again
           </button>
@@ -1076,7 +1076,7 @@ const Buttons = ({ children }: { children: React.ReactNode }) => <div className=
 
 function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="order-last h-11 min-w-[7rem] flex-1 rounded-md bg-primary-strong px-3 text-sm font-semibold text-white hover:bg-copper-800 active:bg-copper-800 disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+    <button {...rest} className="order-last h-11 min-w-[7rem] flex-1 rounded-md bg-primary-strong px-3 text-sm font-semibold text-white hover:bg-copper-800 active:bg-copper-800 disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 coarse:h-11">
       {children}
     </button>
   );
@@ -1084,7 +1084,7 @@ function Primary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonEle
 
 function Secondary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button {...rest} className="h-11 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted active:bg-muted disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
+    <button {...rest} className="h-11 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted active:bg-muted disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 coarse:h-11">
       {children}
     </button>
   );
@@ -1096,7 +1096,7 @@ function Decline({ hint, ...rest }: { hint?: string } & React.ButtonHTMLAttribut
     <>
       <button
         {...rest}
-        className="h-11 min-w-[6rem] flex-1 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="h-11 min-w-[6rem] flex-1 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 coarse:h-11"
       >
         Decline
       </button>

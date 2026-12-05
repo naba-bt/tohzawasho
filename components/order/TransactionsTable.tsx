@@ -397,7 +397,7 @@ export default function TransactionsTable({
                         }
                         placeholder="Phone number"
                         aria-label={`Phone number, payer ${participant.person_index}`}
-                        className="h-11 md:h-8"
+                        className="h-11 md:h-8 coarse:h-11"
                       />
                       {isEditing ? (
                         <Select
@@ -412,7 +412,7 @@ export default function TransactionsTable({
                           }
                         >
                           <SelectTrigger
-                            className="h-11 md:h-8"
+                            className="h-11 md:h-8 coarse:h-11"
                             aria-label={`Method, payer ${participant.person_index}`}
                           >
                             <SelectValue />
@@ -426,13 +426,13 @@ export default function TransactionsTable({
                           </SelectContent>
                         </Select>
                       ) : (
-                        <div className="h-11 md:h-8 px-3 rounded-md border flex items-center text-sm">
+                        <div className="h-11 md:h-8 px-3 rounded-md border flex items-center text-sm coarse:h-11">
                           {participant.bank_name}
                         </div>
                       )}
 
                       {isEditing && editState?.bank_name === "Cash" ? (
-                        <div className="h-11 md:h-8 px-3 rounded-md border flex items-center text-xs text-muted-foreground">
+                        <div className="h-11 md:h-8 px-3 rounded-md border flex items-center text-xs text-muted-foreground coarse:h-11">
                           Journal not required
                         </div>
                       ) : (
@@ -451,7 +451,7 @@ export default function TransactionsTable({
                           }
                           placeholder="Journal number"
                           aria-label={`Journal number, payer ${participant.person_index}`}
-                          className="h-11 md:h-8"
+                          className="h-11 md:h-8 coarse:h-11"
                         />
                       )}
 
@@ -466,7 +466,7 @@ export default function TransactionsTable({
                               }
                               disabled={saving}
                               aria-label="Save changes"
-                              className="h-11 w-11 p-0 md:h-8 md:w-8 text-green-700 hover:text-green-800 hover:bg-green-50"
+                              className="h-11 w-11 p-0 md:h-8 md:w-8 text-green-700 hover:text-green-800 hover:bg-green-50 coarse:h-11 coarse:w-11"
                             >
                               {saving ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -480,7 +480,7 @@ export default function TransactionsTable({
                               onClick={handleCancel}
                               disabled={saving}
                               aria-label="Cancel editing"
-                              className="h-11 w-11 p-0 md:h-8 md:w-8 text-red-600 hover:text-red-700 hover:bg-red-50"
+                              className="h-11 w-11 p-0 md:h-8 md:w-8 text-red-600 hover:text-red-700 hover:bg-red-50 coarse:h-11 coarse:w-11"
                             >
                               <XIcon className="h-4 w-4" />
                             </Button>
@@ -491,7 +491,7 @@ export default function TransactionsTable({
                             variant="ghost"
                             onClick={() => handleEdit(participant)}
                             aria-label={`Edit payer ${participant.person_index}`}
-                            className="h-11 w-11 p-0 md:h-8 md:w-8 text-muted-foreground hover:text-foreground"
+                            className="h-11 w-11 p-0 md:h-8 md:w-8 text-muted-foreground hover:text-foreground coarse:h-11 coarse:w-11"
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
@@ -949,7 +949,7 @@ export default function TransactionsTable({
               placeholder="Journal no., phone, table or reason"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="pl-9 pr-11 h-11 md:h-9"
+              className="pl-9 pr-11 h-11 md:h-9 coarse:h-11"
             />
             {searchInput && (
               <button
@@ -983,14 +983,14 @@ export default function TransactionsTable({
                 type="date"
                 value={query.date}
                 onChange={(e) => navigate({ date: e.target.value })}
-                className="pl-9 w-full sm:w-44 h-11 md:h-9"
+                className="pl-9 w-full sm:w-44 h-11 md:h-9 coarse:h-11"
               />
             </div>
             {query.date && (
               <button
                 type="button"
                 onClick={() => navigate({ date: "" })}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:h-9 md:w-9"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:h-9 md:w-9 coarse:h-11 coarse:w-11"
                 aria-label="Clear date"
               >
                 <X className="h-4 w-4" />
@@ -1011,7 +1011,7 @@ export default function TransactionsTable({
             value={query.bank}
             onValueChange={(v) => navigate({ bank: v })}
           >
-            <SelectTrigger id={methodId} className="w-full h-11 md:h-9">
+            <SelectTrigger id={methodId} className="w-full h-11 md:h-9 coarse:h-11">
               <SelectValue placeholder="All methods" />
             </SelectTrigger>
             <SelectContent className="bg-white">
@@ -1037,7 +1037,7 @@ export default function TransactionsTable({
             value={query.type}
             onValueChange={(v) => navigate({ type: v as TransactionsType })}
           >
-            <SelectTrigger id={typeId} className="w-full h-11 md:h-10">
+            <SelectTrigger id={typeId} className="w-full h-11 md:h-10 coarse:h-11">
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="bg-white">
