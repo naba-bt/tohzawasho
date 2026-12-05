@@ -158,6 +158,7 @@ vi.mock("@/lib/orders/combined-payment", async (importOriginal) => {
   return {
     ...real,
     listCombineOptions: vi.fn(async () => []),
+    hasCombineCandidate: vi.fn(async () => false),
     readCombinedReview: vi.fn(async () => null),
     recordCombinedPayment: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
     updateGroupPayer: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
@@ -166,6 +167,7 @@ vi.mock("@/lib/orders/combined-payment", async (importOriginal) => {
 
 import { createOrder, switchOrderTable, updateOrder } from "@/lib/actions/order/actions";
 import {
+  canCombineTables,
   getCombineOptions,
   getCombinedReview,
   recordCombined,
@@ -256,6 +258,7 @@ const cases: Case[] = [
   },
   { name: "switchOrderTable", allowed: OWNER_WAITER, call: () => switchOrderTable("o1", "t2") },
   { name: "recordPayment", allowed: OWNER, call: payOnce },
+  { name: "canCombineTables", allowed: OWNER, call: () => canCombineTables("o1") },
   { name: "getCombineOptions", allowed: OWNER, call: () => getCombineOptions("o1") },
   { name: "getCombinedReview", allowed: OWNER, call: () => getCombinedReview(["o1", "o2"]) },
   {

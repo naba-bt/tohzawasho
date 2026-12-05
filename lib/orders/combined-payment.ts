@@ -248,6 +248,22 @@ function viewOf(
 }
 
 /**
+ * One cheap query for the payment dialog's button: is there any other open, non-practice table this one could be paid
+ * together with? It only decides whether to show "Combine tables"; the full list (listCombineOptions) is read when the
+ * owner actually opens the picker.
+ */
+export async function hasCombineCandidate(businessId: string, orderId: string): Promise<boolean> {
+  const { rows } = await pool.query<{ found: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM public.orders
+        WHERE business_id = $1 AND payment_status = 'pending' AND id <> $2 AND NOT is_test
+     ) AS found`,
+    [businessId, orderId],
+  );
+  return rows[0]?.found === true;
+}
+
+/**
  * The other open tables of this restaurant that the owner could add to the payment of `orderId`, each with its dishes,
  * charges and amount due, and (when it cannot be added yet) why. Reads only. The order being paid is not in the list.
  */
@@ -580,6 +596,13 @@ export async function updateGroupPayer(input: { businessId: string; groupId: str
   const groupId = typeof input.groupId === "string" ? input.groupId.trim().toLowerCase() : "";
   if (!UUID.test(groupId)) return { ok: false, error: "Payment not found" };
   const { updates } = input;
+  // The browser sends these; anything that is not text is refused here instead of throwing further down.
+  if (!updates || typeof updates !== "object") return { ok: false, error: "Nothing to change" };
+  for (const key of ["phone_number", "journal_number", "bank_name"] as const) {
+    if (updates[key] !== undefined && typeof updates[key] !== "string") {
+      return { ok: false, error: "The payer details are not valid" };
+    }
+  }
   if (updates.bank_name !== undefined && !BANK_OPTIONS.includes(updates.bank_name as PaymentParticipant["bank_name"])) {
     return { ok: false, error: "Payer payment method is not recognised" };
   }

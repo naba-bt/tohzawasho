@@ -617,6 +617,16 @@ suite("combined payment (real database)", () => {
       expect(options[1]).toMatchObject({ order_id: c.id, ready: false, reason: expect.stringMatching(/Table T3 has 1 item not served yet/) });
     });
 
+    it("the button check says yes only when another open, non-practice table exists, in this restaurant", async () => {
+      const a = await served([momo(1)], T1);
+      expect(await combined.hasCombineCandidate(BIZ_A, a.id)).toBe(false);
+      const b = await served([momo(1)], T2);
+      expect(await combined.hasCombineCandidate(BIZ_A, a.id)).toBe(true);
+      expect(await combined.hasCombineCandidate(BIZ_B, a.id)).toBe(false);
+      await db.query(`UPDATE public.orders SET is_test = true WHERE id = $1`, [b.id]);
+      expect(await combined.hasCombineCandidate(BIZ_A, a.id)).toBe(false);
+    });
+
     it("a practice order is neither offered nor payable", async () => {
       const a = await served([momo(1)], T1);
       const b = await served([momo(1)], T2);
@@ -664,6 +674,15 @@ suite("combined payment (real database)", () => {
       const before = await snapshotOfRows();
       expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB" } })).toMatchObject({ ok: false, error: expect.stringMatching(/Journal number is required/) });
       expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "Nope" } })).toMatchObject({ ok: false });
+      expect(await snapshotOfRows()).toEqual(before);
+    });
+
+    it("values that are not text are refused with a message, never a crash, and change nothing", async () => {
+      const group = await paidGroup();
+      const before = await snapshotOfRows();
+      for (const updates of [{ phone_number: 17555555 }, { journal_number: { x: 1 } }, { bank_name: ["mBOB"] }, { phone_number: null }, null]) {
+        expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: updates as never })).toMatchObject({ ok: false, error: expect.any(String) });
+      }
       expect(await snapshotOfRows()).toEqual(before);
     });
 

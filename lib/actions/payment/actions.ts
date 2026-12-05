@@ -4,6 +4,7 @@ import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { recordOrderPayment } from "@/lib/orders/payment";
 import {
+  hasCombineCandidate,
   listCombineOptions,
   MAX_COMBINED_TABLES,
   MIN_COMBINED_TABLES,
@@ -234,6 +235,21 @@ export async function abandonCheckout(requestId: string): Promise<{ success: boo
 //   recordCombined      confirm the payment (one transaction, all tables or none)
 //   updateCombinedPayer the group edit: payer details on the group and every row, never amounts
 // ---------------------------------------------------------------------------
+/** The payment dialog's button check: one cheap query, not the full list (that is read when the picker opens). */
+export async function canCombineTables(orderId: string): Promise<{ success: boolean; available?: boolean; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    if (!combinedBillingEnabled()) return { success: true, available: false };
+    const ids = normaliseOrderIds([orderId]);
+    if (!ids) return { success: false, error: "Order not found" };
+    return { success: true, available: await hasCombineCandidate(access.businessId, ids[0]) };
+  } catch (error) {
+    console.error("Error checking whether tables can be combined:", error);
+    return { success: false, error: "Could not read the other tables" };
+  }
+}
+
 export async function getCombineOptions(orderId: string): Promise<{ success: boolean; enabled?: boolean; tables?: CombinedTableView[]; error?: string }> {
   try {
     const access = await requireRole(OWNER_ONLY);
@@ -324,8 +340,9 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
     notifyAnalyticsUpdate(businessId);
     return { success: true, paymentId: recorded.payments[0]?.id, groupId: recorded.group.id };
   } catch (error) {
+    // An unexpected failure: log the detail here, show the owner a fixed message (never the raw error text).
     console.error("Error recording the combined payment:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Failed to record the payment" };
+    return { success: false, error: "Could not record the payment. Please check the payments list before trying again." };
   }
 }
 
@@ -336,13 +353,16 @@ export async function updateCombinedPayer(
   try {
     const access = await requireRole(OWNER_ONLY);
     if (!access.ok) return { success: false, error: access.error };
+    if (typeof groupId !== "string" || !updates || typeof updates !== "object") {
+      return { success: false, error: "The payer details are not valid" };
+    }
     const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates });
     if (!result.ok) return { success: false, error: result.error };
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: result.participant };
   } catch (error) {
     console.error("Error updating the combined payment:", error);
-    return { success: false, error: error instanceof Error ? error.message : "Failed to update the payment" };
+    return { success: false, error: "Could not update the payment" };
   }
 }
 

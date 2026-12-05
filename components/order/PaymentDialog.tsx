@@ -17,7 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { abandonCheckout, getCheckoutQuote, getCombineOptions, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
+import { abandonCheckout, canCombineTables, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
 import CombinedPaymentDialog from "@/components/order/CombinedPaymentDialog";
 import { useAuthProfile } from "@/components/AuthProvider";
 import { attempt } from "@/lib/client/stale-build";
@@ -227,9 +227,10 @@ export default function PaymentDialog({
 
   useEffect(() => {
     let cancelled = false;
-    attempt(() => getCombineOptions(orderId)).then((called) => {
+    // One cheap check; the full list of tables is only read when the owner opens the picker.
+    attempt(() => canCombineTables(orderId)).then((called) => {
       // Any failure just leaves the action hidden: the normal payment never depends on it.
-      if (!cancelled && called.ok && called.value.success) setCanCombine(!!called.value.enabled && (called.value.tables?.length ?? 0) > 0);
+      if (!cancelled && called.ok && called.value.success) setCanCombine(called.value.available === true);
     });
     return () => {
       cancelled = true;
