@@ -1065,34 +1065,25 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).ok).toBe(true);
     });
 
-    it("the kitchen cannot start a line inside its undo time, by ticket or by line; older lines of the ticket still move", async () => {
+    it("the kitchen can start a line at once, and that ends the customer's undo for the send", async () => {
       const { captain, orderId } = await openTable(); // the first order's line was accepted a minute ago
       await db.query(`UPDATE public.order_submissions SET decided_at = decided_at - interval '1 minute'`);
       await add(captain.token, TEA, TEA_R);
       await add(captain.token, MOMO, MOMO_R);
       const sent = (await sendAll(captain.token)) as { submissionId: string };
+      const statuses = async () => (await lines()).map((l) => `${l.item_name}:${l.status}`);
 
+      // a start by line does not wait for the 10 seconds
       const byLine = await orders.setLineStatus({ businessId: BIZ_A, orderId, role: "kitchen", menuItemId: TEA, sizeId: TEA_R, status: "preparing" });
-      expect(byLine).toMatchObject({ ok: false, error: expect.stringMatching(/just sent/i) });
-
-      // the whole ticket: the old line starts, the two fresh ones wait
+      expect(byLine).toMatchObject({ ok: true });
+      // the whole ticket starts every pending line, fresh ones included
       const ticket = await orders.advanceStationTicket({ businessId: BIZ_A, orderId, role: "kitchen", station: "kitchen", to: "preparing" });
       expect(ticket.ok).toBe(true);
-      const statuses = async () => (await lines()).map((l) => `${l.item_name}:${l.status}`);
-      expect(await statuses()).toEqual(["Pork Momo:preparing", "Suja:pending", "Pork Momo:pending"]);
-      const again = await orders.advanceStationTicket({ businessId: BIZ_A, orderId, role: "kitchen", station: "kitchen", to: "preparing" });
-      expect(again).toMatchObject({ ok: false, error: expect.stringMatching(/just sent/i) });
+      expect(await statuses()).toEqual(["Pork Momo:preparing", "Suja:preparing", "Pork Momo:preparing"]);
 
-      // the customer's undo still works, and the undone lines are gone from the queue
-      expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).ok).toBe(true);
-      expect(await statuses()).toEqual(["Pork Momo:preparing", "Suja:cancelled", "Pork Momo:cancelled"]);
-
-      // after the window, Start works on a later round
-      await add(captain.token, TEA, TEA_R);
-      await age(30);
-      const later = (await sendAll(captain.token)) as { submissionId: string };
-      await db.query(`UPDATE public.order_submissions SET decided_at = now() - interval '11 seconds' WHERE id = $1`, [later.submissionId]);
-      expect(await orders.setLineStatus({ businessId: BIZ_A, orderId, role: "kitchen", menuItemId: TEA, sizeId: TEA_R, status: "preparing" })).toMatchObject({ ok: true });
+      // the send was started, so the customer's undo is over although the window is still open
+      expect(await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).toEqual({ ok: false, reason: "too_late" });
+      expect(await statuses()).toEqual(["Pork Momo:preparing", "Suja:preparing", "Pork Momo:preparing"]);
     });
 
     it("once a line has been started, the undo touches nothing (all or nothing, even if the window is longer than it was)", async () => {

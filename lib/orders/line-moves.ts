@@ -1,7 +1,7 @@
 // The lines a station press moves (decision of 2026-11-21): one dish of a table, or a bulk group's lines
 // across tables. The press names its lines; each order moves in a transaction of its own, one after another in
 // a fixed order, through the same service call every station button uses, so the order lock, the legacy-JSON
-// check and the customer's undo time apply exactly as they always did, and an order that has moved on meanwhile
+// check applies exactly as it always did (Start does not wait for the customer's undo time: it ends it), and an order that has moved on meanwhile
 // is skipped without stopping the rest. The moves come back so the screen can offer an Undo for exactly them.
 //
 // Kitchen and bar move their own station's lines only; the owner and a restaurant admin either.

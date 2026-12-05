@@ -185,6 +185,22 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       expect(await lineMoves.advanceLines({ ...kitchen, station: "bar", to: "preparing", moves: [kitchenLine] })).toMatchObject({ ok: false });
     });
 
+    it("a table that has just sent (inside its customer's undo time) starts with the others, so one press is one group", async () => {
+      const T3 = "33333333-1111-0000-0000-000000000003";
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T3')`, [T3, BIZ_A]);
+      const a = await place([momo(2)], T1);
+      const b = await place([momo(2)], T2);
+      const c = await place([momo(1)], T3);
+      // T3's order is a customer's, decided just now
+      await db.query(`UPDATE public.order_submissions SET source='customer', actor_user_id=NULL, actor_device_id=gen_random_uuid(), decided_at=now() WHERE order_id=$1`, [c.id]);
+      const moves = await Promise.all([a, b, c].map(async (o) => ({ orderId: o.id, lineIds: await lineIdsOf(o.id, "Pork Momo") })));
+      const started = await lineMoves.advanceLines({ ...owner, station: "kitchen", to: "preparing", moves });
+      expect(started).toMatchObject({ ok: true, skipped: 0 });
+      const groups = (await db.query(`SELECT DISTINCT preparation_group_id FROM public.order_items WHERE status = 'preparing'`)).rows;
+      expect(groups).toHaveLength(1);
+      expect(await statuses()).toEqual(["preparing", "preparing", "preparing"]);
+    });
+
     it("starts one dish across tables together, and then marks it ready together", async () => {
       const t1 = await place([momo(2), beer(1)], T1);
       const t2 = await place([momo(3)], T2);
