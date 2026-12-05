@@ -1,7 +1,8 @@
 "use server";
 
-import { getCurrentUserBusinessId } from "@/lib/auth/business";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
+import { assertEntitled, EntitlementLost, type Entitlement } from "@/lib/auth/entitlement";
+import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
 import {
   hasCombineCandidate,
@@ -126,6 +127,13 @@ function invalidateOrderTablesCache(businessId: string) {
 // marks the order paid together, only for an open order whose dishes have all been served and whose bill is the
 // amount this payment was worked out for; a repeat of the same payment returns the one already recorded.
 // ---------------------------------------------------------------------------
+// What an action was let through on, handed to the service so it can check it again inside its transaction.
+const entitlementOf = (access: { role: string; businessId: string }, permission: "payment:record" | "payment:correct" | "payment:combine" = "payment:record"): Entitlement => ({
+  role: access.role,
+  businessId: access.businessId,
+  permission,
+});
+
 export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
   payment?: Payment;
@@ -134,9 +142,9 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   code?: string;
 }> {
   try {
-    // Taking payment is the owner's job. Allowlist: kitchen, waiter and any unknown or future
-    // role are refused, as is a caller with no readable role.
-    const access = await requireRole(OWNER_ONLY);
+    // Taking payment is for whoever runs the restaurant (payment:record). Allowlist: kitchen, waiter and any
+    // unknown or future role are refused, as is a caller with no readable role.
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -160,6 +168,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       splitStrategy: dto.split_strategy,
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
+      entitlement: entitlementOf(access),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
@@ -181,14 +190,15 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// The checkout contract (billing 3/5, #157). All owner-only, filtered by the owner's business.
+// The checkout contract (billing 3/5, #157). All need payment:record (the owner, a restaurant admin, or a waiter the owner
+// has allowed), filtered by the business.
 //   getCheckoutQuote       the bill as the server works it out now, with the fingerprint the confirm is checked against
 //   lookupCheckout         what the server recorded for a request id: nothing, completed (with its payment), cancelled
 //   abandonCheckout        records "cancelled" for a request id (or returns the row already there). Returns no money.
 // ---------------------------------------------------------------------------
 export async function getCheckoutQuote(orderId: string): Promise<{ success: boolean; quote?: CheckoutQuote; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const quote = await buildQuote(pool, access.businessId, orderId);
     if (!quote) return { success: false, error: "Order not found" };
@@ -203,7 +213,7 @@ export async function getCheckoutQuote(orderId: string): Promise<{ success: bool
 
 export async function lookupCheckout(requestId: string): Promise<{ success: boolean; lookup?: CheckoutLookup; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     if (!isValidRequestId(requestId)) return { success: false, error: "This checkout request is not valid. Reload the page." };
     return { success: true, lookup: await lookupCheckoutRequest(access.businessId, requestId) };
@@ -215,7 +225,7 @@ export async function lookupCheckout(requestId: string): Promise<{ success: bool
 
 export async function abandonCheckout(requestId: string): Promise<{ success: boolean; result?: AbandonResult; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:record");
     if (!access.ok) return { success: false, error: access.error };
     const result = await abandonCheckoutRequest({ businessId: access.businessId, requestId, actorUserId: access.userId });
     if (!result.ok) return { success: false, error: result.error };
@@ -227,9 +237,10 @@ export async function abandonCheckout(requestId: string): Promise<{ success: boo
 }
 
 // ---------------------------------------------------------------------------
-// Combined billing (billing 4/5, #158): several tables in ONE payment, one payer. All owner-only, filtered by the owner's
-// business. `enabled` is the server switch COMBINED_BILLING_ENABLED: the screens hide the action when it is off, and the
-// server refuses a new combined quote or confirm anyway (a recorded result is still answered).
+// Combined billing (billing 4/5, #158): several tables in ONE payment, one payer. Owner and restaurant admin only, never
+// delegable (payment:combine; the group edit is payment:correct), filtered by the signed-in person's business. Both
+// transactions check the permission again inside (assertEntitled). `enabled` is the server switch
+// COMBINED_BILLING_ENABLED: the screens hide the action when it is off, and the server refuses a new combined quote or confirm anyway (a recorded result is still answered).
 //   getCombineOptions   the other open tables that could be added, each with its dishes, charges, amount and why not
 //   getCombinedReview   the selected tables' review and the combined total with its fingerprint
 //   recordCombined      confirm the payment (one transaction, all tables or none)
@@ -238,7 +249,7 @@ export async function abandonCheckout(requestId: string): Promise<{ success: boo
 /** The payment dialog's button check: one cheap query, not the full list (that is read when the picker opens). */
 export async function canCombineTables(orderId: string): Promise<{ success: boolean; available?: boolean; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:combine");
     if (!access.ok) return { success: false, error: access.error };
     if (!combinedBillingEnabled()) return { success: true, available: false };
     const ids = normaliseOrderIds([orderId]);
@@ -252,7 +263,7 @@ export async function canCombineTables(orderId: string): Promise<{ success: bool
 
 export async function getCombineOptions(orderId: string): Promise<{ success: boolean; enabled?: boolean; tables?: CombinedTableView[]; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:combine");
     if (!access.ok) return { success: false, error: access.error };
     const enabled = combinedBillingEnabled();
     if (!enabled) return { success: true, enabled, tables: [] };
@@ -277,7 +288,7 @@ export type CombinedReview = {
 
 export async function getCombinedReview(orderIds: string[]): Promise<{ success: boolean; review?: CombinedReview; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:combine");
     if (!access.ok) return { success: false, error: access.error };
     // A new combined quote needs the switch (a lookup or a recorded result does not go through here).
     if (!combinedBillingEnabled()) return { success: false, error: "Paying several tables together is switched off." };
@@ -316,7 +327,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
   code?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:combine");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
     if (!dto.participants?.length) return { success: false, error: "At least one participant is required" };
@@ -329,6 +340,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
       requestId: dto.request_id,
       quoteFingerprint: dto.quote_fingerprint,
       participants,
+      entitlement: entitlementOf(access, "payment:combine"),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
@@ -341,6 +353,8 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
     return { success: true, paymentId: recorded.payments[0]?.id, groupId: recorded.group.id };
   } catch (error) {
     // An unexpected failure: log the detail here, show the owner a fixed message (never the raw error text).
+    // The permission was taken away while the request was running: nothing was paid, and the person is told why.
+    if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error recording the combined payment:", error);
     return { success: false, error: "Could not record the payment. Please check the payments list before trying again." };
   }
@@ -351,16 +365,17 @@ export async function updateCombinedPayer(
   updates: { phone_number?: string; journal_number?: string; bank_name?: string },
 ): Promise<{ success: boolean; participant?: PaymentParticipant; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:correct");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof groupId !== "string" || !updates || typeof updates !== "object") {
       return { success: false, error: "The payer details are not valid" };
     }
-    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates });
+    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates, entitlement: entitlementOf(access, "payment:correct") });
     if (!result.ok) return { success: false, error: result.error };
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: result.participant };
   } catch (error) {
+    if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error updating the combined payment:", error);
     return { success: false, error: "Could not update the payment" };
   }
@@ -381,43 +396,32 @@ export async function updatePayment(
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:correct");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
-
-    // Validate that the payment belongs to this business
-    const { data: existing, error: fetchError } = await supabase
-      .from("payments")
-      .select("id, payment_group_id")
-      .eq("id", paymentId)
-      .eq("business_id", businessId)
-      .single();
-
-    if (fetchError || !existing) {
-      return { success: false, error: "Payment not found" };
-    }
-    // A row of a combined payment is never edited alone: its payer, method and split belong to the whole payment.
-    if (existing.payment_group_id) return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
-
-    // Update payment-level metadata only
-    const { data: payment, error: updateError } = await supabase
-      .from("payments")
-      .update({
-        ...(updates.payment_mode !== undefined && {
-          payment_mode: updates.payment_mode,
-        }),
-        ...(updates.split_strategy !== undefined && {
-          split_strategy: updates.split_strategy,
-        }),
-      })
-      .eq("id", paymentId)
-      .eq("business_id", businessId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
+    // One transaction: the grant (if this person acts on one) is checked again where the row is changed, and the row is
+    // locked so two corrections cannot interleave. Another restaurant's payment is "not found", as before.
+    const payment = await withTransaction(async (db) => {
+      await assertEntitled(db, entitlementOf(access, "payment:correct"));
+      const found = await db.query<{ payment_group_id: string | null }>(
+        `SELECT payment_group_id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        [paymentId, businessId],
+      );
+      if (!found.rows[0]) return null;
+      // A row of a combined payment is never edited alone: its payer, method and split belong to the whole payment.
+      if (found.rows[0].payment_group_id) return "grouped" as const;
+      const updated = await db.query(
+        `UPDATE public.payments
+            SET payment_mode = COALESCE($3, payment_mode), split_strategy = COALESCE($4, split_strategy)
+          WHERE id = $1 AND business_id = $2
+        RETURNING *`,
+        [paymentId, businessId, updates.payment_mode ?? null, updates.split_strategy ?? null],
+      );
+      return updated.rows[0] ?? null;
+    });
+    if (payment === "grouped") return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
+    if (!payment) return { success: false, error: "Payment not found" };
 
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, payment: payment as Payment };
@@ -448,80 +452,60 @@ export async function updatePaymentParticipant(
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("payment:correct");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
+    // One transaction, the payment row locked: the grant (if this person acts on one) is checked again where the row is
+    // changed, and two corrections cannot overwrite each other's participants.
+    const outcome = await withTransaction(
+      async (db): Promise<{ error: string } | { participant: PaymentParticipant }> => {
+        await assertEntitled(db, entitlementOf(access, "payment:correct"));
+        const found = await db.query<{ participants_json: PaymentParticipant[] | null; payment_group_id: string | null }>(
+          `SELECT participants_json, payment_group_id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+          [paymentId, businessId],
+        );
+        if (!found.rows[0]) return { error: "Payment participant not found" };
+        if (found.rows[0].payment_group_id) return { error: GROUPED_PAYMENT_NOT_EDITABLE };
 
-    const { data: paymentOwner, error: ownerError } = await supabase
-      .from("payments")
-      .select("id, participants_json, payment_group_id")
-      .eq("id", paymentId)
-      .eq("business_id", businessId)
-      .single();
+        const participants = found.rows[0].participants_json ?? [];
+        const targetIndex = participants.findIndex((participant) => participant.participant_id === participantId);
+        if (targetIndex < 0) return { error: "Payment participant not found" };
 
-    if (ownerError || !paymentOwner) {
-      return { success: false, error: "Payment participant not found" };
-    }
-    if (paymentOwner.payment_group_id) return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
+        const updatedParticipants = [...participants];
+        const current = updatedParticipants[targetIndex];
+        const nextParticipant: PaymentParticipant = {
+          ...current,
+          ...(updates.phone_number !== undefined ? { phone_number: updates.phone_number.trim() } : {}),
+          ...(updates.bank_name !== undefined
+            ? {
+                bank_name: updates.bank_name as PaymentParticipant["bank_name"],
+                ...(updates.bank_name === "Cash" ? { journal_number: null } : {}),
+              }
+            : {}),
+          ...(updates.journal_number !== undefined ? { journal_number: updates.journal_number || null } : {}),
+        };
 
-    const participants = (paymentOwner.participants_json ??
-      []) as PaymentParticipant[];
-    const targetIndex = participants.findIndex(
-      (participant) => participant.participant_id === participantId,
+        if (nextParticipant.bank_name !== "Cash" && !nextParticipant.phone_number?.trim()) {
+          return { error: "Phone number is required for non-cash payments" };
+        }
+        if (nextParticipant.bank_name !== "Cash" && !nextParticipant.journal_number?.trim()) {
+          return { error: "Journal number is required for non-cash payment methods" };
+        }
+
+        updatedParticipants[targetIndex] = nextParticipant;
+        const headerSummary = inferHeaderFromParticipants(updatedParticipants);
+        await db.query(
+          `UPDATE public.payments
+              SET participants_json = $3::jsonb, phone_number = $4, journal_number = $5, bank_name = $6
+            WHERE id = $1 AND business_id = $2`,
+          [paymentId, businessId, JSON.stringify(updatedParticipants), headerSummary.phone_number, headerSummary.journal_number, headerSummary.bank_name],
+        );
+        return { participant: nextParticipant };
+      },
     );
-    if (targetIndex < 0) {
-      return { success: false, error: "Payment participant not found" };
-    }
-
-    const updatedParticipants = [...participants];
-    const current = updatedParticipants[targetIndex];
-    const nextParticipant: PaymentParticipant = {
-      ...current,
-      ...(updates.phone_number !== undefined
-        ? { phone_number: updates.phone_number.trim() }
-        : {}),
-      ...(updates.bank_name !== undefined
-        ? {
-            bank_name: updates.bank_name as PaymentParticipant["bank_name"],
-            ...(updates.bank_name === "Cash" ? { journal_number: null } : {}),
-          }
-        : {}),
-      ...(updates.journal_number !== undefined
-        ? { journal_number: updates.journal_number || null }
-        : {}),
-    };
-
-    if (nextParticipant.bank_name !== "Cash" && !nextParticipant.phone_number?.trim()) {
-      return { success: false, error: "Phone number is required for non-cash payments" };
-    }
-    if (
-      nextParticipant.bank_name !== "Cash" &&
-      !nextParticipant.journal_number?.trim()
-    ) {
-      return {
-        success: false,
-        error: "Journal number is required for non-cash payment methods",
-      };
-    }
-
-    updatedParticipants[targetIndex] = nextParticipant;
-
-    const headerSummary = inferHeaderFromParticipants(updatedParticipants);
-
-    const { error: updateError } = await supabase
-      .from("payments")
-      .update({
-        participants_json: updatedParticipants,
-        phone_number: headerSummary.phone_number,
-        journal_number: headerSummary.journal_number,
-        bank_name: headerSummary.bank_name,
-      })
-      .eq("id", paymentId)
-      .eq("business_id", businessId);
-
-    if (updateError) throw updateError;
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const nextParticipant = outcome.participant;
 
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: nextParticipant };
@@ -564,8 +548,8 @@ export async function getPaymentHistory(
   error?: string;
 }> {
   try {
-    // Who wrote a bill off, and why, is the owner's record: the page is owner-only, and so is this read.
-    const access = await requireRole(OWNER_ONLY);
+    // Who wrote a bill off, and why, is the management's record (payment:history): the page is not for waiters, and neither is this read.
+    const access = await requirePermission("payment:history");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
     const { page = 1, pageSize = 10, search, bank, date, type = "all", sortDir = "desc" } = options;
@@ -638,7 +622,7 @@ function normalizePayment(payment: Payment & Record<string, unknown>): Payment {
 }
 
 // ---------------------------------------------------------------------------
-// Get receipt data for a payment (owner/waiter business-scoped)
+// Get receipt data for a payment (owner, admin and waiter, business-scoped)
 // ---------------------------------------------------------------------------
 export async function getReceiptData(paymentId: string): Promise<{
   success: boolean;
@@ -646,27 +630,11 @@ export async function getReceiptData(paymentId: string): Promise<{
   error?: string;
 }> {
   try {
+    // Bills are for the owner, an admin and a waiter (receipt:view); kitchen and bar handle preparation only.
+    const access = await requirePermission("receipt:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
     const supabase = await createSupabaseServerClient();
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    if (!user) return { success: false, error: "Not authenticated" };
-
-    // Kitchen staff handle preparation only — bills are for owners/waiters.
-    const { data: currentProfile } = await supabase
-      .from("user_profiles")
-      .select("role")
-      .eq("id", user.id)
-      .single();
-    if (
-      currentProfile?.role !== "restaurant-owner" &&
-      currentProfile?.role !== "waiter"
-    ) {
-      return { success: false, error: "Not authorized" };
-    }
-
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
 
     const { data: payment, error: paymentError } = await supabase
       .from("payments")

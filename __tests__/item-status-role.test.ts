@@ -113,7 +113,7 @@ describe("updateItemStatus roles", () => {
     state.role = null;
     expect(await run("preparing")).toEqual({
       success: false,
-      error: "Unable to resolve user role",
+      error: "You do not have permission to do this",
     });
     expect(state.updates).toHaveLength(0);
   });
@@ -127,6 +127,20 @@ describe("updateItemStatus roles", () => {
   it("lets the owner set any status", async () => {
     expect((await run("served")).success).toBe(true);
     expect(state.updates).toHaveLength(1);
+  });
+
+  it("lets a restaurant admin set any status, like the owner", async () => {
+    state.role = "restaurant-admin";
+    expect((await run("served")).success).toBe(true);
+    expect((await run("preparing")).success).toBe(true);
+    expect(state.updates).toHaveLength(2);
+  });
+
+  it("refuses a role the service does not know, even if it got past the guard", async () => {
+    const { checkStatusChange } = await import("@/lib/orders/service");
+    expect(checkStatusChange("root" as never, "pending", "served")).toBe("You cannot change item statuses");
+    expect(checkStatusChange("restaurant-admin", "pending", "served")).toBeNull();
+    expect(checkStatusChange("restaurant-owner", "pending", "served")).toBeNull();
   });
 
   it("lets the kitchen set preparing and ready but not served", async () => {

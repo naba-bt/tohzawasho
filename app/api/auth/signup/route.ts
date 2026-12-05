@@ -1,5 +1,6 @@
 // app/api/auth/signup/route.ts
 import { signupRestaurantOwner } from "@/lib/auth/helpers";
+import { mayUsePassword } from "@/lib/auth/password-policy";
 import {
   generateUniqueFileName,
   uploadFileWithServiceRole,
@@ -10,6 +11,10 @@ import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
   try {
+    // Owners sign up with Google once their password sign-in is switched off: refuse before anything is uploaded.
+    if (!mayUsePassword("restaurant-owner")) {
+      return NextResponse.json({ success: false, error: "Sign up with Google instead of a password." }, { status: 403 });
+    }
     const formData = await request.formData();
 
     const businessName = formData.get("businessName") as string;

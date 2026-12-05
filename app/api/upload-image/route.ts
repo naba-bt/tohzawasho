@@ -1,13 +1,13 @@
 // app/api/upload-image/route.ts
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { FORBIDDEN_MESSAGE, OWNER_ONLY, requirePermission, requireRole } from "@/lib/auth/roles";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
   try {
-    // Get authenticated user. Uploading logos, covers and menu photos is the owner's job: a kitchen,
-    // waiter or unknown role gets 403. (No business is needed yet: the first business setup uploads
-    // before one exists.)
+    // Get authenticated user. Menu photos are for whoever may edit the menu (the owner, a restaurant admin, a waiter
+    // the owner has allowed); logos and covers stay the owner's. A kitchen, a waiter without that permission or an
+    // unknown role gets 403. (No business is needed yet for the owner: the first business setup uploads before one exists.)
     const supabase = await createSupabaseServerClient();
     const {
       data: { user },
@@ -17,7 +17,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const access = await requireRole(OWNER_ONLY, { needBusiness: false });
+    const menuAccess = await requirePermission("menu:edit");
+    const access = menuAccess.ok ? menuAccess : await requireRole(OWNER_ONLY, { needBusiness: false });
     if (!access.ok) {
       return NextResponse.json({ error: access.error }, { status: 403 });
     }
@@ -55,6 +56,9 @@ export async function POST(request: NextRequest) {
           },
           { status: 400 },
         );
+      }
+      if (access.role !== "restaurant-owner" && folder !== "menu-items") {
+        return NextResponse.json({ error: FORBIDDEN_MESSAGE }, { status: 403 });
       }
 
       // Convert base64 to buffer
@@ -117,6 +121,9 @@ export async function POST(request: NextRequest) {
           },
           { status: 400 },
         );
+      }
+      if (access.role !== "restaurant-owner" && folder !== "menu-items") {
+        return NextResponse.json({ error: FORBIDDEN_MESSAGE }, { status: 403 });
       }
 
       // Convert file to buffer

@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Banknote, ChevronDown, Plus, Receipt, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
-import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
+import { useCan } from "@/components/AuthProvider";
+import { Order, OrderRole, ItemStatus, isManagerRole, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
 import { serveReadyDishes } from "./serveReady";
@@ -100,7 +101,11 @@ export default function OrderSummary({
   // Each charge rounded half-up to 2 decimals, then added: the same figure as the stored total and the receipt.
   const { gst: gstAmount, service_charge: serviceChargeAmount, total } = chargesFor(subtotal, gstRate, serviceChargeRate);
 
-  const isOwner = role === "restaurant-owner";
+  const isOwner = isManagerRole(role); // the owner or a restaurant admin
+  // Money and closing a bill are separate permissions: the owner and a restaurant admin hold both, a waiter only what the
+  // owner has granted (the server checks each action again).
+  const canTakePayment = useCan("payment:record");
+  const canWriteOff = useCan("session:write-off");
   const allServed = order.items.every((i) => i.status === "served");
   // portions, like the pills in the card header
   const unservedCount = order.items.filter((i) => i.status !== "served").reduce((n, i) => n + i.quantity, 0);
@@ -256,8 +261,8 @@ export default function OrderSummary({
               />
             </div>
 
-            {/* Price: owner only. Under the name on a phone, between the name and the status from 640px. */}
-            {isOwner && (
+            {/* Price: whoever takes payment. Under the name on a phone, between the name and the status from 640px. */}
+            {canTakePayment && (
               <span className="col-start-1 row-start-2 text-xs text-muted-foreground tabular-nums sm:col-start-2 sm:row-start-1 sm:text-right sm:text-sm">
                 Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
@@ -311,9 +316,9 @@ export default function OrderSummary({
           and what still holds Paid back said small under "Total". Low, so the dishes above keep the room. */}
       {headerOwnsStep && (isOwner || role === "waiter") && (
         <>
-          {isOwner && showTotals && <div className="mb-3">{breakdown}</div>}
+          {canTakePayment && showTotals && <div className="mb-3">{breakdown}</div>}
           <div className="flex items-center gap-2">
-            {isOwner ? (
+            {canTakePayment ? (
               <button
                 type="button"
                 aria-expanded={showTotals}
@@ -343,7 +348,7 @@ export default function OrderSummary({
               <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
               Add dishes
             </Button>
-            {isOwner && (
+            {canTakePayment && (
               <Button
                 className="h-11 px-5 md:h-10"
                 onClick={() => setShowPayConfirm(true)}
@@ -357,8 +362,8 @@ export default function OrderSummary({
           </div>
         </>
       )}
-      {/* Totals — owner only: one line, the breakdown opens on a tap */}
-      {isOwner && !headerOwnsStep && (
+      {/* Totals — whoever takes payment: one line, the breakdown opens on a tap */}
+      {canTakePayment && !headerOwnsStep && (
         <div className={cn("mb-4", !headerOwnsStep && "border-t border-dashed pt-2")}>
           <button
             type="button"
@@ -389,7 +394,7 @@ export default function OrderSummary({
               Add dishes
             </Button>
 
-            {isOwner && (
+            {canTakePayment && (
               <Button
                 className="flex-1"
                 onClick={() => setShowPayConfirm(true)}
@@ -401,7 +406,7 @@ export default function OrderSummary({
               </Button>
             )}
           </div>
-          {isOwner && !allServed && (
+          {canTakePayment && !allServed && (
             <p
               id={`paid-reason-${order.id}`}
               className="mt-2 flex items-center justify-center gap-1.5 text-sm text-muted-foreground"
@@ -413,7 +418,7 @@ export default function OrderSummary({
           {/* The less common actions, as real buttons in one row under Edit and Paid: smaller and quieter than those
               two, so the eye goes to Paid first, but plainly things to tap. Write off is the one in red. */}
           {/* In the pop-up these live in its header's ⋯ menu instead (TableGridView), so only Edit and Paid are here. */}
-          {!headerOwnsStep && (onNewGroup || isOwner) && (
+          {!headerOwnsStep && (onNewGroup || canWriteOff) && (
             <div className="mt-4 flex gap-2.5 border-t border-dashed pt-4 [&>*]:flex-1">
               {onNewGroup && (
                 <Button type="button" variant="outline" className="h-11 gap-1.5 px-3 text-sm md:h-10" onClick={onNewGroup}>
@@ -422,7 +427,7 @@ export default function OrderSummary({
                 </Button>
               )}
               {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
-              {isOwner && (
+              {canWriteOff && (
                 <Button
                   ref={writeOffButton}
                   type="button"

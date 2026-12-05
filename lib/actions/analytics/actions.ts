@@ -2,7 +2,7 @@
 // lib/actions/analytics/actions.ts
 
 import { unstable_cache } from "next/cache";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import {
   AnalyticsTimeRange,
@@ -36,14 +36,22 @@ import { salesByKind } from "@/lib/analytics/dish-sales";
 // ---------------------------------------------------------------------------
 
 /**
- * The restaurant whose figures this request may read: the signed-in owner's, and nobody else's. Revenue, best sellers and
- * the rest are for the owner; a waiter, kitchen or bar login, a super admin and an unknown role are refused. The role and
- * the business are read fresh on every call (once per request), never from a cache, and this runs before any cached
- * figures are read: the caches below are keyed by business, so a person who may not see the numbers never reaches them.
+ * Who may read analytics: `analytics:view` (lib/auth/permissions.ts), which today is the owner and,
+ * once they exist, a restaurant admin. Waiter, kitchen and bar are refused: this is revenue.
+ *
+ * Every public function below calls this BEFORE it reads or builds a cache entry. The cached results
+ * are keyed by business, not by user, so the check has to happen on every request; and the check
+ * itself is not cached across requests, so a removed or changed employee loses access immediately
+ * (it used to resolve the business through a one-hour cache). Per-request memoisation comes from
+ * getCurrentUserContext.
  */
-async function ownerBusinessId(): Promise<{ ok: true; businessId: string } | { ok: false; error: string }> {
-  const access = await requireRole(OWNER_ONLY);
-  return access.ok ? { ok: true, businessId: access.businessId } : { ok: false, error: access.error };
+async function requireAnalyticsAccess(): Promise<
+  { ok: true; businessId: string } | { ok: false; error: string }
+> {
+  const access = await requirePermission("analytics:view");
+  if (!access.ok) return { ok: false, error: access.error };
+  if (!access.businessId) return { ok: false, error: "Business not found" };
+  return { ok: true, businessId: access.businessId };
 }
 
 /** Parse time range to get current period dates (for menu items analytics) */
@@ -142,7 +150,7 @@ export async function getRevenueAnalytics(
   error?: string;
 }> {
   try {
-    const access = await ownerBusinessId();
+    const access = await requireAnalyticsAccess();
     if (!access.ok) return { success: false, error: access.error };
     const { businessId } = access;
 
@@ -328,7 +336,7 @@ export async function getMenuItemAnalytics(
   error?: string;
 }> {
   try {
-    const access = await ownerBusinessId();
+    const access = await requireAnalyticsAccess();
     if (!access.ok) return { success: false, error: access.error };
     const { businessId } = access;
 
@@ -391,7 +399,7 @@ export async function getPeakHoursAnalytics(
   error?: string;
 }> {
   try {
-    const access = await ownerBusinessId();
+    const access = await requireAnalyticsAccess();
     if (!access.ok) return { success: false, error: access.error };
     const { businessId } = access;
 
@@ -452,7 +460,7 @@ export async function getItemCombinations(
   error?: string;
 }> {
   try {
-    const access = await ownerBusinessId();
+    const access = await requireAnalyticsAccess();
     if (!access.ok) return { success: false, error: access.error };
     const { businessId } = access;
 

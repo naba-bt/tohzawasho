@@ -2,7 +2,10 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3 } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users, KeyRound, History } from "lucide-react";
+
+import { useAuthProfile } from "@/components/AuthProvider";
+import { can } from "@/lib/auth/permissions";
 
 import { SuperAdminNavMain } from "./super-admin-nav-main";
 import {
@@ -38,12 +41,46 @@ const data = {
       url: "/super-admin-dashboard/restaurants",
       icon: Building2,
     },
+    {
+      title: "Permissions",
+      url: "/super-admin-dashboard/permissions",
+      icon: ShieldCheck,
+      // Only for whoever holds the permission that opens the page (the super admin).
+      needs: "platform:permissions.delegate" as const,
+    },
+    {
+      title: "Platform admins",
+      url: "/super-admin-dashboard/platform-admins",
+      icon: Users,
+      // Only for whoever may invite and remove them (the super admin).
+      needs: "platform-admin:manage" as const,
+    },
+    {
+      title: "Account history",
+      url: "/super-admin-dashboard/account-history",
+      icon: History,
+      // Who changed which account, across every restaurant (the super admin).
+      needs: "platform:account-audit.view" as const,
+    },
+    {
+      title: "Sign-in methods",
+      url: "/super-admin-dashboard/sign-in-methods",
+      icon: KeyRound,
+      needs: "platform:signin-rollout.view" as const,
+    },
+    {
+      title: "Account",
+      url: "/super-admin-dashboard/account",
+      icon: UserCog,
+    },
   ],
 };
 
 export function SuperAdminSidebar({
   ...props
 }: React.ComponentProps<typeof Sidebar>) {
+  const { profile } = useAuthProfile();
+  const items = data.navMain.filter((item) => !("needs" in item && item.needs) || can(profile?.role, item.needs));
   return (
     <Sidebar className="bg-background" collapsible="icon" {...props}>
       <SidebarHeader>
@@ -62,7 +99,7 @@ export function SuperAdminSidebar({
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SuperAdminNavMain items={data.navMain} />
+        <SuperAdminNavMain items={items} />
       </SidebarContent>
       <SidebarFooter>
         <SuperAdminNavUser user={data.user} />

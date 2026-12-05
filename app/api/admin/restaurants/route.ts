@@ -1,44 +1,16 @@
-import {
-  createSupabaseServerClient,
-  supabaseAdmin,
-} from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/server";
+import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { NextRequest, NextResponse } from "next/server";
 
 // Get all restaurants for super admin
 export async function GET() {
   try {
-    const supabase = await createSupabaseServerClient();
+    const access = await requirePermissionForRoute("restaurant:list");
+    if (!access.ok) return access.response;
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // Check if user is a super-admin
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("role, status")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      !profile ||
-      profile.role !== "super-admin" ||
-      profile.status !== "approved"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
-      );
-    }
-
-    // Fetch all restaurant owners that have completed business setup
+    // Fetch every restaurant owner. One that is approved but has not finished business setup yet is still listed,
+    // marked `setupComplete: false`, so the platform can see them. A pending owner is on the Pending Registrations
+    // page (and a rejected one is deleted), so one without a business is listed here only once approved.
     const { data: profiles, error: restaurantsError } = await supabaseAdmin
       .from("user_profiles")
       .select("id, business_name, phone_number, status, created_at")
@@ -74,7 +46,7 @@ export async function GET() {
 
     const businessByUser = new Map((businessRows ?? []).map((b) => [b.user_id, b]));
     const restaurants = (profiles ?? [])
-      .filter((p) => businessByUser.has(p.id))
+      .filter((p) => businessByUser.has(p.id) || p.status === "approved")
       .map((p) => ({ ...p, business_information: [businessByUser.get(p.id)] }));
 
     // Get user emails from auth.users table
@@ -94,12 +66,14 @@ export async function GET() {
     // Transform the data to match the frontend interface
     const transformedRestaurants =
       restaurants?.map((restaurant) => {
-        const businessInfo = restaurant.business_information[0]; // Should be only one
+        const businessInfo = restaurant.business_information[0]; // Should be only one; none before setup
 
         return {
           id: restaurant.id,
           // The business, which is what the platform's per-restaurant features are keyed by.
           businessId: businessInfo?.id ?? null,
+          // false: approved, but the owner has not signed in and set up the restaurant yet.
+          setupComplete: !!businessInfo,
           customerOrdering: businessInfo?.id
             ? orderingByBusiness.get(businessInfo.id) === true
             : false,
@@ -128,6 +102,7 @@ export async function GET() {
         .length,
       suspended: transformedRestaurants.filter((r) => r.status === "suspended")
         .length,
+      setupPending: transformedRestaurants.filter((r) => !r.setupComplete).length,
     };
 
     return NextResponse.json({
@@ -155,36 +130,8 @@ export async function GET() {
 // Update restaurant status
 export async function PATCH(request: NextRequest) {
   try {
-    const supabase = await createSupabaseServerClient();
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
-      );
-    }
-
-    // Check if user is a super-admin
-    const { data: profile } = await supabaseAdmin
-      .from("user_profiles")
-      .select("role, status")
-      .eq("id", user.id)
-      .single();
-
-    if (
-      !profile ||
-      profile.role !== "super-admin" ||
-      profile.status !== "approved"
-    ) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
-      );
-    }
+    const access = await requirePermissionForRoute("restaurant:suspend");
+    if (!access.ok) return access.response;
 
     const { restaurantId, newStatus } = await request.json();
 

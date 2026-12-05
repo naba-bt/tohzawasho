@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Revenue, best sellers, peak hours and combinations are for the restaurant owner. A waiter, kitchen or bar login (the
+// Revenue, best sellers, peak hours and combinations are for the restaurant owner (and restaurant admin). A waiter, kitchen or bar login (the
 // proxy keeps them off the dashboard page, but not off /api/), a super admin, an unknown role, a missing role and a
 // signed-out caller are all refused, and a refused call must reach neither the database nor the cached figures, so a
 // number stored while someone still had access is never handed to them afterwards.
@@ -95,7 +95,10 @@ beforeEach(() => {
 const refused = ["waiter", "kitchen", "bar", "super-admin", "platform-admin", "some-future-role", "", null];
 
 describe.each(actions)("%s", (_name, call) => {
-  it("answers the owner of the restaurant from the cache", async () => {
+  // analytics:view is held by the owner and the restaurant admin by default; a waiter only when the owner delegates it
+  // (not enabled in this test), so by default a waiter is refused below.
+  it.each(["restaurant-owner", "restaurant-admin"])("answers the %s of the restaurant from the cache", async (role) => {
+    state.role = role;
     const result = await call();
     expect(result.success).toBe(true);
     expect(state.cacheReads).toBe(1);

@@ -4,6 +4,8 @@ import bcrypt from "bcryptjs";
 import { createHash, randomBytes } from "crypto";
 import { cookies } from "next/headers";
 import { query, queryOne } from "@/lib/db";
+import type { Role } from "@/lib/auth/permissions";
+import { mayUsePassword } from "@/lib/auth/password-policy";
 
 export const SESSION_COOKIE = "tzs_session";
 const SESSION_DAYS = 7;
@@ -24,19 +26,72 @@ export const hashPassword = (password: string) => bcrypt.hash(password, 10);
 export const verifyPassword = (password: string, hash: string) =>
   bcrypt.compare(password, hash);
 
-/** Check email + password. Returns the user, or null for any failure. */
-export async function authenticate(
-  email: string,
-  password: string,
-): Promise<SessionUser | null> {
-  const row = await queryOne<{ id: string; email: string; password_hash: string }>(
-    "SELECT id, email, password_hash FROM users WHERE email = $1",
+export type PasswordResult = { ok: true; user: SessionUser } | { ok: false; reason: "invalid" | "password_off" };
+
+/**
+ * Check email + password, and say why when it fails. Every password check in the app ends here (the login route,
+ * "type your password again", the compatibility sign-in), so the rules below hold for all of them:
+ *   - an account with no password (Google only: password_hash is NULL) never passes, not even with the dummy hash's own
+ *     password. The comparison for it still runs against a throwaway hash, so it costs what any failure costs;
+ *   - a role that PASSWORD_LOGIN_ROLES has switched off never passes, even with the right password. the reason
+ *     is "password_off" for the caller's own records, but the login route must answer it like any wrong password: only
+ *     someone who knew the password could see a different answer, which is exactly what a credential-stuffing list wants.
+ */
+export async function checkPassword(email: string, password: string): Promise<PasswordResult> {
+  const row = await queryOne<{ id: string; email: string; password_hash: string | null; role: string | null }>(
+    `SELECT u.id, u.email, u.password_hash, p.role
+       FROM users u LEFT JOIN user_profiles p ON p.id = u.id
+      WHERE u.email = $1`,
     [email.toLowerCase().trim()],
   );
-  // Compare against a real hash when the user is missing so both paths cost the same.
   const hash = row?.password_hash ?? DUMMY_PASSWORD_HASH;
-  const ok = await verifyPassword(password, hash);
-  return row && ok ? { id: row.id, email: row.email } : null;
+  const matches = await verifyPassword(password, hash);
+  if (!row || row.password_hash === null || !matches) return { ok: false, reason: "invalid" };
+  if (!mayUsePassword(row.role)) return { ok: false, reason: "password_off" };
+  return { ok: true, user: { id: row.id, email: row.email } };
+}
+
+/** Check email + password. Returns the user, or null for any failure. */
+export async function authenticate(email: string, password: string): Promise<SessionUser | null> {
+  const result = await checkPassword(email, password);
+  return result.ok ? result.user : null;
+}
+
+/** True when the account has a password (false: it signs in with Google only, or the account does not exist). */
+export async function hasPassword(userId: string): Promise<boolean> {
+  const row = await queryOne<{ has: boolean }>("SELECT password_hash IS NOT NULL AS has FROM users WHERE id = $1", [userId]);
+  return row?.has === true;
+}
+
+/** The stored hash of the session cookie this request carries, or null. */
+export async function currentSessionHash(): Promise<string | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  return token ? hashToken(token) : null;
+}
+
+/** How long a "confirm with Google" counts for a sensitive action. */
+export const REAUTH_MINUTES = 10;
+
+/** Records that the person just confirmed with Google in THIS session (and only for this user). */
+export async function markSessionConfirmed(userId: string): Promise<boolean> {
+  const hash = await currentSessionHash();
+  if (!hash) return false;
+  const rows = await query<{ id: string }>(
+    "UPDATE sessions SET reauthed_at = now() WHERE token_hash = $1 AND user_id = $2 AND expires_at > now() RETURNING id",
+    [hash, userId],
+  );
+  return rows.length === 1;
+}
+
+/** Did this session confirm with Google in the last few minutes? */
+export async function sessionRecentlyConfirmed(userId: string): Promise<boolean> {
+  const hash = await currentSessionHash();
+  if (!hash) return false;
+  const row = await queryOne<{ ok: boolean }>(
+    `SELECT (reauthed_at > now() - make_interval(mins => $3)) AS ok FROM sessions WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`,
+    [hash, userId, REAUTH_MINUTES],
+  );
+  return row?.ok === true;
 }
 
 /** Create a session row and set the cookie. Call from a route handler or server action. */
@@ -82,7 +137,7 @@ export function getUserByToken(token: string): Promise<SessionUser | null> {
 }
 
 export interface SessionContext extends SessionUser {
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role: Role;
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;

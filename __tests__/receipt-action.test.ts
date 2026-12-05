@@ -30,6 +30,16 @@ vi.mock("next/cache", () => ({
 vi.mock("@/lib/realtime/eventBus", () => ({ notifyAnalyticsUpdate: vi.fn() }));
 vi.mock("@/lib/auth/business", () => ({
   getCurrentUserBusinessId: vi.fn(async () => state.businessId),
+  // Who is signed in, with the role their profile row says (none when there is no row), as the real lookup resolves it.
+  getCurrentUserContext: vi.fn(async () =>
+    state.user
+      ? {
+          userId: state.user.id,
+          role: ((state.tables.user_profiles ?? []).find((p) => p.id === state.user!.id)?.role as string | undefined) ?? null,
+          businessId: state.businessId,
+        }
+      : null,
+  ),
 }));
 vi.mock("@/lib/supabase/server", () => {
   const makeClient = () => ({
@@ -74,6 +84,8 @@ function seed(overrides: { orderSubtotal?: number; paidTotal?: number; items?: o
     user_profiles: [
       { id: "owner-1", role: "restaurant-owner", business_name: "The Mellow Mug", phone_number: "17858503" },
       { id: "waiter-1", role: "waiter" },
+      { id: "radmin-1", role: "restaurant-admin" },
+      { id: "bar-1", role: "bar" },
       { id: "kitchen-1", role: "kitchen" },
       { id: "admin-1", role: "super-admin" },
     ],
@@ -128,35 +140,36 @@ describe("getReceiptData: who may read a bill", () => {
   it("rejects a visitor who is not signed in", async () => {
     signIn(null, null);
     const result = await getReceiptData(PAYMENT_ID);
-    expect(result).toEqual({ success: false, error: "Not authenticated" });
+    expect(result).toEqual({ success: false, error: "User not authenticated" });
     expect(state.queries).toHaveLength(0);
   });
 
   it.each([
     ["kitchen", "kitchen-1"],
+    ["bar", "bar-1"],
     ["super-admin", "admin-1"],
   ])("rejects the %s role before touching any payment data", async (_role, userId) => {
     signIn(userId, BUSINESS_A);
     const result = await getReceiptData(PAYMENT_ID);
-    expect(result).toEqual({ success: false, error: "Not authorized" });
-    expect(state.queries.map((q) => q.table)).toEqual(["user_profiles"]);
+    expect(result).toEqual({ success: false, error: "You do not have permission to do this" });
+    expect(state.queries).toHaveLength(0); // refused before any payment data is read
   });
 
   it("rejects a user with no profile row", async () => {
     signIn("ghost", BUSINESS_A);
     const result = await getReceiptData(PAYMENT_ID);
-    expect(result).toEqual({ success: false, error: "Not authorized" });
+    expect(result).toEqual({ success: false, error: "You do not have permission to do this" });
   });
 
   it("rejects an owner or waiter who has no business", async () => {
     signIn("waiter-1", null);
     const result = await getReceiptData(PAYMENT_ID);
     expect(result).toEqual({ success: false, error: "Business not found" });
-    expect(state.queries.map((q) => q.table)).toEqual(["user_profiles"]);
+    expect(state.queries).toHaveLength(0);
   });
 
-  it("allows the owner and a waiter of the business", async () => {
-    for (const userId of ["owner-1", "waiter-1"]) {
+  it("allows the owner, a restaurant admin and a waiter of the business", async () => {
+    for (const userId of ["owner-1", "radmin-1", "waiter-1"]) {
       signIn(userId, BUSINESS_A);
       const result = await getReceiptData(PAYMENT_ID);
       expect(result.success).toBe(true);

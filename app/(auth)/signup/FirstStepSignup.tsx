@@ -1,3 +1,4 @@
+import { GoogleSignupLink } from "@/components/auth/GoogleSignupLink";
 import { useState } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
@@ -169,6 +170,7 @@ export default function FirstStepSignup({
             >
               Next
             </Button>
+            <GoogleSignupLink />
             <p className="text-center text-sm lg:text-sm mt-6 lg:mt-8 mb-4 lg:mb-6 text-text">
               Already have an account?{" "}
               <Link

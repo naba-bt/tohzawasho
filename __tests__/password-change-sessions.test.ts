@@ -19,7 +19,10 @@ vi.mock("@/lib/auth/session", () => ({
   createSession: vi.fn(),
 }));
 vi.mock("@/lib/db", () => ({
-  pool: { query: vi.fn(async () => ({ rows: state.updateRows })) },
+  pool: {
+    // the role lookup that decides whether a password may be set at all, then the update itself
+    query: vi.fn(async (sql: string) => ({ rows: /SELECT role FROM user_profiles/.test(sql) ? [{ role: "waiter" }] : state.updateRows })),
+  },
 }));
 
 import { createDbClient } from "@/lib/db/pgrest";

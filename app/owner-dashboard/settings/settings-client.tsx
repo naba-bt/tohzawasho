@@ -13,6 +13,7 @@ import {
   updateTaxSettings,
   type TaxSettings,
 } from "@/lib/actions/settings/actions";
+import RoleGrantsPanel from "@/components/permissions/RoleGrantsPanel";
 import PaymentQrCard from "./payment-qr-card";
 import SeparateBarCard from "./separate-bar-card";
 import CustomerOrderingCard from "./customer-ordering-card";
@@ -89,12 +90,18 @@ function RateField({
 export default function SettingsClient({
   initialSettings,
   initialPaymentQr,
+  canEditBilling = true,
+  canDelegate = false,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialSettings: TaxSettings | null;
   initialPaymentQr: PaymentQrSettings | null;
+  /** Tax rates and the payment QR are the owner's alone (finance-settings:manage); an admin does not see that section. */
+  canEditBilling?: boolean;
+  /** The owner may choose which extra permissions the roles below them hold (shown only while that is turned on). */
+  canDelegate?: boolean;
 }) {
-  const [isLoading, setIsLoading] = useState(initialSettings === null);
+  const [isLoading, setIsLoading] = useState(initialSettings === null && canEditBilling);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -131,7 +138,7 @@ export default function SettingsClient({
   }, [reset]);
 
   // The server already supplied the rates, so only fetch when it did not.
-  const hasInitialData = useRef(initialSettings !== null);
+  const hasInitialData = useRef(initialSettings !== null || !canEditBilling);
   useEffect(() => {
     if (hasInitialData.current) {
       hasInitialData.current = false;
@@ -176,6 +183,7 @@ export default function SettingsClient({
       <PageHeader title="Settings" description="How your restaurant charges, serves and takes orders." />
 
       <div className="mt-6 space-y-10">
+        {canEditBilling && (
         <SettingsGroup label="Billing" index={1}>
           <SettingsSection
             icon={Percent}
@@ -212,15 +220,22 @@ export default function SettingsClient({
 
           <PaymentQrCard initial={initialPaymentQr} />
         </SettingsGroup>
+        )}
 
-        <SettingsGroup label="Kitchen" index={2}>
+        <SettingsGroup label="Kitchen" index={canEditBilling ? 2 : 1}>
           <SeparateBarCard />
         </SettingsGroup>
 
-        <SettingsGroup label="Ordering" index={3}>
+        <SettingsGroup label="Ordering" index={canEditBilling ? 3 : 2}>
           <CustomerOrderingCard />
           <WaiterCallCard />
         </SettingsGroup>
+
+        {canDelegate && (
+          <SettingsGroup label="Team" index={canEditBilling ? 4 : 3}>
+            <RoleGrantsPanel scope="restaurant" />
+          </SettingsGroup>
+        )}
       </div>
     </div>
   );

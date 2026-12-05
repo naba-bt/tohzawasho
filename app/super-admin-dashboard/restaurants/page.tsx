@@ -33,6 +33,7 @@ import { RestaurantsLoading } from "@/components/ui/dashboard-loading";
 import { RestaurantsError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { setRestaurantCustomerOrdering } from "@/lib/actions/admin/actions";
+import { useCan } from "@/components/AuthProvider";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -55,11 +56,15 @@ interface Restaurant {
   coverPhoto?: string | null;
   /** The restaurant's business id (what the per-restaurant features are keyed by); null before setup. */
   businessId: string | null;
+  /** False for an approved owner who has not finished setting up the restaurant yet (no business information). */
+  setupComplete?: boolean;
   /** Whether guests can order from their phones at this restaurant. Only a super admin changes this. */
   customerOrdering: boolean;
 }
 
 export default function RestaurantsPage() {
+  // The status menu is for whoever may suspend: the super admin, or a platform admin the super admin has allowed.
+  const canSuspend = useCan("restaurant:suspend");
   const [searchTerm, setSearchTerm] = useState("");
   const [filterStatus, setFilterStatus] = useState<string>("all");
   const [filterType, setFilterType] = useState<string>("all");
@@ -215,7 +220,8 @@ export default function RestaurantsPage() {
         restaurant.location.toLowerCase().includes(searchTerm.toLowerCase());
 
       const matchesStatus =
-        filterStatus === "all" || restaurant.status === filterStatus;
+        filterStatus === "all" ||
+        (filterStatus === "setup" ? restaurant.setupComplete === false : restaurant.status === filterStatus);
       const matchesType =
         filterType === "all" ||
         restaurant.businessType.toLowerCase() === filterType.toLowerCase();
@@ -348,6 +354,7 @@ export default function RestaurantsPage() {
                 <SelectItem value="active">Active</SelectItem>
                 <SelectItem value="inactive">Inactive</SelectItem>
                 <SelectItem value="suspended">Suspended</SelectItem>
+                <SelectItem value="setup">Setup not finished</SelectItem>
               </SelectContent>
             </Select>
 
@@ -405,7 +412,7 @@ export default function RestaurantsPage() {
                       <div className="flex items-center gap-4 text-sm text-muted-foreground">
                         <div className="flex items-center gap-1">
                           <MapPin className="h-3 w-3" />
-                          {restaurant.location}
+                          {restaurant.setupComplete === false ? "Not set up yet" : restaurant.location}
                         </div>
                       </div>
 
@@ -415,25 +422,33 @@ export default function RestaurantsPage() {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <Badge
-                          variant="secondary"
-                          className="flex items-center gap-1"
-                        >
-                          {getBusinessTypeIcon(restaurant.businessType)}
-                          {restaurant.businessType}
-                        </Badge>
+                        {restaurant.setupComplete === false ? (
+                          <Badge className="bg-amber-100 text-amber-800">
+                            Setup not finished
+                          </Badge>
+                        ) : (
+                          <Badge
+                            variant="secondary"
+                            className="flex items-center gap-1"
+                          >
+                            {getBusinessTypeIcon(restaurant.businessType)}
+                            {restaurant.businessType}
+                          </Badge>
+                        )}
                         <Badge className={getStatusColor(restaurant.status)}>
                           {restaurant.status}
                         </Badge>
-                        <Badge
-                          className={
-                            restaurant.customerOrdering
-                              ? "bg-blue-100 text-blue-800"
-                              : "bg-gray-100 text-gray-600"
-                          }
-                        >
-                          Ordering {restaurant.customerOrdering ? "on" : "off"}
-                        </Badge>
+                        {restaurant.setupComplete !== false && (
+                          <Badge
+                            className={
+                              restaurant.customerOrdering
+                                ? "bg-blue-100 text-blue-800"
+                                : "bg-gray-100 text-gray-600"
+                            }
+                          >
+                            Ordering {restaurant.customerOrdering ? "on" : "off"}
+                          </Badge>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -451,6 +466,8 @@ export default function RestaurantsPage() {
                           : "Enable ordering"}
                       </Button>
                     )}
+                    {/* Changing a restaurant's status is the platform owner's alone; the server refuses anyone else too. */}
+                    {canSuspend && (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="outline" size="sm">
@@ -513,6 +530,7 @@ export default function RestaurantsPage() {
                         )}
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    )}
                   </div>
                 </div>
               </CardContent>

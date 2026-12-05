@@ -4,11 +4,7 @@
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
 import { pool, withTransaction } from "@/lib/db";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
-import {
-  getCurrentUserBusinessId,
-  getOwnedBusinessId,
-} from "@/lib/auth/business";
-import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 
@@ -25,8 +21,10 @@ export async function getTaxSettings(): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Every business role reads the rates and the payment QR (the bill needs them); the check comes before the cache.
+    const access = await requirePermission("order:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const getCachedTaxSettings = unstable_cache(
       async () => {
@@ -69,7 +67,7 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
 }> {
   try {
     // Changing what every order is charged is the owner's decision alone.
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("finance-settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -130,8 +128,10 @@ export async function getPaymentQr(): Promise<{
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    // Every business role reads the rates and the payment QR (the bill needs them); the check comes before the cache.
+    const access = await requirePermission("order:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
     const { data, error } = await supabase
@@ -150,17 +150,16 @@ export async function getPaymentQr(): Promise<{
   }
 }
 
-/** Save (or clear, with null) the payment QR. Owner only: it decides where money goes. */
+/** Save (or clear, with null) the payment QR. Owner only (finance-settings:manage): it decides where money goes. */
 export async function updatePaymentQr(payload: string | null): Promise<{
   success: boolean;
   data?: PaymentQrSettings | null;
   error?: string;
 }> {
   try {
-    const businessId = await getOwnedBusinessId();
-    if (!businessId) {
-      return { success: false, error: "Only the business owner can change this" };
-    }
+    const access = await requirePermission("finance-settings:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
 
     let saved: PaymentQrSettings | null = null;
     if (payload !== null) {
@@ -200,14 +199,14 @@ export interface StationSettings {
   categories: Array<{ id: string; name: string; station: "kitchen" | "bar" }>;
 }
 
-/** The bar switch and every category with its station. Owner only: it is a settings screen. */
+/** The bar switch and every category with its station. settings:manage. */
 export async function getStationSettings(): Promise<{
   success: boolean;
   data?: StationSettings;
   error?: string;
 }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
 
     const [settings, categories] = await Promise.all([
@@ -239,14 +238,14 @@ export async function getStationSettings(): Promise<{
 /**
  * Save the bar switch and the bar's categories in one step ("Separate bar: On, then which
  * categories does the bar make?", plan 9.3). Lines already in a queue keep the station they were
- * placed with (plan 12); only new orders follow the new setting. Owner only.
+ * placed with (plan 12); only new orders follow the new setting. settings:manage.
  */
 export async function updateStationSettings(settings: {
   separate_bar: boolean;
   bar_category_ids: string[];
 }): Promise<{ success: boolean; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     await withTransaction(async (client) => {
       await client.query(
@@ -284,7 +283,7 @@ export type CustomerOrdering = { enabled: boolean; paused: boolean };
 /** Whether the platform has switched ordering from guests' phones on for this restaurant, and whether the owner paused it. Owner only. */
 export async function getCustomerOrdering(): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
       `SELECT customer_ordering_enabled AS enabled, ordering_paused AS paused
@@ -303,13 +302,13 @@ export async function getCustomerOrdering(): Promise<{ success: boolean; data?: 
  * The owner's one switch for customer ordering: pause it for a rush, or resume (plan 7.11). Paused: guests can look
  * at the menu, nothing new reaches the kitchen, and the owner can still answer, order and take payment. Open tables
  * keep their lists and can still pay and take back what they sent. Whether the restaurant HAS the feature at all is
- * the super admin's decision, so this refuses while it is not switched on for the restaurant. Owner only.
+ * the super admin's decision, so this refuses while it is not switched on for the restaurant. settings:manage.
  */
 export async function setOrderingPaused(
   paused: boolean,
 ): Promise<{ success: boolean; data?: CustomerOrdering; error?: string }> {
   try {
-    const access = await requireRole(OWNER_ONLY);
+    const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof paused !== "boolean") return { success: false, error: "Choose pause or resume" };
     const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(

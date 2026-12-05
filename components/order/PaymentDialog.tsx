@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/select";
 import { abandonCheckout, canCombineTables, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
 import CombinedPaymentDialog from "@/components/order/CombinedPaymentDialog";
-import { useAuthProfile } from "@/components/AuthProvider";
+import { useAuthProfile, useCan } from "@/components/AuthProvider";
 import { attempt } from "@/lib/client/stale-build";
 import { clearStoredCheckout, newRequestId, readStoredCheckout, writeStoredCheckout } from "@/lib/client/checkout-request";
 import {
@@ -225,7 +225,10 @@ export default function PaymentDialog({
     getPaymentQr().then((r) => setPaymentQr(r.data?.payload ?? null));
   }, []);
 
+  // Combining is for the owner and restaurant admin (payment:combine, never delegable): anyone else is not even asked.
+  const mayCombine = useCan("payment:combine");
   useEffect(() => {
+    if (!mayCombine) return;
     let cancelled = false;
     // One cheap check; the full list of tables is only read when the owner opens the picker.
     attempt(() => canCombineTables(orderId)).then((called) => {
@@ -235,7 +238,7 @@ export default function PaymentDialog({
     return () => {
       cancelled = true;
     };
-  }, [orderId]);
+  }, [orderId, mayCombine]);
 
   const loadQuote = async () => {
     setQuote(null);

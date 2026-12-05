@@ -2,14 +2,14 @@
 "use server";
 
 import * as z from "zod";
-import { requireRole } from "@/lib/auth/roles";
+import { requirePermission } from "@/lib/auth/roles";
 import { vapidConfig } from "@/lib/push/config";
 import { hasSubscription, removeSubscription, saveSubscription, sendTestPush } from "@/lib/push/service";
 
-// Push notifications for the staff screens (plan 10, phase 8b). The owner's devices hear everything; a kitchen
+// Push notifications for the staff screens (plan 10, phase 8b). The owner's devices (and a restaurant admin's) hear everything; a kitchen
 // or bar login hears its own station; a waiter hears calls from the tables (038).
 // Every call re-checks who is asking, and the subscription is always saved for the person asking.
-const PUSH_ROLES = ["restaurant-owner", "waiter", "kitchen", "bar"] as const;
+type PushRole = "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar";
 const stationOf = (role: string): "kitchen" | "bar" | null => (role === "kitchen" || role === "bar" ? role : null);
 
 const subscriptionSchema = z.object({
@@ -21,7 +21,7 @@ type Result<T = object> = ({ success: true } & T) | { success: false; error: str
 
 /** Whether push is set up on this server, and the public key a browser needs to subscribe. */
 export async function getPushConfig(): Promise<Result<{ enabled: boolean; publicKey: string | null }>> {
-  const access = await requireRole(PUSH_ROLES);
+  const access = await requirePermission("push:receive");
   if (!access.ok) return { success: false, error: access.error };
   const config = vapidConfig();
   return { success: true, enabled: config !== null, publicKey: config?.publicKey ?? null };
@@ -29,14 +29,14 @@ export async function getPushConfig(): Promise<Result<{ enabled: boolean; public
 
 /** Is this browser (by its endpoint) already subscribed for the person asking? */
 export async function isPushSubscribed(endpoint: string): Promise<Result<{ subscribed: boolean }>> {
-  const access = await requireRole(PUSH_ROLES);
+  const access = await requirePermission("push:receive");
   if (!access.ok) return { success: false, error: access.error };
   return { success: true, subscribed: await hasSubscription(access.userId, endpoint) };
 }
 
 export async function savePushSubscription(input: unknown): Promise<Result> {
   try {
-    const access = await requireRole(PUSH_ROLES);
+    const access = await requirePermission("push:receive");
     if (!access.ok) return { success: false, error: access.error };
     if (!vapidConfig()) return { success: false, error: "Notifications are not set up on this server" };
     const parsed = subscriptionSchema.safeParse(input);
@@ -45,7 +45,7 @@ export async function savePushSubscription(input: unknown): Promise<Result> {
       userId: access.userId,
       businessId: access.businessId,
       station: stationOf(access.role),
-      role: access.role as (typeof PUSH_ROLES)[number],
+      role: access.role as PushRole,
       subscription: parsed.data,
     });
     return saved.ok ? { success: true } : { success: false, error: saved.error };
@@ -57,7 +57,7 @@ export async function savePushSubscription(input: unknown): Promise<Result> {
 
 export async function removePushSubscription(endpoint: string): Promise<Result> {
   try {
-    const access = await requireRole(PUSH_ROLES);
+    const access = await requirePermission("push:receive");
     if (!access.ok) return { success: false, error: access.error };
     await removeSubscription(access.userId, String(endpoint).slice(0, 2048));
     return { success: true };
@@ -70,7 +70,7 @@ export async function removePushSubscription(endpoint: string): Promise<Result> 
 /** "Send me a test": reaches this person's own devices at once, so they can see it works. */
 export async function sendPushTest(): Promise<Result<{ sent: number }>> {
   try {
-    const access = await requireRole(PUSH_ROLES);
+    const access = await requirePermission("push:receive");
     if (!access.ok) return { success: false, error: access.error };
     if (!vapidConfig()) return { success: false, error: "Notifications are not set up on this server" };
     const outcome = await sendTestPush(access.userId);

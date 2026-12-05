@@ -1,7 +1,7 @@
 // app/(auth)/signup/page.tsx
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { AnimatePresence } from "framer-motion";
 import FirstStepSignup from "./FirstStepSignup";
 import SecondStepSignup from "./SecondStepSignup";
@@ -32,6 +32,20 @@ export default function SignupPage() {
   });
 
   const { handleNext, handleBack } = useStepNavigation(setStep, setDirection);
+
+  // Once owners have moved to Google (PASSWORD_LOGIN_ROLES), the password form is not offered: go to the Google one.
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/providers")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { googleSignup?: boolean; passwordSignup?: boolean } | null) => {
+        if (!cancelled && body?.passwordSignup === false && body.googleSignup) router.replace("/signup/google");
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, type, files } = e.target;

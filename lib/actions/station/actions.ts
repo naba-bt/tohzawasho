@@ -3,12 +3,12 @@
 
 // The station screens (plan 9.2): the kitchen's and the bar's queue, a Start or Ready button per dish (or per
 // bulk group), and its 10-second undo. Every action resolves the caller's role itself and fails closed; kitchen and bar
-// only ever reach their own station (the service checks it again per line). The owner may call everything
-// for either station: part 3's "All" view uses that. A station neither cancels a dish nor marks one sold
+// only ever reach their own station (the service checks it again per line). The owner and a restaurant admin may call
+// everything for either station: part 3's "All" view uses that. A station neither cancels a dish nor marks one sold
 // out (decision of 2026-11-21): the owner does both from the Tables screen and Menu Setup.
 
 import { revalidatePath, revalidateTag } from "next/cache";
-import { OWNER_OR_WAITER, requireRole } from "@/lib/auth/roles";
+import { requirePermission, type RoleCheck } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import { PRESS_STAMP } from "@/lib/utils/undo-window";
@@ -16,28 +16,26 @@ import {
   readStationCancellations,
   readStationQueue,
   serveReadyLines,
+  type ManagerRole,
   unserveLines,
   type Station,
   type StationCancellation,
   type StationTicket,
 } from "@/lib/orders/service";
 
-const STATION_SCREEN_ROLES = ["restaurant-owner", "kitchen", "bar"] as const;
-
 type Caller = {
   businessId: string;
   userId: string;
-  role: "restaurant-owner" | "kitchen" | "bar";
+  role: ManagerRole | "kitchen" | "bar";
   station: Station;
 };
 
 // Who is asking, and which station they mean. Kitchen and bar always get their own station,
-// whatever the screen sent; only the owner chooses.
-async function stationCaller(requested?: Station): Promise<Caller | { error: string }> {
-  const check = await requireRole(STATION_SCREEN_ROLES);
+// whatever the screen sent; only the owner and a restaurant admin choose.
+function stationCaller(check: RoleCheck, requested?: Station): Caller | { error: string } {
   if (!check.ok) return { error: check.error };
   const role = check.role as Caller["role"];
-  const station = role === "restaurant-owner" ? (requested ?? "kitchen") : role;
+  const station = role === "kitchen" || role === "bar" ? role : (requested ?? "kitchen");
   return { businessId: check.businessId, userId: check.userId, role, station };
 }
 
@@ -60,7 +58,7 @@ export async function getStationQueue(
   | { success: false; error: string }
 > {
   try {
-    const caller = await stationCaller(station);
+    const caller = stationCaller(await requirePermission("station:view"), station);
     if ("error" in caller) return { success: false, error: caller.error };
     const [tickets, cancelled] = await Promise.all([
       readStationQueue(caller.businessId, caller.station),
@@ -98,7 +96,7 @@ export async function advanceLines(data: {
   station?: Station;
 }): Promise<{ success: true; moves: LineMove[]; skipped: number } | { success: false; error: string }> {
   try {
-    const caller = await stationCaller(data.station);
+    const caller = stationCaller(await requirePermission("station:advance"), data.station);
     if ("error" in caller) return { success: false, error: caller.error };
     const moves = cleanMoves(data.moves);
     if (!moves || (data.to !== "preparing" && data.to !== "ready")) return { success: false, error: "That is not a valid request" };
@@ -125,7 +123,7 @@ export async function undoLines(data: {
   station?: Station;
 }): Promise<{ success: true; skipped: number } | { success: false; error: string }> {
   try {
-    const caller = await stationCaller(data.station);
+    const caller = stationCaller(await requirePermission("station:advance"), data.station);
     if ("error" in caller) return { success: false, error: caller.error };
     const moves = cleanMoves(data.moves);
     if (!moves || (data.undo_of !== "preparing" && data.undo_of !== "ready")) return { success: false, error: "That is not a valid request" };
@@ -153,12 +151,12 @@ export async function serveTable(data: {
   order_id: string;
 }): Promise<{ success: true; movedLineIds: string[]; at: string } | { success: false; error: string }> {
   try {
-    const check = await requireRole(OWNER_OR_WAITER);
+    const check = await requirePermission("order:serve");
     if (!check.ok) return { success: false, error: check.error };
     const served = await serveReadyLines({
       businessId: check.businessId,
       orderId: data.order_id,
-      role: check.role as "restaurant-owner" | "waiter",
+      role: check.role as ManagerRole | "waiter",
     });
     if (!served.ok) return { success: false, error: served.error };
     invalidate(check.businessId);
@@ -176,7 +174,7 @@ export async function undoServe(data: {
   at?: string;
 }): Promise<{ success: true } | { success: false; error: string }> {
   try {
-    const check = await requireRole(OWNER_OR_WAITER);
+    const check = await requirePermission("order:serve");
     if (!check.ok) return { success: false, error: check.error };
     if (data.at !== undefined && !(typeof data.at === "string" && PRESS_STAMP.test(data.at))) {
       return { success: false, error: "That is not a valid request" };
@@ -184,7 +182,7 @@ export async function undoServe(data: {
     const undone = await unserveLines({
       businessId: check.businessId,
       orderId: data.order_id,
-      role: check.role as "restaurant-owner" | "waiter",
+      role: check.role as ManagerRole | "waiter",
       lineIds: data.line_ids,
       at: data.at,
     });

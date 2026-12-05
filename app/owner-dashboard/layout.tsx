@@ -4,6 +4,7 @@ import type { Metadata, Viewport } from "next";
 import { AppSidebar } from "@/components/owner-nav/app-sidebar";
 import UpdateNotice from "@/components/staff/UpdateNotice";
 import { AlertsBell } from "@/components/staff/AlertsBell";
+import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
 import { PinnedBell } from "@/components/owner-nav/pinned-bell";
 import { SoundBar } from "@/components/staff/SoundBar";
 import { TabletSidebarDefault } from "@/components/owner-nav/tablet-sidebar";
@@ -71,6 +72,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           {/* The "Sound is off" line is the page's first row. */}
           <div id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col pt-2 outline-none md:pt-3">
             <SoundBar />
+            <GoogleLinkBanner />
             {children}
           </div>
         </SidebarInset>

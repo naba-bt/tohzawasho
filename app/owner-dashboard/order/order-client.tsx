@@ -1,7 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/shadcn-button";
-import { useAuthProfile } from "@/components/AuthProvider";
+import { useAuthProfile, useCan } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
 import ReadyToServe from "@/components/order/ReadyToServe";
 import TableFilters, { billMatches, matchesFilter, type TableFilter } from "@/components/order/TableFilters";
@@ -28,7 +28,7 @@ import { CallsStrip } from "@/components/staff/CallsStrip";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { ShoppingBag } from "lucide-react";
-import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
+import { Order, OrderRole, TableWithOrder, isManagerRole, isStationRole } from "@/lib/types/order";
 import {
   playItemReadySound,
   playNewOrderSound,
@@ -73,6 +73,10 @@ export default function OrderClient({
   // as the profile says so.
   const role: OrderRole =
     (profile?.role as OrderRole | undefined) ?? (initialRole as OrderRole | null | undefined) ?? "waiter";
+  // What this person may do on the page beyond their role's usual work: the owner and a restaurant admin hold both, a
+  // waiter only what the owner has granted. The server checks every action again.
+  const canAnswerRequests = useCan("session:answer");
+  const canEditMenu = useCan("menu:edit");
 
   // For waiter/kitchen the profile already carries employer_business_id, so we
   // can start the realtime subscription before the first table fetch resolves.
@@ -224,14 +228,14 @@ export default function OrderClient({
   const businessId = profileBusinessId ?? tablesBusinessId;
   // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
   const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
-  // Owner and waiter get the Ready to serve list at the top of the tables. The column beside the tables is for what
-  // needs an answer from the owner.
-  const showServeList = role === "restaurant-owner" || role === "waiter";
+  // Whoever may mark a table served (owner, restaurant admin, waiter) gets the Ready to serve list at the top of the
+  // tables. The column beside the tables is for what needs an answer from the owner.
+  const showServeList = useCan("order:serve");
   // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them). Hidden
   // until the backend saves them (takeaway/flag.ts).
   const canTakeaway = showServeList && TAKEAWAY_ENABLED;
   // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
-  const showAside = role === "restaurant-owner" && requests.visible;
+  const showAside = canAnswerRequests && requests.visible;
 
   // When this device last heard each bill change live (its own clock), for mergeRefresh.
   const heardAt = useRef(new Map<string, number>());
@@ -533,7 +537,7 @@ export default function OrderClient({
       }
 
       // Detect: any individual item that just became ready
-      if (existingOrder && (role === "waiter" || role === "restaurant-owner")) {
+      if (existingOrder && (role === "waiter" || isManagerRole(role))) {
         const oldByLineId = new Map(
           existingOrder.items
             .filter((i) => !!i.line_id)
@@ -659,7 +663,7 @@ export default function OrderClient({
     fetchData();
   }, [fetchData]);
 
-  if (isLoading) return <OrdersSkeleton requests={role === "restaurant-owner"} />;
+  if (isLoading) return <OrdersSkeleton requests={canAnswerRequests} />;
   if (refresh.fatal) return <OrderError message={refresh.fatal} onRetry={fetchData} />;
 
   // "Jump to table": an occupied table opens (its pop-up on a wide screen, its card in the list on a phone), an empty one
@@ -715,7 +719,7 @@ export default function OrderClient({
             <>
               {/* Find table sits first in the header's actions: on a phone it is a full-width field above the buttons. */}
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
-              {role === "restaurant-owner" && requests.reachable && guestOrderingButton}
+              {canAnswerRequests && requests.reachable && guestOrderingButton}
               {canTakeaway && view === "tables" && (
                 <Button type="button" size="header" onClick={() => setActivePanel({ mode: "takeaway" })}>
                   <ShoppingBag className="mr-1.5 size-4" aria-hidden="true" />
@@ -751,7 +755,7 @@ export default function OrderClient({
               : undefined
           }
         >
-          {role === "restaurant-owner" && (
+          {canAnswerRequests && (
             <TableRequests
               businessId={businessId}
               active={!activePanel}
@@ -765,14 +769,14 @@ export default function OrderClient({
         {/* Content */}
         <div
           className={`min-w-0 xl:order-1 ${
-            role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
+            canAnswerRequests && !activePanel && view !== "tables" ? "hidden" : ""
           }`}
         >
           {activePanel?.mode === "takeaway" && canTakeaway ? (
             <NewTakeawayPanel
               key={activePanel.existing?.id ?? "new"}
               existing={activePanel.existing}
-              canEditMenu={role === "restaurant-owner"}
+              canEditMenu={canEditMenu}
               onBack={() => setActivePanel(null)}
               onPlaced={(t) => {
                 if (activePanel.existing) takeaways.replace(t);
@@ -787,7 +791,7 @@ export default function OrderClient({
               tableNumber={activePanel.tableNumber}
               existingOrder={activePanel.existingOrder}
               newBill={activePanel.newBill}
-              canEditMenu={role === "restaurant-owner"}
+              canEditMenu={canEditMenu}
               onBack={() => setActivePanel(null)}
               onOrderPlaced={handleOrderPlaced}
               onOrderSubmitting={handleOrderSubmitting}

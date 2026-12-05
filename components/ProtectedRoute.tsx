@@ -4,15 +4,17 @@ import { Loader2 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuthProfile } from "./AuthProvider";
+import { homeFor } from "@/lib/auth/routing";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
-  requiredRole?: "super-admin" | "restaurant-owner";
+  /** The roles that may see this area; anyone else is sent to their own. */
+  allowedRoles?: readonly string[];
 }
 
 export default function ProtectedRoute({
   children,
-  requiredRole,
+  allowedRoles,
 }: ProtectedRouteProps) {
   const { user, profile, loading, error } = useAuthProfile();
   const router = useRouter();
@@ -45,18 +47,13 @@ export default function ProtectedRoute({
       }
 
       // Check role requirements
-      if (requiredRole && profile.role !== requiredRole) {
-        if (profile.role === "super-admin") {
-          router.push("/super-admin-dashboard/dashboard");
-        } else if (profile.role === "restaurant-owner") {
-          router.push("/owner-dashboard");
-        } else {
-          router.push("/login");
-        }
+      if (allowedRoles && !allowedRoles.includes(profile.role)) {
+        // Staff go to the order page, as the server does.
+        router.push(homeFor(profile.role) ?? "/login");
         return;
       }
     }
-  }, [loading, user, profile, router, requiredRole, pathname]);
+  }, [loading, user, profile, router, allowedRoles, pathname]);
 
   if (loading) {
     return (

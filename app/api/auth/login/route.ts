@@ -1,27 +1,22 @@
 // app/api/auth/login/route.ts
-import { authenticate, createSession } from "@/lib/auth/session";
+import { checkPassword, createSession } from "@/lib/auth/session";
+import type { Role } from "@/lib/auth/permissions";
 import {
   clearAttempts,
   clientIp,
   recordAttempt,
   retryAfterSeconds,
 } from "@/lib/auth/rate-limit";
+import { landingPath } from "@/lib/auth/landing";
 import { queryOne } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
 
 interface LoginProfile {
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role: Role;
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;
-}
-
-function redirectFor(profile: LoginProfile): string {
-  if (profile.first_login) return "/information-setup";
-  if (profile.role === "super-admin") return "/super-admin-dashboard/dashboard";
-  if (profile.role === "restaurant-owner") return "/owner-dashboard"; // Orders while open, else the Dashboard
-  return "/owner-dashboard/order"; // waiter, kitchen, bar
 }
 
 export async function POST(request: NextRequest) {
@@ -63,7 +58,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const user = await authenticate(email, password);
+    // A role that has moved to Google is answered exactly like a wrong password, and counted like one: a different
+    // answer for "right password, wrong way in" would tell a list of stolen passwords which of them are correct.
+    // (The login page offers Continue with Google next to the form, which is where those people go.)
+    const checked = await checkPassword(email, password);
+    const user = checked.ok ? checked.user : null;
     if (!user) {
       await recordAttempt("login_ip", ip);
       await recordAttempt("login_account", accountKey);
@@ -116,7 +115,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       success: true,
-      redirectUrl: redirectFor(profile),
+      redirectUrl: landingPath(profile),
       user: {
         id: user.id,
         email: user.email,

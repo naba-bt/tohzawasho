@@ -164,7 +164,14 @@ suite("seeding the test restaurant (real database)", () => {
     });
 
     it("a login that is not an owner, even with TEST in the name", async () => {
-      await db.query(`UPDATE public.user_profiles SET role = 'waiter' WHERE id = $1`, [TEST_USER]);
+      // A staff login belongs to a restaurant, so give it its employer in the same write (as a real one has).
+      await db.query(
+        `UPDATE public.user_profiles
+            SET role = 'waiter',
+                employer_business_id = (SELECT id FROM public.business_information WHERE user_id = $1)
+          WHERE id = $1`,
+        [TEST_USER],
+      );
       await expect(seed("test-owner@example.test")).rejects.toThrow(/Refused/);
       await nothingWritten();
     });

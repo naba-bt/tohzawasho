@@ -281,7 +281,8 @@ export type StaffAnswerResult =
   | { ok: true; state: "on_the_way" | "done"; by: string | null }
   | { ok: false; reason: "not_found" | "closed" };
 
-const byName = (username: string | null, role: string | null) => username ?? (role === "restaurant-owner" ? "The owner" : null);
+const byName = (username: string | null, role: string | null) =>
+  username ?? (role === "restaurant-owner" ? "The owner" : role === "restaurant-admin" ? "An admin" : null);
 
 /**
  * "Done" (closes the call for every phone on it) or "On my way" (the first answer wins: a second one is told who is

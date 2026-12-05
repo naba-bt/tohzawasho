@@ -1,5 +1,7 @@
 // lib/services/password-reset.ts
 import { supabaseAdmin } from "@/lib/supabase/server";
+import { hasPassword } from "@/lib/auth/session";
+import { mayUsePassword } from "@/lib/auth/password-policy";
 import crypto from "crypto";
 
 export interface PasswordResetToken {
@@ -99,6 +101,9 @@ export class PasswordResetService {
         return { exists: false, error: "User profile not found" };
       }
 
+      // A role whose password sign-in is switched off has nothing to reset: it answers as an unknown address does.
+      if (!mayUsePassword(profile.role)) return { exists: false };
+
       // Only allow password reset for approved users
       if (profile.status !== "approved") {
         return {
@@ -106,6 +111,10 @@ export class PasswordResetService {
           error: "Account not approved for password reset",
         };
       }
+
+      // An account that signs in with Google only has no password to reset: a reset link must not be a way to
+      // give it one. It answers exactly as an unknown address does.
+      if (!(await hasPassword(authUser.id))) return { exists: false };
 
       return { exists: true, userId: authUser.id };
     } catch (error) {
@@ -275,6 +284,15 @@ export class PasswordResetService {
           success: false,
           error:
             "Invalid or expired reset token. Please start the password reset process again.",
+        };
+      }
+
+      // Checked again here, not only when the token was issued: an account with no password never gets one by reset,
+      // and neither does one whose role has moved to Google since the link was sent (updateAccount refuses that too).
+      if (!(await hasPassword(tokenData.user_id))) {
+        return {
+          success: false,
+          error: "Invalid or expired reset token. Please start the password reset process again.",
         };
       }
 

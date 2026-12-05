@@ -8,14 +8,18 @@ import {
   useState,
 } from "react";
 
+import { can, type Permission, type Role } from "@/lib/auth/permissions";
+
 // Define types
 interface UserProfile {
   id: string;
   business_name: string;
-  role: "super-admin" | "restaurant-owner" | "waiter" | "kitchen" | "bar";
+  role: Role;
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   employer_business_id?: string;
+  /** What this person may do now, the defaults plus any granted permissions. For showing and hiding only: the server decides. */
+  permissions?: Permission[];
 }
 
 interface AuthContextType {
@@ -165,4 +169,14 @@ export const useAuthProfile = () => {
     requestProfile();
   }, [requestProfile]);
   return { ...rest, loading: loading || profileLoading };
+};
+
+/**
+ * May the signed-in person do this? The defaults plus whatever was granted to their role, as the server listed them in
+ * /api/auth/me. For showing and hiding only; every action checks again on the server. False until the profile has loaded.
+ */
+export const useCan = (permission: Permission): boolean => {
+  const { profile } = useAuthContext();
+  if (!profile) return false;
+  return profile.permissions ? profile.permissions.includes(permission) : can(profile.role, permission);
 };

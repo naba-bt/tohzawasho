@@ -6,7 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   orderSelects: [] as string[],
-  getUserCalls: 0,
   orders: [] as unknown[],
   ordersError: null as { message: string } | null,
   kindSince: null as string | null,
@@ -25,9 +24,9 @@ vi.mock("@/lib/analytics/dish-catalog", () => ({
   ],
   readKindSince: async () => state.kindSince,
 }));
-vi.mock("react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("react")>()),
-  cache: <T extends (...args: never[]) => unknown>(fn: T) => fn,
+// Who is signed in: an owner of biz-1. (Who may read analytics at all is tested in analytics-access.test.ts.)
+vi.mock("@/lib/auth/business", () => ({
+  getCurrentUserContext: async () => ({ userId: "u1", role: "restaurant-owner", businessId: "biz-1" }),
 }));
 
 vi.mock("@/lib/supabase/server", () => {
@@ -52,17 +51,8 @@ vi.mock("@/lib/supabase/server", () => {
     },
     rpc: async () => ({ data: [], error: null }),
   };
-  return {
-    supabaseAdmin: admin,
-  };
+  return { supabaseAdmin: admin };
 });
-// The signed-in owner (the analytics are for the owner only; see analytics-owner-only.test.ts for everyone else).
-vi.mock("@/lib/auth/business", () => ({
-  getCurrentUserContext: async () => {
-    state.getUserCalls += 1;
-    return { userId: "u1", role: "restaurant-owner", businessId: "biz-1" };
-  },
-}));
 
 import {
   getItemCombinations,
@@ -92,7 +82,6 @@ function order(items: { id: string; name: string; qty: number; subtotal: number;
 
 beforeEach(() => {
   state.orderSelects = [];
-  state.getUserCalls = 0;
   state.ordersError = null;
   state.kindSince = null;
   state.orders = [

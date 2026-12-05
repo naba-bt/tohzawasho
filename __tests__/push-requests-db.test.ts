@@ -71,7 +71,7 @@ suite("push for requests and the outbox worker (real database)", () => {
 
   beforeEach(async () => {
     await db.query(
-      `TRUNCATE public.notification_outbox, public.push_subscriptions, public.table_access_requests, public.table_session_devices,
+      `TRUNCATE public.business_role_permissions, public.notification_outbox, public.push_subscriptions, public.table_access_requests, public.table_session_devices,
                 public.table_sessions, public.order_items, public.order_submissions, public.payments, public.orders,
                 public.restaurant_tables, public.menu_items, public.menu_categories,
                 public.business_information, public.user_profiles, public.users CASCADE`,
@@ -106,7 +106,7 @@ suite("push for requests and the outbox worker (real database)", () => {
     return { calls, client };
   }
   // A device, saved as the app saves it; `legacy` leaves role empty, as rows saved before 037 are.
-  const device = async (name: string, station: "kitchen" | "bar" | null, role: "restaurant-owner" | "waiter" | "kitchen" | "bar" | null) => {
+  const device = async (name: string, station: "kitchen" | "bar" | null, role: "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar" | null) => {
     await db.query(
       `INSERT INTO public.push_subscriptions (user_id, business_id, endpoint, p256dh, auth, station, role)
        VALUES ($1, $2, $3, 'p256dh-key-for-test', 'auth-key-for-test', $4, $5)`,
@@ -231,6 +231,43 @@ suite("push for requests and the outbox worker (real database)", () => {
       expect(outcome).toEqual({ sent: 2, removed: 0, failed: 0 });
       expect(fake.calls.map((c) => c.endpoint).sort()).toEqual([legacy, owner].sort());
       expect(JSON.parse(fake.calls[0].payload)).toMatchObject({ title: "Table T1: First order", body: "Waiting for your answer.", urgent: true });
+    });
+
+    it("reaches a restaurant admin's devices too, the same as the owner's", async () => {
+      const owner = await device("owner", null, "restaurant-owner");
+      const admin = await device("admin", null, "restaurant-admin");
+      await device("waiter", null, "waiter");
+      await ask(await session(), "first_order");
+      const fake = fakeClient();
+      const outcome = await push.pushOutboxRow(claimedRow((await outboxRows("request"))[0]), { client: fake.client, config: CONFIG });
+      expect(outcome).toEqual({ sent: 2, removed: 0, failed: 0 });
+      expect(fake.calls.map((c) => c.endpoint).sort()).toEqual([admin, owner].sort());
+    });
+
+    it("reaches the waiters' devices too once the owner has let waiters answer requests, and only then", async () => {
+      process.env.DELEGATED_PERMISSIONS_ENABLED = "true";
+      try {
+        const owner = await device("owner", null, "restaurant-owner");
+        const waiter = await device("waiter", null, "waiter");
+        await device("kitchen", "kitchen", "kitchen");
+        await ask(await session(), "first_order");
+        const row = claimedRow((await outboxRows("request"))[0]);
+        const run = async () => {
+          const fake = fakeClient();
+          await push.pushOutboxRow(row, { client: fake.client, config: CONFIG });
+          return fake.calls.map((c) => c.endpoint).sort();
+        };
+        expect(await run()).toEqual([owner]); // nothing granted: the owner alone
+        await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:answer')`, [BIZ_A]);
+        expect(await run()).toEqual([owner, waiter].sort()); // granted
+        process.env.DELEGATED_PERMISSIONS_ENABLED = "false";
+        expect(await run()).toEqual([owner]); // switched off: the grant is ignored
+        process.env.DELEGATED_PERMISSIONS_ENABLED = "true";
+        await db.query(`UPDATE public.business_role_permissions SET business_id = $1`, [BIZ_B]);
+        expect(await run()).toEqual([owner]); // another restaurant's grant is not ours
+      } finally {
+        delete process.env.DELEGATED_PERMISSIONS_ENABLED;
+      }
     });
 
     it("never reaches another restaurant's devices", async () => {

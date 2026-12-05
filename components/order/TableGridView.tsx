@@ -22,6 +22,7 @@ import {
 import OrderSummary from "./OrderSummary";
 import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
+import { useCan } from "@/components/AuthProvider";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
@@ -90,6 +91,8 @@ export default function TableGridView({
   onTablePaid,
   onTableSwitched,
 }: TableGridViewProps) {
+  const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
+  const canWriteOff = useCan("session:write-off"); // closing a bill that will not be paid: the same permission as in OrderSummary
   // A tick every half minute keeps the "12 min" on each card true without a new order arriving.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -158,7 +161,7 @@ export default function TableGridView({
         <p className="text-sm font-medium text-foreground">No tables yet.</p>
         <p className="mt-1 text-sm">
           Orders appear here as tables order.{" "}
-          {role === "restaurant-owner" && (
+          {canAddTable && (
             <Link
               href="/owner-dashboard/tables"
               className="font-medium text-primary-ink underline underline-offset-2"
@@ -371,7 +374,7 @@ export default function TableGridView({
                           <UserPlus className="size-4 text-muted-foreground" aria-hidden="true" />
                           New group (new bill)
                         </DropdownMenuItem>
-                        {role === "restaurant-owner" && (
+                        {canWriteOff && (
                           <>
                             <DropdownMenuSeparator />
                             <DropdownMenuItem

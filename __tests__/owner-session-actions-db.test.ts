@@ -22,9 +22,16 @@ const cache = vi.hoisted(() => ({ paths: [] as string[], tags: [] as string[] })
 
 vi.mock("@/lib/auth/roles", async (original) => {
   const real = await original<typeof import("@/lib/auth/roles")>();
+  const { can } = await import("@/lib/auth/permissions");
   return {
     ...real,
     // The real check reads the signed-in user; here the test says who is calling, and the role list is still the real one.
+    // Same for a permission: the test says who is calling, the permission map is the real one.
+    requirePermission: async (permission: Parameters<typeof can>[1]) => {
+      const c = caller.value;
+      if (!c.ok) return c;
+      return can(c.role, permission) ? c : { ok: false as const, error: "You do not have access to this." };
+    },
     requireRole: async (allowed: readonly string[]) => {
       const c = caller.value;
       if (!c.ok) return c;
@@ -163,7 +170,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
   const requestStatus = async (id: string) => (await db.query(`SELECT status FROM public.table_access_requests WHERE id = $1`, [id])).rows[0].status;
 
   describe("who may call them", () => {
-    it("only the owner: a waiter, a stranger and a signed-out browser get nothing and change nothing", async () => {
+    it("only the owner or an admin: a waiter, kitchen, bar and a signed-out browser get nothing and change nothing", async () => {
       const { requestId, card } = await askFirstOrder();
       const everyCall = () => [
         actions.getSessionBoard(),
@@ -181,6 +188,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       for (const who of [
         { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "waiter" },
         { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "kitchen" },
+        { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "bar" },
         { ok: false as const, error: "User not authenticated" },
       ]) {
         caller.value = who;
@@ -189,6 +197,14 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(await requestStatus(requestId)).toBe("pending");
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows).toEqual([{ status: "awaiting_staff" }]);
       expect(cache.tags).toEqual([]);
+    });
+
+    it("a restaurant admin sees and answers the board like the owner", async () => {
+      const { requestId, card } = await askFirstOrder();
+      caller.value = { ok: true as const, userId: USER_A, businessId: BIZ_A, role: "restaurant-admin" };
+      const board = await actions.getSessionBoard();
+      expect(board.success).toBe(true);
+      expect(await actions.answerFirstOrder({ requestId, decision: "accept", expectedTotal: card.total })).toMatchObject({ success: true });
     });
 
     it("an owner cannot answer, remove, close or write off anything that belongs to another restaurant", async () => {

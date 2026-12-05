@@ -7,12 +7,22 @@ import { query, queryOne } from "@/lib/db";
 export type AttemptKind =
   | "login_ip"
   | "login_account"
-  | "reset_account";
+  | "reset_account"
+  | "google_start_ip"
+  | "google_callback_ip"
+  | "invite_actor"
+  | "invite_address";
 
 const LIMITS: Record<AttemptKind, { max: number; windowMinutes: number }> = {
   login_ip: { max: 20, windowMinutes: 15 },
   login_account: { max: 5, windowMinutes: 15 },
   reset_account: { max: 3, windowMinutes: 60 },
+  // Every request to the two Google routes counts, not only failures: they cost a database row each.
+  google_start_ip: { max: 30, windowMinutes: 15 },
+  google_callback_ip: { max: 30, windowMinutes: 15 },
+  // Sending an invitation mails a stranger: bounded per person who sends and per address that receives, whatever the outcome.
+  invite_actor: { max: 20, windowMinutes: 60 },
+  invite_address: { max: 3, windowMinutes: 60 },
 };
 
 export function clientIp(headers: Headers): string {

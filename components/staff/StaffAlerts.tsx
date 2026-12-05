@@ -26,6 +26,7 @@ import { subscribeStaffStream } from "@/lib/client/staff-stream";
 import { readStaff } from "@/lib/client/staff-read";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AttentionItem } from "@/lib/staff/attention";
+import { isManagerRole } from "@/lib/types/order";
 import type { AlarmItem } from "@/lib/utils/alarm";
 import { KIND_LABEL, arrivals, badgeCount, latestReads, needsSomeone, ringFor } from "@/lib/utils/attention";
 import {
@@ -93,7 +94,7 @@ const EMPTY: StaffAlertsValue = {
 export function StaffAlertsProvider({ children }: { children: React.ReactNode }) {
   const { profile } = useAuthProfile();
   const role = profile?.role;
-  const listsItems = role === "restaurant-owner" || role === "waiter";
+  const listsItems = isManagerRole(role) || role === "waiter";
   const userId = profile?.id ?? null;
   const pathname = usePathname();
   const router = useRouter();

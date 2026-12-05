@@ -9,12 +9,16 @@ import BackButton from "@/components/ui/BackButton";
 import Link from "next/link";
 import Image from "next/image";
 import toast from "react-hot-toast";
+import { useProviders } from "@/components/auth/useProviders";
 
 export default function ForgotPasswordPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const providers = useProviders();
+  // Owners, admins and the platform team have no password to reset; staff passwords are reset by their manager.
+  const nothingToReset = providers.loaded && !providers.passwordForOthers;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,6 +86,16 @@ export default function ForgotPasswordPage() {
           </div>
 
           <div className="w-full md:w-1/2 max-w-md">
+            {nothingToReset ? (
+              <FormContainer
+                title="No password to reset"
+                subtitle="Owners and admins sign in with Google. If you are staff (waiter, kitchen, bar), ask your manager to reset your password."
+              >
+                <Button asChild className="mt-4 w-full">
+                  <Link href="/login">Back to sign in</Link>
+                </Button>
+              </FormContainer>
+            ) : (
             <FormContainer
               title="Forgot Password?"
               subtitle="Don't worry! It happens. Please enter the email address linked with your account."
@@ -119,6 +133,7 @@ export default function ForgotPasswordPage() {
                 </p>
               </form>
             </FormContainer>
+            )}
           </div>
         </div>
       </div>

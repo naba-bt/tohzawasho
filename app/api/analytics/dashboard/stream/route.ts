@@ -1,20 +1,13 @@
+// app/api/analytics/dashboard/stream/route.ts
+// The dashboard's "something changed, fetch again" pings. Only a person who may see the analytics can listen or
+// trigger one: the ping carries no figures, but a kitchen or bar login has no business knowing when revenue moves.
+import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate, subscribe } from "@/lib/realtime/eventBus";
-import { FORBIDDEN_MESSAGE, OWNER_ONLY, requireRole } from "@/lib/auth/roles";
-
-// Revenue figures are for the owner. Anyone else, including a waiter of the same restaurant, is refused, and the
-// role is read on every request, never from a cache.
-async function resolveBusinessId(): Promise<{ businessId: string } | { status: 401 | 403 }> {
-  const access = await requireRole(OWNER_ONLY);
-  if (access.ok) return { businessId: access.businessId };
-  return { status: access.error === FORBIDDEN_MESSAGE ? 403 : 401 };
-}
 
 export async function GET() {
-  const resolved = await resolveBusinessId();
-  if (!("businessId" in resolved)) {
-    return new Response(resolved.status === 403 ? "Forbidden" : "Unauthorized", { status: resolved.status });
-  }
-  const { businessId } = resolved;
+  const access = await requirePermissionForRoute("analytics:view");
+  if (!access.ok) return access.response;
+  const { businessId } = access;
 
   const stream = new ReadableStream({
     start(controller) {
@@ -37,11 +30,8 @@ export async function GET() {
 
 // Optional: endpoint to manually trigger (useful for future webhooks/testing)
 export async function POST() {
-  const resolved = await resolveBusinessId();
-  if (!("businessId" in resolved)) {
-    return new Response(resolved.status === 403 ? "Forbidden" : "Unauthorized", { status: resolved.status });
-  }
-  const { businessId } = resolved;
-  notifyAnalyticsUpdate(businessId);
+  const access = await requirePermissionForRoute("analytics:view");
+  if (!access.ok) return access.response;
+  notifyAnalyticsUpdate(access.businessId);
   return new Response("ok", { status: 200 });
 }

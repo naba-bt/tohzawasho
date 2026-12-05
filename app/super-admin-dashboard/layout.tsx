@@ -5,6 +5,8 @@ import { SuperAdminSidebar } from "@/components/super-admin-nav/super-admin-side
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Separator } from "@/components/ui/separator";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
+import { PLATFORM_ROLES } from "@/lib/auth/routing";
 
 import {
   SidebarInset,
@@ -31,7 +33,7 @@ export default function SuperAdminLayout({
   children: React.ReactNode;
 }) {
   return (
-    <ProtectedRoute requiredRole="super-admin">
+    <ProtectedRoute allowedRoles={PLATFORM_ROLES}>
       <SidebarProvider>
         <SuperAdminSidebar className="bg-background" />
         <SidebarInset>
@@ -42,6 +44,7 @@ export default function SuperAdminLayout({
               <Breadcrumbs />
             </div>
           </header>
+          <GoogleLinkBanner />
           {children}
         </SidebarInset>
       </SidebarProvider>

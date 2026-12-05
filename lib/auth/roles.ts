@@ -5,7 +5,20 @@
 // over time (the planned `bar` role, for example) and a rolled-back or older code path must never
 // treat an unfamiliar role as trusted. Unknown, missing or unreadable roles are refused, and so is
 // a user with no business. The business always comes from the signed-in user, never from the request.
+import { NextResponse } from "next/server";
 import { getCurrentUserContext } from "@/lib/auth/business";
+import {
+  can,
+  canWith,
+  effectivePermissions,
+  grantsThatGive,
+  isDelegationEnabled,
+  isRole,
+  ROLE_SCOPE,
+  type Permission,
+  type Role,
+} from "@/lib/auth/permissions";
+import { readGrants } from "@/lib/auth/grants";
 
 export const OWNER_ONLY = ["restaurant-owner"] as const;
 /** Platform-level decisions (which restaurants get which features). A super admin has no business of their own. */
@@ -31,6 +44,80 @@ export function isBarRoleEnabled(): boolean {
 /** The staff roles an owner can create right now. */
 export function creatableStaffRoles(): StaffRoleName[] {
   return isBarRoleEnabled() ? ["waiter", "kitchen", "bar"] : ["waiter", "kitchen"];
+}
+
+/**
+ * Resolve the signed-in user and require `permission` (lib/auth/permissions.ts). The new way to guard
+ * an action: name what is being done, not which roles may do it.
+ *
+ * Business roles must have a business and get its id. Platform roles have none, so `businessId` is ""
+ * for them and a platform permission can never be used to reach a restaurant's data by accident.
+ *
+ * The defaults decide first (`can`), at no extra cost. Only when they refuse, and the permission is one the role may
+ * be GRANTED (plan phase 1b: DELEGABLE), and DELEGATED_PERMISSIONS_ENABLED is on, are the grants read: the signed-in
+ * user's own restaurant's, or the platform's for a platform role. Never cached across requests.
+ */
+export async function requirePermission(permission: Permission): Promise<RoleCheck> {
+  const context = await getCurrentUserContext();
+  if (!context) return { ok: false, error: "User not authenticated" };
+
+  if (!isRole(context.role) || !(can(context.role, permission) || (await grantedTo(context.role, context.businessId, permission)))) {
+    return { ok: false, error: FORBIDDEN_MESSAGE };
+  }
+
+  if (ROLE_SCOPE[context.role] === "platform") {
+    return { ok: true, userId: context.userId, businessId: "", role: context.role };
+  }
+  if (!context.businessId) return { ok: false, error: "Business not found" };
+
+  return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
+}
+
+async function grantedTo(role: Role, businessId: string | null, permission: Permission): Promise<boolean> {
+  if (!isDelegationEnabled() || grantsThatGive(role, permission).length === 0) return false;
+  if (ROLE_SCOPE[role] === "business" && !businessId) return false;
+  try {
+    return canWith(role, permission, await readGrants(role, businessId ?? ""));
+  } catch (error) {
+    // Cannot tell: the answer is no, the same as a role without the grant.
+    console.error("[roles] could not read the granted permissions:", (error as Error).message);
+    return false;
+  }
+}
+
+/**
+ * Everything the signed-in user may do, defaults plus grants, for screens to show and hide the same things the server
+ * allows (the server check stays the only authority). Null when nobody is signed in.
+ */
+export async function getEffectivePermissions(): Promise<{ role: string | null; permissions: Permission[] } | null> {
+  const context = await getCurrentUserContext();
+  if (!context) return null;
+  if (!isRole(context.role)) return { role: context.role, permissions: [] };
+  let grants: readonly string[] = [];
+  if (isDelegationEnabled()) {
+    try {
+      grants = await readGrants(context.role, context.businessId ?? "");
+    } catch (error) {
+      console.error("[roles] could not read the granted permissions:", (error as Error).message);
+    }
+  }
+  return { role: context.role, permissions: effectivePermissions(context.role, grants) };
+}
+
+/**
+ * `requirePermission` for API route handlers: the same decision, answered the way the platform routes always did
+ * (401 "Unauthorized" when nobody is signed in, 403 "Access denied" when the role may not do it).
+ */
+export async function requirePermissionForRoute(
+  permission: Permission,
+): Promise<{ ok: true; userId: string; businessId: string; role: string } | { ok: false; response: NextResponse }> {
+  const guard = await requirePermission(permission);
+  if (guard.ok) return guard;
+  const signedOut = guard.error === "User not authenticated";
+  return {
+    ok: false,
+    response: NextResponse.json({ success: false, error: signedOut ? "Unauthorized" : "Access denied" }, { status: signedOut ? 401 : 403 }),
+  };
 }
 
 export type RoleCheck =

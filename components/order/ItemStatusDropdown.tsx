@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/select";
 import { updateItemStatus } from "@/lib/actions/order/actions";
 import { attempt } from "@/lib/client/stale-build";
-import { ItemStatus, OrderRole } from "@/lib/types/order";
+import { ItemStatus, OrderRole, isManagerRole } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
 import { Check } from "lucide-react";
@@ -208,12 +208,12 @@ export default function ItemStatusDropdown({
         setStatus(prev); // revert; the next refresh shows which lines did move
         return;
       }
-      if (role === "restaurant-owner") offerUndo(newStatus, prev);
+      if (isManagerRole(role)) offerUndo(newStatus, prev);
     });
   };
 
   // ── Owner: pick any of the four statuses ───────────────────────────────────
-  if (role === "restaurant-owner") {
+  if (isManagerRole(role)) {
     return (
       <Select
         value={status}

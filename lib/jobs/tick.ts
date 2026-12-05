@@ -13,6 +13,7 @@
 import { withTransaction } from "@/lib/db";
 import { runDailyHousekeeping, type Housekeeping } from "@/lib/jobs/housekeeping";
 import { deliverOutbox, type OutboxResult } from "@/lib/jobs/outbox";
+import { deliverInvites, type InviteDeliveryResult } from "@/lib/auth/invite-delivery";
 import { sweepExpiredSessions } from "@/lib/sessions/service";
 
 // An arbitrary constant that names this lock; hashtext keeps it a bigint without a magic number.
@@ -31,6 +32,7 @@ export type TickResult =
       // the jobs that run once a day, and what they did when they were due (null otherwise)
       housekeeping: Housekeeping;
       outbox: OutboxResult;
+      inviteMail: InviteDeliveryResult;
     };
 
 export async function runTick(): Promise<TickResult> {
@@ -62,6 +64,11 @@ export async function runTick(): Promise<TickResult> {
   const housekeeping = await runDailyHousekeeping();
   // After the lock: the sends wait on the network and must not hold a transaction or the tick lock.
   const outbox = await deliverOutbox();
+  const inviteMail = await deliverInvites().catch((error) => {
+    // a mail problem must not stop the rest of the tick; the rows stay queued and the next tick tries again
+    console.error("[tick] invite mail failed:", (error as Error).message);
+    return { sent: 0, failed: 0, dropped: 0, pruned: 0 };
+  });
   return {
     ran: true,
     closedSessions: swept.sessions.closed,
@@ -72,5 +79,6 @@ export async function runTick(): Promise<TickResult> {
     expiredWaiterCalls: swept.expiredWaiterCalls,
     housekeeping,
     outbox,
+    inviteMail,
   };
 }

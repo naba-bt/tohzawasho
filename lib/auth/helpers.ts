@@ -1,4 +1,5 @@
 // lib/auth/helpers.ts
+import { mayUsePassword, PASSWORD_OFF_MESSAGE } from "@/lib/auth/password-policy";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { createDbClient } from "@/lib/db/pgrest";
 
@@ -29,6 +30,8 @@ const supabase = createDbClient();
 
 // Sign up a new restaurant owner
 export async function signupRestaurantOwner(data: SignupData) {
+  // Once owners have moved to Google, nobody makes a new owner with a password (plan phase 4).
+  if (!mayUsePassword("restaurant-owner")) return { success: false, error: PASSWORD_OFF_MESSAGE };
   try {
     // Create auth user
     const { data: authData, error: authError } =

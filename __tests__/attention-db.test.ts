@@ -103,7 +103,7 @@ suite("what is waiting for staff (real database)", () => {
     await db.query(`UPDATE public.business_settings SET customer_ordering_enabled = true WHERE business_id = $1`, [BIZ_A]);
   });
 
-  const read = (role: "restaurant-owner" | "waiter" | "kitchen" | "bar", userId = role === "waiter" ? WAITER : USER_A, businessId = BIZ_A) =>
+  const read = (role: "restaurant-owner" | "restaurant-admin" | "waiter" | "kitchen" | "bar", userId = role === "waiter" ? WAITER : USER_A, businessId = BIZ_A) =>
     attention.readAttention({ businessId, userId, role });
 
   // A guest at T1 starts the table and sends a first order (it waits for the owner).
@@ -132,6 +132,21 @@ suite("what is waiting for staff (real database)", () => {
     expect(await read("waiter")).toEqual([]);
     expect(await read("kitchen")).toEqual([]);
     expect(await read("bar")).toEqual([]);
+  });
+
+  it("shows a waiter the owner's requests only when the waiter may answer them (session:answer)", async () => {
+    const requestId = await guestSendsFirstOrder();
+    expect(await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter" })).toEqual([]);
+    expect(await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter", answersRequests: true })).toEqual([
+      { id: requestId, kind: "first_order", table: "T1", at: expect.any(String) },
+    ]);
+    // Kitchen and bar never get any, whatever the route says.
+    expect(await attention.readAttention({ businessId: BIZ_A, userId: USER_A, role: "kitchen", answersRequests: true })).toEqual([]);
+  });
+
+  it("shows a restaurant admin the same requests as the owner", async () => {
+    const requestId = await guestSendsFirstOrder();
+    expect(await read("restaurant-admin")).toEqual([{ id: requestId, kind: "first_order", table: "T1", at: expect.any(String) }]);
   });
 
   it("once accepted, it is a new order for the waiter, and not for the owner who accepted it", async () => {

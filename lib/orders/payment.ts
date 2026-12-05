@@ -22,6 +22,7 @@
 // payment, and payments are never rewritten).
 
 import { pool, withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { lockOrderRow, reconcileOrderForChange } from "@/lib/orders/service";
 import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
 import {
@@ -63,6 +64,8 @@ type PaymentInput = {
   participants: PaymentParticipant[];
   // The summary columns kept on the payment row for quick scans.
   header: { phone_number: string | null; journal_number: string | null; bank_name: string | null };
+  /** What the caller was let through on, checked again inside the transaction (lib/auth/entitlement.ts). */
+  entitlement?: Entitlement;
 };
 
 const samePayment = (existing: Payment, input: PaymentInput, orderTotal: number) =>
@@ -113,6 +116,8 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
   });
   try {
     return await withTransaction(async (client): Promise<RecordedPayment | PaymentFailure> => {
+      // The grant (if this person acts on one) is checked again where the money moves, before anything is locked.
+      await assertEntitled(client, input.entitlement);
       // Lock first, then look the request up, then prepare the order: the legacy sync inside the preparation can refuse
       // an order, and that must never turn a retry of a completed payment into an error.
       if (!(await lockOrderRow(client, input.businessId, input.orderId))) {

@@ -15,6 +15,7 @@
 import type { PoolClient } from "pg";
 import { canSend, type WhoCanSend } from "@/lib/sessions/send-rules";
 import { pool, withTransaction } from "@/lib/db";
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { cancelBillLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
 import type { TabLines } from "@/lib/utils/write-off";
@@ -902,7 +903,8 @@ export async function requestJoin(input: {
 // Who is answering: a phone at the table (the captain or any member, plan next-party 3.9), or the owner.
 export type Answerer =
   | { kind: "guest"; cookieToken: string }
-  | { kind: "owner"; userId: string; businessId: string };
+  // `entitlement`: what the owner screen was let through on; checked again inside the transaction (lib/auth/grants.ts).
+  | { kind: "owner"; userId: string; businessId: string; entitlement?: Entitlement };
 
 export type DecideResult =
   | { ok: true; decision: "allow" | "decline" | "give_table" | "seat_new"; /** with "seat_new": the new group the phone is captain of */ sessionId?: string }
@@ -920,6 +922,7 @@ export async function decideJoinRequest(input: {
   by: Answerer;
 }): Promise<DecideResult> {
   return withTransaction(async (db) => {
+    if (input.by.kind === "owner") await assertEntitled(db, input.by.entitlement);
     const found = await db.query<{
       id: string;
       business_id: string;
@@ -1087,6 +1090,7 @@ export async function removeMember(input: {
   by: Answerer;
 }): Promise<RemoveResult> {
   return withTransaction(async (db) => {
+    if (input.by.kind === "owner") await assertEntitled(db, input.by.entitlement);
     // Order, then session, then the device: the close trigger that payment fires locks the session
     // and then its devices, so a removal that took the device first could deadlock with a payment.
     const live = await lockSessionOrderFirst(db, input.sessionId);
@@ -1611,8 +1615,9 @@ export async function readBlockedTables(businessId: string): Promise<BlockedTabl
 
 // Lifts the day-long block on every phone at a table, and nothing else: unlike Reset it leaves a live session
 // and anyone's right to continue an old tab alone, so it is safe while other guests are ordering.
-export async function unblockTablePhones(input: { businessId: string; tableId: string; userId: string }): Promise<{ unblocked: number }> {
+export async function unblockTablePhones(input: { businessId: string; tableId: string; userId: string; entitlement?: Entitlement }): Promise<{ unblocked: number }> {
   return withTransaction(async (db) => {
+    await assertEntitled(db, input.entitlement);
     const { rowCount } = await db.query(
       `UPDATE public.table_session_devices SET blocked_until = NULL
         WHERE table_id = $1 AND business_id = $2 AND blocked_until IS NOT NULL`,
@@ -1653,6 +1658,7 @@ export async function closeTableSession(input: {
   expectedTotal?: number;
   expectedOrderId?: string | null;
   expectedSessionId?: string | null;
+  entitlement?: Entitlement;
   /**
    * The group the owner means (plan next-party 3.3): a table can hold a group starting and a group ordering at once, so
    * the card names its group. Without it, the table must have one group; with two, nothing is changed and `changed`
@@ -1661,6 +1667,7 @@ export async function closeTableSession(input: {
   sessionId?: string;
 }): Promise<{ closed: boolean; busy?: boolean; changed?: { total: number; replaced: boolean } }> {
   return withTransaction(async (db) => {
+    await assertEntitled(db, input.entitlement);
     let session: SessionRow | null;
     if (input.sessionId) {
       await lockTableOrders(db, input.tableId); // order before session
