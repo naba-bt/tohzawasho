@@ -111,7 +111,7 @@ describe("audit coverage: audited entries", () => {
     expect(problems).toEqual([]);
   });
 
-  // The older writers keep writing account_audit_log and permission_audit_log; audit_feed (054) maps them to canonical names.
+  // The older writers keep writing account_audit_log and permission_audit_log; audit_feed (057) maps them to canonical names.
   const LEGACY_ACTION: Record<string, string> = {
     "account.create": "create",
     "account.remove": "remove",
@@ -120,7 +120,7 @@ describe("audit coverage: audited entries", () => {
     "invite.create": "invite_create",
   };
   it("legacy writers really write the legacy action the view maps to each canonical event", () => {
-    const migration = read("db/local/054_audit_log.sql");
+    const migration = read("db/local/057_audit_log.sql");
     const problems: string[] = [];
     for (const [id, c] of entries) {
       if (c.status !== "audited" || c.writer.kind !== "legacy") continue;
@@ -167,7 +167,7 @@ describe("audit coverage: nothing is left to do", () => {
   });
 
   it("keeps the legacy readers of the feed: both legacy branches stay in the view", () => {
-    const migration = read("db/local/054_audit_log.sql");
+    const migration = read("db/local/057_audit_log.sql");
     expect(migration).toMatch(/FROM public\.account_audit_log/);
     expect(migration).toMatch(/FROM public\.permission_audit_log/);
   });

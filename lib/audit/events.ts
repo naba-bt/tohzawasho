@@ -11,7 +11,7 @@
 //     lib/audit/envelope.ts, so a field gets in only when someone adds it here on purpose, where a reviewer sees it.
 //   - VIEWERS. Who sees an event is a property of the event, not of the screen (see `viewerCanSee`).
 //   - Legacy names. account_audit_log and permission_audit_log are mapped to these names by the audit_feed view
-//     (db/local/054_audit_log.sql, plan 4.1). Their events are registered here, even though their writers have not moved.
+//     (db/local/057_audit_log.sql, plan 4.1). Their events are registered here, even though their writers have not moved.
 import type { Permission } from "@/lib/auth/permissions";
 
 export type AuditCategory = "audit" | "security";

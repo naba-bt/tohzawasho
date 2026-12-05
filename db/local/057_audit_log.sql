@@ -1,11 +1,11 @@
--- 054_audit_log.sql
+-- 057_audit_log.sql
 -- Audit and access logging, phase 1 (docs/plans/audit-logging.md). EXPAND step (plan 14.9, D29): new objects only. No
 -- existing table, column or constraint changes, so the previous app version runs unchanged against this schema.
 --
 --   audit_log        Who did what, to what, and when ('audit'), and who got in, who tried and who was refused
 --                    ('security'). Append-only. No foreign keys on purpose: the history must outlive the person, the
 --                    restaurant and the row it describes. No CHECK on `action`: the list lives in lib/audit/events.ts,
---                    so a new event needs no migration (045, 049 and 051 each had to rewrite one).
+--                    so a new event needs no migration (048, 052 and 054 each had to rewrite one).
 --   prune_audit_log  The only way rows leave. Retention is decided by the caller (audit months, security days).
 --   audit_feed       audit_log together with the two older audit tables (account_audit_log, permission_audit_log),
 --                    mapped to the same columns and to canonical action names. Every screen reads this view, so history

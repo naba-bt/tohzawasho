@@ -55,7 +55,7 @@ After restoring a database, **run the overdue prune before anyone can open Activ
 
 `deploy/app/docker-compose.yml` uses the `json-file` driver with `max-size: 10m`, `max-file: 3` for each container. That rotates by **size, not by age**. On a busy server the log turns over in hours; on a quiet one it can hold lines for much longer than 90 days.
 
-Why it matters: when an audit insert fails after the response, the sanitized envelope is written to stderr as `{"audit_write_failed": {...}}` so it can be replayed. For a security event that envelope carries the client address and user agent. Rotation by size does not bound how long those stay. Until the log is also capped by age (for example a cron that removes files older than 90 days, or a log driver with an age limit), treat these lines as personal data with unknown expiry. Audit rows (category `audit`) never carry an address.
+Why it matters: when an audit insert fails after the response, the sanitized envelope is written to stderr as `{"audit_write_failed": {...}}` so it can be replayed. That line **never carries the client address or user agent** (`fallbackLine` in `lib/audit/record.ts` blanks them), so rotation by size cannot keep an address longer than the 90 days of the table. It still holds the event's actor, restaurant, action and time, which are the same kind of data the `audit` rows keep for 24 months. A security event replayed from such a line is restored without an address.
 
 Lines written by `lib/log.ts` are one JSON object each (`level`, `msg`, and `requestId`, `actorId`, `businessId` when known). They never contain an address, a user agent, an e-mail address, a password, a code or a token. `requestId` is the same id stored on the audit rows of that request, so a line can be matched to its rows (`x-request-id` is also on the response).
 
@@ -63,7 +63,7 @@ Lines written by `lib/log.ts` are one JSON object each (`level`, `msg`, and `req
 
 Container logs are a recovery aid, not a record: a crash before the write, or a rotated log, leaves nothing to replay.
 
-If a `{"audit_write_failed": ...}` line is found in time, `replayAuditEnvelope` (`lib/audit/record.ts`) puts it back: it validates the envelope again through the same builder, keeps the original event id and time, skips a row already past its retention, and does nothing if the row is already there. There is **no command-line script** for this: `scripts/` has no TypeScript runtime, so replay means running that function from a one-off script with a TypeScript runner (for example `npx tsx`, installed for the occasion). Because the event id is kept, running the same line twice is safe.
+If a `{"audit_write_failed": ...}` line is found in time, `replayAuditEnvelope` (`lib/audit/record.ts`) puts it back: it validates the envelope again through the same builder, keeps the original event id and time (a security event comes back without an address, because the line never had one), skips a row already past its retention, and does nothing if the row is already there. There is **no command-line script** for this: `scripts/` has no TypeScript runtime, so replay means running that function from a one-off script with a TypeScript runner (for example `npx tsx`, installed for the occasion). Because the event id is kept, running the same line twice is safe.
 
 `{"audit_refused": "<code>", "action": "..."}` lines mean an event was refused before any write (an unknown action or a bad id). They carry no payload; they are a bug to fix, not something to replay.
 

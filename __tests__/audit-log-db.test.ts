@@ -212,6 +212,26 @@ suite("audit log (real database)", () => {
     });
   });
 
+  describe("the fallback line for a failed write", () => {
+    it("carries no client address or user agent for a security event, and replays without them", async () => {
+      const securityCtx = { ...ctx, ip: "203.0.113.9", userAgent: "TestBrowser/1.0" };
+      const { buildEnvelope } = await import("@/lib/audit/envelope");
+      const envelope = buildEnvelope(securityCtx, { action: "auth.login.failure", at: new Date(Date.now() - 3600_000) });
+      expect(envelope.ip).toBe("203.0.113.9"); // the row itself does keep it
+      const line = record.fallbackLine(envelope);
+      expect(line).not.toContain("203.0.113.9");
+      expect(line).not.toContain("TestBrowser");
+      const parsed = JSON.parse(line).audit_write_failed;
+      expect(parsed).toMatchObject({ action: "auth.login.failure", category: "security", ip: null, userAgent: null, eventId: envelope.eventId, at: envelope.at });
+
+      expect(await record.replayAuditEnvelope(db, parsed)).toBe("inserted");
+      expect(await record.replayAuditEnvelope(db, parsed)).toBe("duplicate");
+      const stored = await rows();
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({ action: "auth.login.failure", category: "security", ip: null, user_agent: null });
+    });
+  });
+
   describe("audit_feed", () => {
     const acct = (action: string, extra: { from?: string; to?: string } = {}) =>
       db.query(
@@ -266,7 +286,7 @@ suite("audit log (real database)", () => {
   });
 
   it("can run the migration a second time", async () => {
-    const sql = readFileSync(path.join(process.cwd(), "db", "local", "054_audit_log.sql"), "utf8");
+    const sql = readFileSync(path.join(process.cwd(), "db", "local", "057_audit_log.sql"), "utf8");
     await db.query(sql);
     await record.recordAudit(db, ctx, { action: "restaurant.suspend" });
     expect(await rows()).toHaveLength(1);

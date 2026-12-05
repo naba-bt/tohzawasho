@@ -61,6 +61,16 @@ export async function recordAudit(client: Queryable, ctx: AuditContext, event: A
 type Scheduler = (task: () => Promise<void>) => void;
 
 /**
+ * The line written to stderr when an insert fails after the response, so the event can be replayed. It is the sanitized
+ * envelope WITHOUT the client address and user agent: container logs rotate by size, not by age, so a line there can
+ * outlive the 90 days a security row is kept. A replayed security event comes back without an address (everything else,
+ * including the event id and time, is kept).
+ */
+export function fallbackLine(envelope: AuditEnvelope): string {
+  return JSON.stringify({ audit_write_failed: { ...envelope, ip: null, userAgent: null } });
+}
+
+/**
  * Record an event after the response. Best effort: it never throws and never delays the response. A refused event logs
  * its action and a code, never the payload. Capture `ctx` BEFORE calling (request APIs are not available inside after()
  * in every place), which is what auditContextFrom already does. `schedule` is for tests and scripts.
@@ -78,8 +88,7 @@ export function recordAuditAfter(ctx: AuditContext, event: AuditEventInput, sche
     try {
       await insertEnvelope(pool, envelope, idempotent);
     } catch {
-      // The sanitized envelope only, so the line can be replayed and carries nothing the table would not.
-      console.error(JSON.stringify({ audit_write_failed: envelope }));
+      console.error(fallbackLine(envelope));
     }
   };
   try {
