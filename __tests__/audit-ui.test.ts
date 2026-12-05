@@ -202,6 +202,18 @@ describe("navigation", () => {
     expect(adminNavGroups(["audit:view"], false).flatMap((g) => g.items)).not.toContain("activity");
   });
 
+  it("shows a restaurant admin the Dashboard only when analytics:view was granted, first in Business, independent of Activity", () => {
+    const items = (permissions: string[] | undefined, activity = true) => adminNavGroups(permissions, activity).flatMap((g) => g.items);
+    expect(items(undefined)).not.toContain("dashboard");
+    expect(items([])).not.toContain("dashboard");
+    expect(items(["audit:view"])).not.toContain("dashboard");
+    expect(items(["analytics:view"])).toContain("dashboard");
+    expect(items(["analytics:view"])).not.toContain("activity");
+    expect(items(["analytics:view", "audit:view"])).toEqual(expect.arrayContaining(["dashboard", "activity"]));
+    expect(adminNavGroups(["analytics:view"], false).find((g) => g.label === "Business")?.items[0]).toBe("dashboard");
+    expect(items(["analytics:view"], false)).toContain("dashboard"); // the Dashboard does not depend on the Activity switch
+  });
+
   it("decides a link from what was granted, not from the role's defaults alone", () => {
     expect(shows("platform-admin", undefined, "platform:audit.view")).toBe(false); // defaults only
     expect(shows("platform-admin", ["platform:audit.view"], "platform:audit.view")).toBe(true); // granted
