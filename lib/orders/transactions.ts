@@ -13,7 +13,8 @@
 // The caller has already decided who may read this and for which restaurant: every statement is scoped by it.
 
 import { query } from "@/lib/db";
-import type { Payment, WriteOffRecord } from "@/lib/types/order";
+import { compareTableNumbers } from "@/lib/utils/table-sort";
+import type { CombinedPaymentRecord, Payment, PaymentParticipant, WriteOffRecord } from "@/lib/types/order";
 import { containsPattern, zonedDayRange, type TransactionsType } from "@/lib/utils/transactions-query";
 
 export type TransactionsFilter = {
@@ -26,7 +27,7 @@ export type TransactionsFilter = {
 };
 
 export type TransactionsPage = {
-  rows: Array<{ kind: "payment"; id: string } | { kind: "written_off"; id: string }>;
+  rows: Array<{ kind: "payment" | "combined" | "written_off"; id: string }>;
   /** Rows matching the filters, across all pages. */
   total: number;
   /** Every row, ignoring the filters. */
@@ -60,8 +61,29 @@ const ENTRIES = `
       LEFT JOIN public.orders o ON o.id = p.order_id AND o.business_id = p.business_id
       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id AND t.business_id = p.business_id
      WHERE p.business_id = $1
+       AND p.payment_group_id IS NULL
        AND $6::text IN ('all', 'payments')
        AND ($2::text IS NULL OR p.participants_json @> jsonb_build_array(jsonb_build_object('bank_name', $2::text)))
+    UNION ALL
+    -- A combined payment is ONE entry (its rows are not listed on their own), counted once here, before paging, so it
+    -- is never split across pages and every count and total below works on entries. It matches a search by its payer's
+    -- journal or phone number or by any of its tables, and a bank filter by its payer's method.
+    SELECT 'combined'::text, g.id, g.created_at, g.total_amount::numeric,
+           ($3::text IS NULL
+             OR coalesce(g.journal_number, '') ILIKE $3 OR coalesce(g.phone_number, '') ILIKE $3
+             OR EXISTS (
+               SELECT 1 FROM jsonb_array_elements(
+                        CASE WHEN jsonb_typeof(g.participants_json) = 'array' THEN g.participants_json ELSE '[]'::jsonb END) e
+                WHERE coalesce(e->>'phone_number', '') ILIKE $3 OR coalesce(e->>'journal_number', '') ILIKE $3)
+             OR EXISTS (
+               SELECT 1 FROM public.payments gp
+                 JOIN public.orders go_ ON go_.id = gp.order_id AND go_.business_id = gp.business_id
+                 JOIN public.restaurant_tables gt ON gt.id = go_.table_id AND gt.business_id = gp.business_id
+                WHERE gp.payment_group_id = g.id AND gp.business_id = g.business_id AND gt.table_number ILIKE $3))
+      FROM public.payment_groups g
+     WHERE g.business_id = $1
+       AND $6::text IN ('all', 'payments')
+       AND ($2::text IS NULL OR g.participants_json @> jsonb_build_array(jsonb_build_object('bank_name', $2::text)))
     UNION ALL
     SELECT 'written_off'::text, o.id, o.written_off_at,
            ${WRITE_OFF_AMOUNT}::numeric,
@@ -98,7 +120,7 @@ export async function readTransactionsPage(
   const direction = options.sortDir === "asc" ? "ASC" : "DESC";
   const offset = Math.max(0, (options.page - 1) * options.pageSize);
 
-  const rows = await query<{ kind: "payment" | "written_off"; id: string }>(
+  const rows = await query<{ kind: "payment" | "combined" | "written_off"; id: string }>(
     `${ENTRIES}
      SELECT kind, id FROM matching ORDER BY at ${direction}, id ${direction} LIMIT $7 OFFSET $8`,
     [...p, options.pageSize, offset],
@@ -106,7 +128,7 @@ export async function readTransactionsPage(
   const totals = await query<{ total: number; received: number; written_off: number }>(
     `${ENTRIES}
      SELECT count(*)::int AS total,
-            coalesce(sum(amount) FILTER (WHERE kind = 'payment'), 0)::float8 AS received,
+            coalesce(sum(amount) FILTER (WHERE kind IN ('payment', 'combined')), 0)::float8 AS received,
             coalesce(sum(amount) FILTER (WHERE kind = 'written_off'), 0)::float8 AS written_off
        FROM matching`,
     p,
@@ -155,4 +177,41 @@ export async function readWriteOffsByIds(businessId: string, ids: string[]): Pro
     [businessId, ids],
   );
   return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+}
+
+/**
+ * The combined payments for ids of this restaurant: the group and each table's share (what that table's order was
+ * paid, with the discount taken off it), in no particular order.
+ */
+export async function readGroupsByIds(businessId: string, ids: string[]): Promise<CombinedPaymentRecord[]> {
+  if (ids.length === 0) return [];
+  const rows = await query<Omit<CombinedPaymentRecord, "participants"> & { participants_json: PaymentParticipant[] | null }>(
+    `SELECT g.id, g.created_at, g.total_amount::float8 AS total_amount,
+            g.subtotal_before_discount::float8 AS subtotal, g.discount_total::float8 AS discount,
+            g.gst_total::float8 AS gst, g.service_charge_total::float8 AS service_charge,
+            g.bank_name, g.participants_json,
+            (SELECT p.id FROM public.payments p WHERE p.payment_group_id = g.id AND p.business_id = g.business_id
+              ORDER BY p.created_at, p.id LIMIT 1) AS receipt_payment_id,
+            coalesce((
+              SELECT jsonb_agg(jsonb_build_object(
+                       'payment_id', p.id, 'order_id', o.id, 'table_number', t.table_number,
+                       'subtotal', coalesce(p.subtotal_before_discount, o.subtotal),
+                       'discount', coalesce(p.discount_amount, 0),
+                       'total', p.total_amount) ORDER BY p.created_at, p.id)
+                FROM public.payments p
+                JOIN public.orders o ON o.id = p.order_id AND o.business_id = p.business_id
+                LEFT JOIN public.restaurant_tables t ON t.id = o.table_id AND t.business_id = p.business_id
+               WHERE p.payment_group_id = g.id AND p.business_id = g.business_id), '[]'::jsonb) AS tables
+       FROM public.payment_groups g
+      WHERE g.business_id = $1 AND g.id = ANY($2::uuid[])`,
+    [businessId, ids],
+  );
+  // The tables of one group share a payment time: list them in their natural order (1, 2, 10), then by payment id.
+  const byTable = (a: CombinedPaymentRecord["tables"][number], b: CombinedPaymentRecord["tables"][number]) =>
+    compareTableNumbers(a.table_number ?? "", b.table_number ?? "") || a.payment_id.localeCompare(b.payment_id);
+  return rows.map(({ participants_json, tables, ...rest }) => ({
+    ...rest,
+    tables: [...tables].sort(byTable),
+    participants: Array.isArray(participants_json) ? participants_json : [],
+  }));
 }

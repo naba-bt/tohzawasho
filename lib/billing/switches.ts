@@ -1,0 +1,13 @@
+// The two server switches of the billing work (issue #151, #156). Read on every call, like BAR_ROLE_ENABLED: on only
+// when the variable is exactly "true", set in the server's app/.env, and a restart changes it. Both are OFF by default.
+//
+// Turn a flow on only after every running app instance understands its records (receipts, history and reports read
+// grouped payments and snapshots since #156). Off blocks only NEW checkouts of that kind: looking up or abandoning a
+// request, receipts, history, reports and group edits keep working. The checkout work (#157 to #159) enforces them in
+// the server's quote and confirm steps, not only in the screens; nothing reads them yet.
+
+/** New combined payments (several tables paid at once). */
+export const combinedBillingEnabled = (): boolean => process.env.COMBINED_BILLING_ENABLED === "true";
+
+/** New discounted checkouts. A combined payment WITH a discount needs both switches. */
+export const checkoutDiscountsEnabled = (): boolean => process.env.CHECKOUT_DISCOUNTS_ENABLED === "true";

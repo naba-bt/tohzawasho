@@ -70,6 +70,11 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
         `SELECT * FROM public.payments WHERE order_id = $1 AND business_id = $2`,
         [input.orderId, input.businessId],
       );
+      // A row of a combined payment is never "this order's earlier single payment": a single-table attempt (a retry, or
+      // a cash payer paying again) must not match it, or money could be collected twice.
+      if (existing[0]?.payment_group_id) {
+        return { ok: false, code: "not_pending", error: "This order was paid together with other tables" };
+      }
       const already = existing[0] ?? null;
 
       if (order.payment_status === "completed") {

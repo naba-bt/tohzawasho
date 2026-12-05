@@ -206,3 +206,23 @@
   size: auto;
   margin: 6mm;
 }
+
+/* A combined payment lists every table; a dashed rule separates one table from the next. */
+.tableBlock + .tableBlock {
+  border-top: 1px dashed #d1d5db;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+}
+
+.tableHeading {
+  margin: 0 0 0.3rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.tableTotal {
+  font-weight: 700;
+  border-top: 1px solid #e5e7eb;
+  margin-top: 0.15rem;
+  padding-top: 0.3rem;
+}
