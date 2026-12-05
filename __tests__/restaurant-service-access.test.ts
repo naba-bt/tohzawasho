@@ -54,17 +54,17 @@ const asRole = (role: string | null) => {
 type Call = () => Promise<{ success: boolean; error?: string } | string | null>;
 const actions: Array<{ name: string; permission: Permission; call: Call }> = [
   // customer requests and tables
-  { name: "getSessionBoard", permission: "session:manage", call: () => sessions.getSessionBoard() },
-  { name: "answerFirstOrder", permission: "session:manage", call: () => sessions.answerFirstOrder({ requestId: ID, decision: "decline" } as never) },
-  { name: "answerLargeOrder", permission: "session:manage", call: () => sessions.answerLargeOrder({ requestId: ID, decision: "decline" } as never) },
-  { name: "answerResume", permission: "session:manage", call: () => sessions.answerResume({ requestId: ID, decision: "decline" } as never) },
-  { name: "answerJoin", permission: "session:manage", call: () => sessions.answerJoin({ requestId: ID, decision: "decline" } as never) },
-  { name: "removeGuest", permission: "session:manage", call: () => sessions.removeGuest({ sessionId: ID, guestNumber: 1 }) },
-  { name: "closeTable", permission: "session:manage", call: () => sessions.closeTable({ tableId: ID } as never) },
-  { name: "unblockPhones", permission: "session:manage", call: () => sessions.unblockPhones({ tableId: ID }) },
-  { name: "cancelOrder", permission: "session:manage", call: () => sessions.cancelOrder({ sessionId: ID, expectedOrderId: null } as never) },
-  { name: "nobodyAtThisTable", permission: "session:manage", call: () => sessions.nobodyAtThisTable({ tableId: ID }) },
-  { name: "writeOffUnpaidTab", permission: "session:manage", call: () => sessions.writeOffUnpaidTab({ orderId: ID, note: "walked out", expectedTotal: 10 }) },
+  { name: "getSessionBoard", permission: "session:answer", call: () => sessions.getSessionBoard() },
+  { name: "answerFirstOrder", permission: "session:answer", call: () => sessions.answerFirstOrder({ requestId: ID, decision: "decline" } as never) },
+  { name: "answerLargeOrder", permission: "session:answer", call: () => sessions.answerLargeOrder({ requestId: ID, decision: "decline" } as never) },
+  { name: "answerResume", permission: "session:answer", call: () => sessions.answerResume({ requestId: ID, decision: "decline" } as never) },
+  { name: "answerJoin", permission: "session:answer", call: () => sessions.answerJoin({ requestId: ID, decision: "decline" } as never) },
+  { name: "removeGuest", permission: "session:write-off", call: () => sessions.removeGuest({ sessionId: ID, guestNumber: 1 }) },
+  { name: "closeTable", permission: "session:write-off", call: () => sessions.closeTable({ tableId: ID } as never) },
+  { name: "unblockPhones", permission: "session:write-off", call: () => sessions.unblockPhones({ tableId: ID }) },
+  { name: "cancelOrder", permission: "session:write-off", call: () => sessions.cancelOrder({ sessionId: ID, expectedOrderId: null } as never) },
+  { name: "nobodyAtThisTable", permission: "session:write-off", call: () => sessions.nobodyAtThisTable({ tableId: ID }) },
+  { name: "writeOffUnpaidTab", permission: "session:write-off", call: () => sessions.writeOffUnpaidTab({ orderId: ID, note: "walked out", expectedTotal: 10 }) },
   // orders
   { name: "searchMenuItems", permission: "order:view", call: () => orders.searchMenuItems("tea") },
   { name: "getOrder", permission: "order:view", call: () => orders.getOrder(ID) },
@@ -143,7 +143,7 @@ describe("getBusinessIdForClient (order:view)", () => {
 describe("the split between taking an order and taking payment", () => {
   it("a waiter takes orders and reads bills but does not take payment, answer customers or see the history", () => {
     expect(["order:create", "order:edit", "receipt:view"].every((p) => can("waiter", p as Permission))).toBe(true);
-    expect(["payment:record", "payment:history", "session:manage"].some((p) => can("waiter", p as Permission))).toBe(false);
+    expect(["payment:record", "payment:history", "session:answer", "session:write-off"].some((p) => can("waiter", p as Permission))).toBe(false);
   });
 
   it("kitchen and bar change item statuses and see orders but take no orders and read no bills", () => {

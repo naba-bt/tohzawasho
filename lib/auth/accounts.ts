@@ -10,7 +10,7 @@
 //   - re-reads the actor and the target INSIDE the transaction, under a row lock, so a request that was
 //     authorised a moment ago cannot act on a role or restaurant that has changed since,
 //   - writes the change and its audit row (account_audit_log) in the same transaction.
-// A role or restaurant change ends the account's sessions: the database trigger in 045_account_audit.sql does
+// A role or restaurant change ends the account's sessions: the database trigger in 048_account_audit.sql does
 // that, so it holds for every code path.
 //
 // The new admin roles are not created here. They come with invites (phase 3b); until then ADMIN_ROLES_ENABLED

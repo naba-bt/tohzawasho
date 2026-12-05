@@ -258,7 +258,7 @@ suite("push for requests and the outbox worker (real database)", () => {
           return fake.calls.map((c) => c.endpoint).sort();
         };
         expect(await run()).toEqual([owner]); // nothing granted: the owner alone
-        await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:manage')`, [BIZ_A]);
+        await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:answer')`, [BIZ_A]);
         expect(await run()).toEqual([owner, waiter].sort()); // granted
         process.env.DELEGATED_PERMISSIONS_ENABLED = "false";
         expect(await run()).toEqual([owner]); // switched off: the grant is ignored

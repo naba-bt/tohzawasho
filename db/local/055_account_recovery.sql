@@ -1,4 +1,4 @@
--- 052_account_recovery.sql
+-- 055_account_recovery.sql
 -- Phase 4: recovering an owner, admin or platform account that cannot sign in any more (the Google account was lost,
 -- changed or compromised, and the password is off). A person with server access runs scripts/operator-recover.mjs after
 -- checking who is asking; it ends the account's sessions and prints a one-hour link. Opening that link and signing in

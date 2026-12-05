@@ -91,7 +91,8 @@ export const PERMISSION_ROLES = {
   "order:item-status": ALL_BUSINESS, // which statuses each role may set is decided by the order service
   "station:view": STATION_STAFF, // kitchen and bar screens
   "station:advance": STATION_STAFF,
-  "session:manage": OWNER_ADMIN, // answer join/resume requests, close a table, write off a tab
+  "session:answer": OWNER_ADMIN, // see the requests board and answer a guest's request to start, join or resume
+  "session:write-off": OWNER_ADMIN, // cancel an order, close or clear a table, remove a guest, write off a bill. Never delegable
   "waiter-call:answer": FRONT_OF_HOUSE,
   "payment:record": OWNER_ADMIN,
   "payment:history": OWNER_ADMIN,
@@ -172,7 +173,7 @@ export const DELEGABLE = {
   "billing:manage": ["restaurant-admin"],
   "audit:view": ["restaurant-admin"],
   // From the owner to a waiter.
-  "session:manage": ["waiter"],
+  "session:answer": ["waiter"], // answering a guest is safe to hand over; writing off a bill (session:write-off) is not
   "payment:record": ["waiter"],
   "payment:history": ["waiter"],
   "analytics:view": ["waiter"],

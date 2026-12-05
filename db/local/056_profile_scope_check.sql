@@ -1,9 +1,9 @@
--- 053_profile_scope_check.sql
+-- 056_profile_scope_check.sql
 -- Ties each role to a restaurant, in the database: staff (waiter, kitchen, bar) and restaurant admins have an
 -- employer; platform roles (super-admin, platform-admin) have none. A restaurant owner is not constrained: its
 -- restaurant is found through business_information.user_id, not through employer_business_id.
 --
--- This was split out of 043 (which now only widens the role CHECK). Why it is separate and guarded:
+-- This was split out of 046_admin_roles (which now only widens the role CHECK). Why it is separate and guarded:
 --   * deploy.sh applies every new file to production when `development` deploys, and a failing migration blocks
 --     that deploy. So this file checks the existing rows FIRST. If any row would break the rule it does NOT add the
 --     constraint, says so (WARNING) and carries on; the deploy is not held up. The app enforces the same rule when
@@ -42,7 +42,7 @@ BEGIN
    );
 
   IF bad > 0 THEN
-    RAISE WARNING '053_profile_scope_check: % user_profiles row(s) break the role/restaurant rule; the constraint was NOT added. See the query in db/local/053_profile_scope_check.sql, repair, then run this block again.', bad;
+    RAISE WARNING '056_profile_scope_check: % user_profiles row(s) break the role/restaurant rule; the constraint was NOT added. See the query in db/local/056_profile_scope_check.sql, repair, then run this block again.', bad;
     RETURN;
   END IF;
 

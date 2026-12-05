@@ -83,7 +83,7 @@ const PUSHED_KINDS = new Set(["new_lines", "request", "waiter_call"]);
 async function waitersMayAnswerRequests(businessId: string): Promise<boolean> {
   if (!isDelegationEnabled()) return false;
   const { rows } = await pool.query(
-    `SELECT 1 FROM public.business_role_permissions WHERE business_id = $1 AND role = 'waiter' AND permission = 'session:manage'`,
+    `SELECT 1 FROM public.business_role_permissions WHERE business_id = $1 AND role = 'waiter' AND permission = 'session:answer'`,
     [businessId],
   );
   return rows.length > 0;
@@ -95,7 +95,7 @@ async function audienceAndContext(row: OutboxRow): Promise<{ audience: Audience;
       `SELECT table_number FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`,
       [row.payload.table_id ?? null, row.business_id],
     );
-    // A waiter the owner has allowed to answer guests' requests (session:manage, plan phase 1b) hears them too.
+    // A waiter the owner has allowed to answer guests' requests (session:answer, plan phase 1b) hears them too.
     const waitersAnswer = row.kind === "request" && (await waitersMayAnswerRequests(row.business_id));
     return {
       audience: { owner: true, waiters: row.kind === "waiter_call" || waitersAnswer, station: null },

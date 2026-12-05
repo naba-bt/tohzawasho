@@ -1,4 +1,4 @@
--- 045_account_audit.sql
+-- 048_account_audit.sql
 -- Two safety nets for account changes (plan phase 2, items 4 and 5). New table and trigger only; no
 -- existing row or column changes, so the previous app version runs unchanged.
 --

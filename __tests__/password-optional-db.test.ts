@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 
-// Migration 048: an account can have no password (Google only). Against a REAL Postgres, such an account must be
+// Migration 051: an account can have no password (Google only). Against a REAL Postgres, such an account must be
 // refused by every password check, with the dummy password and with an empty one, and a reset link must not give it one.
 // Runs with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
 

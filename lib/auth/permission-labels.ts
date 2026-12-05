@@ -15,10 +15,9 @@ export interface PermissionLabel {
 }
 
 export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
-  "session:manage": {
-    title: "Answer guests and close tables",
-    description: "Answer guests' requests to start, join or continue a table, close a table, remove a guest, and cancel an order or write off a bill.",
-    warning: "This includes writing off a bill that will not be paid.",
+  "session:answer": {
+    title: "Answer guests' requests",
+    description: "See the Requests tab and answer guests who ask to start, join or continue a table. It does not let them close a table, cancel an order or write off a bill.",
   },
   "payment:record": {
     title: "Record payments",

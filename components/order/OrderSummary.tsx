@@ -105,7 +105,7 @@ export default function OrderSummary({
   // Money and closing a bill are separate permissions: the owner and a restaurant admin hold both, a waiter only what the
   // owner has granted (the server checks each action again).
   const canTakePayment = useCan("payment:record");
-  const canWriteOff = useCan("session:manage");
+  const canWriteOff = useCan("session:write-off");
   const allServed = order.items.every((i) => i.status === "served");
   // portions, like the pills in the card header
   const unservedCount = order.items.filter((i) => i.status !== "served").reduce((n, i) => n + i.quantity, 0);

@@ -1,4 +1,4 @@
--- 044_google_identities.sql
+-- 047_google_identities.sql
 -- Google sign-in, phase 3a of docs/plans/rbac-google-oauth-and-roles.md: linking a Google account to an existing
 -- account and signing in with it. Nothing here changes what any existing row means.
 --

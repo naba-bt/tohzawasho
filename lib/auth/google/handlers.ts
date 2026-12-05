@@ -148,6 +148,7 @@ export async function startGoogleSignIn(request: NextRequest): Promise<NextRespo
 export async function linkGoogleAccount(request: NextRequest): Promise<NextResponse> {
   const config = settings();
   if (!config) return json({ success: false, error: "Google sign-in is not available" }, 404);
+  if (!isSameOrigin(request)) return json({ success: false, error: "Request not allowed" }, 403);
 
   const user = await getSessionUser();
   if (!user) return json({ success: false, error: "User not authenticated" }, 401);

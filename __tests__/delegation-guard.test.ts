@@ -48,9 +48,9 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe("requirePermission with grants", () => {
   it("lets a waiter do what was granted to waiters of its restaurant, and only that", async () => {
-    grantWaiter("session:manage");
+    grantWaiter("session:answer");
     as("waiter");
-    expect(await requirePermission("session:manage")).toEqual({ ok: true, userId: "u1", businessId: "biz-1", role: "waiter" });
+    expect(await requirePermission("session:answer")).toEqual({ ok: true, userId: "u1", businessId: "biz-1", role: "waiter" });
     expect((await requirePermission("payment:record")).ok).toBe(false);
     expect((await requirePermission("staff:manage")).ok).toBe(false);
   });
@@ -64,18 +64,18 @@ describe("requirePermission with grants", () => {
   });
 
   it("reads the grants of the signed-in user's own restaurant, whatever else is stored", async () => {
-    grantWaiter("session:manage", "biz-2");
+    grantWaiter("session:answer", "biz-2");
     as("waiter", "biz-1");
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
     expect(state.reads).toHaveLength(1);
     expect(state.reads[0].params).toEqual(["biz-1", "waiter"]);
-    grantWaiter("session:manage", "biz-1");
+    grantWaiter("session:answer", "biz-1");
     as("waiter", "biz-2");
-    expect((await requirePermission("session:manage")).ok).toBe(true);
+    expect((await requirePermission("session:answer")).ok).toBe(true);
     state.business = state.business.filter((r) => r.business_id === "biz-1"); // only the other restaurant has it now
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
     as("waiter", "biz-1");
-    expect((await requirePermission("session:manage")).ok).toBe(true);
+    expect((await requirePermission("session:answer")).ok).toBe(true);
   });
 
   it("takes effect for the next request after a revoke", async () => {
@@ -87,11 +87,11 @@ describe("requirePermission with grants", () => {
   });
 
   it("does not give kitchen or bar a grant stored for waiters, nor a waiter one stored for a platform admin", async () => {
-    grantWaiter("session:manage");
+    grantWaiter("session:answer");
     state.platform.push({ role: "platform-admin", permission: "restaurant:suspend" });
     for (const role of ["kitchen", "bar"]) {
       as(role);
-      expect((await requirePermission("session:manage")).ok, role).toBe(false);
+      expect((await requirePermission("session:answer")).ok, role).toBe(false);
     }
     as("waiter");
     expect((await requirePermission("restaurant:suspend")).ok).toBe(false);
@@ -111,7 +111,7 @@ describe("requirePermission with grants", () => {
     state.platform.push({ role: "platform-admin", permission: "restaurant:suspend" });
     expect(await requirePermission("restaurant:suspend")).toEqual({ ok: true, userId: "u1", businessId: "", role: "platform-admin" });
     expect((await requirePermission("platform-admin:manage")).ok).toBe(false);
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
   });
 
   it("lets menu:edit bring menu:view", async () => {
@@ -123,29 +123,29 @@ describe("requirePermission with grants", () => {
 
   it("ignores everything stored while the flag is off, without reading it", async () => {
     vi.stubEnv("DELEGATED_PERMISSIONS_ENABLED", "false");
-    grantWaiter("session:manage");
+    grantWaiter("session:answer");
     as("waiter");
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
     expect(state.reads).toEqual([]);
   });
 
   it("says no when the grants cannot be read", async () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    grantWaiter("session:manage");
+    grantWaiter("session:answer");
     state.failReads = true;
     as("waiter");
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
     quiet.mockRestore();
   });
 
   it("changes nothing for a signed-out caller, a role it does not know, or a waiter with no business", async () => {
-    grantWaiter("session:manage");
+    grantWaiter("session:answer");
     as(null);
-    expect(await requirePermission("session:manage")).toEqual({ ok: false, error: "User not authenticated" });
+    expect(await requirePermission("session:answer")).toEqual({ ok: false, error: "User not authenticated" });
     state.context = { userId: "u1", role: "owner", businessId: "biz-1" };
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
     state.context = { userId: "u1", role: "waiter", businessId: null };
-    expect((await requirePermission("session:manage")).ok).toBe(false);
+    expect((await requirePermission("session:answer")).ok).toBe(false);
     expect(state.reads).toEqual([]);
   });
 

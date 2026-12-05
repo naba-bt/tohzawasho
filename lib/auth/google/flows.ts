@@ -1,6 +1,6 @@
 // lib/auth/google/flows.ts
 // The database side of Google sign-in: one row per attempt in flight (oauth_flows) and one row per linked
-// Google account (user_identities). See db/local/044_google_identities.sql.
+// Google account (user_identities). See db/local/047_google_identities.sql.
 //
 // A flow is bound to the browser that started it: the `state` in the URL is only half of it, and the other half
 // is a random value held in an httpOnly cookie (hashed here). A callback that has the state but not the cookie

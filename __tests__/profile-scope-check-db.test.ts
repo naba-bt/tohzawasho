@@ -8,10 +8,10 @@ import pg from "pg";
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
 const suite = ADMIN_URL ? describe : describe.skip;
-const MIGRATION = "053_profile_scope_check.sql";
+const MIGRATION = "056_profile_scope_check.sql";
 const dir = path.join(process.cwd(), "db", "local");
 
-suite("migration 053: role and restaurant scope (real database)", () => {
+suite("migration 056: role and restaurant scope (real database)", () => {
   let admin: pg.Client;
   const dbs: string[] = [];
 
@@ -23,7 +23,7 @@ suite("migration 053: role and restaurant scope (real database)", () => {
     url.pathname = `/${name}`;
     const c = new pg.Client({ connectionString: url.toString() });
     await c.connect();
-    // Everything BEFORE 053, so a test can plant old rows the way production data might hold them.
+    // Everything BEFORE 056, so a test can plant old rows the way production data might hold them.
     const files = readdirSync(dir).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql" && f < MIGRATION).sort();
     for (const f of files) await c.query(readFileSync(path.join(dir, f), "utf8"));
     return c;
@@ -76,7 +76,7 @@ suite("migration 053: role and restaurant scope (real database)", () => {
     await user(c, "bar", biz);
     const notices = await run(c);
     expect(await hasConstraint(c)).toBe(true);
-    expect(notices.filter((m) => m.includes("053_profile_scope_check"))).toEqual([]);
+    expect(notices.filter((m) => m.includes("056_profile_scope_check"))).toEqual([]);
 
     // new rows that break it are refused
     await expect(user(c, "waiter", null)).rejects.toThrow(/user_profiles_scope_check/);
@@ -113,7 +113,7 @@ suite("migration 053: role and restaurant scope (real database)", () => {
     // after a repair, running the block again adds it
     await c.query("UPDATE public.user_profiles SET employer_business_id = $2 WHERE id = $1", [orphan, biz]);
     await c.query("UPDATE public.user_profiles SET employer_business_id = NULL WHERE id = $1", [stray]);
-    expect((await run(c)).filter((m) => m.includes("053_profile_scope_check"))).toEqual([]);
+    expect((await run(c)).filter((m) => m.includes("056_profile_scope_check"))).toEqual([]);
     expect(await hasConstraint(c)).toBe(true);
     await c.end();
   }, 120_000);
@@ -148,7 +148,7 @@ suite("migration 053: role and restaurant scope (real database)", () => {
     await c.end();
   }, 120_000);
 
-  it("the real migration set, applied in order with 053, accepts what the app creates", async () => {
+  it("the real migration set, applied in order with 056, accepts what the app creates", async () => {
     const c = await freshDb();
     await run(c);
     const biz = await business(c);

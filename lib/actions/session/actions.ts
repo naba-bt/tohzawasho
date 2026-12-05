@@ -93,20 +93,30 @@ function invalidate(businessId: string) {
   notifyAnalyticsUpdate(businessId);
 }
 
-// Whoever runs the restaurant (the owner, or an admin): `session:manage`. A waiter never sees a customer's request.
+// Whoever runs the restaurant (the owner, or an admin). Two permissions, because they are not the same risk:
+// `session:answer` (see the board, answer a guest's request: a waiter the owner has allowed may) and `session:write-off`
+// (cancel an order, close or clear a table, remove a guest, write off a bill: the owner and an admin only, never granted).
 // The entitlement travels with the call into the service, which checks it again inside its transaction: a waiter the owner
 // had allowed, and then stopped, cannot finish what is already running.
-async function owner(): Promise<{ businessId: string; userId: string; entitlement: Entitlement; audit: AuditContext } | { error: string }> {
-  const check = await requirePermission("session:manage");
-  // `audit` travels with the call into each service, which writes the record of the decision in its own transaction.
+type Who = { businessId: string; userId: string; entitlement: Entitlement; audit: AuditContext } | { error: string };
+type Checked = Awaited<ReturnType<typeof requirePermission>>;
+// `audit` travels with the call into each service, which writes the record of the decision in its own transaction.
+async function entitled(check: Checked, permission: "session:answer" | "session:write-off"): Promise<Who> {
   return check.ok
     ? {
         businessId: check.businessId,
         userId: check.userId,
-        entitlement: { role: check.role, businessId: check.businessId, permission: "session:manage" },
+        entitlement: { role: check.role, businessId: check.businessId, permission },
         audit: await auditContextFrom(check),
       }
     : { error: check.error };
+}
+// One helper per permission, each calling requirePermission with its own literal, so the entry-point guard test can read it.
+async function answerer(): Promise<Who> {
+  return entitled(await requirePermission("session:answer"), "session:answer");
+}
+async function closer(): Promise<Who> {
+  return entitled(await requirePermission("session:write-off"), "session:write-off");
 }
 
 const unexpected = (what: string, error: unknown): SessionActionResult<never> => {
@@ -129,7 +139,7 @@ export type SessionBoard = {
   // tables with a phone blocked for the day, to be let back in (their table is closed, so no card has Reset)
   blockedTables: BlockedTable[];
   // Who is at each table and who is asking (plan next-party 3.7): the only part of the board with names, and only
-  // names given on the screen that says the restaurant sees them. This board is the owner's alone (owner()).
+  // names given on the screen that says the restaurant sees them. This board is for whoever may answer requests (answerer()).
   people: OwnerPeople;
 };
 
@@ -137,7 +147,7 @@ export type SessionBoard = {
 // same as the bell's and the other staff reads); the names the owner may see are apart, in `people`.
 export async function getSessionBoard(): Promise<SessionActionResult<SessionBoard>> {
   try {
-    const who = await owner();
+    const who = await answerer();
     if ("error" in who) return { success: false, error: who.error };
     const [enabled, firstOrders, largeOrders, resumes, joins, sessions, blockedTables, people] = await Promise.all([
       pool.query<{ on: boolean; paused: boolean }>(
@@ -175,7 +185,7 @@ export async function answerFirstOrder(data: {
   unpaidTab?: "continue" | "write_off";
 }): Promise<SessionActionResult<{ decision: string; orderId?: string }>> {
   try {
-    const who = await owner();
+    const who = await answerer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.requestId)) return { success: false, error: "That request is not valid." };
     const base = { requestId: data.requestId, ...who };
@@ -217,7 +227,7 @@ export async function answerLargeOrder(data: {
   expectedTotal?: number;
 }): Promise<SessionActionResult<{ decision: string; orderId?: string }>> {
   try {
-    const who = await owner();
+    const who = await answerer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.requestId)) return { success: false, error: "That request is not valid." };
     if (data.decision !== "accept" && data.decision !== "decline") return { success: false, error: "Choose accept or decline." };
@@ -238,7 +248,7 @@ export async function answerResume(data: {
   expectedTotal?: number;
 }): Promise<SessionActionResult<{ decision: string; sessionId?: string }>> {
   try {
-    const who = await owner();
+    const who = await answerer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.requestId)) return { success: false, error: "That request is not valid." };
     if (data.decision !== "accept" && data.decision !== "decline") return { success: false, error: "Choose accept or decline." };
@@ -258,7 +268,7 @@ export async function answerJoin(data: {
   decision: "allow" | "decline" | "give_table" | "seat_new";
 }): Promise<SessionActionResult<{ decision: string; sessionId?: string }>> {
   try {
-    const who = await owner();
+    const who = await answerer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.requestId)) return { success: false, error: "That request is not valid." };
     if (data.decision !== "allow" && data.decision !== "decline" && data.decision !== "give_table" && data.decision !== "seat_new") {
@@ -281,7 +291,7 @@ export async function answerJoin(data: {
 // previous captain admitted; the guest's name is cleared with it.
 export async function removeGuest(data: { sessionId: string; guestNumber: number }): Promise<SessionActionResult<object>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.sessionId) || !Number.isInteger(data.guestNumber) || data.guestNumber < 1) {
       return { success: false, error: "That guest is not valid." };
@@ -317,7 +327,7 @@ export async function closeTable(data: {
   expectedSessionId?: string | null;
 }): Promise<SessionActionResult<{ closed: boolean }>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
     if (data.sessionId !== undefined && !isId(data.sessionId)) return { success: false, error: "That table is not valid." };
@@ -372,7 +382,7 @@ export async function closeTable(data: {
 // block is lifted: a live session at the table and any party's right to continue a tab are left as they are.
 export async function unblockPhones(data: { tableId: string }): Promise<SessionActionResult<{ unblocked: number }>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
     // Another restaurant's table is "not found" here like everywhere else, and changes nothing.
@@ -393,7 +403,7 @@ export async function cancelOrder(data: {
   expectedOrderId: string | null;
 }): Promise<SessionActionResult<{ cancelled: number; kept: { dishes: number; total: number }; closed: boolean }>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.sessionId)) return { success: false, error: "That table is not valid." };
     if (data.expectedOrderId !== null && !isId(data.expectedOrderId)) {
@@ -423,7 +433,7 @@ export async function seatNextGroup(data: {
   expectedOrderId: string | null;
 }): Promise<SessionActionResult<{ notServed: DishNotServed[] }>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.sessionId)) return { success: false, error: "That table is not valid." };
     if (data.expectedOrderId !== null && !isId(data.expectedOrderId)) {
@@ -448,7 +458,7 @@ export async function seatNextGroup(data: {
 // session and blocks that phone for a day.
 export async function nobodyAtThisTable(data: { tableId: string }): Promise<SessionActionResult<{ cancelledLines: number }>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.tableId)) return { success: false, error: "That table is not valid." };
     const result = await nobodyAtTable({ ...who, tableId: data.tableId });
@@ -464,7 +474,7 @@ export async function nobodyAtThisTable(data: { tableId: string }): Promise<Sess
 // confirms the amount they were shown: a bill that changed since is left alone. An open session over it closes too.
 export async function writeOffUnpaidTab(data: { orderId: string; note: string; expectedTotal: number }): Promise<SessionActionResult<{ tabTotal: number; empty: boolean }>> {
   try {
-    const who = await owner();
+    const who = await closer();
     if ("error" in who) return { success: false, error: who.error };
     if (!isId(data?.orderId)) return { success: false, error: "That tab is not valid." };
     const note = cleanWriteOffNote(data.note);

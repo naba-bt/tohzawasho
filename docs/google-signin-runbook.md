@@ -8,7 +8,7 @@ step can be undone by changing a setting and restarting. The accounts and tables
 1. In Google Cloud Console create an OAuth client (type *Web application*). Authorised redirect URI, exactly:
    `<NEXT_PUBLIC_APP_URL>/api/auth/google/callback`.
 2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_FLOW_SECRET` (32+ random characters: `openssl rand -hex 32`).
-3. Deploy the release that has migrations 043 to 052 and the Google routes **before** turning anything on, and note it as the
+3. Deploy the release that has migrations 046 to 055 and the Google routes **before** turning anything on, and note it as the
    release a rollback goes back to. Phase 3 support must be live before any Google-only account is created.
 4. SMTP must work (invitations are e-mailed): send yourself a password-reset code to check.
 
@@ -31,7 +31,8 @@ they use.** The app cannot enforce this without Google Workspace, so ask each pe
 1. Ask each owner, restaurant admin and platform user to sign in with their password and **link Google** from their account
    page. Linking needs the password again; an e-mail match alone never links anything.
 2. Watch *Sign-in methods* (super admin menu). It lists, per role, who has linked and who has not.
-3. When **everyone in a role** has linked and each has signed in with Google at least once, set `PASSWORD_LOGIN_ROLES` to the roles
+3. Switch passwords off for a role **only when everyone in it shows as linked on the *Sign-in methods* page** (and each has signed in
+   with Google at least once). Then set `PASSWORD_LOGIN_ROLES` to the roles
    that keep a password, e.g. `super-admin`. Leave out the roles you are moving. Waiter, kitchen and bar always keep theirs.
    Do one role at a time and wait a few days between roles.
    - Password sign-in, password reset and setting a password stop for the roles left out, at every entry point.
@@ -76,3 +77,16 @@ Staff (waiter, kitchen, bar) are not recovered here: the owner resets their user
   existing admins keep working), `PASSWORD_LOGIN_ROLES` (empty: passwords back for everyone who has one).
 - **Do not switch Google off while Google-only accounts exist.** They have no password, so they have no way in until Google is back, and recovery needs Google too.
 - The tables and columns stay; the previous release ignores them.
+
+## 6. Deleting a restaurant
+
+Migration `056_profile_scope_check` makes the database refuse a staff or restaurant-admin account without a restaurant. So **deleting
+a restaurant that still has staff or restaurant admins fails** until those accounts are removed (or moved) first. Nothing in the
+app deletes a restaurant, so this only matters for an operator doing it by hand in SQL.
+
+## 7. Who holds what by default
+
+Restaurant admins start with `analytics:view`, `payment:record` and `session:answer` / `session:write-off`, the same as the owner for those. Whether
+that is the right default is a decision for the owners, not the code: narrowing it means changing the permission table in
+`lib/auth/permissions.ts`. Waiters get nothing extra until an owner turns it on (`DELEGATED_PERMISSIONS_ENABLED`), and only `session:answer`
+(see and answer guests' requests) can be turned on; cancelling, closing, clearing a table and writing off a bill stay with the owner and admins.

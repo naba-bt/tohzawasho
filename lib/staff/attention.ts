@@ -85,7 +85,7 @@ async function calls(businessId: string, userId: string): Promise<AttentionItem[
 }
 
 /**
- * `answersRequests`: whether this person answers guests' requests (session:manage): the owner and a restaurant admin
+ * `answersRequests`: whether this person answers guests' requests (session:answer): the owner and a restaurant admin
  * always, a waiter only when the owner has allowed it (phase 1b). The route decides it with the permission guard.
  * Left out, it follows the role the way it always did.
  */

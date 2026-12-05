@@ -1,5 +1,5 @@
 // lib/auth/recovery.ts
-// The person's side of account recovery (db/local/052_account_recovery.sql; the operator's side is
+// The person's side of account recovery (db/local/055_account_recovery.sql; the operator's side is
 // scripts/operator-recover.mjs). The link is a bearer secret: whoever opens it and signs in with a Google account gets
 // that account, so the operator hands it only to a person they have verified, and it works once, for one hour.
 //

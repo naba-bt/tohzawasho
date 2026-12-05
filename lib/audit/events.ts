@@ -252,44 +252,44 @@ export const AUDIT_EVENTS = {
 
   // ===== Service overrides ====================================================================================
   "session.close": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:write-off", detail: ["table"],
     template: "closed {target}",
   }),
   "session.write-off": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage",
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:write-off",
     changes: ["amount"], detail: ["table", "note"],
     template: "wrote off {changes.amount.to} on {target}",
   }),
   "session.guest.remove": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:write-off", detail: ["table"],
     template: "removed a guest from {target}",
   }),
   "session.phones.unblock": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:write-off", detail: ["table"],
     template: "let blocked phones back in at {target}",
   }),
   "session.first-order.decide": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table", "decision"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:answer", detail: ["table", "decision"],
     template: "{detail.decision} a first order at {target}",
   }),
   "session.large-order.decide": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table", "decision"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:answer", detail: ["table", "decision"],
     template: "{detail.decision} a large order at {target}",
   }),
   "session.resume.decide": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table", "decision"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:answer", detail: ["table", "decision"],
     template: "{detail.decision} a request to continue at {target}",
   }),
   "session.join.decide": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table", "decision"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:answer", detail: ["table", "decision"],
     template: "{detail.decision} a request to join {target}",
   }),
   "session.next-group.seat": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:write-off", detail: ["table"],
     template: "seated the next group at {target}",
   }),
   "session.table.empty": def({
-    category: "audit", group: "service", target: "table", adminSeeWith: "session:manage", detail: ["table"],
+    category: "audit", group: "service", target: "table", adminSeeWith: "session:write-off", detail: ["table"],
     template: "marked {target} as empty",
   }),
   "order.update": def({
@@ -302,11 +302,11 @@ export const AUDIT_EVENTS = {
     changes: ["table"], template: "moved an order from {changes.table.from} to {changes.table.to}",
   }),
   "order.cancel": def({
-    category: "audit", group: "service", target: "order", adminSeeWith: "session:manage", detail: ["table"],
+    category: "audit", group: "service", target: "order", adminSeeWith: "session:write-off", detail: ["table"],
     template: "cancelled an order at {target}",
   }),
   "order.line.cancel": def({
-    category: "audit", group: "service", target: "order", adminSeeWith: "session:manage", detail: ["table", "dish"],
+    category: "audit", group: "service", target: "order", adminSeeWith: "session:write-off", detail: ["table", "dish"],
     template: "cancelled a dish at {target}",
   }),
   "station.lines.undo": def({

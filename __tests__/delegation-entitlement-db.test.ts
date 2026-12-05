@@ -104,21 +104,26 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
     ["updatePayment", () => payments.updatePayment(ID, { payment_mode: "pay_all" })],
     ["updatePaymentParticipant", () => payments.updatePaymentParticipant(ID, "p1", { bank_name: "Cash" })],
   ] as const;
-  const closing = [
+  const answering = [
     ["answerFirstOrder", () => sessions.answerFirstOrder({ requestId: ID, decision: "decline" })],
     ["answerLargeOrder", () => sessions.answerLargeOrder({ requestId: ID, decision: "decline" })],
     ["answerResume", () => sessions.answerResume({ requestId: ID, decision: "decline" })],
     ["answerJoin", () => sessions.answerJoin({ requestId: ID, decision: "decline" })],
+  ] as const;
+  // Cancelling, closing, clearing and writing off are for the owner and an admin only: not delegable, so a waiter is
+  // refused even when a row for them is stored by hand.
+  const writeOff = [
     ["removeGuest", () => sessions.removeGuest({ sessionId: ID, guestNumber: 1 })],
     ["closeTable", () => sessions.closeTable({ tableId: T1 })],
     ["unblockPhones", () => sessions.unblockPhones({ tableId: T1 })],
     ["cancelOrder", () => sessions.cancelOrder({ sessionId: ID, expectedOrderId: null })],
     ["nobodyAtThisTable", () => sessions.nobodyAtThisTable({ tableId: T1 })],
+    ["seatNextGroup", () => sessions.seatNextGroup({ sessionId: ID, expectedOrderId: null })],
     ["writeOffUnpaidTab", () => sessions.writeOffUnpaidTab({ orderId: ID, note: "walked out", expectedTotal: 10 })],
   ] as const;
   const cases = [
     ...money.map(([name, call]) => [name, "payment:record", call] as const),
-    ...closing.map(([name, call]) => [name, "session:manage", call] as const),
+    ...answering.map(([name, call]) => [name, "session:answer", call] as const),
   ];
   const errorOf = (r: unknown) => (r as { error?: string }).error;
 
@@ -134,7 +139,7 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
     });
 
     it("is refused for a grant of another permission, or another restaurant's", async () => {
-      await grant(permission === "payment:record" ? "session:manage" : "payment:record");
+      await grant(permission === "payment:record" ? "session:answer" : "payment:record");
       expect(errorOf(await call())).toBe(DENIED);
       await db.query(`TRUNCATE public.business_role_permissions`);
       await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate) VALUES ('22222222-0000-0000-0000-00000000000b', $1, 'cafe', 'Paro', 0, 0)`, [WAITER]);
@@ -167,6 +172,20 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
       expect(settled, "the action must wait on the revoke's lock, not read around it").toBe(false);
       await db.query("COMMIT");
       expect(errorOf(await running)).toBe(DENIED);
+    });
+  });
+
+  describe.each(writeOff)("%s (owner and admin only)", (_name, call) => {
+    it("is refused for a waiter even with a stored grant for it", async () => {
+      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off')`, [BIZ]);
+      await grant("session:answer");
+      expect(errorOf(await call())).toBe(DENIED);
+    });
+
+    it("never needs a grant for the owner", async () => {
+      caller.role = "restaurant-owner";
+      caller.userId = OWNER;
+      expect(errorOf(await call())).not.toBe(DENIED);
     });
   });
 
