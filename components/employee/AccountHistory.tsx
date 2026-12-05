@@ -1,5 +1,6 @@
 // components/employee/AccountHistory.tsx
 // Recent changes to accounts in this restaurant: who created, renamed, reset or removed whom. Shown to the owner.
+import Link from "next/link";
 import type { AuditRow } from "@/lib/auth/accounts";
 
 const ROLE_NAMES: Record<string, string> = {
@@ -42,12 +43,19 @@ export function describeEntry(entry: Pick<AuditRow, "action" | "target_label" | 
 export const when = (at: string) =>
   new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-export function AccountHistory({ entries }: { entries: AuditRow[] }) {
+export function AccountHistory({ entries, activityHref }: { entries: AuditRow[]; activityHref?: string }) {
   return (
     <section aria-labelledby="account-history" className="mx-auto w-full max-w-[110rem] px-4 pb-10 sm:px-6">
-      <h2 id="account-history" className="mb-3 text-lg font-semibold">
-        Recent changes
-      </h2>
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="account-history" className="text-lg font-semibold">
+          Recent changes
+        </h2>
+        {activityHref ? (
+          <Link href={activityHref} className="text-sm underline">
+            See all activity
+          </Link>
+        ) : null}
+      </div>
       {entries.length === 0 ? (
         <p className="text-sm text-muted-foreground">Nothing yet. Changes to staff accounts will be listed here.</p>
       ) : (

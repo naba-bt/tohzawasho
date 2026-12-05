@@ -7,12 +7,17 @@ import { Separator } from "@/components/ui/separator";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
 import { PLATFORM_ROLES } from "@/lib/auth/routing";
+import { isAuditUiEnabled } from "@/lib/audit/flag";
 
 import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
 } from "@/components/ui/sidebar";
+
+// The sidebar's Activity link depends on a server-side flag (AUDIT_LOG_UI_ENABLED). A static page would freeze the build-time value
+// in the page, so every page under this layout is rendered on request. These are staff pages behind a login; none relies on prerendering.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   robots: {
@@ -35,7 +40,8 @@ export default function SuperAdminLayout({
   return (
     <ProtectedRoute allowedRoles={PLATFORM_ROLES}>
       <SidebarProvider>
-        <SuperAdminSidebar className="bg-background" />
+        {/* A client component cannot read the server-only flag, so it is evaluated here and passed down. */}
+        <SuperAdminSidebar className="bg-background" activityEnabled={isAuditUiEnabled()} />
         <SidebarInset>
           <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12">
             <div className="flex items-center gap-2 px-4">

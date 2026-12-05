@@ -258,6 +258,16 @@ suite("reading the audit log (real database)", () => {
     });
   });
 
+  describe("dates are days in the app's time zone", () => {
+    it("puts 19:00 UTC on the next calendar day in Bhutan, and counts 'to' inclusively", async () => {
+      await put({ action: "menu.item.update", at: "2026-03-01T19:00:00Z" }); // 2026-03-02 01:00 in Asia/Thimphu (UTC+6)
+      await put({ action: "table.create", at: "2026-03-01T17:59:00Z" }); // 2026-03-01 23:59 in Thimphu
+      expect(await actionsOf(owner(), { from: "2026-03-02", to: "2026-03-02" })).toEqual(["menu.item.update"]);
+      expect(await actionsOf(owner(), { from: "2026-03-01", to: "2026-03-01" })).toEqual(["table.create"]);
+      expect((await actionsOf(owner(), { from: "2026-03-01", to: "2026-03-02" })).sort()).toEqual(["menu.item.update", "table.create"]);
+    });
+  });
+
   describe("paging", () => {
     it("pages newest first across the three sources, without a gap or a repeat, at microsecond ties", async () => {
       // 70 rows share a single instant down to the microsecond: only the tie-break on feed_id can order them.

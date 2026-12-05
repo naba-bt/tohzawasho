@@ -9,7 +9,8 @@ import {
 } from "@/components/ui/sidebar";
 import { getSidebarData } from "@/lib/actions/user/actions";
 import { getEffectivePermissions } from "@/lib/auth/roles";
-import { ADMIN_NAV_GROUPS, OWNER_NAV_GROUPS, staffNavGroups } from "@/lib/owner/pages";
+import { isAuditUiEnabled } from "@/lib/audit/flag";
+import { adminNavGroups, ownerNavGroups, staffNavGroups } from "@/lib/owner/pages";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { StaffLogoutButton } from "./staff-logout-button";
@@ -40,7 +41,11 @@ export async function AppSidebar({
     sidebarData.role === "bar";
   // A waiter also gets the pages the owner has opened to them (only a granted permission adds anything).
   const staffGroups = isStaff ? staffNavGroups((await getEffectivePermissions().catch(() => null))?.permissions) : [];
-  const navGroups = isStaff ? staffGroups : sidebarData.role === "restaurant-admin" ? ADMIN_NAV_GROUPS : OWNER_NAV_GROUPS;
+  const activityEnabled = isAuditUiEnabled();
+  // An admin's sidebar depends on what the owner granted (Activity is delegable), so it reads the effective permissions like staff do.
+  const adminGroups =
+    sidebarData.role === "restaurant-admin" ? adminNavGroups((await getEffectivePermissions().catch(() => null))?.permissions, activityEnabled) : [];
+  const navGroups = isStaff ? staffGroups : sidebarData.role === "restaurant-admin" ? adminGroups : ownerNavGroups(activityEnabled);
 
   const formatBusinessType = (type: string): string =>
     type

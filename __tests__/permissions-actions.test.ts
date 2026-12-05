@@ -24,7 +24,7 @@ vi.mock("@/lib/db", () => ({
 
 import { getPlatformGrants, getRoleGrants, setPlatformGrant, setRoleGrant } from "@/lib/actions/permissions/actions";
 import { DELEGABLE_PERMISSIONS, ROLES, delegablePermissionsFor } from "@/lib/auth/permissions";
-import { GRANTEE_LABELS, PERMISSION_LABELS } from "@/lib/auth/permission-labels";
+import { GRANTEE_LABELS, PERMISSION_LABELS, isOffered } from "@/lib/auth/permission-labels";
 
 const asRole = (role: string | null) => {
   state.context = role ? { userId: "u1", role, businessId: ["super-admin", "platform-admin"].includes(role) ? null : "biz-1" } : null;
@@ -110,7 +110,15 @@ describe("the wording", () => {
   });
 
   it("hides only what nothing in the app asks for yet", () => {
-    // The two Activity permissions stay hidden until the Activity pages ship (phase 2 of docs/plans/audit-logging.md).
-    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["platform:audit.view", "billing:manage", "audit:view"]);
+    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["billing:manage"]);
+  });
+
+  it("offers the two Activity permissions only while the Activity pages are on", () => {
+    for (const p of ["audit:view", "platform:audit.view"] as const) {
+      expect(isOffered(p, false), p).toBe(false);
+      expect(isOffered(p, true), p).toBe(true);
+    }
+    expect(isOffered("billing:manage", true)).toBe(false);
+    expect(isOffered("session:manage", false)).toBe(true);
   });
 });

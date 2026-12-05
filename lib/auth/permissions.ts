@@ -214,6 +214,14 @@ export function canWith(role: string | null | undefined, permission: Permission,
   return grantsThatGive(role, permission).some((g) => grants.includes(g));
 }
 
+/**
+ * May this person do it, as a SCREEN decides to show it: from the permission list the server gave them (defaults plus grants)
+ * when there is one, else from the role's defaults. A screen that looks only at the defaults hides a granted page. Display only.
+ */
+export function shows(role: string | null | undefined, effective: readonly string[] | undefined, permission: Permission): boolean {
+  return effective ? effective.includes(permission) : can(role, permission);
+}
+
 /** Every permission the role holds with these grants: what a screen may show. The server check stays the authority. */
 export function effectivePermissions(role: string | null | undefined, grants: readonly string[]): Permission[] {
   return (Object.keys(PERMISSION_ROLES) as Permission[]).filter((p) => canWith(role, p, grants));

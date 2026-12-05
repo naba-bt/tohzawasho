@@ -4,7 +4,8 @@
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/lib/auth/roles";
 import { listGrantHistory, listGrants, setGrant, type GrantHistoryRow } from "@/lib/auth/grants";
-import { PERMISSION_LABELS } from "@/lib/auth/permission-labels";
+import { isOffered } from "@/lib/auth/permission-labels";
+import { isAuditUiEnabled } from "@/lib/audit/flag";
 import { delegablePermissionsFor, isDelegationEnabled, type DelegablePermission } from "@/lib/auth/permissions";
 import type { Actor } from "@/lib/auth/accounts";
 
@@ -38,7 +39,7 @@ async function read(actor: Actor, roles: readonly string[]): Promise<GrantsResul
         .map((role) => ({
           role,
           permissions: delegablePermissionsFor(role)
-            .filter((p) => !PERMISSION_LABELS[p].hidden)
+            .filter((p) => isOffered(p, isAuditUiEnabled()))
             .map((permission) => ({ permission, granted: (grants[role] ?? []).includes(permission) })),
         }))
         .filter((r) => r.permissions.length > 0),
