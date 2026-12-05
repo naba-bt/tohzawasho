@@ -742,7 +742,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     const { data: payment, error: paymentError } = await supabase
       .from("payments")
       .select(
-        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json, payment_group_id, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, discount_reason",
+        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json, payment_group_id, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, discount_reason, packaging_amount",
       )
       .eq("id", paymentId)
       .eq("business_id", businessId)
@@ -754,7 +754,7 @@ export async function getReceiptData(paymentId: string): Promise<{
 
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, table_id, items, subtotal, gst_rate, service_charge_rate")
+      .select("id, table_id, kind, items, subtotal, gst_rate, service_charge_rate")
       .eq("id", payment.order_id)
       .eq("business_id", businessId)
       .single();
@@ -763,15 +763,21 @@ export async function getReceiptData(paymentId: string): Promise<{
       return { success: false, error: "Order not found for this payment" };
     }
 
-    const { data: table, error: tableError } = await supabase
-      .from("restaurant_tables")
-      .select("table_number")
-      .eq("id", order.table_id)
-      .eq("business_id", businessId)
-      .single();
+    // A takeaway has no table: its receipt says "Takeaway".
+    const isTakeaway = order.kind === "takeaway";
+    let tableNumber = "Takeaway";
+    if (!isTakeaway) {
+      const { data: table, error: tableError } = await supabase
+        .from("restaurant_tables")
+        .select("table_number")
+        .eq("id", order.table_id)
+        .eq("business_id", businessId)
+        .single();
 
-    if (tableError || !table) {
-      return { success: false, error: "Table not found for this payment" };
+      if (tableError || !table) {
+        return { success: false, error: "Table not found for this payment" };
+      }
+      tableNumber = table.table_number;
     }
 
     // businessId is already verified for this user, so the restaurant header
@@ -816,7 +822,8 @@ export async function getReceiptData(paymentId: string): Promise<{
       payment_id: payment.id,
       order_id: order.id,
       paid_at: payment.created_at,
-      table_number: table.table_number,
+      table_number: tableNumber,
+      ...(isTakeaway ? { kind: "takeaway" as const } : {}),
       payment_mode:
         payment.payment_mode === "split_bill" ? "split_bill" : "pay_all",
       split_strategy: payment.split_strategy || "none",
@@ -828,6 +835,9 @@ export async function getReceiptData(paymentId: string): Promise<{
       },
       items,
       ...totals,
+      ...(isTakeaway && hasSnapshot(payment) && Number(payment.packaging_amount ?? 0) > 0
+        ? { packaging_amount: Number(payment.packaging_amount) }
+        : {}),
       discount_reason: totals.discount_amount > 0 ? (payment.discount_reason ?? null) : null,
     };
 

@@ -255,7 +255,7 @@ export default function StationScreen({
       className={`rounded-lg border border-l-4 bg-white p-3 shadow-sm ${urgencyOf(row.since, now).edge} ${isUnheard(row.lines) ? "ring-2 ring-primary" : ""}`}
     >
       <header className="mb-2 flex items-center justify-between">
-        <span className={tableBadge}>Table {row.table_number}</span>
+        <span className={tableBadge}>{row.kind === "takeaway" ? row.table_number : `Table ${row.table_number}`}</span>
         <span className={`text-sm tabular-nums ${urgencyOf(row.since, now).time}`}><AgeLabel status="pending" since={row.since} /></span>
       </header>
       <p className="text-2xl font-bold leading-tight">
@@ -332,7 +332,7 @@ export default function StationScreen({
       className={`rounded-lg border border-l-4 bg-white p-3 shadow-sm ${status === "preparing" ? urgencyOf(card.since, now).edge : "border-l-copper-900"}`}
     >
       <header className="mb-2 flex items-center justify-between">
-        <span className={tableBadge}>Table {card.table_number}</span>
+        <span className={tableBadge}>{card.kind === "takeaway" ? card.table_number : `Table ${card.table_number}`}</span>
         <span className={`text-sm tabular-nums ${status === "preparing" ? urgencyOf(card.since, now).time : "text-gray-500"}`}>
           <AgeLabel status={status} since={card.since} />
         </span>

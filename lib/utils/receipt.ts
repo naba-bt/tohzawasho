@@ -104,12 +104,15 @@ export function snapshotReceiptTotals(
     gst_amount: NumericInput;
     service_charge_amount: NumericInput;
     net_due: NumericInput;
+    /** Packaging on a takeaway: part of the net due, outside GST and the service charge, and its own line on the receipt. */
+    packaging_amount?: NumericInput;
   },
 ): ReceiptTotals {
   const subtotal = round2(Number(payment.subtotal_before_discount || 0));
   const discount = round2(Number(payment.discount_amount || 0));
   const gstAmount = round2(Number(payment.gst_amount || 0));
   const serviceChargeAmount = round2(Number(payment.service_charge_amount || 0));
+  const packaging = round2(Number(payment.packaging_amount || 0));
   const total = round2(Number(payment.net_due || 0));
   return {
     subtotal,
@@ -117,7 +120,7 @@ export function snapshotReceiptTotals(
     gst_amount: gstAmount,
     service_charge_rate: round2(Number(order.service_charge_rate || 0)),
     service_charge_amount: serviceChargeAmount,
-    adjustment: round2(total - (subtotal - discount + gstAmount + serviceChargeAmount)),
+    adjustment: round2(total - (subtotal - discount + gstAmount + serviceChargeAmount + packaging)),
     discount_amount: discount,
     total,
   };

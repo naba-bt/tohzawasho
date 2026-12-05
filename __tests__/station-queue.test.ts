@@ -21,6 +21,7 @@ let seq = 0;
 const line = (over: Partial<QueueLine>): QueueLine => ({
   id: `l${++seq}`,
   order_id: "o1",
+  kind: "table",
   table_number: "T1",
   bill_since: null,
   special_note: null,

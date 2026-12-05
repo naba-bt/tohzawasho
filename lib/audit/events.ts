@@ -151,6 +151,18 @@ export const AUDIT_EVENTS = {
     category: "audit", group: "menu", target: "menu_item", adminSeeWith: "menu:view",
     template: "removed {target} from the menu",
   }),
+  "packaging.option.create": def({
+    category: "audit", group: "menu", target: "packaging_option", adminSeeWith: "menu:view",
+    changes: ["name", "price"], template: "added {target} to the packaging list",
+  }),
+  "packaging.option.update": def({
+    category: "audit", group: "menu", target: "packaging_option", adminSeeWith: "menu:view",
+    changes: ["name", "price"], template: "changed the packaging {target}",
+  }),
+  "packaging.option.delete": def({
+    category: "audit", group: "menu", target: "packaging_option", adminSeeWith: "menu:view",
+    template: "removed {target} from the packaging list",
+  }),
   "menu.setup.complete": def({
     category: "audit", group: "menu", adminSeeWith: "menu:view", detail: ["items"],
     template: "finished the menu setup ({detail.items} dishes)",
