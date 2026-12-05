@@ -240,14 +240,16 @@ export default function TableGridView({
             </span>
           )}
         </span>
-        <span className="flex w-full flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
+        {/* The chips on their own line, left; the timer always under them, bottom left, so it is in the same place on
+            every card however many chips there are. */}
+        <span className="flex w-full items-end justify-between gap-3">
           <TableStatusPills
             items={order.items}
             since={shared ? order.since : undefined}
             only={group === "kitchen" ? PREPARING_ONLY : undefined}
           />
           {/* The server and the browser read the clock a moment apart, so the minute can differ by one. */}
-          <span suppressHydrationWarning className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+          <span suppressHydrationWarning className="ml-auto shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
             <Elapsed since={order.created_at} />
           </span>
         </span>
