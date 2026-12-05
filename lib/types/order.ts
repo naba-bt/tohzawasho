@@ -195,6 +195,17 @@ export interface Payment {
   participants?: PaymentParticipant[];
   // joined from orders via getPaymentHistory
   order?: { total: number };
+  // Billing (migration 043): the group a combined payment's rows share, and the snapshot of how this payment's
+  // amount was worked out. All null on a payment without them; see lib/billing/payment-figures.ts.
+  payment_group_id?: string | null;
+  calc_policy_version?: number | null;
+  subtotal_before_discount?: number | null;
+  discount_amount?: number | null;
+  gst_amount?: number | null;
+  service_charge_amount?: number | null;
+  net_due?: number | null;
+  discount_type?: "fixed" | "percent" | null;
+  discount_reason?: string | null;
 }
 
 /** Portions on a bill by where they were when it was written off (orders.write_off_dishes). */
@@ -223,9 +234,38 @@ export interface WriteOffRecord {
   written_off_by: string | null;
 }
 
-/** One row of the Transactions page: a payment, or a write-off. */
+/** Several tables paid together, as the Transactions page lists them: ONE entry, with each table's share inside. */
+export interface CombinedPaymentRecord {
+  /** The group (payment_groups.id). */
+  id: string;
+  created_at: string;
+  /** The money received for all the tables. */
+  total_amount: number;
+  subtotal: number;
+  discount: number;
+  gst: number;
+  service_charge: number;
+  bank_name: BankName | null;
+  /** The one payer (never edited row by row). */
+  participants: PaymentParticipant[];
+  /** A payment of the group, to open the receipt of the whole payment from. */
+  receipt_payment_id: string;
+  tables: Array<{
+    payment_id: string;
+    order_id: string;
+    table_number: string | null;
+    /** What this table's order came to before any discount. */
+    subtotal: number;
+    discount: number;
+    /** What was received for this table. */
+    total: number;
+  }>;
+}
+
+/** One row of the Transactions page: a payment, several tables paid together, or a write-off. */
 export type TransactionEntry =
   | { kind: "payment"; payment: Payment }
+  | { kind: "combined"; group: CombinedPaymentRecord }
   | { kind: "written_off"; writeOff: WriteOffRecord };
 
 export interface ReceiptLineItem {
@@ -243,6 +283,23 @@ export interface ReceiptPaymentLine {
   bank_name: BankName;
   journal_number: string | null;
   amount: number;
+}
+
+/** One table of a combined payment, as its receipt shows it. */
+export interface ReceiptGroupTable {
+  payment_id: string;
+  order_id: string;
+  table_number: string;
+  items: ReceiptLineItem[];
+  /** Item sales of this table before any discount. */
+  subtotal: number;
+  discount_amount: number;
+  gst_rate: number;
+  gst_amount: number;
+  service_charge_rate: number;
+  service_charge_amount: number;
+  /** What this table's order was paid, after the discount. */
+  total: number;
 }
 
 export interface ReceiptData {
@@ -265,7 +322,15 @@ export interface ReceiptData {
   service_charge_rate: number;
   service_charge_amount: number;
   adjustment: number;
+  /** Taken off the bill (0 when there is no discount): shown as its own line, never as an "adjustment". */
+  discount_amount: number;
+  discount_reason?: string | null;
   total: number;
+  /**
+   * Set when the payment was one of several tables paid together: the receipt then lists every table, and the
+   * figures above are the whole payment's (one subtotal, discount, charges and total, with the one payer).
+   */
+  group?: { id: string; tables: ReceiptGroupTable[] };
 }
 
 // Analytics types

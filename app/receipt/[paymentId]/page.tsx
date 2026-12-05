@@ -49,6 +49,44 @@ function makeOrderRef(orderId: string) {
   return `ORD-${compact.slice(-8)}`;
 }
 
+function ItemsTable({ items }: { items: ReceiptData["items"] }) {
+  return (
+    <table className={styles.itemsTable}>
+      <colgroup>
+        <col className={styles.itemCol} />
+        <col className={styles.qtyCol} />
+        <col className={styles.priceCol} />
+        <col className={styles.totalCol} />
+      </colgroup>
+      <thead>
+        <tr>
+          <th className={styles.itemHeaderCol}>Item</th>
+          <th className={styles.qtyHeaderCol}>Qty</th>
+          <th className={styles.priceHeaderCol}>Price</th>
+          <th className={styles.totalHeaderCol}>Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        {items.map((item, index) => (
+          <tr key={item.line_id ?? `${item.item_name}-${item.size_name}-${index}`}>
+            <td>
+              <div className={styles.itemName}>{item.item_name}</div>
+              <div className={styles.itemSize}>{item.size_name}</div>
+            </td>
+            <td className={styles.qtyCol}>{item.quantity}</td>
+            <td className={styles.priceCol}>{formatCurrency(item.unit_price)}</td>
+            <td className={styles.totalCol}>{formatCurrency(item.subtotal)}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// "GST (5%)", as always. Only the grand total of a combined payment whose tables have different rates has no single
+// rate, and then says just "GST".
+const chargeLabel = (name: string, rate: number, mixed = false) => (mixed && rate === 0 ? name : `${name} (${rate}%)`);
+
 function paymentModeLabel(receipt: ReceiptData) {
   if (receipt.payment_mode !== "split_bill") return "Paid in full";
   switch (receipt.split_strategy) {
@@ -109,47 +147,65 @@ export default async function ReceiptPage({
           <span className={styles.metaLabel}>Date & Time</span>
           <span className={styles.metaValue}>{formatDateTime(receipt.paid_at)}</span>
 
-          <span className={styles.metaLabel}>Table</span>
-          <span className={styles.metaValue}>#{receipt.table_number}</span>
+          <span className={styles.metaLabel}>{receipt.group ? "Tables" : "Table"}</span>
+          <span className={styles.metaValue}>
+            {receipt.group ? receipt.table_number : `#${receipt.table_number}`}
+          </span>
 
           <span className={styles.metaLabel}>Receipt No.</span>
-          <span className={styles.metaValue}>{makeReceiptNo(receipt.payment_id)}</span>
+          <span className={styles.metaValue}>
+            {makeReceiptNo(receipt.group ? receipt.group.id : receipt.payment_id)}
+          </span>
 
-          <span className={styles.metaLabel}>Order Ref</span>
-          <span className={styles.metaValue}>{makeOrderRef(receipt.order_id)}</span>
+          {receipt.group ? (
+            <>
+              <span className={styles.metaLabel}>Payment</span>
+              <span className={styles.metaValue}>Combined, {receipt.group.tables.length} tables</span>
+            </>
+          ) : (
+            <>
+              <span className={styles.metaLabel}>Order Ref</span>
+              <span className={styles.metaValue}>{makeOrderRef(receipt.order_id)}</span>
+            </>
+          )}
         </div>
 
         <div className={styles.divider} />
 
-        <table className={styles.itemsTable}>
-          <colgroup>
-            <col className={styles.itemCol} />
-            <col className={styles.qtyCol} />
-            <col className={styles.priceCol} />
-            <col className={styles.totalCol} />
-          </colgroup>
-          <thead>
-            <tr>
-              <th className={styles.itemHeaderCol}>Item</th>
-              <th className={styles.qtyHeaderCol}>Qty</th>
-              <th className={styles.priceHeaderCol}>Price</th>
-              <th className={styles.totalHeaderCol}>Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {receipt.items.map((item, index) => (
-              <tr key={item.line_id ?? `${item.item_name}-${item.size_name}-${index}`}>
-                <td>
-                  <div className={styles.itemName}>{item.item_name}</div>
-                  <div className={styles.itemSize}>{item.size_name}</div>
-                </td>
-                <td className={styles.qtyCol}>{item.quantity}</td>
-                <td className={styles.priceCol}>{formatCurrency(item.unit_price)}</td>
-                <td className={styles.totalCol}>{formatCurrency(item.subtotal)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        {receipt.group ? (
+          receipt.group.tables.map((table) => (
+            <section key={table.payment_id} className={styles.tableBlock}>
+              <h2 className={styles.tableHeading}>Table #{table.table_number}</h2>
+              <ItemsTable items={table.items} />
+              <div className={styles.totals}>
+                <div className={styles.totalRow}>
+                  <span>Subtotal</span>
+                  <span>{formatCurrency(table.subtotal)}</span>
+                </div>
+                {table.discount_amount > 0 && (
+                  <div className={styles.totalRow}>
+                    <span>Discount</span>
+                    <span>-{formatCurrency(table.discount_amount)}</span>
+                  </div>
+                )}
+                <div className={styles.totalRow}>
+                  <span>{chargeLabel("GST", table.gst_rate)}</span>
+                  <span>{table.gst_rate > 0 ? formatCurrency(table.gst_amount) : "—"}</span>
+                </div>
+                <div className={styles.totalRow}>
+                  <span>{chargeLabel("Service Charge", table.service_charge_rate)}</span>
+                  <span>{table.service_charge_rate > 0 ? formatCurrency(table.service_charge_amount) : "—"}</span>
+                </div>
+                <div className={`${styles.totalRow} ${styles.tableTotal}`}>
+                  <span>Table #{table.table_number} total</span>
+                  <span>{formatCurrency(table.total)}</span>
+                </div>
+              </div>
+            </section>
+          ))
+        ) : (
+          <ItemsTable items={receipt.items} />
+        )}
 
         <div className={styles.divider} />
 
@@ -158,16 +214,22 @@ export default async function ReceiptPage({
             <span>Subtotal</span>
             <span>{formatCurrency(receipt.subtotal)}</span>
           </div>
+          {receipt.discount_amount > 0 && (
+            <div className={styles.totalRow}>
+              <span>Discount{receipt.discount_reason ? ` (${receipt.discount_reason})` : ""}</span>
+              <span>-{formatCurrency(receipt.discount_amount)}</span>
+            </div>
+          )}
           <div className={styles.totalRow}>
-            <span>GST ({receipt.gst_rate}%)</span>
+            <span>{chargeLabel("GST", receipt.gst_rate, !!receipt.group)}</span>
             <span>
-              {receipt.gst_rate > 0 ? formatCurrency(receipt.gst_amount) : "—"}
+              {(receipt.group ? receipt.gst_amount > 0 : receipt.gst_rate > 0) ? formatCurrency(receipt.gst_amount) : "—"}
             </span>
           </div>
           <div className={styles.totalRow}>
-            <span>Service Charge ({receipt.service_charge_rate}%)</span>
+            <span>{chargeLabel("Service Charge", receipt.service_charge_rate, !!receipt.group)}</span>
             <span>
-              {receipt.service_charge_rate > 0
+              {(receipt.group ? receipt.service_charge_amount > 0 : receipt.service_charge_rate > 0)
                 ? formatCurrency(receipt.service_charge_amount)
                 : "—"}
             </span>

@@ -14,6 +14,15 @@ const state = vi.hoisted(() => ({
   queries: [] as { table: string; filters: Record<string, unknown> }[],
 }));
 
+const group = vi.hoisted(() => ({ rows: null as unknown, calls: [] as unknown[][] }));
+
+vi.mock("@/lib/billing/group-receipt", () => ({
+  // The group's own rows come from a SQL read (tested against a real database); here it is a fixed answer.
+  readGroupReceipt: vi.fn(async (...args: unknown[]) => {
+    group.calls.push(args);
+    return group.rows;
+  }),
+}));
 vi.mock("next/cache", () => ({
   revalidatePath: vi.fn(),
   revalidateTag: vi.fn(),
@@ -109,6 +118,8 @@ function signIn(userId: string | null, businessId: string | null) {
 
 beforeEach(() => {
   state.queries = [];
+  group.rows = null;
+  group.calls = [];
   seed();
   signIn("owner-1", BUSINESS_A);
 });
@@ -249,5 +260,123 @@ describe("getReceiptData: what is on the bill", () => {
     const { receipt } = await getReceiptData(PAYMENT_ID);
     expect(receipt?.total).toBe(57.5);
     expect(receipt?.adjustment).toBe(-11.5);
+  });
+});
+
+describe("getReceiptData: a payment with a snapshot (billing 2/5)", () => {
+  it("shows the saved discount and charges, and no adjustment", async () => {
+    seed({ orderSubtotal: 1000, paidTotal: 1035 });
+    Object.assign(state.tables.payments[0], {
+      calc_policy_version: 1,
+      subtotal_before_discount: 1000,
+      discount_amount: 100,
+      gst_amount: 45,
+      service_charge_amount: 90,
+      net_due: 1035,
+      discount_reason: "Regular guest",
+    });
+
+    const { receipt } = await getReceiptData(PAYMENT_ID);
+
+    expect(receipt).toMatchObject({
+      subtotal: 1000,
+      discount_amount: 100,
+      discount_reason: "Regular guest",
+      gst_rate: 5,
+      gst_amount: 45, // not 50: GST was on the discounted subtotal
+      service_charge_amount: 90,
+      adjustment: 0, // the discount is its own line, never an "adjustment"
+      total: 1035,
+    });
+    expect(receipt?.group).toBeUndefined();
+  });
+
+  it("keeps today's calculation for a payment without one", async () => {
+    const { receipt } = await getReceiptData(PAYMENT_ID);
+    expect(receipt).toMatchObject({ subtotal: 50, discount_amount: 0, gst_amount: 2.5, total: 57.5, adjustment: 0 });
+    expect(receipt?.discount_reason).toBeNull();
+  });
+});
+
+describe("getReceiptData: a payment that was one of several tables paid together", () => {
+  const snapshotTable = (n: string, sub: number, discount: number, gst: number, sc: number, net: number) => ({
+    payment_id: `pay-${n}`,
+    order_id: `order-${n}`,
+    table_number: n,
+    items: [{ line_id: `l${n}`, item_name: `Dish ${n}`, size_name: "Regular", quantity: 1, unit_price: sub, subtotal: sub }],
+    order_subtotal: sub,
+    gst_rate: 5,
+    service_charge_rate: 10,
+    total_amount: net,
+    calc_policy_version: 1,
+    subtotal_before_discount: sub,
+    discount_amount: discount,
+    gst_amount: gst,
+    service_charge_amount: sc,
+    net_due: net,
+  });
+
+  beforeEach(() => {
+    state.tables.payments[0].payment_group_id = "group-1";
+    group.rows = {
+      group: {
+        id: "group-1",
+        created_at: "2026-10-21T12:40:00Z",
+        total_amount: 310.5,
+        discount_reason: "Staff meal",
+        participants_json: [{ person_index: 1, bank_name: "BNB mBoB", journal_number: "J-9", phone_number: "17999999", amount: 310.5 }],
+      },
+      // 200 and 100, 10% off the 300 = 30 split 20 / 10; GST 5% and service charge 10% on what is left:
+      // 180 + 9 + 18 = 207 and 90 + 4.5 + 9 = 103.5, so 310.5 in all.
+      tables: [snapshotTable("1", 200, 20, 9, 18, 207), snapshotTable("2", 100, 10, 4.5, 9, 103.5)],
+    };
+  });
+
+  it("is the whole payment's receipt: every table, one total, one payer", async () => {
+    const { receipt } = await getReceiptData(PAYMENT_ID);
+
+    expect(receipt?.group?.id).toBe("group-1");
+    expect(receipt?.group?.tables.map((t) => [t.table_number, t.subtotal, t.discount_amount, t.total])).toEqual([
+      ["1", 200, 20, 207],
+      ["2", 100, 10, 103.5],
+    ]);
+    expect(receipt).toMatchObject({
+      table_number: "1, 2",
+      paid_at: "2026-10-21T12:40:00Z",
+      payment_mode: "pay_all",
+      subtotal: 300,
+      discount_amount: 30,
+      discount_reason: "Staff meal",
+      gst_amount: 13.5,
+      service_charge_amount: 27,
+      total: 310.5,
+      adjustment: 0,
+    });
+    // one payer, from the group, with no phone number printed
+    expect(receipt?.paid_by).toEqual([{ person_index: 1, bank_name: "BNB mBoB", journal_number: "J-9", amount: 310.5 }]);
+    expect(JSON.stringify(receipt)).not.toContain("17999999");
+  });
+
+  it("reads the group for the verified business only", async () => {
+    await getReceiptData(PAYMENT_ID);
+    expect(group.calls).toEqual([[BUSINESS_A, "group-1"]]);
+  });
+
+  it("is not found when the group cannot be read (another business's group, or none)", async () => {
+    group.rows = null;
+    expect(await getReceiptData(PAYMENT_ID)).toEqual({ success: false, error: "Payment not found" });
+  });
+
+  it("is not found for another business's payment, and never reads a group for it", async () => {
+    signIn("owner-1", BUSINESS_B);
+    expect(await getReceiptData(PAYMENT_ID)).toEqual({ success: false, error: "Payment not found" });
+    expect(group.calls).toHaveLength(0);
+  });
+
+  it("falls back to the order's own calculation for a table whose payment has no snapshot", async () => {
+    const rows = group.rows as { tables: Array<Record<string, unknown>> };
+    rows.tables[1] = { ...rows.tables[1], calc_policy_version: null, subtotal_before_discount: null, discount_amount: null, gst_amount: null, service_charge_amount: null, net_due: null, total_amount: 115 };
+    const { receipt } = await getReceiptData(PAYMENT_ID);
+    expect(receipt?.group?.tables[1]).toMatchObject({ subtotal: 100, discount_amount: 0, gst_amount: 5, service_charge_amount: 10, total: 115 });
   });
 });

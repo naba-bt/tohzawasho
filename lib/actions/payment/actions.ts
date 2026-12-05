@@ -6,18 +6,22 @@ import { recordOrderPayment } from "@/lib/orders/payment";
 import { payerProblem } from "@/lib/orders/split-validation";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
+import { hasSnapshot } from "@/lib/billing/payment-figures";
+import { readGroupReceipt } from "@/lib/billing/group-receipt";
 import {
   Payment,
   PaymentParticipant,
   ReceiptData,
+  ReceiptGroupTable,
   RecordPaymentDTO,
   type TransactionEntry,
 } from "@/lib/types/order";
-import { readPaymentsByIds, readTransactionsPage, readWriteOffsByIds } from "@/lib/orders/transactions";
+import { readGroupsByIds, readPaymentsByIds, readTransactionsPage, readWriteOffsByIds } from "@/lib/orders/transactions";
 import {
   buildPaidByLines,
   computeReceiptTotals,
   normalizeReceiptItems,
+  snapshotReceiptTotals,
 } from "@/lib/utils/receipt";
 import { mergeReceiptLines } from "@/lib/utils/group-lines";
 import type { TransactionsType } from "@/lib/utils/transactions-query";
@@ -27,6 +31,11 @@ import { revalidatePath, revalidateTag } from "next/cache";
 function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
+
+// The rows of a combined payment (payment_group_id set) cannot be edited one by one: the payer details are the whole
+// payment's, and the group-wide edit comes with combined billing (#158).
+const GROUPED_PAYMENT_NOT_EDITABLE =
+  "This payment was taken for several tables together, so it cannot be edited here.";
 
 function sanitizeParticipantArray(
   participants: RecordPaymentDTO["participants"],
@@ -167,7 +176,7 @@ export async function updatePayment(
     // Validate that the payment belongs to this business
     const { data: existing, error: fetchError } = await supabase
       .from("payments")
-      .select("id")
+      .select("id, payment_group_id")
       .eq("id", paymentId)
       .eq("business_id", businessId)
       .single();
@@ -175,6 +184,8 @@ export async function updatePayment(
     if (fetchError || !existing) {
       return { success: false, error: "Payment not found" };
     }
+    // A row of a combined payment is never edited alone: its payer, method and split belong to the whole payment.
+    if (existing.payment_group_id) return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
 
     // Update payment-level metadata only
     const { data: payment, error: updateError } = await supabase
@@ -231,7 +242,7 @@ export async function updatePaymentParticipant(
 
     const { data: paymentOwner, error: ownerError } = await supabase
       .from("payments")
-      .select("id, participants_json")
+      .select("id, participants_json, payment_group_id")
       .eq("id", paymentId)
       .eq("business_id", businessId)
       .single();
@@ -239,6 +250,7 @@ export async function updatePaymentParticipant(
     if (ownerError || !paymentOwner) {
       return { success: false, error: "Payment participant not found" };
     }
+    if (paymentOwner.payment_group_id) return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
 
     const participants = (paymentOwner.participants_json ??
       []) as PaymentParticipant[];
@@ -346,18 +358,25 @@ export async function getPaymentHistory(
 
     const listed = await readTransactionsPage(businessId, { page, pageSize, search, bank, date, type, sortDir });
     const paymentIds = listed.rows.filter((r) => r.kind === "payment").map((r) => r.id);
+    const groupIds = listed.rows.filter((r) => r.kind === "combined").map((r) => r.id);
     const writeOffIds = listed.rows.filter((r) => r.kind === "written_off").map((r) => r.id);
-    const [payments, writeOffs] = await Promise.all([
+    const [payments, groups, writeOffs] = await Promise.all([
       readPaymentsByIds(businessId, paymentIds),
+      readGroupsByIds(businessId, groupIds),
       readWriteOffsByIds(businessId, writeOffIds),
     ]);
     const paymentById = new Map(payments.map((payment) => [payment.id, normalizePayment(payment)]));
+    const groupById = new Map(groups.map((g) => [g.id, g]));
     const writeOffById = new Map(writeOffs.map((w) => [w.id, w]));
 
     const entries: TransactionEntry[] = listed.rows.flatMap((row): TransactionEntry[] => {
       if (row.kind === "payment") {
         const payment = paymentById.get(row.id);
         return payment ? [{ kind: "payment", payment }] : [];
+      }
+      if (row.kind === "combined") {
+        const group = groupById.get(row.id);
+        return group ? [{ kind: "combined", group }] : [];
       }
       const writeOff = writeOffById.get(row.id);
       return writeOff ? [{ kind: "written_off", writeOff }] : [];
@@ -438,7 +457,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     const { data: payment, error: paymentError } = await supabase
       .from("payments")
       .select(
-        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json",
+        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json, payment_group_id, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, discount_reason",
       )
       .eq("id", paymentId)
       .eq("business_id", businessId)
@@ -500,12 +519,10 @@ export async function getReceiptData(paymentId: string): Promise<{
     }
 
     const items = mergeReceiptLines(normalizeReceiptItems(order.items));
-    const totals = computeReceiptTotals(
-      order.subtotal,
-      order.gst_rate,
-      order.service_charge_rate,
-      payment.total_amount,
-    );
+    // The bill as it was worked out when it was paid (a snapshot), else today's calculation from the order.
+    const totals = hasSnapshot(payment)
+      ? snapshotReceiptTotals(order, payment)
+      : computeReceiptTotals(order.subtotal, order.gst_rate, order.service_charge_rate, payment.total_amount);
     const paidBy = buildPaidByLines(
       payment.participants_json as PaymentParticipant[] | null,
     );
@@ -526,7 +543,58 @@ export async function getReceiptData(paymentId: string): Promise<{
       },
       items,
       ...totals,
+      discount_reason: totals.discount_amount > 0 ? (payment.discount_reason ?? null) : null,
     };
+
+    // One of several tables paid together: the receipt is the whole payment's (every table, one total, one payer).
+    if (payment.payment_group_id) {
+      const rows = await readGroupReceipt(businessId, payment.payment_group_id);
+      if (!rows) return { success: false, error: "Payment not found" };
+      const tables = rows.tables.map((row): ReceiptGroupTable => {
+        const t = hasSnapshot(row)
+          ? snapshotReceiptTotals({ gst_rate: row.gst_rate, service_charge_rate: row.service_charge_rate }, {
+              subtotal_before_discount: row.subtotal_before_discount,
+              discount_amount: row.discount_amount,
+              gst_amount: row.gst_amount,
+              service_charge_amount: row.service_charge_amount,
+              net_due: row.net_due,
+            })
+          : computeReceiptTotals(row.order_subtotal, row.gst_rate, row.service_charge_rate, row.total_amount);
+        return {
+          payment_id: row.payment_id,
+          order_id: row.order_id,
+          table_number: row.table_number,
+          items: mergeReceiptLines(normalizeReceiptItems(row.items)),
+          subtotal: t.subtotal,
+          discount_amount: t.discount_amount,
+          gst_rate: t.gst_rate,
+          gst_amount: t.gst_amount,
+          service_charge_rate: t.service_charge_rate,
+          service_charge_amount: t.service_charge_amount,
+          total: t.total,
+        };
+      });
+      const sum = (pick: (t: ReceiptGroupTable) => number) => round2(tables.reduce((acc, t) => acc + pick(t), 0));
+      const common = (pick: (t: ReceiptGroupTable) => number) =>
+        tables.length > 0 && tables.every((t) => pick(t) === pick(tables[0])) ? pick(tables[0]) : 0;
+      Object.assign(receipt, {
+        paid_at: rows.group.created_at,
+        table_number: tables.map((t) => t.table_number).join(", "),
+        payment_mode: "pay_all",
+        split_strategy: "none",
+        paid_by: buildPaidByLines(rows.group.participants_json as PaymentParticipant[] | null),
+        subtotal: sum((t) => t.subtotal),
+        discount_amount: sum((t) => t.discount_amount),
+        discount_reason: rows.group.discount_reason,
+        gst_amount: sum((t) => t.gst_amount),
+        gst_rate: common((t) => t.gst_rate),
+        service_charge_amount: sum((t) => t.service_charge_amount),
+        service_charge_rate: common((t) => t.service_charge_rate),
+        adjustment: round2(rows.group.total_amount - sum((t) => t.total)),
+        total: round2(rows.group.total_amount),
+        group: { id: payment.payment_group_id, tables },
+      } satisfies Partial<ReceiptData>);
+    }
 
     return { success: true, receipt };
   } catch (error) {
