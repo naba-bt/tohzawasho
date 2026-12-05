@@ -16,6 +16,7 @@ describe("computeReceiptTotals", () => {
       service_charge_rate: 10,
       service_charge_amount: 5,
       adjustment: 0,
+      discount_amount: 0,
       total: 57.5,
     });
   });

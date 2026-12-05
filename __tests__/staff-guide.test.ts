@@ -13,8 +13,8 @@ const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf
 const text = renderToStaticMarkup(createElement(GuidePage)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("the printed guide", () => {
-  it("teaches the three colours and the three buttons", () => {
-    for (const word of ["Grey", "Brown", "Copper", "Start", "Ready", "Served"]) expect(text).toContain(word);
+  it("teaches the status words on a table and the kitchen's two buttons", () => {
+    for (const word of ["Not started", "Preparing", "Ready to serve", "Ready to pay", "Start", "Ready"]) expect(text).toContain(word);
   });
 
   it("uses the words on the kitchen and bar screen", () => {
@@ -37,9 +37,13 @@ describe("the printed guide", () => {
     expect(text).toContain("Menu page");
   });
 
-  it("uses the words on the table card's status menu", () => {
-    expect(read("components/order/ItemStatusDropdown.tsx")).toContain('served: "Served"');
-    expect(text).toContain("Served");
+  it("uses the words on the table card's status menu and the Orders tabs", () => {
+    const menu = read("components/order/ItemStatusDropdown.tsx");
+    expect(menu).toContain('pending: "Not started"');
+    expect(menu).toContain('preparing: "Preparing"');
+    expect(read("components/order/TableFilters.tsx")).toContain('pay: "Ready to pay"');
+    expect(read("components/order/ReadyToServe.tsx")).toContain('title="Ready to serve"');
+    for (const word of ["Not started", "Preparing", "Ready to pay", "Ready to serve"]) expect(text).toContain(word);
   });
 
   it("no longer teaches a Practice table (it was removed)", () => {
@@ -48,8 +52,8 @@ describe("the printed guide", () => {
   });
 
   it("says how to add the app to the Home Screen on Android and iPhone", () => {
-    expect(text).toContain("Add to Home screen");
-    expect(text).toContain("Add to Home Screen");
+    expect(text).toContain("Install app"); // Android (Chrome)
+    expect(text).toContain("Add to Home Screen"); // iPhone (Safari)
   });
 
   it("prints only the guide", () => {

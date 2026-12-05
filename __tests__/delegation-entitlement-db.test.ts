@@ -100,7 +100,7 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
   // Every action a grant can let through, with arguments that name nothing real: when the check passes, the action says
   // "not found" or the like; when the grant is gone it must say the permission is missing, before anything is looked at.
   const money = [
-    ["recordPayment", () => payments.recordPayment({ order_id: ID, payment_mode: "pay_all", split_strategy: "none", participants: [{ participant_id: "p1", person_index: 1, bank_name: "Cash", amount: 10 }] } as never)],
+    ["recordPayment", () => payments.recordPayment({ order_id: ID, request_id: ID, quote_fingerprint: "fingerprint", payment_mode: "pay_all", split_strategy: "none", participants: [{ participant_id: "p1", person_index: 1, bank_name: "Cash", amount: 10 }] } as never)],
     ["updatePayment", () => payments.updatePayment(ID, { payment_mode: "pay_all" })],
     ["updatePaymentParticipant", () => payments.updatePaymentParticipant(ID, "p1", { bank_name: "Cash" })],
   ] as const;

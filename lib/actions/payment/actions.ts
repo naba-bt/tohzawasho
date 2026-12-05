@@ -4,21 +4,35 @@ import { requirePermission } from "@/lib/auth/roles";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
+import {
+  abandonCheckoutRequest,
+  buildQuote,
+  isValidRequestId,
+  lookupCheckoutRequest,
+  type AbandonResult,
+  type CheckoutLookup,
+  type CheckoutQuote,
+} from "@/lib/orders/checkout";
+import { pool } from "@/lib/db";
 import { payerProblem } from "@/lib/orders/split-validation";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
+import { hasSnapshot } from "@/lib/billing/payment-figures";
+import { readGroupReceipt } from "@/lib/billing/group-receipt";
 import {
   Payment,
   PaymentParticipant,
   ReceiptData,
+  ReceiptGroupTable,
   RecordPaymentDTO,
   type TransactionEntry,
 } from "@/lib/types/order";
-import { readPaymentsByIds, readTransactionsPage, readWriteOffsByIds } from "@/lib/orders/transactions";
+import { readGroupsByIds, readPaymentsByIds, readTransactionsPage, readWriteOffsByIds } from "@/lib/orders/transactions";
 import {
   buildPaidByLines,
   computeReceiptTotals,
   normalizeReceiptItems,
+  snapshotReceiptTotals,
 } from "@/lib/utils/receipt";
 import { mergeReceiptLines } from "@/lib/utils/group-lines";
 import type { TransactionsType } from "@/lib/utils/transactions-query";
@@ -28,6 +42,11 @@ import { revalidatePath, revalidateTag } from "next/cache";
 function round2(value: number) {
   return Math.round(value * 100) / 100;
 }
+
+// The rows of a combined payment (payment_group_id set) cannot be edited one by one: the payer details are the whole
+// payment's, and the group-wide edit comes with combined billing (#158).
+const GROUPED_PAYMENT_NOT_EDITABLE =
+  "This payment was taken for several tables together, so it cannot be edited here.";
 
 function sanitizeParticipantArray(
   participants: RecordPaymentDTO["participants"],
@@ -106,6 +125,8 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
   payment?: Payment;
   error?: string;
+  /** Why it was refused, so the screen can react: "changed" or "cancelled" end this request id for good. */
+  code?: string;
 }> {
   try {
     // Taking payment is for whoever runs the restaurant (payment:record). Allowlist: kitchen, waiter and any
@@ -126,14 +147,17 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 
     const recorded = await recordOrderPayment({
       businessId,
+      actorUserId: access.userId,
       orderId: dto.order_id,
+      requestId: dto.request_id,
+      quoteFingerprint: dto.quote_fingerprint,
       paymentMode: dto.payment_mode,
       splitStrategy: dto.split_strategy,
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
       entitlement: entitlementOf(access),
     });
-    if (!recorded.ok) return { success: false, error: recorded.error };
+    if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/transactions");
@@ -149,6 +173,53 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       error:
         error instanceof Error ? error.message : "Failed to record payment",
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The checkout contract (billing 3/5, #157). All need payment:record (the owner, a restaurant admin, or a waiter the owner
+// has allowed), filtered by the business.
+//   getCheckoutQuote       the bill as the server works it out now, with the fingerprint the confirm is checked against
+//   lookupCheckout         what the server recorded for a request id: nothing, completed (with its payment), cancelled
+//   abandonCheckout        records "cancelled" for a request id (or returns the row already there). Returns no money.
+// ---------------------------------------------------------------------------
+export async function getCheckoutQuote(orderId: string): Promise<{ success: boolean; quote?: CheckoutQuote; error?: string }> {
+  try {
+    const access = await requirePermission("payment:record");
+    if (!access.ok) return { success: false, error: access.error };
+    const quote = await buildQuote(pool, access.businessId, orderId);
+    if (!quote) return { success: false, error: "Order not found" };
+    const { payment_status, ...rest } = quote;
+    void payment_status;
+    return { success: true, quote: rest };
+  } catch (error) {
+    console.error("Error reading the checkout quote:", error);
+    return { success: false, error: "Could not read the bill" };
+  }
+}
+
+export async function lookupCheckout(requestId: string): Promise<{ success: boolean; lookup?: CheckoutLookup; error?: string }> {
+  try {
+    const access = await requirePermission("payment:record");
+    if (!access.ok) return { success: false, error: access.error };
+    if (!isValidRequestId(requestId)) return { success: false, error: "This checkout request is not valid. Reload the page." };
+    return { success: true, lookup: await lookupCheckoutRequest(access.businessId, requestId) };
+  } catch (error) {
+    console.error("Error looking up the checkout request:", error);
+    return { success: false, error: "Could not reach the server. Try again." };
+  }
+}
+
+export async function abandonCheckout(requestId: string): Promise<{ success: boolean; result?: AbandonResult; error?: string }> {
+  try {
+    const access = await requirePermission("payment:record");
+    if (!access.ok) return { success: false, error: access.error };
+    const result = await abandonCheckoutRequest({ businessId: access.businessId, requestId, actorUserId: access.userId });
+    if (!result.ok) return { success: false, error: result.error };
+    return { success: true, result };
+  } catch (error) {
+    console.error("Error abandoning the checkout request:", error);
+    return { success: false, error: "Could not reach the server. It is still unresolved: try again." };
   }
 }
 
@@ -175,8 +246,13 @@ export async function updatePayment(
     // locked so two corrections cannot interleave. Another restaurant's payment is "not found", as before.
     const payment = await withTransaction(async (db) => {
       await assertEntitled(db, entitlementOf(access));
-      const found = await db.query(`SELECT id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`, [paymentId, businessId]);
+      const found = await db.query<{ payment_group_id: string | null }>(
+        `SELECT payment_group_id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        [paymentId, businessId],
+      );
       if (!found.rows[0]) return null;
+      // A row of a combined payment is never edited alone: its payer, method and split belong to the whole payment.
+      if (found.rows[0].payment_group_id) return "grouped" as const;
       const updated = await db.query(
         `UPDATE public.payments
             SET payment_mode = COALESCE($3, payment_mode), split_strategy = COALESCE($4, split_strategy)
@@ -186,6 +262,7 @@ export async function updatePayment(
       );
       return updated.rows[0] ?? null;
     });
+    if (payment === "grouped") return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
     if (!payment) return { success: false, error: "Payment not found" };
 
     revalidatePath("/owner-dashboard/transactions");
@@ -226,11 +303,12 @@ export async function updatePaymentParticipant(
     const outcome = await withTransaction(
       async (db): Promise<{ error: string } | { participant: PaymentParticipant }> => {
         await assertEntitled(db, entitlementOf(access));
-        const found = await db.query<{ participants_json: PaymentParticipant[] | null }>(
-          `SELECT participants_json FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        const found = await db.query<{ participants_json: PaymentParticipant[] | null; payment_group_id: string | null }>(
+          `SELECT participants_json, payment_group_id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
           [paymentId, businessId],
         );
         if (!found.rows[0]) return { error: "Payment participant not found" };
+        if (found.rows[0].payment_group_id) return { error: GROUPED_PAYMENT_NOT_EDITABLE };
 
         const participants = found.rows[0].participants_json ?? [];
         const targetIndex = participants.findIndex((participant) => participant.participant_id === participantId);
@@ -320,18 +398,25 @@ export async function getPaymentHistory(
 
     const listed = await readTransactionsPage(businessId, { page, pageSize, search, bank, date, type, sortDir });
     const paymentIds = listed.rows.filter((r) => r.kind === "payment").map((r) => r.id);
+    const groupIds = listed.rows.filter((r) => r.kind === "combined").map((r) => r.id);
     const writeOffIds = listed.rows.filter((r) => r.kind === "written_off").map((r) => r.id);
-    const [payments, writeOffs] = await Promise.all([
+    const [payments, groups, writeOffs] = await Promise.all([
       readPaymentsByIds(businessId, paymentIds),
+      readGroupsByIds(businessId, groupIds),
       readWriteOffsByIds(businessId, writeOffIds),
     ]);
     const paymentById = new Map(payments.map((payment) => [payment.id, normalizePayment(payment)]));
+    const groupById = new Map(groups.map((g) => [g.id, g]));
     const writeOffById = new Map(writeOffs.map((w) => [w.id, w]));
 
     const entries: TransactionEntry[] = listed.rows.flatMap((row): TransactionEntry[] => {
       if (row.kind === "payment") {
         const payment = paymentById.get(row.id);
         return payment ? [{ kind: "payment", payment }] : [];
+      }
+      if (row.kind === "combined") {
+        const group = groupById.get(row.id);
+        return group ? [{ kind: "combined", group }] : [];
       }
       const writeOff = writeOffById.get(row.id);
       return writeOff ? [{ kind: "written_off", writeOff }] : [];
@@ -396,7 +481,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     const { data: payment, error: paymentError } = await supabase
       .from("payments")
       .select(
-        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json",
+        "id, order_id, business_id, created_at, payment_mode, split_strategy, total_amount, participants_json, payment_group_id, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, discount_reason",
       )
       .eq("id", paymentId)
       .eq("business_id", businessId)
@@ -458,12 +543,10 @@ export async function getReceiptData(paymentId: string): Promise<{
     }
 
     const items = mergeReceiptLines(normalizeReceiptItems(order.items));
-    const totals = computeReceiptTotals(
-      order.subtotal,
-      order.gst_rate,
-      order.service_charge_rate,
-      payment.total_amount,
-    );
+    // The bill as it was worked out when it was paid (a snapshot), else today's calculation from the order.
+    const totals = hasSnapshot(payment)
+      ? snapshotReceiptTotals(order, payment)
+      : computeReceiptTotals(order.subtotal, order.gst_rate, order.service_charge_rate, payment.total_amount);
     const paidBy = buildPaidByLines(
       payment.participants_json as PaymentParticipant[] | null,
     );
@@ -484,7 +567,58 @@ export async function getReceiptData(paymentId: string): Promise<{
       },
       items,
       ...totals,
+      discount_reason: totals.discount_amount > 0 ? (payment.discount_reason ?? null) : null,
     };
+
+    // One of several tables paid together: the receipt is the whole payment's (every table, one total, one payer).
+    if (payment.payment_group_id) {
+      const rows = await readGroupReceipt(businessId, payment.payment_group_id);
+      if (!rows) return { success: false, error: "Payment not found" };
+      const tables = rows.tables.map((row): ReceiptGroupTable => {
+        const t = hasSnapshot(row)
+          ? snapshotReceiptTotals({ gst_rate: row.gst_rate, service_charge_rate: row.service_charge_rate }, {
+              subtotal_before_discount: row.subtotal_before_discount,
+              discount_amount: row.discount_amount,
+              gst_amount: row.gst_amount,
+              service_charge_amount: row.service_charge_amount,
+              net_due: row.net_due,
+            })
+          : computeReceiptTotals(row.order_subtotal, row.gst_rate, row.service_charge_rate, row.total_amount);
+        return {
+          payment_id: row.payment_id,
+          order_id: row.order_id,
+          table_number: row.table_number,
+          items: mergeReceiptLines(normalizeReceiptItems(row.items)),
+          subtotal: t.subtotal,
+          discount_amount: t.discount_amount,
+          gst_rate: t.gst_rate,
+          gst_amount: t.gst_amount,
+          service_charge_rate: t.service_charge_rate,
+          service_charge_amount: t.service_charge_amount,
+          total: t.total,
+        };
+      });
+      const sum = (pick: (t: ReceiptGroupTable) => number) => round2(tables.reduce((acc, t) => acc + pick(t), 0));
+      const common = (pick: (t: ReceiptGroupTable) => number) =>
+        tables.length > 0 && tables.every((t) => pick(t) === pick(tables[0])) ? pick(tables[0]) : 0;
+      Object.assign(receipt, {
+        paid_at: rows.group.created_at,
+        table_number: tables.map((t) => t.table_number).join(", "),
+        payment_mode: "pay_all",
+        split_strategy: "none",
+        paid_by: buildPaidByLines(rows.group.participants_json as PaymentParticipant[] | null),
+        subtotal: sum((t) => t.subtotal),
+        discount_amount: sum((t) => t.discount_amount),
+        discount_reason: rows.group.discount_reason,
+        gst_amount: sum((t) => t.gst_amount),
+        gst_rate: common((t) => t.gst_rate),
+        service_charge_amount: sum((t) => t.service_charge_amount),
+        service_charge_rate: common((t) => t.service_charge_rate),
+        adjustment: round2(rows.group.total_amount - sum((t) => t.total)),
+        total: round2(rows.group.total_amount),
+        group: { id: payment.payment_group_id, tables },
+      } satisfies Partial<ReceiptData>);
+    }
 
     return { success: true, receipt };
   } catch (error) {

@@ -31,7 +31,7 @@ export default function SizePickerModal({
     <Dialog open={!!item} onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle className="text-base">{item.name}</DialogTitle>
+          <DialogTitle>{item.name}</DialogTitle>
           <p className="text-sm text-muted-foreground mt-0.5">
             Select a size to add to the order
           </p>

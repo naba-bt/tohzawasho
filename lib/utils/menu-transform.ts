@@ -22,7 +22,7 @@ export function transformDatabaseToCustomerMenu(menuData: PublicMenuData): {
   const restaurant: Restaurant = {
     id: menuData.restaurant.id,
     name: menuData.restaurant.business_name,
-    logo: menuData.restaurant.logo_url || "/tzs-logo.svg",
+    logo: menuData.restaurant.logo_url || "/tzs-logo.png",
     greeting: "Kuzu! Toh kae chi ya?",
   };
 

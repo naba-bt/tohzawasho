@@ -254,3 +254,25 @@ export function movesOf(lines: QueueLine[]): LineMove[] {
   for (const l of lines) byOrder.set(l.order_id, [...(byOrder.get(l.order_id) ?? []), l.id]);
   return [...byOrder].map(([orderId, lineIds]) => ({ orderId, lineIds }));
 }
+
+// The owner cancelled a table's dishes (plan next-party section 10). Only a dish that was being made (or ready) calls for
+// "Stop making": it is on the stove. A dish nobody had started simply leaves the New column, so it gets at most a quiet
+// line. `stop` and `left` split one table's cancelled lines that way, and a table with nothing in `stop` is a quiet one
+// (no alarm, no red).
+export type CancelledLine = { id: string; item_name: string; size_name: string; quantity: number; started: boolean };
+
+export function splitCancellation<L extends CancelledLine>(lines: L[]): { stop: L[]; left: L[] } {
+  return { stop: lines.filter((l) => l.started), left: lines.filter((l) => !l.started) };
+}
+
+/** "2 × Ema Datshi, 1 × Pork Momo (Large)": the same dish of one table counted once. */
+export function dishesText(lines: CancelledLine[]): string {
+  const rows = new Map<string, { name: string; quantity: number }>();
+  for (const l of lines) {
+    const name = dishName(l);
+    const row = rows.get(name) ?? { name, quantity: 0 };
+    row.quantity += l.quantity;
+    rows.set(name, row);
+  }
+  return [...rows.values()].map((r) => `${r.quantity} × ${r.name}`).join(", ");
+}

@@ -9,17 +9,21 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { updateItemStatus } from "@/lib/actions/order/actions";
+import { attempt } from "@/lib/client/stale-build";
 import { ItemStatus, OrderRole, isManagerRole } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
+import { Check } from "lucide-react";
 
 // ─── Style maps ──────────────────────────────────────────────────────────────
 
+// The same soft colours as the status chips on the table cards (TableStatusPills): grey not started, copper
+// preparing, green ready. Served is done, so it is the quietest: no fill, a tick instead of a dot.
 const STATUS_BADGE_STYLES: Record<ItemStatus, string> = {
-  pending: "border-gray-300 bg-gray-50 text-gray-600",
-  preparing: "border-copper-200 bg-copper-50 text-primary-ink",
-  ready: "border-copper-900 bg-copper-900 text-white",
-  served: "border-copper-200 bg-copper-50 text-primary-ink",
+  pending: "bg-status-idle-soft text-status-idle-ink",
+  preparing: "bg-copper-100 text-copper-900",
+  ready: "bg-status-ready-soft text-status-ready-ink",
+  served: "bg-transparent text-muted-foreground",
 };
 
 const STATUS_LABELS: Record<ItemStatus, string> = {
@@ -30,19 +34,29 @@ const STATUS_LABELS: Record<ItemStatus, string> = {
 };
 
 const DOT_STYLES: Record<ItemStatus, string> = {
-  pending: "bg-gray-400",
+  pending: "bg-status-idle-dot",
   preparing: "bg-primary",
-  ready: "bg-copper-900",
-  served: "bg-gray-400",
+  ready: "bg-status-ready-dot",
+  served: "bg-status-idle-dot",
 };
+
+// The dot before a status. On the pill Served gets a tick; in the list it opens it keeps a dot, since the list
+// already ticks the status that is chosen.
+function StatusMark({ status, tick = true }: { status: ItemStatus; tick?: boolean }) {
+  return status === "served" && tick ? (
+    <Check className="size-3.5 shrink-0" aria-hidden="true" />
+  ) : (
+    <span className={cn("size-2 shrink-0 rounded-full", DOT_STYLES[status])} aria-hidden="true" />
+  );
+}
 
 // ─── Owner dropdown styles ────────────────────────────────────────────────────
 
 const TRIGGER_STYLES: Record<ItemStatus, string> = {
-  pending: "border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100",
-  preparing: "border-copper-200 bg-copper-50 text-primary-ink hover:bg-copper-100",
-  ready: "border-copper-900 bg-copper-900 text-white hover:bg-copper-950",
-  served: "border-gray-200 bg-gray-50 text-gray-500 hover:bg-gray-100",
+  pending: "bg-status-idle-soft text-status-idle-ink hover:brightness-95",
+  preparing: "bg-copper-100 text-copper-900 hover:bg-copper-200/70",
+  ready: "bg-status-ready-soft text-status-ready-ink hover:brightness-95",
+  served: "bg-transparent text-muted-foreground hover:bg-muted",
 };
 
 // ─── Kitchen / waiter action button styles ────────────────────────────────────
@@ -126,15 +140,25 @@ export default function ItemStatusDropdown({
   }, [initialStatus]);
 
   // One line at a time, so each is checked against the role rules on its own; the first refusal stops the rest.
+  // attempt() turns a thrown call (no network, or a page from before a deploy) into a refusal: thrown inside the
+  // transition it would replace the whole dashboard with the error page and leave the optimistic status on the screen.
   const apply = async (target: ItemStatus): Promise<boolean> => {
     for (const id of lineIds && lineIds.length > 0 ? lineIds : [lineId]) {
-      const result = await updateItemStatus({
-        order_id: orderId,
-        line_id: id,
-        menu_item_id: menuItemId,
-        size_id: sizeId,
-        status: target,
-      });
+      const called = await attempt(() =>
+        updateItemStatus({
+          order_id: orderId,
+          line_id: id,
+          menu_item_id: menuItemId,
+          size_id: sizeId,
+          status: target,
+        }),
+      );
+      if (!called.ok) {
+        // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
+        if (!called.stale) toast.error("We could not confirm that. Look at the dish before you tap again.");
+        return false;
+      }
+      const result = called.value;
       if (!result.success) {
         toast.error(result.error ?? "Failed to update status");
         return false;
@@ -155,6 +179,7 @@ export default function ItemStatusDropdown({
         >
           <span>{label ? `${label}: ${STATUS_LABELS[changedTo]}` : STATUS_LABELS[changedTo]}</span>
           <button
+            type="button"
             onClick={() => {
               toast.dismiss(t.id);
               setStatus(previous);
@@ -162,13 +187,14 @@ export default function ItemStatusDropdown({
                 if (!(await apply(previous))) setStatus(changedTo);
               });
             }}
-            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
+            className="min-h-9 rounded-full bg-white px-4 py-1 font-semibold text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Undo
           </button>
         </div>
       ),
-      { duration: UNDO_MS },
+      // At the bottom, as an undo bar: the top right holds the page's buttons and the alerts bell.
+      { duration: UNDO_MS, position: "bottom-center" },
     );
   };
 
@@ -197,18 +223,24 @@ export default function ItemStatusDropdown({
         <SelectTrigger
           aria-label={`Status for ${itemName ?? "item"}, currently ${STATUS_LABELS[status]}`}
           className={cn(
-            "h-10 w-[148px] shrink-0 gap-2 rounded-full border px-3.5 text-sm font-semibold",
+            // A soft chip, not a bordered control: a status first, something to change second (the small chevron).
+            "h-11 w-[8.5rem] shrink-0 gap-1.5 rounded-full border-0 px-3 text-[13px] font-medium shadow-none transition-[filter,background-color] focus:ring-2 focus:ring-ring focus:ring-offset-1 md:h-8 [&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-60",
             TRIGGER_STYLES[status],
             isPending && "opacity-50 pointer-events-none",
           )}
         >
-          <SelectValue />
+          <SelectValue>
+            <span className="flex items-center gap-1.5">
+              <StatusMark status={status} />
+              {STATUS_LABELS[status]}
+            </span>
+          </SelectValue>
         </SelectTrigger>
         <SelectContent className="bg-white dark:bg-gray-950">
           {ALL_STATUSES.map((s) => (
             <SelectItem key={s} value={s} className="min-h-11 text-sm">
-              <span className="flex items-center gap-2.5">
-                <span className={cn("h-2.5 w-2.5 rounded-full", DOT_STYLES[s])} />
+              <span className="flex items-center gap-2">
+                <StatusMark status={s} tick={false} />
                 {STATUS_LABELS[s]}
               </span>
             </SelectItem>
@@ -228,11 +260,13 @@ export default function ItemStatusDropdown({
 
     return (
       <button
+        type="button"
         onClick={() => callUpdate(nextStatus)}
         disabled={isPending}
         aria-label={itemName ? `${NEXT_BTN_LABELS[nextStatus]}: ${itemName}` : undefined}
         className={cn(
-          "h-8 px-3 text-xs font-semibold rounded-full border transition-colors flex items-center gap-1.5",
+          // Touch-sized on a phone, where a waiter taps it on the move; the compact 32px from md.
+          "h-11 md:h-8 px-3 text-xs font-semibold rounded-full border transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           NEXT_BTN_STYLES[nextStatus],
           isPending && "opacity-50 pointer-events-none",
         )}
@@ -249,11 +283,11 @@ export default function ItemStatusDropdown({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 h-7 px-2.5 text-xs font-medium rounded-full border",
+        "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium",
         STATUS_BADGE_STYLES[status],
       )}
     >
-      <span className={cn("h-2 w-2 rounded-full", DOT_STYLES[status])} />
+      <StatusMark status={status} />
       {STATUS_LABELS[status]}
     </span>
   );

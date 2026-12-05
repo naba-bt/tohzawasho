@@ -26,6 +26,7 @@ import {
   DEFAULT_COMBINATION_SIZE,
   type CombinationSize,
 } from "@/lib/analytics/combinations";
+import { paymentFigures, type PaymentFigures, type PaymentFiguresInput } from "@/lib/billing/payment-figures";
 import { readKindSince, readMenuDishes } from "@/lib/analytics/dish-catalog";
 import { bestDishes, DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
 import { salesByKind } from "@/lib/analytics/dish-sales";
@@ -74,14 +75,30 @@ interface CompletedOrderRow {
   service_charge_rate: number | null;
   items: OrderItemDetail[];
   // Supabase returns the joined payment as an object or a one-element array.
-  payments: { created_at: string } | { created_at: string }[] | null;
+  payments: PaymentRow | PaymentRow[] | null;
 }
 
-/** The payment timestamp of an order, whichever shape the join returned. */
-function getPaymentDate(order: CompletedOrderRow): string | null {
+/** The payment columns the money figures need: when it was paid, what was received, and the snapshot if it has one. */
+type PaymentRow = PaymentFiguresInput & { created_at: string };
+
+/** The payment of an order, whichever shape the join returned. */
+function getPayment(order: CompletedOrderRow): PaymentRow | null {
   const { payments } = order;
-  if (Array.isArray(payments)) return payments[0]?.created_at ?? null;
-  return payments?.created_at ?? null;
+  return Array.isArray(payments) ? (payments[0] ?? null) : payments;
+}
+
+/** The payment timestamp of an order. */
+function getPaymentDate(order: CompletedOrderRow): string | null {
+  return getPayment(order)?.created_at ?? null;
+}
+
+/**
+ * What the order's payment is worth (billing 2/5): money received from the payment row, GST and service charge from
+ * its snapshot when it has one, else worked out from the order as always. Never the order's total, which is the bill
+ * before any discount. One payment row per order, so a combined payment's rows are each counted once.
+ */
+function figuresOf(order: CompletedOrderRow): PaymentFigures {
+  return paymentFigures(getPayment(order) ?? { total_amount: order.total }, order);
 }
 
 // Reads that are already running, so that the revenue, best-seller and
@@ -104,7 +121,7 @@ function fetchCompletedOrders(
     const { data, error } = await supabaseAdmin
       .from("orders")
       .select(
-        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at)",
+        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due)",
       )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
@@ -190,13 +207,11 @@ export async function getRevenueAnalytics(
     const revenueMap = new Map<string, { revenue: number; orders: number }>();
 
     ordersList.forEach((order) => {
-      const revenue = Number(order.total);
-      const subtotal = Number(order.subtotal);
-      const gstRate = Number(order.gst_rate || 0);
-      const serviceChargeRate = Number(order.service_charge_rate || 0);
-
-      const gst = subtotal * (gstRate / 100);
-      const serviceCharge = subtotal * (serviceChargeRate / 100);
+      const figures = figuresOf(order);
+      const revenue = figures.net;
+      const subtotal = figures.subtotal;
+      const gst = figures.gst;
+      const serviceCharge = figures.service_charge;
 
       totalRevenue += revenue;
       totalSubtotal += subtotal;
@@ -249,16 +264,12 @@ export async function getRevenueAnalytics(
             paymentDateTime >= currentStart &&
             paymentDateTime <= currentEnd
           ) {
-            const subtotal = Number(order.subtotal);
-            const gstRate = Number(order.gst_rate || 0);
-            const serviceChargeRate = Number(order.service_charge_rate || 0);
-            const gst = subtotal * (gstRate / 100);
-            const serviceCharge = subtotal * (serviceChargeRate / 100);
+            const figures = figuresOf(order);
 
-            currentPeriodRevenue += Number(order.total);
+            currentPeriodRevenue += figures.net;
             currentPeriodOrders += 1;
-            currentPeriodGst += gst;
-            currentPeriodServiceCharge += serviceCharge;
+            currentPeriodGst += figures.gst;
+            currentPeriodServiceCharge += figures.service_charge;
           }
         }
       });

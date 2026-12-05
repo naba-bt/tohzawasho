@@ -1,5 +1,12 @@
 // lib/validations/profile/update.ts
 import { z } from "zod";
+import { BUSINESS_TYPES } from "@/lib/business-types";
+
+// The list the Profile page and sign-up offer (lib/business-types.ts), plus the older values still saved for some
+// restaurants, so this route cannot drift from the pages or reject a profile that was valid before.
+const LEGACY_BUSINESS_TYPES = ["food_truck", "other"] as const;
+const [first, ...rest] = BUSINESS_TYPES.map((t) => t.value);
+const BUSINESS_TYPE_VALUES: [string, ...string[]] = [first, ...rest, ...LEGACY_BUSINESS_TYPES];
 
 export const updateProfileSchema = z.object({
   email: z
@@ -13,7 +20,7 @@ export const updateProfileSchema = z.object({
     .regex(/^\+?[1-9]\d{1,14}$/, "Invalid phone number format")
     .optional(),
   businessType: z
-    .enum(["restaurant", "cafe", "bakery", "food_truck", "bar", "other"], {
+    .enum(BUSINESS_TYPE_VALUES, {
       errorMap: () => ({ message: "Please select a valid business type" }),
     })
     .optional(),
