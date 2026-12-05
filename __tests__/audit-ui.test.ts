@@ -141,6 +141,9 @@ describe("describeEvent", () => {
     expect(describeEvent({ action: "payment.refund", targetLabel: "Table 4", changes: { amount: { to: 250 } }, detail: {} })).toBe("refunded Nu. 250 on Table 4");
     expect(formatValue("gst_rate", 5)).toBe("5%");
     expect(formatValue("role", "restaurant-admin")).toBe("Restaurant admin");
+    expect(formatValue("fields", ["phone_number", "hours"])).toBe("phone number, hours");
+    expect(formatValue("fields", [])).toBe("none");
+    expect(formatValue("x", Array.from({ length: 9 }, (_, i) => `f${i}`))).toBe("9 items");
   });
 
   it("names a permission by its title and a role by its name", () => {

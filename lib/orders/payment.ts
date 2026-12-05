@@ -13,6 +13,8 @@
 
 import { withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordAudit } from "@/lib/audit/record";
 import { reconcileOrderForChange } from "@/lib/orders/service";
 import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
 import type { Payment, PaymentMode, PaymentParticipant, SplitStrategy } from "@/lib/types/order";
@@ -35,6 +37,8 @@ type PaymentInput = {
   header: { phone_number: string | null; journal_number: string | null; bank_name: string | null };
   /** What the caller was let through on, checked again inside the transaction (lib/auth/entitlement.ts). */
   entitlement?: Entitlement;
+  /** Who is taking the payment. Required: the payment and its audit record commit together (docs/plans/audit-logging.md, section 7). */
+  audit: AuditContext;
 };
 
 // Who paid what and how, ignoring the ids the dialog makes up: two attempts are "the same payment" when this matches.
@@ -64,8 +68,10 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
           : { ok: false, code: "changed", error: refused.error };
       }
 
-      const { rows: orders } = await client.query<{ payment_status: string; total: number }>(
-        `SELECT payment_status, total FROM public.orders WHERE id = $1 AND business_id = $2`,
+      const { rows: orders } = await client.query<{ payment_status: string; total: number; table_number: string | null }>(
+        `SELECT o.payment_status, o.total, t.table_number
+           FROM public.orders o LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+          WHERE o.id = $1 AND o.business_id = $2`,
         [input.orderId, input.businessId],
       );
       const order = orders[0];
@@ -167,6 +173,20 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       );
       // Cannot happen under the lock; if it ever did, throwing rolls the payment row back with it.
       if (done.rowCount !== 1) throw new Error("The order could not be marked paid");
+
+      // The record of the payment, in the same transaction: if it cannot be written, the payment is not taken.
+      const methods = new Set(input.participants.map((p) => p.bank_name));
+      await recordAudit(client, input.audit, {
+        action: "payment.record",
+        target: { type: "payment", id: payment.id, label: order.table_number ? `Table ${order.table_number}` : "a bill" },
+        changes: {
+          amount: { from: null, to: orderTotal },
+          method: { from: null, to: methods.size === 1 ? [...methods][0] : "mixed" },
+          payment_mode: { from: null, to: input.paymentMode },
+          split_strategy: { from: null, to: input.splitStrategy },
+        },
+        detail: { table: order.table_number ?? "", order_id: input.orderId },
+      });
 
       return { ok: true, payment, alreadyRecorded: already !== null };
     });

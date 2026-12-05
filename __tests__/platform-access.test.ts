@@ -22,6 +22,10 @@ vi.mock("@/lib/db", () => ({
       throw new Error("reached the database");
     },
   },
+  withTransaction: async () => {
+    state.reached += 1;
+    throw new Error("reached the database");
+  },
 }));
 vi.mock("@/lib/supabase/server", () => {
   const boom = () => {
@@ -44,7 +48,7 @@ const json = (body: unknown) => new NextRequest("http://localhost/api", { method
 const routes: Array<{ name: string; call: () => Promise<{ status: number }>; allowed: string[] }> = [
   { name: "dashboard stats", call: () => statsGet(), allowed: ["super-admin", "platform-admin"] },
   { name: "restaurant list", call: () => restaurantsGet(), allowed: ["super-admin", "platform-admin"] },
-  { name: "suspend or reactivate a restaurant", call: () => restaurantsPatch(json({ restaurantId: "x", newStatus: "suspended" })), allowed: ["super-admin"] },
+  { name: "suspend or reactivate a restaurant", call: () => restaurantsPatch(json({ restaurantId: "44444444-4444-4444-8444-444444444444", newStatus: "suspended" })), allowed: ["super-admin"] },
   { name: "list signup requests", call: () => signupsGet(), allowed: ["super-admin", "platform-admin"] },
   { name: "approve or reject a signup", call: () => signupsPost(json({ requestId: "x", status: "approved" })), allowed: ["super-admin", "platform-admin"] },
 ];

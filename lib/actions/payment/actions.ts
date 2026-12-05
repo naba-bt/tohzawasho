@@ -1,6 +1,9 @@
 "use server";
 
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
@@ -132,6 +135,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
       entitlement: entitlementOf(access),
+      audit: await auditContextFrom(access),
     });
     if (!recorded.ok) return { success: false, error: recorded.error };
 
@@ -173,10 +177,20 @@ export async function updatePayment(
 
     // One transaction: the grant (if this person acts on one) is checked again where the row is changed, and the row is
     // locked so two corrections cannot interleave. Another restaurant's payment is "not found", as before.
+    const audit = await auditContextFrom(access);
     const payment = await withTransaction(async (db) => {
       await assertEntitled(db, entitlementOf(access));
-      const found = await db.query(`SELECT id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`, [paymentId, businessId]);
-      if (!found.rows[0]) return null;
+      const found = await db.query<{ payment_mode: string; split_strategy: string; table_number: string | null }>(
+        `SELECT p.payment_mode, p.split_strategy, t.table_number
+           FROM public.payments p
+           JOIN public.orders o ON o.id = p.order_id
+           LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+          WHERE p.id = $1 AND p.business_id = $2
+            FOR UPDATE OF p`,
+        [paymentId, businessId],
+      );
+      const before = found.rows[0];
+      if (!before) return null;
       const updated = await db.query(
         `UPDATE public.payments
             SET payment_mode = COALESCE($3, payment_mode), split_strategy = COALESCE($4, split_strategy)
@@ -184,7 +198,20 @@ export async function updatePayment(
         RETURNING *`,
         [paymentId, businessId, updates.payment_mode ?? null, updates.split_strategy ?? null],
       );
-      return updated.rows[0] ?? null;
+      const row = updated.rows[0] ?? null;
+      if (row) {
+        // Written in this transaction, from the state locked above. Nothing changed, nothing recorded.
+        const changes = diffChanges(before, row, ["payment_mode", "split_strategy"]);
+        if (hasChanges(changes)) {
+          await recordAudit(db, audit, {
+            action: "payment.update",
+            target: { type: "payment", id: paymentId, label: before.table_number ? `Table ${before.table_number}` : "a bill" },
+            changes,
+            detail: { table: before.table_number ?? "" },
+          });
+        }
+      }
+      return row;
     });
     if (!payment) return { success: false, error: "Payment not found" };
 
@@ -223,11 +250,17 @@ export async function updatePaymentParticipant(
 
     // One transaction, the payment row locked: the grant (if this person acts on one) is checked again where the row is
     // changed, and two corrections cannot overwrite each other's participants.
+    const audit = await auditContextFrom(access);
     const outcome = await withTransaction(
       async (db): Promise<{ error: string } | { participant: PaymentParticipant }> => {
         await assertEntitled(db, entitlementOf(access));
-        const found = await db.query<{ participants_json: PaymentParticipant[] | null }>(
-          `SELECT participants_json FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        const found = await db.query<{ participants_json: PaymentParticipant[] | null; table_number: string | null }>(
+          `SELECT p.participants_json, t.table_number
+             FROM public.payments p
+             JOIN public.orders o ON o.id = p.order_id
+             LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+            WHERE p.id = $1 AND p.business_id = $2
+              FOR UPDATE OF p`,
           [paymentId, businessId],
         );
         if (!found.rows[0]) return { error: "Payment participant not found" };
@@ -265,6 +298,17 @@ export async function updatePaymentParticipant(
             WHERE id = $1 AND business_id = $2`,
           [paymentId, businessId, JSON.stringify(updatedParticipants), headerSummary.phone_number, headerSummary.journal_number, headerSummary.bank_name],
         );
+
+        // Which fields were corrected, never their values (phone and journal numbers are personal and payment details).
+        const fields = (["phone_number", "journal_number", "bank_name"] as const).filter((key) => (current[key] ?? null) !== (nextParticipant[key] ?? null));
+        if (fields.length > 0) {
+          await recordAudit(db, audit, {
+            action: "payment.participant.update",
+            target: { type: "payment", id: paymentId, label: found.rows[0].table_number ? `Table ${found.rows[0].table_number}` : "a bill" },
+            changes: diffChanges({ method: current.bank_name }, { method: nextParticipant.bank_name }, ["method"]),
+            detail: { table: found.rows[0].table_number ?? "", participant: `Person ${current.person_index ?? targetIndex + 1}`, fields },
+          });
+        }
         return { participant: nextParticipant };
       },
     );

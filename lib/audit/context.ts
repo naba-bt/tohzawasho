@@ -40,3 +40,14 @@ export async function auditContextFrom(guard: { userId: string; role: string; bu
     userAgent,
   };
 }
+
+/**
+ * For the few self-service entry points that have no permission guard (a person changing their OWN profile or password): the
+ * context of whoever is signed in, from the same memoised user context a guard uses. Null when nobody is. The restaurant is
+ * the person's own, never from the request.
+ */
+export async function auditContextForCurrentUser(): Promise<AuditContext | null> {
+  const user = await getCurrentUserContext().catch(() => null);
+  if (!user) return null;
+  return auditContextFrom({ userId: user.userId, role: user.role ?? "", businessId: user.businessId ?? "" });
+}

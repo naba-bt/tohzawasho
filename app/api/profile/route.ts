@@ -1,6 +1,9 @@
 // app/api/profile/route.ts
 import { uploadBusinessImage } from "@/lib/business/setup";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { auditContextForCurrentUser } from "@/lib/audit/context";
+import { saveProfile } from "@/lib/business/profile-update";
+import { changeOwnPassword } from "@/lib/auth/own-password";
 import {
   changePasswordSchema,
   updateProfileSchema,
@@ -198,110 +201,32 @@ export async function PUT(request: NextRequest) {
       }
     }
 
-    // Update user email in auth.users if changed
-    if (email && email !== user.email) {
-      const { error: emailError } = await supabase.auth.updateUser({
-        email: email,
-      });
-      if (emailError) {
-        // 422 is the unique-email violation: say so, instead of a failure the owner cannot act on.
-        if (emailError.status === 422) {
-          console.warn(`Profile email change rejected, address already in use (user ${user.id})`);
-          return NextResponse.json(
-            { success: false, error: "This email is already used by another account" },
-            { status: 409 }
-          );
-        }
-        console.error(`Profile email update failed (user ${user.id}):`, emailError.message);
-        return NextResponse.json(
-          { success: false, error: "Failed to update email" },
-          { status: 500 }
-        );
-      }
+    // Everything below is ONE transaction with its audit record (lib/business/profile-update.ts).
+    const audit = await auditContextForCurrentUser();
+    if (!audit) {
+      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
     }
-
-    // Update phone number in user_profiles if changed
-    if (phoneNumber) {
-      const { error: phoneError } = await supabase
-        .from("user_profiles")
-        .update({ phone_number: phoneNumber })
-        .eq("id", user.id);
-
-      if (phoneError) {
-        return NextResponse.json(
-          { success: false, error: "Failed to update phone number" },
-          { status: 500 }
-        );
+    const saved = await saveProfile({
+      userId: user.id,
+      businessId,
+      audit,
+      change: {
+        email: email && email !== user.email ? email : undefined,
+        phoneNumber: phoneNumber || undefined,
+        businessType: businessType || undefined,
+        location: location || undefined,
+        description: description ?? undefined,
+        logoUrl,
+        coverPhotoUrl,
+        hours: openingDays && openingDays.length > 0 && openingTime && closingTime ? { days: openingDays, opening: openingTime, closing: closingTime } : undefined,
+      },
+    });
+    if (!saved.ok) {
+      if (saved.code === "email_in_use") {
+        console.warn(`Profile email change rejected, address already in use (user ${user.id})`);
+        return NextResponse.json({ success: false, error: "This email is already used by another account" }, { status: 409 });
       }
-    }
-
-    // Update business information
-    const businessUpdateData: Record<string, string> = {};
-    if (businessType) businessUpdateData.business_type = businessType;
-    if (location) businessUpdateData.location = location;
-    if (description !== undefined) businessUpdateData.description = description;
-    if (logoUrl) businessUpdateData.logo_url = logoUrl;
-    if (coverPhotoUrl) businessUpdateData.cover_photo_url = coverPhotoUrl;
-
-    if (Object.keys(businessUpdateData).length > 0) {
-      const { error: businessError } = await supabase
-        .from("business_information")
-        .update(businessUpdateData)
-        .eq("id", businessId);
-
-      if (businessError) {
-        return NextResponse.json(
-          { success: false, error: "Failed to update business information" },
-          { status: 500 }
-        );
-      }
-    }
-
-    // Update business hours if provided
-    if (openingDays && openingDays.length > 0 && openingTime && closingTime) {
-      // First, delete existing business hours
-      const { error: deleteError } = await supabase
-        .from("business_hours")
-        .delete()
-        .eq("business_id", businessId);
-
-      if (deleteError) {
-        return NextResponse.json(
-          { success: false, error: "Failed to update business hours" },
-          { status: 500 }
-        );
-      }
-
-      // Convert day abbreviations to full names
-      const dayMapping: { [key: string]: string } = {
-        Mon: "monday",
-        Tue: "tuesday",
-        Wed: "wednesday",
-        Thu: "thursday",
-        Fri: "friday",
-        Sat: "saturday",
-        Sun: "sunday",
-      };
-
-      // Insert new business hours
-      const hoursData = openingDays.map((day) => ({
-        business_id: businessId,
-        day_of_week: dayMapping[day] || day.toLowerCase(),
-        opening_time: openingTime,
-        closing_time: closingTime,
-        is_closed: false,
-      }));
-
-      const { error: insertError } = await supabase
-        .from("business_hours")
-        .insert(hoursData);
-
-      if (insertError) {
-        return NextResponse.json(
-          { success: false, error: "Failed to update business hours" },
-          { status: 500 }
-        );
-      }
+      return NextResponse.json({ success: false, error: "Business not found" }, { status: 404 });
     }
 
     return NextResponse.json({ success: true });
@@ -361,12 +286,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Update password
-    const { error: updateError } = await supabase.auth.updateUser({
-      password: newPassword,
-    });
-
-    if (updateError) {
+    // The new password and its record are one transaction (lib/auth/own-password.ts).
+    const audit = await auditContextForCurrentUser();
+    if (!audit) {
+      return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });
+    }
+    const changed = await changeOwnPassword({ userId: user.id, newPassword, audit });
+    if (!changed.ok) {
       return NextResponse.json(
         { success: false, error: "Failed to update password" },
         { status: 500 }

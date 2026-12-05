@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   tables: {} as Record<string, Row[]>,
   revalidatedTags: [] as string[],
   revalidatedPaths: [] as string[],
+  audits: [] as string[],
 }));
 
 vi.mock("next/cache", () => ({
@@ -24,7 +25,7 @@ vi.mock("@/lib/auth/business", () => ({
   // createOrder checks the caller's role (owner or waiter) through this.
   getCurrentUserContext: vi.fn(async () =>
     state.businessId
-      ? { userId: "u1", role: "restaurant-owner", businessId: state.businessId }
+      ? { userId: "cccccccc-0000-4000-8000-00000000000c", role: "restaurant-owner", businessId: state.businessId }
       : null,
   ),
 }));
@@ -73,6 +74,32 @@ vi.mock("@/lib/supabase/server", () => {
   };
 });
 
+// replaceTableQR now runs in one transaction with its audit record (docs/plans/audit-logging.md). The transaction is a small
+// fake that answers the three statements it issues; the real one is exercised in audit-writers-db.test.ts.
+vi.mock("@/lib/db", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/db")>();
+  const client = {
+    async query(sql: string, params: unknown[] = []) {
+      const rows = state.tables.restaurant_tables ?? [];
+      if (/^\s*SELECT public_token/.test(sql)) {
+        const row = rows.find((r) => r.id === params[0] && r.business_id === params[1]);
+        return { rows: row ? [{ public_token: row.public_token, table_number: "1" }] : [], rowCount: row ? 1 : 0 };
+      }
+      if (/^\s*UPDATE public\.restaurant_tables/.test(sql)) {
+        const row = rows.find((r) => r.id === params[0] && r.business_id === params[1]);
+        if (row) Object.assign(row, { public_token: params[2], legacy_redirect: false });
+        return { rows: [], rowCount: row ? 1 : 0 };
+      }
+      if (/INSERT INTO public\.audit_log/.test(sql)) {
+        state.audits.push(String(params[3]));
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`unexpected statement: ${sql.slice(0, 40)}`);
+    },
+  };
+  return { ...real, withTransaction: async (fn: (c: typeof client) => Promise<unknown>) => fn(client) };
+});
+
 // The order service talks to Postgres; these tests must never reach a database, so its writes are
 // stubbed. (Its behaviour is tested in order-lines.test.ts and order-lines-db.test.ts.)
 vi.mock("@/lib/orders/service", async (importOriginal) => {
@@ -94,13 +121,14 @@ import {
   replaceTableQR,
 } from "@/lib/actions/table/actions";
 
-const BUSINESS_A = "biz-a";
-const BUSINESS_B = "biz-b";
+const BUSINESS_A = "aaaaaaaa-0000-4000-8000-00000000000a";
+const BUSINESS_B = "bbbbbbbb-0000-4000-8000-00000000000b";
 
 beforeEach(() => {
   state.businessId = BUSINESS_A;
   state.revalidatedTags = [];
   state.revalidatedPaths = [];
+  state.audits = [];
   state.tables = {
     restaurant_tables: [
       {
@@ -191,6 +219,7 @@ describe("replaceTableQR", () => {
     );
     expect(state.revalidatedPaths).toContain("/t/tok-t1");
     expect(state.revalidatedPaths).toContain(`/menu/${BUSINESS_A}/t1`);
+    expect(state.audits).toEqual(["table.qr.replace"]); // the replacement is recorded with the change
   });
 
   it("does not touch another business's table", async () => {
@@ -199,6 +228,7 @@ describe("replaceTableQR", () => {
     expect(result).toEqual({ success: false, error: "Table not found" });
     expect(table("t2").public_token).toBe("tok-t2");
     expect(table("t2").legacy_redirect).toBe(true);
+    expect(state.audits).toEqual([]); // nothing changed, nothing recorded
   });
 
   it("makes the old /menu/<business>/<table> URL stop resolving", async () => {

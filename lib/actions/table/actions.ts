@@ -17,7 +17,9 @@ import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { requirePermission } from "@/lib/auth/roles";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
 import { isKnownRestaurant } from "@/lib/menu/availability";
 import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
 import { isUuid } from "@/lib/utils/uuid";
@@ -258,31 +260,29 @@ export async function replaceTableQR(tableId: string): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
-
-    const { data: current, error: currentError } = await supabase
-      .from("restaurant_tables")
-      .select("public_token")
-      .eq("id", tableId)
-      .eq("business_id", businessId)
-      .maybeSingle();
-
-    if (currentError) throw currentError;
-    if (!current) return { success: false, error: "Table not found" };
-
-    const { data: table, error } = await supabase
-      .from("restaurant_tables")
-      .update({
-        public_token: randomUUID().replace(/-/g, "").slice(0, 12),
-        legacy_redirect: false,
-      })
-      .eq("id", tableId)
-      .eq("business_id", businessId)
-      .select("public_token")
-      .maybeSingle();
-
-    if (error) throw error;
-    if (!table) return { success: false, error: "Table not found" };
+    // One transaction (it was two pgrest requests): the token is replaced, and the record of it commits with it. The old printed QR
+    // stops working the moment this commits, which is why it is worth its own event.
+    const audit = await auditContextFrom(access);
+    const replaced = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ public_token: string; table_number: string }>(
+        `SELECT public_token, table_number FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        [tableId, businessId],
+      );
+      if (!rows[0]) return null;
+      const next = randomUUID().replace(/-/g, "").slice(0, 12);
+      await client.query(
+        `UPDATE public.restaurant_tables SET public_token = $3, legacy_redirect = false, updated_at = now() WHERE id = $1 AND business_id = $2`,
+        [tableId, businessId, next],
+      );
+      await recordAudit(client, audit, {
+        action: "table.qr.replace",
+        target: { type: "table", id: tableId, label: `Table ${rows[0].table_number}` },
+      });
+      return { oldToken: rows[0].public_token, newToken: next };
+    });
+    if (!replaced) return { success: false, error: "Table not found" };
+    const current = { public_token: replaced.oldToken };
+    const table = { public_token: replaced.newToken };
 
     revalidatePath("/owner-dashboard/tables");
     invalidateCustomerMenu(businessId, tableId);

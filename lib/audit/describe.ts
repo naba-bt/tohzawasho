@@ -82,7 +82,12 @@ export function formatValue(key: string, value: unknown): string {
     if (key === "method" || key === "payment_mode" || key === "split_strategy" || key === "reason") return value.replace(/[_-]+/g, " ");
     return value;
   }
-  if (Array.isArray(value)) return value.length === 0 ? "none" : `${value.length} ${value.length === 1 ? "item" : "items"}`;
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "none";
+    // A short list of plain words (the profile fields that changed) reads as words; anything else is only counted.
+    if (value.length <= 8 && value.every((v) => typeof v === "string" && v.length <= 40)) return (value as string[]).map((v) => v.replace(/[_-]+/g, " ")).join(", ");
+    return `${value.length} ${value.length === 1 ? "item" : "items"}`;
+  }
   return "changed";
 }
 

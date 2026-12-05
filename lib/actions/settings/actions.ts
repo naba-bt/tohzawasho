@@ -5,6 +5,9 @@ import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server
 import { pool, withTransaction } from "@/lib/db";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
+import { recordAudit } from "@/lib/audit/record";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 
@@ -84,17 +87,26 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
       };
     }
 
-    const supabase = await createSupabaseServerClient();
-    const { error } = await supabase
-      .from("business_information")
-      .update({
-        gst_rate: settings.gst_rate,
-        service_charge_rate: settings.service_charge_rate,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", businessId);
-
-    if (error) throw error;
+    // One transaction (it was a separate pgrest call, which cannot join one): the rates are read under a lock, changed, and the
+    // record of the change commits with them. If the record cannot be written, the rates are not changed.
+    const audit = await auditContextFrom(access);
+    const found = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ gst_rate: number; service_charge_rate: number }>(
+        `SELECT gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate
+           FROM public.business_information WHERE id = $1 FOR UPDATE`,
+        [businessId],
+      );
+      const before = rows[0];
+      if (!before) return false;
+      await client.query(
+        `UPDATE public.business_information SET gst_rate = $2, service_charge_rate = $3, updated_at = now() WHERE id = $1`,
+        [businessId, settings.gst_rate, settings.service_charge_rate],
+      );
+      const changes = diffChanges(before, { ...settings }, ["gst_rate", "service_charge_rate"]);
+      if (hasChanges(changes)) await recordAudit(client, audit, { action: "settings.tax.update", changes });
+      return true;
+    });
+    if (!found) return { success: false, error: "Restaurant not found" };
 
     revalidatePath("/owner-dashboard/profile");
     revalidatePath("/owner-dashboard/order");
@@ -167,15 +179,23 @@ export async function updatePaymentQr(payload: string | null): Promise<{
       saved = { payload: text, merchant: parseMerchantNqr(text) };
     }
 
-    const supabase = await createSupabaseServerClient();
-    const { error } = await supabase
-      .from("business_information")
-      .update({
-        payment_qr_payload: saved?.payload ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", businessId);
-    if (error) throw error;
+    // One transaction, as for the tax rates. The record says THAT the QR changed, never what it holds (it carries the
+    // merchant's account details).
+    const audit = await auditContextFrom(access);
+    const found = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ payment_qr_payload: string | null }>(
+        `SELECT payment_qr_payload FROM public.business_information WHERE id = $1 FOR UPDATE`,
+        [businessId],
+      );
+      if (!rows[0]) return false;
+      const next = saved?.payload ?? null;
+      await client.query(`UPDATE public.business_information SET payment_qr_payload = $2, updated_at = now() WHERE id = $1`, [businessId, next]);
+      if ((rows[0].payment_qr_payload ?? null) !== next) {
+        await recordAudit(client, audit, { action: "settings.payment-qr.update", changes: { changed: true }, detail: {} });
+      }
+      return true;
+    });
+    if (!found) return { success: false, error: "Restaurant not found" };
 
     revalidatePath("/owner-dashboard/settings");
     revalidatePath("/owner-dashboard/order");

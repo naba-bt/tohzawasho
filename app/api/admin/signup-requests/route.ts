@@ -3,6 +3,9 @@ import { extractStoragePath } from "@/lib/storage/local";
 import { sendApprovalEmail, sendRejectionEmail } from "@/lib/email/service";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requirePermissionForRoute } from "@/lib/auth/roles";
+import { withTransaction } from "@/lib/db";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -60,87 +63,67 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Get signup request details BEFORE updating
-    const { data: signupRequest, error: fetchError } = await supabaseAdmin
-      .from("signup_requests")
-      .select("*")
-      .eq("id", requestId)
-      .single();
+    // The database changes and the record of the decision are ONE transaction, with the request locked: a signup is approved or
+    // rejected once, and the decision cannot be made without its record. (It used to be three separate requests: a failure between
+    // them could leave a request marked approved with the owner still pending.) The file and the email are outside it, after the commit.
+    const audit = await auditContextFrom(access);
+    const outcome = await withTransaction(
+      async (
+        client,
+      ): Promise<
+        | { kind: "missing" }
+        | { kind: "processed" }
+        | { kind: "ok"; request: { user_id: string | null; email: string; business_name: string; business_license_url: string | null }; userDeleted: boolean }
+      > => {
+        const { rows } = await client.query<{ id: string; status: string; user_id: string | null; email: string; business_name: string; business_license_url: string | null }>(
+          `SELECT id, status, user_id, email, business_name, business_license_url FROM public.signup_requests WHERE id = $1 FOR UPDATE`,
+          [requestId],
+        );
+        const found = rows[0];
+        if (!found) return { kind: "missing" };
+        if (found.status !== "pending") return { kind: "processed" };
 
-    if (fetchError || !signupRequest) {
-      return NextResponse.json(
-        { success: false, error: "Signup request not found" },
-        { status: 404 }
-      );
+        await client.query(
+          `UPDATE public.signup_requests SET status = $2, reviewed_at = now(), reviewed_by = $3, updated_at = now() WHERE id = $1`,
+          [requestId, status, access.userId],
+        );
+
+        let userDeleted = false;
+        if (status === "approved") {
+          if (found.user_id) await client.query(`UPDATE public.user_profiles SET status = 'approved' WHERE id = $1`, [found.user_id]);
+        } else if (found.user_id) {
+          // APPROACH 1: always delete the user on rejection, so they can register again straight away.
+          await client.query(`DELETE FROM public.users WHERE id = $1`, [found.user_id]);
+          userDeleted = true;
+        }
+
+        await recordAudit(client, audit, {
+          action: status === "approved" ? "signup.approve" : "signup.reject",
+          target: { type: "signup_request", id: requestId, label: found.business_name },
+          detail: {
+            business_name: found.business_name,
+            ...(status === "rejected" ? { reason: rejectionReason ?? "", user_deleted: userDeleted } : { user_deleted: false }),
+          },
+        });
+        return { kind: "ok", request: found, userDeleted };
+      },
+    );
+    if (outcome.kind === "missing") {
+      return NextResponse.json({ success: false, error: "Signup request not found" }, { status: 404 });
     }
-
-    // Check if already processed
-    if (signupRequest.status !== "pending") {
-      return NextResponse.json(
-        { success: false, error: "Request has already been processed" },
-        { status: 400 }
-      );
+    if (outcome.kind === "processed") {
+      return NextResponse.json({ success: false, error: "Request has already been processed" }, { status: 400 });
     }
+    const signupRequest = outcome.request;
+    const userDeleted = outcome.userDeleted;
 
-    // Update signup request status
-    const { error: updateError } = await supabaseAdmin
-      .from("signup_requests")
-      .update({
-        status,
-        reviewed_at: new Date().toISOString(),
-        reviewed_by: access.userId,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", requestId);
-
-    if (updateError) throw updateError;
-
-    let userDeleted = false;
-
-    // Handle approval or rejection
-    if (status === "approved") {
-      // Update user profile to approved
-      const { error: profileUpdateError } = await supabaseAdmin
-        .from("user_profiles")
-        .update({ status: "approved" })
-        .eq("id", signupRequest.user_id);
-
-      if (profileUpdateError) throw profileUpdateError;
-    } else if (status === "rejected") {
-      // APPROACH 1: Always delete user on rejection
+    // After the commit: the licence file of a rejected request. A failure here leaves a stray file, not a wrong decision.
+    if (status === "rejected" && signupRequest.business_license_url) {
       try {
-        console.log(
-          `🗑️ Deleting rejected user: ${signupRequest.email} (${signupRequest.business_name})`
-        );
-
-        // Delete business license from storage if exists
-        if (signupRequest.business_license_url) {
-          const filePath = extractFilePathFromUrl(
-            signupRequest.business_license_url
-          );
-          if (filePath) {
-            console.log(`🗑️ Deleting business license: ${filePath}`);
-            await deleteFileFromSupabase("business-licenses", filePath);
-          }
-        }
-
-        // Delete user account
-        const { error: deleteError } =
-          await supabaseAdmin.auth.admin.deleteUser(signupRequest.user_id);
-
-        if (deleteError) {
-          console.error("❌ Failed to delete user:", deleteError);
-          throw new Error("Failed to delete user account");
-        }
-
-        userDeleted = true;
-        console.log(
-          `✅ User ${signupRequest.email} and their files deleted successfully. They can now re-register immediately.`
-        );
-      } catch (deleteErr) {
-        console.error("User deletion failed:", deleteErr);
-        // Don't fail the whole operation, but log the issue
-        throw new Error("Failed to delete user account after rejection");
+        const filePath = extractFilePathFromUrl(signupRequest.business_license_url);
+        if (filePath) await deleteFileFromSupabase("business-licenses", filePath);
+      } catch (fileError) {
+        console.error("The rejected request was recorded, but its licence file could not be deleted:", fileError);
       }
     }
 

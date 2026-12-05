@@ -99,7 +99,7 @@ export const AUDIT_EVENTS = {
   }),
   "payment.participant.update": def({
     category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
-    changes: ["amount", "method", "status"], detail: ["table", "participant"],
+    changes: ["amount", "method", "status"], detail: ["table", "participant", "fields"],
     template: "corrected one share of a payment for {target}",
   }),
   // Reserved for the billing work (#157 to #159): the new code writes them from day one.
