@@ -6,7 +6,7 @@
 // cached, never a name in the answer.
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { failed, notFound, readJson, reply, tableFor } from "@/lib/sessions/http";
+import { failed, readJson, reply, tableOrReply } from "@/lib/sessions/http";
 import { cancelCall, placeCall, readGuestCall, type CallRefusal } from "@/lib/sessions/waiter-call";
 import { callKeyHashes } from "@/lib/sessions/waiter-call-http";
 
@@ -19,8 +19,9 @@ const STATUS: Record<CallRefusal, number> = { switched_off: 403, cooldown: 429, 
 type Params = { params: Promise<{ token: string }> };
 
 export async function GET(request: NextRequest, { params }: Params) {
-  const table = await tableFor((await params).token);
-  if (!table) return notFound();
+  const found = await tableOrReply((await params).token);
+  if ("response" in found) return found.response;
+  const { table } = found;
   try {
     return reply({ ok: true, call: await readGuestCall({ tableId: table.tableId, keys: callKeyHashes(request, table.tableId) }) });
   } catch (error) {
@@ -29,8 +30,9 @@ export async function GET(request: NextRequest, { params }: Params) {
 }
 
 async function act(request: NextRequest, { params }: Params, run: typeof placeCall) {
-  const table = await tableFor((await params).token);
-  if (!table) return notFound();
+  const found = await tableOrReply((await params).token);
+  if ("response" in found) return found.response;
+  const { table } = found;
   const body = await readJson(request, requestBody);
   if (!body.ok) return body.response;
   const keys = callKeyHashes(request, table.tableId);

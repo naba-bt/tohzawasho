@@ -25,9 +25,9 @@ export default async function RestaurantMenuPage({ params }: RestaurantMenuPageP
   const { businessId } = await params;
   const result = await getMenu(businessId);
   if (!result.success || !result.data) {
-  // Only a restaurant or table that does not exist is a 404 (kept with the page for up to 15 minutes). Any other
-  // failure, such as a database timeout, is thrown: Next then keeps serving the last good page and tries again on the
-  // next request, instead of keeping "not found" for a menu that exists (review of #170).
+    // Only a restaurant or table that does not exist is a 404 (kept with the page for up to 15 minutes). Any other
+    // failure, such as a database timeout, is thrown: Next then keeps serving the last good page and tries again on the
+    // next request, instead of keeping "not found" for a menu that exists (review of #170).
     if (isMenuNotFound(result.error)) notFound();
     throw new Error(result.error ?? "The menu could not be loaded");
   }

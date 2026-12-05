@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
   revalidatedTags: [] as string[],
   tokenLookups: 0,
   failQuery: false,
+  // the table lookup itself cannot be answered
+  lookupFails: false,
   // business_id -> the switches in business_settings (no row = every default: off)
   ordering: {} as Record<string, { enabled: boolean; paused: boolean; waiter_call?: boolean }>,
 }));
@@ -32,6 +34,7 @@ vi.mock("next/cache", () => ({
 vi.mock("@/lib/actions/table/actions", () => ({
   resolveTableToken: vi.fn(async (token: string) => {
     state.tokenLookups += 1;
+    if (state.lookupFails) throw new Error("db down");
     return state.tokens[token] ?? null;
   }),
 }));
@@ -96,6 +99,7 @@ beforeEach(() => {
   state.revalidatedTags = [];
   state.tokenLookups = 0;
   state.failQuery = false;
+  state.lookupFails = false;
   state.ordering = { "biz-1": { enabled: true, paused: false } };
 });
 
@@ -106,6 +110,17 @@ describe("GET /api/t/[token]/availability", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(await response.json()).toEqual({ soldOut: ["thukpa", "winter-soup"], ordering: { enabled: true, paused: false, waiterCall: false } });
+  });
+
+  it("answers 404 for a table that does not exist, and 503 (not 404) when the lookup itself cannot be answered", async () => {
+    const missing = await call("zzzzzzzzzzzz");
+    expect(missing.status).toBe(404);
+
+    state.lookupFails = true;
+    const failed = await call("tok123456789");
+    expect(failed.status).toBe(503);
+    expect(failed.headers.get("Cache-Control")).toBe("no-store");
+    expect(await failed.json()).toEqual({ error: "Unavailable" });
   });
 
   it("answers an empty list when nothing is sold out", async () => {

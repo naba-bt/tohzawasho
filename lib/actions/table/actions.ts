@@ -438,8 +438,9 @@ export async function generateTableQRCodeWithTemplate(
   }
 }
 
-// PUBLIC: resolve a scanned token to its table. Cached under table-token-<token>, which
-// Replace QR, archiving and table edits revalidate, so the change shows up immediately.
+// PUBLIC: resolve a scanned token to its table, or null when there is none. Cached under table-token-<token>, which
+// Replace QR, archiving and table edits revalidate, so the change shows up immediately. Throws when the database
+// cannot answer.
 export async function resolveTableToken(
   token: string,
 ): Promise<{ businessId: string; tableId: string } | null> {
@@ -461,12 +462,9 @@ export async function resolveTableToken(
     { tags: [`table-token-${token}`], revalidate: 900 },
   );
 
-  try {
-    return await lookup();
-  } catch (error) {
-    console.error("Error resolving table token:", error);
-    return null;
-  }
+  // A database error is thrown, never turned into null: null means "there is no such table" (a 404 that a cached
+  // page keeps, and a guest told the table is gone). The caller says what an unreadable lookup means for it.
+  return lookup();
 }
 
 // PUBLIC: old QRs printed as /menu/<businessId>/<tableId> keep working until the table's QR is
@@ -491,7 +489,14 @@ export async function getTableTokenByIds(
 export async function getPublicMenuDataByToken(
   token: string,
 ): Promise<{ success: boolean; data?: PublicMenuData; error?: string }> {
-  const ids = await resolveTableToken(token);
+  let ids: { businessId: string; tableId: string } | null;
+  try {
+    ids = await resolveTableToken(token);
+  } catch (error) {
+    // Not "table not found": the page throws this, so a table that exists never gets a cached 404 (review of #170).
+    console.error("Error resolving table token:", error);
+    return { success: false, error: "The menu could not be loaded" };
+  }
   if (!ids) return { success: false, error: TABLE_NOT_FOUND };
   return getPublicMenuData(ids.businessId, ids.tableId);
 }
