@@ -40,6 +40,14 @@ export default {
           900: "#5E3B1E",
           950: "#46290F", // pressed state on copper-900 fills
         },
+        // Three quiet chip colours that sit beside the brand copper, for what a table is doing. Used only on small
+        // chips, always beside a word: soft = the chip fill, ink = its text (6.5:1 or better), dot = its marker.
+        // Preparing stays the brand copper (copper-100 with copper-900 text). Buttons stay copper.
+        status: {
+          ready: { soft: "#E8F1E6", ink: "#2E5E37", dot: "#3F7A49" }, // ready to serve
+          pay: { soft: "#F6ECD2", ink: "#6B4A0E", dot: "#9A6A14" }, // all served, bill next
+          idle: { soft: "#EEF0F1", ink: "#4B5558", dot: "#9AA3A6" }, // not started, served
+        },
         screen: "#FBFEF9",
         buttonText: "#FCFAF9",
         text: "#040403",

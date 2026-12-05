@@ -109,6 +109,9 @@ export default function DashboardClient({
         menuItems: {
           best_sellers: dashboard.menuItems?.best_sellers || [],
           worst_sellers: dashboard.menuItems?.worst_sellers || [],
+          best_sellers_food: dashboard.menuItems?.best_sellers_food || [],
+          best_sellers_drink: dashboard.menuItems?.best_sellers_drink || [],
+          kind_record: dashboard.menuItems?.kind_record ?? { since: null, covers_period: false },
         },
         peakHours: dashboard.peakHours || [],
         combinations: dashboard.combinations || [],
@@ -293,7 +296,7 @@ export default function DashboardClient({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
             {error}
           </p>
-          <Button variant="outline" className="h-11 sm:h-10" onClick={() => void fetchAnalytics(false)}>
+          <Button variant="outline" size="header" onClick={() => void fetchAnalytics(false)}>
             Retry
           </Button>
         </div>
@@ -329,7 +332,7 @@ export default function DashboardClient({
               </CardContent>
             </Card>
 
-            <BestSellersCard dishes={loaded.menuItems.best_sellers} isToday={isToday} />
+            <BestSellersCard menuItems={loaded.menuItems} isToday={isToday} />
             <BusiestHoursCard hours={loaded.peakHours} isToday={isToday} />
             <LowPerformersCard dishes={loaded.menuItems.worst_sellers} isToday={isToday} />
             <CombinationsCard

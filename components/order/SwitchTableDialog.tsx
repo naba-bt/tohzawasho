@@ -23,7 +23,7 @@ interface SwitchTableDialogProps {
   open: boolean;
   orderId: string;
   currentTableNumber: string;
-  availableTables: Array<{ id: string; table_number: string }>;
+  availableTables: Array<{ id: string; table_number: string; hasBill?: boolean }>;
   onOpenChange: (open: boolean) => void;
   onSwitched?: (orderId: string) => void;
 }
@@ -71,31 +71,32 @@ export default function SwitchTableDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Switch Table</DialogTitle>
+          <DialogTitle>Switch table</DialogTitle>
           <DialogDescription>
             Move this active order from{" "}
             <span className="font-semibold text-foreground">
               Table {currentTableNumber}
             </span>{" "}
-            to an empty table.
+            to another table. A table that has a bill keeps it; this bill sits beside it.
           </DialogDescription>
         </DialogHeader>
 
         {availableTables.length === 0 ? (
           <div className="rounded-md border bg-muted/30 p-3 text-sm text-muted-foreground">
-            No empty tables are currently available.
+            There is no other table to move this bill to.
           </div>
         ) : (
           <div className="space-y-3">
             <label className="text-sm font-medium">Target table</label>
             <Select value={selectedTableId} onValueChange={setSelectedTableId}>
               <SelectTrigger>
-                <SelectValue placeholder="Select an empty table" />
+                <SelectValue placeholder="Select a table" />
               </SelectTrigger>
               <SelectContent className="bg-white">
                 {availableTables.map((table) => (
                   <SelectItem key={table.id} value={table.id}>
                     Table {table.table_number}
+                    {table.hasBill ? " (has a bill)" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -103,7 +104,7 @@ export default function SwitchTableDialog({
           </div>
         )}
 
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}

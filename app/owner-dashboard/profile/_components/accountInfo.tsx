@@ -1,8 +1,10 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { Clock, Phone, Store } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SaveState, SettingsGroup, SettingsSection } from "../../settings/settings-ui";
 import {
   LocationField,
   OpeningDaysField,
@@ -239,6 +241,15 @@ export default function AccountInfo({
     }
   };
 
+  // Anything different from what is saved? The save bar says so, and Save waits until there is.
+  const saved = originalData ? profileToForm(originalData) : EMPTY_FORM;
+  const isDirty =
+    (Object.keys(EMPTY_FORM) as Array<keyof typeof EMPTY_FORM>).some((key) =>
+      key === "openingDays"
+        ? [...formData.openingDays].sort().join() !== [...saved.openingDays].sort().join()
+        : formData[key] !== saved[key],
+    );
+
   const handleCancel = () => {
     if (originalData) {
       setFormData(profileToForm(originalData));
@@ -260,97 +271,126 @@ export default function AccountInfo({
   }
 
   return (
-    <div className="rounded-xl border bg-background p-4 shadow-sm sm:p-6">
-      <form onSubmit={handleSubmit} className="space-y-6" noValidate>
-        <TextField
-          type="email"
-          label="Email"
-          placeholder="Your business email"
-          autoComplete="email"
-          value={formData.email}
-          onValueChange={(v) => setField("email", v)}
-          error={errors.email}
-        />
-        <TextField
-          type="tel"
-          label="Phone number"
-          placeholder="+975-17-xxx-xxx"
-          autoComplete="tel"
-          value={formData.phoneNumber}
-          onValueChange={(v) => setField("phoneNumber", v)}
-          error={errors.phoneNumber}
-        />
-        <OpeningDaysField
-          selected={formData.openingDays}
-          onToggle={handleDaySelection}
-          onPreset={handlePresetDays}
-          error={errors.openingDays}
-        />
-        <OpeningHoursField
-          opens={formData.openingTime}
-          closes={formData.closingTime}
-          onOpensChange={(v) => setField("openingTime", v)}
-          onClosesChange={(v) => setField("closingTime", v)}
-        />
-        <SelectBox
-          label="Business type"
-          value={formData.businessType}
-          onValueChange={(v) => setField("businessType", v)}
-          options={businessTypeOptions}
-          placeholder="Choose a business type"
-          error={errors.businessType}
-        />
-        <LocationField
-          value={formData.location}
-          onValueChange={(v) => setField("location", v)}
-          error={errors.location}
-        />
-        <TextAreaField
-          label="Description"
-          placeholder="Tell guests about your restaurant"
-          value={formData.description}
-          onValueChange={(v) => setField("description", v)}
-        />
-        <div className="flex justify-between gap-3 pt-2">
-          <Button
-            variant="outline"
-            type="button"
-            onClick={handleCancel}
-            disabled={saving}
+    <div>
+      <form id="profile-form" onSubmit={handleSubmit} noValidate>
+        <SettingsGroup label="Details" index={1}>
+          <SettingsSection
+            icon={Store}
+            title="About"
+            description="What kind of place you run, and a few words for guests."
           >
-            Discard changes
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving ? "Saving..." : "Save profile"}
-          </Button>
-        </div>
+            <div className="max-w-2xl space-y-5">
+              <SelectBox
+                label="Business type"
+                value={formData.businessType}
+                onValueChange={(v) => setField("businessType", v)}
+                options={businessTypeOptions}
+                placeholder="Choose a business type"
+                error={errors.businessType}
+              />
+              <TextAreaField
+                label="Description"
+                placeholder="Tell guests about your restaurant"
+                value={formData.description}
+                onValueChange={(v) => setField("description", v)}
+              />
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            icon={Phone}
+            title="Contact"
+            description="How guests and our team can reach you, and where to find you."
+          >
+            <div className="max-w-2xl space-y-5">
+              <div className="grid gap-5 sm:grid-cols-2">
+                <TextField
+                  type="email"
+                  label="Email"
+                  placeholder="Your business email"
+                  autoComplete="email"
+                  value={formData.email}
+                  onValueChange={(v) => setField("email", v)}
+                  error={errors.email}
+                />
+                <TextField
+                  type="tel"
+                  label="Phone number"
+                  placeholder="+975-17-xxx-xxx"
+                  autoComplete="tel"
+                  value={formData.phoneNumber}
+                  onValueChange={(v) => setField("phoneNumber", v)}
+                  error={errors.phoneNumber}
+                />
+              </div>
+              <LocationField
+                value={formData.location}
+                onValueChange={(v) => setField("location", v)}
+                error={errors.location}
+              />
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            icon={Clock}
+            title="Opening hours"
+            description="The days you are open and your opening and closing times. Guests see these on your menu."
+          >
+            <div className="max-w-2xl space-y-5">
+              <OpeningDaysField
+                selected={formData.openingDays}
+                onToggle={handleDaySelection}
+                onPreset={handlePresetDays}
+                error={errors.openingDays}
+              />
+              <OpeningHoursField
+                opens={formData.openingTime}
+                closes={formData.closingTime}
+                onOpensChange={(v) => setField("openingTime", v)}
+                onClosesChange={(v) => setField("closingTime", v)}
+              />
+            </div>
+          </SettingsSection>
+        </SettingsGroup>
       </form>
+
+      {/* One save bar for the three sections above. It stays at the bottom of the screen while the form is on it. */}
+      <div className="sticky bottom-0 z-10 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <SaveState dirty={isDirty} />
+          <div className="flex items-center gap-2">
+            <Button variant="outline" type="button" onClick={handleCancel} disabled={saving || !isDirty}>
+              Discard changes
+            </Button>
+            <Button type="submit" form="profile-form" disabled={saving || !isDirty}>
+              {saving ? "Saving..." : "Save profile"}
+            </Button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
 
-// Same shape as the form: seven labelled fields and the two buttons.
+// Same shape as the form: three sections, each with a title on the left and its fields on the right.
 export function AccountInfoSkeleton() {
   return (
-    <div
-      aria-busy="true"
-      className="space-y-6 rounded-xl border bg-background p-4 shadow-sm sm:p-6"
-    >
+    <div aria-busy="true" className="divide-y divide-border/70 border-t border-border/70">
       <span className="sr-only">Loading profile</span>
-      {[0, 1, 2, 3, 4].map((i) => (
-        <div key={i} className="space-y-2">
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-11 w-full" />
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="grid gap-4 py-7 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-10 xl:grid-cols-[18rem_minmax(0,1fr)] xl:gap-14">
+          <div className="space-y-3">
+            <Skeleton className="h-9 w-40" />
+            <Skeleton className="h-12 w-full max-w-xs" />
+          </div>
+          <div className="space-y-4 rounded-2xl border bg-card p-5 sm:p-6">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-11 w-full" />
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-11 w-full" />
+          </div>
         </div>
       ))}
-      <div className="space-y-2">
-        <Skeleton className="h-4 w-24" />
-        <Skeleton className="h-24 w-full" />
-      </div>
-      <div className="flex justify-between">
-        <Skeleton className="h-11 w-32" />
-        <Skeleton className="h-11 w-28" />
-      </div>
     </div>
   );
 }

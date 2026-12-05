@@ -6,14 +6,14 @@ import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
-import { serveTable, undoServe } from "@/lib/actions/station/actions";
+import { serveReadyDishes } from "./serveReady";
+import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
 import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
 import { DISH_ROW_ORDER, statusCounts } from "@/lib/utils/table-status";
 import { useRouter } from "next/navigation";
 import { attempt } from "@/lib/client/stale-build";
 import { UNDO_MS } from "@/lib/utils/undo-window";
-import toast from "react-hot-toast";
 import WriteOffDialog from "@/components/requests/WriteOffDialog";
 import { writeOffUnpaidTab } from "@/lib/actions/session/actions";
 
@@ -23,6 +23,8 @@ interface OrderSummaryProps {
   /** The table's number, for the write-off question ("Write off Table 4's bill?"). */
   tableNumber?: string;
   onEdit: () => void;
+  /** Another group sat down at this table: a new order on a bill of its own (plan next-party 3.4, D30). */
+  onNewGroup?: () => void;
   /** The bill left the table: paid, or written off. The list is read again. */
   onPaid: () => void;
 }
@@ -32,6 +34,7 @@ export default function OrderSummary({
   role,
   tableNumber,
   onEdit,
+  onNewGroup,
   onPaid,
 }: OrderSummaryProps) {
   const router = useRouter();
@@ -86,43 +89,8 @@ export default function OrderSummary({
   const canServeAll = (isOwner || role === "waiter") && readyCount > 0;
   const serveAllReady = async () => {
     setServing(true);
-    const called = await attempt(() => serveTable({ order_id: order.id }));
+    await serveReadyDishes(order.id);
     setServing(false);
-    // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
-    if (!called.ok) {
-      if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
-      return;
-    }
-    const result = called.value;
-    if (!result.success) {
-      toast.error(result.error);
-      return;
-    }
-    toast.custom(
-      (t) => (
-        <div
-          className={cn(
-            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
-            t.visible ? "animate-in fade-in" : "opacity-0",
-          )}
-        >
-          <span>
-            {result.movedLineIds.length === 1 ? "1 dish served" : `${result.movedLineIds.length} dishes served`}
-          </span>
-          <button
-            onClick={async () => {
-              toast.dismiss(t.id);
-              const undone = await undoServe({ order_id: order.id, line_ids: result.movedLineIds, at: result.at });
-              if (!undone.success) toast.error(undone.error);
-            }}
-            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
-          >
-            Undo
-          </button>
-        </div>
-      ),
-      { duration: UNDO_MS },
-    );
   };
 
   return (
@@ -131,7 +99,7 @@ export default function OrderSummary({
         <Button
           onClick={serveAllReady}
           disabled={serving}
-          className="mb-3 h-12 w-full rounded-xl bg-copper-900 text-base font-semibold text-white hover:bg-copper-950"
+          className="mb-3 h-12 w-full rounded-xl bg-primary-strong text-base font-semibold text-white hover:bg-copper-800"
         >
           Serve all ready ({readyCount})
         </Button>
@@ -146,16 +114,16 @@ export default function OrderSummary({
           <div
             key={item.line_id ?? `${item.menu_item_id}-${item.size_id}-${idx}`}
             className={cn(
-              "flex flex-col gap-1 text-sm rounded-md transition-colors",
+              "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-sm rounded-md transition-colors",
               // Highlight "ready" rows for waiter — jumps out visually when scanning
               role === "waiter" && item.status === "ready"
                 ? "bg-blue-50 dark:bg-blue-900/20 -mx-2 px-2 py-1"
                 : "",
             )}
           >
-            {/* Row 1: name + status (the owner picks any status; kitchen and waiter get their one action button) */}
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground min-w-0">
+            {/* The name, then the status (the owner picks any status; kitchen and waiter get their one action button).
+                On a phone the name takes the full width and the status sits on the line below, beside the price. */}
+            <span className="col-span-2 min-w-0 text-muted-foreground sm:col-span-1">
                 {quantity}
                 {" \u00d7 "}
                 <span className="font-medium text-foreground">
@@ -166,9 +134,10 @@ export default function OrderSummary({
                     ({item.size_name})
                   </span>
                 )}
-              </span>
+            </span>
 
-              {/* Status — the owner picks any of the four; kitchen and bar staff move theirs on their own screens too */}
+            {/* Status: beside the name on a computer, under it on a phone */}
+            <div className="col-start-2 row-start-2 justify-self-end sm:row-start-1">
               <ItemStatusDropdown
                 orderId={order.id}
                 lineId={item.line_id}
@@ -182,9 +151,9 @@ export default function OrderSummary({
               />
             </div>
 
-            {/* Row 2: price below item name — owner only */}
+            {/* Price below the name: owner only */}
             {isOwner && (
-              <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
+              <span className="col-start-1 row-start-2 text-xs font-medium text-muted-foreground tabular-nums">
                 = Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
             )}
@@ -294,6 +263,15 @@ export default function OrderSummary({
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
               {unservedCount} item{unservedCount !== 1 ? "s" : ""} not served yet
             </p>
+          )}
+          {onNewGroup && (
+            <button
+              type="button"
+              onClick={onNewGroup}
+              className="mt-2 block w-full py-2 text-center text-sm font-medium text-primary-ink underline-offset-2 hover:underline"
+            >
+              A new group: new bill
+            </button>
           )}
           {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
           {isOwner && (

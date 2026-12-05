@@ -61,7 +61,7 @@ export default function RegistrationDetailModal({
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-xl font-semibold">
+          <DialogTitle>
             Registration Details - {registration.businessName}
           </DialogTitle>
         </DialogHeader>
