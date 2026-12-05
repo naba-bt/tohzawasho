@@ -34,7 +34,8 @@ const TONE = {
 
 const NONE: ReadonlySet<string> = new Set();
 
-// The dishes waiting to be carried out, by table, the longest wait first. It is read straight from the tables, so
+// The dishes waiting to be carried out, by table: the tables whose whole order is ready first, each part the longest
+// wait first. It is read straight from the tables, so
 // it is always true: a dish leaves the list the moment it is served, with nothing to dismiss. Each card names the
 // dishes and has its own Serve button, so a waiter can clear the list without opening a single table.
 export default function ReadyToServe({
@@ -112,7 +113,10 @@ export default function ReadyToServe({
       });
       }
     }
-    return list.sort((a, b) => a.since - b.since);
+    // A table whose whole order is ready ("Serve all") goes first: one trip finishes it. Within that, and among the
+    // rest, the dish that has waited longest leads.
+    const allReady = (r: (typeof list)[number]) => r.notStarted === 0 && r.preparing === 0;
+    return list.sort((a, b) => Number(allReady(b)) - Number(allReady(a)) || a.since - b.since);
   }, [tables, served]);
 
   if (rows.length === 0) return null;

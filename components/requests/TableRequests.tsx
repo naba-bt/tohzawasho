@@ -708,11 +708,17 @@ export default function TableRequests({
         <h2 className="mb-2 text-lg font-semibold">At the tables</h2>
         {board && seated.length === 0 && <p className="py-4 text-center text-muted-foreground">No group is at a table from their phones</p>}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {seated.map((s) => (
+          {seated.map((s) => {
+            // The table's host (the captain), named beside the table as on the Orders cards.
+            const host = board?.people?.sessions[s.session_id]?.guests.find((g) => g.is_captain)?.name;
+            return (
             <article key={s.session_id} className="rounded-lg border bg-white p-3 shadow-sm">
               <header className="mb-2">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-lg font-bold">Table {s.table_number}</span>
+                  <span className="min-w-0 truncate text-lg font-bold">
+                    Table {s.table_number}
+                    {host && <span className="font-normal text-muted-foreground"> · {host}</span>}
+                  </span>
                   <span className="shrink-0 whitespace-nowrap text-sm tabular-nums text-gray-600">
                     {s.status === "settling" ? `Paying · ${money(s.tab.total)}` : `Bill ${money(s.tab.total)}`}
                   </span>
@@ -799,7 +805,15 @@ export default function TableRequests({
                   </Primary>
                 )}
                 {s.status === "settling" && <p className="min-w-0 flex-1 text-sm text-gray-500">Paying at the counter. Ends when the bill is paid.</p>}
-                {/* modal={false}: a dialog opened from a menu item must not leave the page unclickable (pointer-events: none on the body) */}
+                {/* The guests changed their mind: the dishes nobody has started are cancelled; what the kitchen started
+                    stays on the bill and is charged (not charging it is the bill's Write off, on Orders -> Tables).
+                    With nothing else to offer it is a plain button: a menu holding one item hides it for no reason. */}
+                {!s.can_check_nobody ? (
+                  <Secondary disabled={busy === s.session_id} onClick={() => setCancelling(s)}>
+                    Cancel order
+                  </Secondary>
+                ) : (
+                /* modal={false}: a dialog opened from a menu item must not leave the page unclickable (pointer-events: none on the body) */
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger
                     aria-label={`More for Table ${s.table_number}`}
@@ -809,7 +823,6 @@ export default function TableRequests({
                     <MoreHorizontal className="size-5" aria-hidden />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    {s.can_check_nobody && (
                       <DropdownMenuItem
                         className="min-h-11"
                         onSelect={() =>
@@ -823,17 +836,16 @@ export default function TableRequests({
                       >
                         Nobody here?
                       </DropdownMenuItem>
-                    )}
-                    {/* The guests changed their mind: the dishes nobody has started are cancelled; what the kitchen started
-                        stays on the bill and is charged (not charging it is the bill's Write off, on Orders -> Tables). */}
                     <DropdownMenuItem className="min-h-11" onSelect={() => setCancelling(s)}>
                       Cancel order
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                )}
               </div>
             </article>
-          ))}
+            );
+          })}
         </div>
       </section>
 
