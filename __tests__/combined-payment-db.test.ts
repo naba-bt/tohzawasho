@@ -14,6 +14,7 @@ const suite = ADMIN_URL ? describe : describe.skip;
 const BIZ_A = "22222222-0000-0000-0000-00000000000a";
 const BIZ_B = "22222222-0000-0000-0000-00000000000b";
 const USER_A = "11111111-0000-0000-0000-00000000000a";
+const AUDIT_A = { actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null };
 const USER_B = "11111111-0000-0000-0000-00000000000b";
 const T1 = "33333333-1111-0000-0000-000000000001";
 const T2 = "33333333-1111-0000-0000-000000000002";
@@ -134,6 +135,7 @@ suite("combined payment (real database)", () => {
     return combined.recordCombinedPayment({
       businessId: BIZ_A,
       actorUserId: USER_A,
+      audit: AUDIT_A,
       orderIds,
       requestId: newId(),
       quoteFingerprint: quote?.fingerprint ?? "none",
@@ -146,6 +148,7 @@ suite("combined payment (real database)", () => {
     return payments.recordOrderPayment({
       businessId: BIZ_A,
       actorUserId: USER_A,
+      audit: AUDIT_A,
       orderId,
       requestId: newId(),
       quoteFingerprint: quote?.fingerprint ?? "none",
@@ -282,7 +285,7 @@ suite("combined payment (real database)", () => {
       });
       if (!other.ok) throw new Error(other.error);
       const result = await combined.recordCombinedPayment({
-        businessId: BIZ_A, actorUserId: USER_A, orderIds: [a.id, other.order.id], requestId: newId(), quoteFingerprint: "x".repeat(64),
+        businessId: BIZ_A, actorUserId: USER_A, audit: AUDIT_A, orderIds: [a.id, other.order.id], requestId: newId(), quoteFingerprint: "x".repeat(64),
         participants: [participant(215)],
       });
       expect(result).toMatchObject({ ok: false, code: "not_found" });
@@ -444,7 +447,7 @@ suite("combined payment (real database)", () => {
       expect(row).toMatchObject({ state: "completed", checkout_type: "combined", payment_id: null });
       // a retry with another quote fingerprint is a different request, not "already paid"
       const retry = await combined.recordCombinedPayment({
-        businessId: BIZ_A, actorUserId: USER_A, orderIds: [a.id, b.id], requestId: same.requestId,
+        businessId: BIZ_A, actorUserId: USER_A, audit: AUDIT_A, orderIds: [a.id, b.id], requestId: same.requestId,
         quoteFingerprint: "stale", participants: [participant(230)],
       });
       expect(retry).toMatchObject({ ok: false, code: "different" });
@@ -457,7 +460,7 @@ suite("combined payment (real database)", () => {
       const quote = await combined.buildGroupQuote(db, BIZ_A, ids);
       const requestId = newId();
       const input = {
-        businessId: BIZ_A, actorUserId: USER_A, orderIds: [a.id, b.id], requestId, quoteFingerprint: quote!.fingerprint,
+        businessId: BIZ_A, actorUserId: USER_A, audit: AUDIT_A, orderIds: [a.id, b.id], requestId, quoteFingerprint: quote!.fingerprint,
         participants: [participant(quote!.total, { participant_id: "fixed-payer" })],
       };
       const first = await combined.recordCombinedPayment(input);
@@ -582,7 +585,7 @@ suite("combined payment (real database)", () => {
       // a retry of the recorded request is still answered (the same contents come from the quote that was reviewed)
       const group = (await db.query(`SELECT id FROM public.payment_groups`)).rows[0].id as string;
       expect(await checkout.lookupCheckoutRequest(BIZ_A, requestId)).toMatchObject({ state: "completed", paymentGroupId: group });
-      expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { phone_number: "17999999" } })).toMatchObject({ ok: true });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { phone_number: "17999999" } })).toMatchObject({ ok: true });
 
       const c = await served([momo(1)], T1);
       const d = await served([momo(1)], T2);
@@ -649,7 +652,7 @@ suite("combined payment (real database)", () => {
     it("changes the payer on the group and on every row together, and never an amount, the split mode or the snapshot", async () => {
       const group = await paidGroup();
       const before = await snapshotOfRows();
-      const edited = await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "JRN-77", phone_number: "17555555" } });
+      const edited = await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "JRN-77", phone_number: "17555555" } });
       expect(edited).toMatchObject({ ok: true, participant: { bank_name: "mBOB", journal_number: "JRN-77" } });
       const after = await snapshotOfRows();
       for (let i = 0; i < after.length; i++) {
@@ -664,16 +667,16 @@ suite("combined payment (real database)", () => {
 
     it("switching to Cash clears the journal number everywhere", async () => {
       const group = await paidGroup();
-      await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "J-1", phone_number: "17555555" } });
-      expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "Cash" } })).toMatchObject({ ok: true });
+      await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "J-1", phone_number: "17555555" } });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "Cash" } })).toMatchObject({ ok: true });
       expect((await snapshotOfRows()).every((r) => r.bank_name === "Cash" && r.journal_number === null)).toBe(true);
     });
 
     it("an invalid edit changes nothing", async () => {
       const group = await paidGroup();
       const before = await snapshotOfRows();
-      expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB" } })).toMatchObject({ ok: false, error: expect.stringMatching(/Journal number is required/) });
-      expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "Nope" } })).toMatchObject({ ok: false });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB" } })).toMatchObject({ ok: false, error: expect.stringMatching(/Journal number is required/) });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "Nope" } })).toMatchObject({ ok: false });
       expect(await snapshotOfRows()).toEqual(before);
     });
 
@@ -681,7 +684,7 @@ suite("combined payment (real database)", () => {
       const group = await paidGroup();
       const before = await snapshotOfRows();
       for (const updates of [{ phone_number: 17555555 }, { journal_number: { x: 1 } }, { bank_name: ["mBOB"] }, { phone_number: null }, null]) {
-        expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: updates as never })).toMatchObject({ ok: false, error: expect.any(String) });
+        expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: updates as never })).toMatchObject({ ok: false, error: expect.any(String) });
       }
       expect(await snapshotOfRows()).toEqual(before);
     });
@@ -697,7 +700,7 @@ suite("combined payment (real database)", () => {
          CREATE TRIGGER zz_boom_edit BEFORE UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION public.zz_boom_edit()`,
       );
       try {
-        await expect(combined.updateGroupPayer({ businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "J", phone_number: "17" } })).rejects.toThrow(/injected fault/);
+        await expect(combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "J", phone_number: "17" } })).rejects.toThrow(/injected fault/);
       } finally {
         await db.query(`DROP TRIGGER IF EXISTS zz_boom_edit ON public.payments`);
       }
@@ -707,8 +710,8 @@ suite("combined payment (real database)", () => {
 
     it("another restaurant's group is 'not found'", async () => {
       const group = await paidGroup();
-      expect(await combined.updateGroupPayer({ businessId: BIZ_B, groupId: group, updates: { phone_number: "17" } })).toEqual({ ok: false, error: "Payment not found" });
-      expect(await combined.updateGroupPayer({ businessId: BIZ_A, groupId: "nope", updates: {} })).toEqual({ ok: false, error: "Payment not found" });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_B, groupId: group, updates: { phone_number: "17" } })).toEqual({ ok: false, error: "Payment not found" });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: "nope", updates: {} })).toEqual({ ok: false, error: "Payment not found" });
     });
   });
 
@@ -727,6 +730,75 @@ suite("combined payment (real database)", () => {
       expect(page.rows).toHaveLength(1);
       expect(page.rows[0].kind).toBe("combined");
       expect(page.received).toBe(203.18);
+    });
+  });
+
+  describe("the audit record", () => {
+    async function paidGroup() {
+      const a = await served([momo(1)], T1);
+      const b = await served([momo(1)], T2);
+      const ok = await payAll([a.id, b.id]);
+      if (!ok.ok) throw new Error(ok.error);
+      return ok.group.id;
+    }
+    const auditRows = async (action: string) => (await db.query(`SELECT * FROM public.audit_log WHERE action = $1 ORDER BY at, id`, [action])).rows;
+
+    it("one combined payment writes one row, in the same transaction, naming the tables and no payer details", async () => {
+      const a = await served([momo(1, 100)], T1);
+      const b = await served([momo(1, 50)], T2);
+      const before = (await auditRows("payment.combined.record")).length;
+      const result = await payAll([a.id, b.id]);
+      expect(result).toMatchObject({ ok: true });
+      const rows = (await auditRows("payment.combined.record")).slice(before);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ category: "audit", actor_id: USER_A, business_id: BIZ_A, target_type: "payment", ip: null, target_label: "Tables T1 and T2" });
+      expect(rows[0].detail).toMatchObject({ tables: "Tables T1 and T2", table_count: 2 });
+      expect(rows[0].changes).toMatchObject({ amount: { from: null, to: 172.5 }, method: { from: null, to: "Cash" } });
+      expect(JSON.stringify(rows[0])).not.toContain("17123456");
+      // an identical retry is answered from the record and writes nothing more
+      expect((await auditRows("payment.combined.record")).length).toBe(before + 1);
+    });
+
+    it("when the record cannot be written, nothing is paid", async () => {
+      const a = await served([momo(1, 100)], T1);
+      const b = await served([momo(1, 50)], T2);
+      const before = (await auditRows("payment.combined.record")).length;
+      const bad = { ...AUDIT_A, actorId: "not-a-uuid" };
+      await expect(payAll([a.id, b.id], { audit: bad })).rejects.toThrow(/refused/);
+      expect(await status(a.id)).toBe("pending");
+      expect(await status(b.id)).toBe("pending");
+      expect(await count("payment_groups")).toBe(0);
+      expect((await auditRows("payment.combined.record")).length).toBe(before);
+    });
+
+    it("a refused payment (a table not ready) writes no record", async () => {
+      const a = await served([momo(1, 100)], T1);
+      const b = await place([momo(1, 50)], T2); // not served
+      const before = (await auditRows("payment.combined.record")).length;
+      expect(await payAll([a.id, b.id])).toMatchObject({ ok: false });
+      expect((await auditRows("payment.combined.record")).length).toBe(before);
+    });
+
+    it("editing the payer writes the fields that changed, never their values", async () => {
+      const group = await paidGroup();
+      const before = (await auditRows("payment.combined.payer.update")).length;
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { phone_number: "17999999", bank_name: "mBOB", journal_number: "JRN-1" } })).toMatchObject({ ok: true });
+      const rows = (await auditRows("payment.combined.payer.update")).slice(before);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].detail.fields).toEqual(["phone_number", "journal_number", "bank_name"]);
+      expect(rows[0].changes).toMatchObject({ method: { from: "Cash", to: "mBOB" } });
+      expect(JSON.stringify(rows[0])).not.toMatch(/17999999|JRN-1/);
+      // an edit that changes nothing, or is refused, writes nothing
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { phone_number: "17999999" } })).toMatchObject({ ok: true });
+      expect(await combined.updateGroupPayer({ audit: AUDIT_A, businessId: BIZ_A, groupId: group, updates: { bank_name: "Nope" } })).toMatchObject({ ok: false });
+      expect((await auditRows("payment.combined.payer.update")).length).toBe(before + 1);
+    });
+
+    it("when the edit's record cannot be written, the payer is unchanged", async () => {
+      const group = await paidGroup();
+      const snapshot = (await db.query(`SELECT bank_name, phone_number, participants_json FROM public.payment_groups WHERE id = $1`, [group])).rows[0];
+      await expect(combined.updateGroupPayer({ audit: { ...AUDIT_A, actorId: "not-a-uuid" }, businessId: BIZ_A, groupId: group, updates: { bank_name: "mBOB", journal_number: "J", phone_number: "17" } })).rejects.toThrow(/refused/);
+      expect((await db.query(`SELECT bank_name, phone_number, participants_json FROM public.payment_groups WHERE id = $1`, [group])).rows[0]).toEqual(snapshot);
     });
   });
 });

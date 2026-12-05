@@ -1,5 +1,8 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requirePermissionForRoute } from "@/lib/auth/roles";
+import { withTransaction } from "@/lib/db";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
 import { NextRequest, NextResponse } from "next/server";
 
 // Get all restaurants for super admin
@@ -145,25 +148,40 @@ export async function PATCH(request: NextRequest) {
     // Map restaurant status back to user profile status
     const userStatus = mapRestaurantStatusToUserStatus(newStatus);
 
-    // Update the restaurant status in user_profiles
-    const { error: updateError } = await supabaseAdmin
-      .from("user_profiles")
-      .update({ status: userStatus })
-      .eq("id", restaurantId)
-      .eq("role", "restaurant-owner");
-
-    if (updateError) {
-      throw new Error("Failed to update restaurant status");
+    if (typeof restaurantId !== "string" || !/^[0-9a-f-]{36}$/i.test(restaurantId)) {
+      return NextResponse.json({ success: false, error: "Restaurant not found" }, { status: 404 });
     }
 
-    // Suspending a restaurant signs its owner out straight away.
-    if (userStatus !== "approved") {
-      const { error: sessionError } = await supabaseAdmin
-        .from("sessions")
-        .delete()
-        .eq("user_id", restaurantId);
-      if (sessionError) throw new Error("Failed to end the owner's sessions");
-    }
+    // One transaction: the status, the owner's sessions and the record of the decision commit together or not at all.
+    // (Each used to be its own request, so a failure between them could leave a suspended owner still signed in.)
+    const audit = await auditContextFrom(access);
+    const found = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ status: string; name: string | null; business_id: string | null }>(
+        `SELECT p.status, p.business_name AS name, b.id AS business_id
+           FROM public.user_profiles p
+           LEFT JOIN public.business_information b ON b.user_id = p.id
+          WHERE p.id = $1 AND p.role = 'restaurant-owner'
+            FOR UPDATE OF p`,
+        [restaurantId],
+      );
+      const before = rows[0];
+      if (!before) return false;
+      await client.query(`UPDATE public.user_profiles SET status = $2 WHERE id = $1 AND role = 'restaurant-owner'`, [restaurantId, userStatus]);
+      // Suspending a restaurant signs its owner out straight away.
+      if (userStatus !== "approved") await client.query(`DELETE FROM public.sessions WHERE user_id = $1`, [restaurantId]);
+      // A decision about the restaurant: suspended (not approved any more) or reinstated. No change, no record.
+      const was = before.status === "approved";
+      const now = userStatus === "approved";
+      if (was !== now) {
+        await recordAudit(client, audit, {
+          action: now ? "restaurant.reinstate" : "restaurant.suspend",
+          businessId: before.business_id,
+          target: { type: "restaurant", id: before.business_id ?? restaurantId, label: before.name },
+        });
+      }
+      return true;
+    });
+    if (!found) return NextResponse.json({ success: false, error: "Restaurant not found" }, { status: 404 });
 
     return NextResponse.json({
       success: true,

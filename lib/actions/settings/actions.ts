@@ -5,8 +5,12 @@ import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server
 import { pool, withTransaction } from "@/lib/db";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
+import { recordAudit } from "@/lib/audit/record";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
+import { userError } from "@/lib/audit/user-error";
 
 export interface TaxSettings {
   gst_rate: number;
@@ -55,7 +59,7 @@ export async function getTaxSettings(): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to fetch tax settings",
+        await userError(error, "Failed to fetch tax settings"),
     };
   }
 }
@@ -84,17 +88,26 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
       };
     }
 
-    const supabase = await createSupabaseServerClient();
-    const { error } = await supabase
-      .from("business_information")
-      .update({
-        gst_rate: settings.gst_rate,
-        service_charge_rate: settings.service_charge_rate,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", businessId);
-
-    if (error) throw error;
+    // One transaction (it was a separate pgrest call, which cannot join one): the rates are read under a lock, changed, and the
+    // record of the change commits with them. If the record cannot be written, the rates are not changed.
+    const audit = await auditContextFrom(access);
+    const found = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ gst_rate: number; service_charge_rate: number }>(
+        `SELECT gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate
+           FROM public.business_information WHERE id = $1 FOR UPDATE`,
+        [businessId],
+      );
+      const before = rows[0];
+      if (!before) return false;
+      await client.query(
+        `UPDATE public.business_information SET gst_rate = $2, service_charge_rate = $3, updated_at = now() WHERE id = $1`,
+        [businessId, settings.gst_rate, settings.service_charge_rate],
+      );
+      const changes = diffChanges(before, { ...settings }, ["gst_rate", "service_charge_rate"]);
+      if (hasChanges(changes)) await recordAudit(client, audit, { action: "settings.tax.update", changes });
+      return true;
+    });
+    if (!found) return { success: false, error: "Restaurant not found" };
 
     revalidatePath("/owner-dashboard/profile");
     revalidatePath("/owner-dashboard/order");
@@ -109,9 +122,7 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to update tax settings",
+        await userError(error, "Failed to update tax settings"),
     };
   }
 }
@@ -167,15 +178,23 @@ export async function updatePaymentQr(payload: string | null): Promise<{
       saved = { payload: text, merchant: parseMerchantNqr(text) };
     }
 
-    const supabase = await createSupabaseServerClient();
-    const { error } = await supabase
-      .from("business_information")
-      .update({
-        payment_qr_payload: saved?.payload ?? null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", businessId);
-    if (error) throw error;
+    // One transaction, as for the tax rates. The record says THAT the QR changed, never what it holds (it carries the
+    // merchant's account details).
+    const audit = await auditContextFrom(access);
+    const found = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ payment_qr_payload: string | null }>(
+        `SELECT payment_qr_payload FROM public.business_information WHERE id = $1 FOR UPDATE`,
+        [businessId],
+      );
+      if (!rows[0]) return false;
+      const next = saved?.payload ?? null;
+      await client.query(`UPDATE public.business_information SET payment_qr_payload = $2, updated_at = now() WHERE id = $1`, [businessId, next]);
+      if ((rows[0].payment_qr_payload ?? null) !== next) {
+        await recordAudit(client, audit, { action: "settings.payment-qr.update", changes: { changed: true }, detail: {} });
+      }
+      return true;
+    });
+    if (!found) return { success: false, error: "Restaurant not found" };
 
     revalidatePath("/owner-dashboard/settings");
     revalidatePath("/owner-dashboard/order");
@@ -185,7 +204,7 @@ export async function updatePaymentQr(payload: string | null): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to save payment QR",
+        await userError(error, "Failed to save payment QR"),
     };
   }
 }
@@ -247,7 +266,16 @@ export async function updateStationSettings(settings: {
   try {
     const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
+    const audit = await auditContextFrom(access);
     await withTransaction(async (client) => {
+      // What it was, read under the lock the upsert is about to take, so the record says from and to truthfully.
+      const barNames = async () =>
+        (await client.query<{ name: string }>(`SELECT name FROM public.menu_categories WHERE business_id = $1 AND station = 'bar' ORDER BY name`, [access.businessId])).rows.map((r) => r.name);
+      const { rows: current } = await client.query<{ separate_bar: boolean }>(
+        `SELECT separate_bar FROM public.business_settings WHERE business_id = $1 FOR UPDATE`,
+        [access.businessId],
+      );
+      const barBefore = await barNames();
       await client.query(
         `INSERT INTO public.business_settings (business_id, separate_bar)
          VALUES ($1, $2)
@@ -261,6 +289,12 @@ export async function updateStationSettings(settings: {
           WHERE business_id = $1`,
         [access.businessId, settings.bar_category_ids],
       );
+      const changes = diffChanges(
+        { separate_bar: current[0]?.separate_bar ?? false, bar_categories: barBefore },
+        { separate_bar: settings.separate_bar, bar_categories: await barNames() },
+        ["separate_bar", "bar_categories"],
+      );
+      if (hasChanges(changes)) await recordAudit(client, audit, { action: "settings.stations.update", changes });
     });
 
     revalidatePath("/owner-dashboard/settings");
@@ -311,13 +345,25 @@ export async function setOrderingPaused(
     const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof paused !== "boolean") return { success: false, error: "Choose pause or resume" };
-    const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
-      `UPDATE public.business_settings
-          SET ordering_paused = $2, updated_at = now()
-        WHERE business_id = $1 AND customer_ordering_enabled
-       RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
-      [access.businessId, paused],
-    );
+    // One transaction (it was one statement): the switch and the record of it commit together, and a pause that cannot be recorded
+    // does not happen. A repeat of the state it is already in is not an event.
+    const audit = await auditContextFrom(access);
+    const rows = await withTransaction(async (client) => {
+      const { rows: current } = await client.query<{ paused: boolean }>(
+        `SELECT ordering_paused AS paused FROM public.business_settings WHERE business_id = $1 AND customer_ordering_enabled FOR UPDATE`,
+        [access.businessId],
+      );
+      if (!current[0]) return [];
+      const { rows: updated } = await client.query<{ enabled: boolean; paused: boolean }>(
+        `UPDATE public.business_settings
+            SET ordering_paused = $2, updated_at = now()
+          WHERE business_id = $1 AND customer_ordering_enabled
+         RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
+        [access.businessId, paused],
+      );
+      if (current[0].paused !== paused) await recordAudit(client, audit, { action: paused ? "settings.ordering.pause" : "settings.ordering.resume" });
+      return updated;
+    });
     if (!rows[0]) return { success: false, error: "Ordering from phones is not switched on for your restaurant" };
     // The cached customer menu carries the setting it was built with, and open menus read it through the
     // availability cache: both are dropped so guests see the change within seconds, not 15 minutes.

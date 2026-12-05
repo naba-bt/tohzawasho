@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // A group's bill is found by the bill, never by the table (docs/plans/next-party-and-write-offs.md, 6.1 and 6.3; PR 3a)
 // against a REAL Postgres. Migration 044 (PR 5) lets a table hold two unpaid bills; the second bill is built directly: each service must then touch only the
@@ -143,7 +146,7 @@ suite("a group's bill, not the table's (real database)", () => {
   // The group's order is accepted onto a new bill (the table has none).
   async function openGroup() {
     const g = await newGroupSends();
-    const accepted = await first.decideFirstOrder({ requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total });
     if (!accepted.ok) throw new Error(accepted.reason);
     return { ...g, orderId: accepted.orderId! };
   }
@@ -174,7 +177,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const cards = await rounds.listLargeOrderCards(BIZ_A);
       expect(cards).toHaveLength(1); // never one card per unpaid bill at the table
       expect(cards[0].total).toBeCloseTo(80 * 1.15, 5); // the group's bill's rates, not the waiter bill's 0%
-      const decided = await rounds.decideLargeOrder({ requestId: cards[0].request_id, ...owner, decision: "accept", expectedTotal: cards[0].total });
+      const decided = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: cards[0].request_id, ...owner, decision: "accept", expectedTotal: cards[0].total });
       expect(decided).toMatchObject({ ok: true, orderId: group.orderId });
       expect((await bill(other)).lines).toBe(1);
     });
@@ -215,7 +218,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const newer = await waiterBill(T1, 2);
       const g = await newGroupSends();
       const chosen = g.card.unpaid_bills.find((b) => b.order_id === newer)!;
-      const accepted = await first.decideFirstOrder({
+      const accepted = await first.decideFirstOrder({ audit: ownerAudit(),
         requestId: g.requestId, ...owner, decision: "accept", expectedTotal: chosen.total_if_continued,
         bill: { kind: "continue", orderId: newer },
       });
@@ -229,7 +232,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const older = await waiterBill(T1, 1);
       const newer = await waiterBill(T1, 2);
       const g = await newGroupSends();
-      const accepted = await first.decideFirstOrder({
+      const accepted = await first.decideFirstOrder({ audit: ownerAudit(),
         requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total,
         bill: { kind: "write_off_then_new", orderId: older },
       });
@@ -250,7 +253,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const snapshot = async () => [await bill(older), await bill(newer), await bill(elsewhere), (await first.listFirstOrderCards(BIZ_A)).length];
       const before = await snapshot();
       const accept = (extra: object) =>
-        first.decideFirstOrder({ requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total, ...extra } as Parameters<typeof first.decideFirstOrder>[0]);
+        first.decideFirstOrder({ audit: ownerAudit(), requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total, ...extra } as Parameters<typeof first.decideFirstOrder>[0]);
 
       expect(await accept({ unpaidTab: "continue" })).toEqual({ ok: false, reason: "table_changed" }); // which of the two?
       expect(await accept({ unpaidTab: "write_off" })).toEqual({ ok: false, reason: "table_changed" });
@@ -266,7 +269,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const only = await waiterBill(T1, 1);
       const elsewhere = await waiterBill(T2, 1);
       const g = await newGroupSends();
-      expect(await first.decideFirstOrder({ requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.unpaid_bills[0].total_if_continued, unpaidTab: "continue" }))
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.unpaid_bills[0].total_if_continued, unpaidTab: "continue" }))
         .toMatchObject({ ok: true, orderId: only });
       expect((await bill(elsewhere)).lines).toBe(1);
     });
@@ -275,7 +278,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const only = await waiterBill(T1, 1);
       const elsewhere = await waiterBill(T2, 1);
       const g = await newGroupSends();
-      expect((await first.decideFirstOrder({ requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total, unpaidTab: "write_off" })).ok).toBe(true);
+      expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total, unpaidTab: "write_off" })).ok).toBe(true);
       expect((await bill(only)).payment_status).toBe("written_off");
       expect((await bill(elsewhere)).payment_status).toBe("pending");
     });
@@ -284,7 +287,7 @@ suite("a group's bill, not the table's (real database)", () => {
       const only = await waiterBill(T1, 1);
       const g = await newGroupSends();
       await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [only]);
-      expect(await first.decideFirstOrder({
+      expect(await first.decideFirstOrder({ audit: ownerAudit(),
         requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.unpaid_bills[0].total_if_continued,
         bill: { kind: "continue", orderId: only },
       })).toEqual({ ok: false, reason: "table_changed" });

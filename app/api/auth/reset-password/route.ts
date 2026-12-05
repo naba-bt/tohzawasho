@@ -2,6 +2,7 @@
 import PasswordResetService from "@/lib/services/password-reset";
 import { resetPasswordSchema } from "@/lib/validations/auth/reset-password";
 import { NextRequest, NextResponse } from "next/server";
+import { log, requestIdOf } from "@/lib/log";
 
 export async function POST(request: NextRequest) {
   try {
@@ -38,7 +39,8 @@ export async function POST(request: NextRequest) {
     // Reset password using the service
     const resetResult = await PasswordResetService.resetPassword(
       resetToken,
-      newPassword
+      newPassword,
+      request.headers
     );
 
     if (!resetResult.success) {
@@ -51,12 +53,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log(
-      `✅ Password reset successfully for token: ${resetToken.substring(
-        0,
-        8
-      )}...`
-    );
+    log.info("password reset completed", { requestId: requestIdOf(request.headers) });
 
     return NextResponse.json({
       success: true,
@@ -64,7 +61,7 @@ export async function POST(request: NextRequest) {
         "Password reset successfully. You can now log in with your new password.",
     });
   } catch (error) {
-    console.error("Reset password error:", error);
+    log.error("password reset failed unexpectedly", { requestId: requestIdOf(request.headers), error });
     return NextResponse.json(
       {
         success: false,

@@ -47,6 +47,17 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
     description: "Reserved for the billing work.",
     hidden: true,
   },
+  "audit:view": {
+    title: "See the activity log",
+    description:
+      "See who changed what in the restaurant: menu, tables, orders, payments you can already see, and settings that are not owner-only. Staff names are shown.",
+    warning: "This shows what staff did, by name.",
+  },
+  "platform:audit.view": {
+    title: "See signup and feature decisions",
+    description:
+      "See the history of signup approvals and rejections and of restaurant feature changes. Not security events, and not who has been given access.",
+  },
   "restaurant:suspend": {
     title: "Suspend and reactivate restaurants",
     description: "Stop a restaurant from using the app, and let it back in.",
@@ -76,3 +87,12 @@ export const GRANTEE_LABELS: Record<string, RoleLabel> = {
     by_default: "Review signups, see every restaurant and switch its features.",
   },
 };
+
+/** The permissions that open the Activity pages. They are offered on the permissions screens only while those pages are switched on. */
+const ACTIVITY_PERMISSIONS: readonly DelegablePermission[] = ["audit:view", "platform:audit.view"];
+
+/** Does a permissions screen offer this one? Not when nothing in the app asks for it yet, and not Activity while its pages are off. */
+export function isOffered(permission: DelegablePermission, activityEnabled: boolean): boolean {
+  if (PERMISSION_LABELS[permission].hidden) return false;
+  return activityEnabled || !ACTIVITY_PERMISSIONS.includes(permission);
+}

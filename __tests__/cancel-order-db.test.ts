@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // The owner's "Cancel order" on a phone group's card (plan next-party D33), against a REAL Postgres: only the dishes
 // nobody has started are cancelled; a dish being made, ready or served stays on the bill and is charged. When nothing
@@ -108,7 +111,7 @@ suite("Cancel order: the dishes not started only (real database)", () => {
     const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
     if (!sent.ok) throw new Error(sent.reason);
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId)!;
-    const accepted = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
     if (!accepted.ok) throw new Error(accepted.reason);
     return { token: started.token, sessionId: started.sessionId, orderId: accepted.orderId! };
   }
@@ -138,7 +141,7 @@ suite("Cancel order: the dishes not started only (real database)", () => {
   const session = async (sessionId: string) =>
     (await db.query(`SELECT status, close_reason FROM public.table_sessions WHERE id = $1`, [sessionId])).rows[0];
   const cancel = (g: { sessionId: string; orderId: string | null }, over: Partial<{ businessId: string; expectedOrderId: string | null }> = {}) =>
-    tabs.cancelGroupOrder({ ...owner, sessionId: g.sessionId, expectedOrderId: g.orderId, ...over });
+    tabs.cancelGroupOrder({ audit: ownerAudit(), ...owner, sessionId: g.sessionId, expectedOrderId: g.orderId, ...over });
 
   it("nothing started: every dish is cancelled, the table closes and the bill is cleared at Nu. 0 (no loss)", async () => {
     const g = await openGroup();
@@ -154,6 +157,11 @@ suite("Cancel order: the dishes not started only (real database)", () => {
     // recorded with who did it
     const [event] = (await db.query(`SELECT actor_user_id, detail FROM public.table_session_events WHERE kind = 'order_cancelled'`)).rows;
     expect(event).toEqual({ actor_user_id: USER_A, detail: { orderId: g.orderId, cancelled: 1, kept: 0 } });
+    // and in the activity log, in the same transaction: who, which restaurant, which bill and table
+    const logged = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'order.cancel' AND target_id = $1`, [g.orderId])).rows;
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ category: "audit", actor_id: USER_A, business_id: BIZ_A, target_type: "order", target_id: g.orderId, ip: null });
+    expect(logged[0].target_label).toMatch(/^Table /);
     // the table is free for the next party
     expect((await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Next" })).ok).toBe(true);
   });
@@ -208,6 +216,7 @@ suite("Cancel order: the dishes not started only (real database)", () => {
     expect(await cancel(g, { businessId: BIZ_B })).toEqual({ ok: false, reason: "no_session" });
     expect((await lines(g.orderId)).map((l) => l.status)).toEqual(["pending"]);
     expect((await session(g.sessionId)).status).toBe("open");
+    expect((await db.query(`SELECT 1 FROM public.audit_log WHERE action = 'order.cancel' AND target_id = $1`, [g.orderId])).rowCount).toBe(0); // nothing changed, nothing recorded
     // once closed, a repeated tap finds nothing to do
     expect(await cancel(g)).toMatchObject({ ok: true, closed: true });
     expect(await cancel(g)).toEqual({ ok: false, reason: "no_session" });

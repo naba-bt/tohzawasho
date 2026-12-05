@@ -91,7 +91,7 @@ suite("accounts with no password (real database)", () => {
       `INSERT INTO public.password_reset_tokens (user_id, email, token, otp_code, expires_at) VALUES ($1, 'google@example.test', 'tok-g', '123456', now() + interval '10 minutes')`,
       [WITHOUT_PASSWORD],
     );
-    const result = await resets.resetPassword("tok-g", "BrandNew123!");
+    const result = await resets.resetPassword("tok-g", "BrandNew123!", new Headers());
     expect(result.success).toBe(false);
     expect(await session.hasPassword(WITHOUT_PASSWORD)).toBe(false);
     expect(await session.authenticate("google@example.test", "BrandNew123!")).toBeNull();

@@ -116,6 +116,7 @@ suite("checkout requests (real database)", () => {
   const pay = async (orderId: string, total: number, over: Record<string, unknown> = {}) => {
     const quote = await checkout.buildQuote(db, BIZ_A, orderId);
     return payments.recordOrderPayment({
+      audit: { actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null },
       businessId: BIZ_A,
       actorUserId: USER_A,
       orderId,
@@ -461,10 +462,13 @@ suite("checkout requests (real database)", () => {
         await expect(pay(order.id, 115)).rejects.toThrow(/injected fault/);
         expect(await count("payments")).toBe(0);
         expect((await orderRow(order.id)).payment_status).toBe("pending");
+        // the record of the payment was written in the same transaction, so it is undone with it
+        expect(await count("audit_log", `action = 'payment.record' AND detail->>'order_id' = '${order.id}'`)).toBe(0);
       } finally {
         await db.query(`DROP TRIGGER IF EXISTS zz_boom_request ON public.checkout_requests`);
       }
       expect(await pay(order.id, 115)).toMatchObject({ ok: true, alreadyRecorded: false });
+      expect(await count("audit_log", `action = 'payment.record' AND detail->>'order_id' = '${order.id}'`)).toBe(1);
     });
   });
 });

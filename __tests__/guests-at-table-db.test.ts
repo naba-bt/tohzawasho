@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Who is at the table (docs/plans/next-party-and-write-offs.md, 3.7 and 4.2; PR 6) against a REAL Postgres: migration
 // 040's columns, when admitted_at and name_notice are set, the owner's read (readOwnerPeople), and that no other staff
@@ -103,7 +106,7 @@ suite("who is at the table (real database)", () => {
     const r = await sessions.decideJoinRequest({
       requestId,
       decision,
-      by: by === "owner" ? { kind: "owner", ...owner } : { kind: "guest", cookieToken: captainToken! },
+      by: by === "owner" ? { kind: "owner", audit: ownerAudit(), ...owner } : { kind: "guest", cookieToken: captainToken! },
     });
     if (!r.ok) throw new Error(r.reason);
   };
@@ -168,7 +171,7 @@ suite("who is at the table (real database)", () => {
       const r = await sessions.removeMember({
         sessionId: (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [karma.deviceId])).rows[0].session_id,
         guestNumber: (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [karma.deviceId])).rows[0].guest_number,
-        by: { kind: "owner", ...owner },
+        by: { kind: "owner", audit: ownerAudit(), ...owner },
       });
       expect(r).toEqual({ ok: true });
       expect(await device(karma.deviceId)).toMatchObject({ role: "visitor", admitted_at: null, name_notice: NEW_WORDS });
@@ -181,13 +184,13 @@ suite("who is at the table (real database)", () => {
         const captain = await start("Pema");
         const request = await sent(captain.token);
         const card = (await first.listFirstOrderCards(BIZ_A))[0];
-        expect((await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+        expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
         await db.query(`UPDATE public.table_sessions SET status = 'closed', close_reason = 'idle', closed_at = now(), last_activity_at = now() - interval '3 hours'`);
         const asked = await resume.requestResume({ cookieToken: captain.token, nickname, nameNotice: marker });
         if (!asked.ok) throw new Error(asked.reason);
         expect((await db.query(`SELECT name_notice FROM public.table_access_requests WHERE id = $1`, [asked.requestId])).rows[0].name_notice).toBe(marker);
         const tab = (await resume.listResumeCards(BIZ_A))[0];
-        expect((await resume.decideResume({ requestId: asked.requestId, ...owner, decision: "accept", expectedTotal: tab.tab_total })).ok).toBe(true);
+        expect((await resume.decideResume({ audit: ownerAudit(), requestId: asked.requestId, ...owner, decision: "accept", expectedTotal: tab.tab_total })).ok).toBe(true);
         const d = await device(captain.deviceId);
         expect(d).toMatchObject({ role: "captain", nickname, name_notice: marker });
         expect(d.admitted_at).not.toBeNull();
@@ -202,13 +205,13 @@ suite("who is at the table (real database)", () => {
       const captain = await start("Pema");
       const firstOrder = await sent(captain.token);
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       const sonam = await ask("Sonam");
       await allow(sonam.requestId, "captain", captain.token);
       const added = await basket.addToBasket({ cookieToken: sonam.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 2 });
       if (!added.ok) throw new Error(added.reason);
       const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
-      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: true });
 
       // the same phone asks again (its cookie is the old device's) and is let in
       const again = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: sonam.token });
@@ -232,7 +235,7 @@ suite("who is at the table (real database)", () => {
       const captain = await start("Pema");
       const firstOrder = await sent(captain.token);
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       const sonam = await ask("Sonam");
       await allow(sonam.requestId, "captain", captain.token);
       // Sonam sends a round of her own
@@ -251,7 +254,7 @@ suite("who is at the table (real database)", () => {
 
       // removed: her sent dish is still hers, marked as left
       const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
-      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: true });
       expect(await sonamsLine()).toEqual({ guestNumber: 2, nickname: "Sonam", left: true });
       // the owner's card lists her under "Left the table", with when
       let table = only((await people()).sessions);
@@ -300,7 +303,7 @@ suite("who is at the table (real database)", () => {
       expect(await rounds.cancelMyLine({ cookieToken: third.token, lineId: herLine.id })).toEqual({ ok: true });
 
       // the table closes: every name is deleted, the retired record's too
-      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+      await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rows[0].n).toBe(0);
     });
   });
@@ -313,7 +316,7 @@ suite("who is at the table (real database)", () => {
       const captain = await start("Pema");
       const firstOrder = await sent(captain.token);
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       const sonam = await ask("Sonam");
       await allow(sonam.requestId, "captain", captain.token);
       const added = await basket.addToBasket({ cookieToken: sonam.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 });
@@ -322,7 +325,7 @@ suite("who is at the table (real database)", () => {
       const round = await rounds.sendRound({ cookieToken: sonam.token, rows, clientRequestId: "round-key-same-1" });
       if (!round.ok) throw new Error(round.reason);
       const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
-      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: true });
       // another phone, another person, also called Sonam, joins
       const other = await ask("Sonam");
       await allow(other.requestId, "captain", captain.token);
@@ -366,7 +369,7 @@ suite("who is at the table (real database)", () => {
       expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
       // the owner's Accept, tapped in the same moment on a screen that still showed the card, is told the group changed
       // it (Hemanth on #169), not that the table closed
-      expect(await first.decideFirstOrder({ requestId: sentByKarma.requestId, ...owner, decision: "accept", expectedTotal: karmasCard.total }))
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: sentByKarma.requestId, ...owner, decision: "accept", expectedTotal: karmasCard.total }))
         .toEqual({ ok: false, reason: "withdrawn" });
       const list = (await basket.readBasket(captain.token))!;
       expect(list.locked).toBe(false);
@@ -384,7 +387,7 @@ suite("who is at the table (real database)", () => {
       const captain = await start("Pema");
       const firstOrder = await sent(captain.token);
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       const sonam = await ask("Sonam");
       await allow(sonam.requestId, "captain", captain.token);
       const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
@@ -392,13 +395,13 @@ suite("who is at the table (real database)", () => {
         (await db.query(`SELECT guest_number FROM public.table_session_devices WHERE id = $1`, [deviceId])).rows[0].guest_number as number;
 
       // removed, asks again, let in
-      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: true });
       const second = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: sonam.token });
       if (!second.ok) throw new Error(second.reason);
       await allow(second.requestId, "captain", captain.token);
       const secondNumber = await numberOf(second.deviceId);
       // removed again, asks once more, told No
-      expect(await sessions.removeMember({ sessionId, guestNumber: secondNumber, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sessions.removeMember({ sessionId, guestNumber: secondNumber, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: true });
       const third = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Sonam", nameNotice: NEW_WORDS, cookieToken: second.token });
       if (!third.ok) throw new Error(third.reason);
       expect((await sessions.decideJoinRequest({ requestId: third.requestId, decision: "decline", by: { kind: "guest", cookieToken: captain.token } })).ok).toBe(true);
@@ -431,7 +434,7 @@ suite("who is at the table (real database)", () => {
       const captain = await start("Pema");
       const firstOrder = await sent(captain.token);
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect((await first.decideFirstOrder({ requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await first.decideFirstOrder({ audit: ownerAudit(), requestId: firstOrder.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       const sonam = await ask("Sonam");
       await allow(sonam.requestId, "captain", captain.token);
 
@@ -446,7 +449,7 @@ suite("who is at the table (real database)", () => {
 
       // the owner removes her: the waiting send is withdrawn, not left held with no card to answer
       const sessionId = (await db.query(`SELECT session_id FROM public.table_session_devices WHERE id = $1`, [sonam.deviceId])).rows[0].session_id;
-      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } })).toEqual({ ok: true });
+      expect(await sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: true });
       expect(await rounds.listLargeOrderCards(BIZ_A)).toEqual([]);
       expect((await db.query(`SELECT status FROM public.order_submissions WHERE id = $1`, [round.submissionId])).rows[0].status).toBe("cancelled");
       const back = (await basket.readBasket(captain.token))!.rows;
@@ -496,7 +499,7 @@ suite("who is at the table (real database)", () => {
       const captain = await start("Pema");
       await sent(captain.token);
       expect(await sessions.readOwnerPeople(BIZ_B)).toEqual({ sessions: {}, requests: {} });
-      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+      await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
       expect(await people()).toEqual({ sessions: {}, requests: {} });
       expect((await db.query(`SELECT 1 FROM public.table_session_devices WHERE nickname IS NOT NULL`)).rowCount).toBe(0);
     });

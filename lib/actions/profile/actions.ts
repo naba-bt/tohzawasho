@@ -7,6 +7,9 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { deleteFileFromSupabase } from "@/lib/supabase/storage";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { getOwnedBusinessId as getCurrentUserBusinessId } from "@/lib/auth/business";
+import { auditContextForCurrentUser } from "@/lib/audit/context";
+import { saveProfile } from "@/lib/business/profile-update";
+import { changeOwnPassword } from "@/lib/auth/own-password";
 
 // Bucket-relative file path from a stored storage URL
 function extractFilePathFromUrl(url: string): string | null {
@@ -190,96 +193,31 @@ export async function updateProfileData(data: UpdateProfileData): Promise<{
       }
     }
 
-    // Update user email in auth.users if changed
-    if (data.email && data.email !== user.email) {
-      const { error: emailError } = await supabase.auth.updateUser({
-        email: data.email,
-      });
-      if (emailError) {
-        // 422 is the unique-email violation: say so, instead of a failure the owner cannot act on.
-        if (emailError.status === 422) {
-          console.warn(`Profile email change rejected, address already in use (user ${user.id})`);
-          return { success: false, error: "This email is already used by another account" };
-        }
-        console.error(`Profile email update failed (user ${user.id}):`, emailError.message);
-        return { success: false, error: "Failed to update email" };
+    // Everything below is ONE transaction with its audit record (lib/business/profile-update.ts): email, phone, the business
+    // details and the opening hours are saved together or not at all.
+    const audit = await auditContextForCurrentUser();
+    if (!audit) return { success: false, error: "Not authenticated" };
+    const saved = await saveProfile({
+      userId: user.id,
+      businessId,
+      audit,
+      change: {
+        email: data.email && data.email !== user.email ? data.email : undefined,
+        phoneNumber: data.phoneNumber || undefined,
+        businessType: data.businessType || undefined,
+        location: data.location || undefined,
+        description: data.description,
+        logoUrl,
+        coverPhotoUrl,
+        hours: data.openingDays && data.openingTime && data.closingTime ? { days: data.openingDays, opening: data.openingTime, closing: data.closingTime } : undefined,
+      },
+    });
+    if (!saved.ok) {
+      if (saved.code === "email_in_use") {
+        console.warn(`Profile email change rejected, address already in use (user ${user.id})`);
+        return { success: false, error: "This email is already used by another account" };
       }
-    }
-
-    // Update phone number in user_profiles if changed
-    if (data.phoneNumber) {
-      const { error: phoneError } = await supabase
-        .from("user_profiles")
-        .update({ phone_number: data.phoneNumber })
-        .eq("id", user.id);
-
-      if (phoneError) {
-        return { success: false, error: "Failed to update phone number" };
-      }
-    }
-
-    // Update business information
-    const businessUpdateData: Record<string, string> = {};
-    if (data.businessType) businessUpdateData.business_type = data.businessType;
-    if (data.location) businessUpdateData.location = data.location;
-    if (data.description !== undefined)
-      businessUpdateData.description = data.description;
-    if (logoUrl) businessUpdateData.logo_url = logoUrl;
-    if (coverPhotoUrl) businessUpdateData.cover_photo_url = coverPhotoUrl;
-
-    if (Object.keys(businessUpdateData).length > 0) {
-      const { error: businessError } = await supabase
-        .from("business_information")
-        .update(businessUpdateData)
-        .eq("id", businessId);
-
-      if (businessError) {
-        return {
-          success: false,
-          error: "Failed to update business information",
-        };
-      }
-    }
-
-    // Update business hours if provided
-    if (data.openingDays && data.openingTime && data.closingTime) {
-      // First, delete existing business hours
-      const { error: deleteError } = await supabase
-        .from("business_hours")
-        .delete()
-        .eq("business_id", businessId);
-
-      if (deleteError) {
-        return { success: false, error: "Failed to update business hours" };
-      }
-
-      // Convert day abbreviations to full names
-      const dayMapping: { [key: string]: string } = {
-        Mon: "monday",
-        Tue: "tuesday",
-        Wed: "wednesday",
-        Thu: "thursday",
-        Fri: "friday",
-        Sat: "saturday",
-        Sun: "sunday",
-      };
-
-      // Insert new business hours
-      const hoursData = data.openingDays.map((day) => ({
-        business_id: businessId,
-        day_of_week: dayMapping[day] || day.toLowerCase(),
-        opening_time: data.openingTime!,
-        closing_time: data.closingTime!,
-        is_closed: false,
-      }));
-
-      const { error: insertError } = await supabase
-        .from("business_hours")
-        .insert(hoursData);
-
-      if (insertError) {
-        return { success: false, error: "Failed to update business hours" };
-      }
+      return { success: false, error: "Business not found" };
     }
 
     revalidatePath("/owner-dashboard/profile");
@@ -325,14 +263,11 @@ export async function changePassword(
       return { success: false, error: "Current password is incorrect" };
     }
 
-    // Update password
-    const { error: updateError } = await supabase.auth.updateUser({
-      password: newPassword,
-    });
-
-    if (updateError) {
-      return { success: false, error: "Failed to update password" };
-    }
+    // The new password and its record are one transaction (lib/auth/own-password.ts).
+    const audit = await auditContextForCurrentUser();
+    if (!audit) return { success: false, error: "Not authenticated" };
+    const changed = await changeOwnPassword({ userId: user.id, newPassword, audit });
+    if (!changed.ok) return { success: false, error: "Failed to update password" };
 
     return { success: true };
   } catch (error) {

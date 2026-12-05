@@ -16,6 +16,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordAudit } from "@/lib/audit/record";
+import { lineDelta } from "@/lib/orders/line-delta";
 import type { ItemStatus, Order } from "@/lib/types/order";
 import { ALREADY_MOVED_ON, TOO_LATE_TO_UNDO, UNDO_SERVER_SECONDS } from "@/lib/utils/undo-window";
 
@@ -886,6 +889,8 @@ export async function editStaffOrder(input: {
   // New rates, set only when the lines are edited (the order is then priced at the current rates).
   rates?: { gstRate: number; serviceChargeRate: number };
   specialNote?: string;
+  /** Who is editing: the record of the edit is written in this transaction, so the edit and its record commit together. */
+  audit: AuditContext;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   try {
     return await withTransaction(async (client) => {
@@ -901,8 +906,14 @@ export async function editStaffOrder(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
+      // The order as the lock found it (plan 5.2): what the record's "from" says.
+      let linesBefore: LineRow[] | null = null;
+      const { rows: totalRows } = await client.query<{ total: number }>(`SELECT total FROM public.orders WHERE id = $1`, [input.orderId]);
+      const totalBefore = totalRows[0]?.total ?? null;
+
       if (input.requested) {
         const current = await readLines(client, input.businessId, input.orderId);
+        linesBefore = current;
 
         // Any dish asked for in a larger quantity than the order holds now must have been checked.
         const heldQty = new Map<string, number>();
@@ -975,7 +986,30 @@ export async function editStaffOrder(input: {
           params,
         );
       }
-      return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+      const refreshed = await refreshOrder(client, input.businessId, input.orderId);
+
+      // One record per edit that changed the dishes, in this transaction. A note-only edit is not an event (nothing was sold or removed).
+      if (linesBefore) {
+        const delta = lineDelta(linesBefore, await readLines(client, input.businessId, input.orderId));
+        if (delta.added.length > 0 || delta.removed.length > 0) {
+          const { rows: where } = await client.query<{ table_number: string | null }>(
+            `SELECT t.table_number FROM public.orders o LEFT JOIN public.restaurant_tables t ON t.id = o.table_id WHERE o.id = $1`,
+            [input.orderId],
+          );
+          const table = where[0]?.table_number ?? null;
+          await recordAudit(client, input.audit, {
+            action: "order.update",
+            target: { type: "order", id: input.orderId, label: table ? `Table ${table}` : "an order" },
+            changes: {
+              total: { from: totalBefore, to: refreshed.total },
+              lines_added: delta.added.length,
+              lines_removed: delta.removed.length,
+            },
+            detail: { added: delta.added, removed: delta.removed, table },
+          });
+        }
+      }
+      return { ok: true as const, order: refreshed };
     });
   } catch (error) {
     const known = describeDbError(error);
@@ -1388,6 +1422,32 @@ const refusal = (c: { late: number }): ServiceError => ({
   error: c.late > 0 ? TOO_LATE_TO_UNDO : ALREADY_MOVED_ON,
 });
 
+// What an owner's reversal or override of a dish says in the activity log (plan 5.2): the table and the dishes ("2 × Momo"),
+// written in the reversal's own transaction. Staff-made, so it is audited; the press it undoes is routine and is not.
+async function recordLineChange(
+  client: PoolClient,
+  audit: AuditContext,
+  action: "station.lines.undo" | "order.serve.undo" | "order.line.cancel",
+  orderId: string,
+  lineIds: string[],
+): Promise<void> {
+  const { rows } = await client.query<{ table_number: string | null; lines: string[] | null }>(
+    `SELECT t.table_number,
+            (SELECT array_agg(i.quantity || ' × ' || i.item_name || CASE WHEN coalesce(i.size_name, '') = '' THEN '' ELSE ' (' || i.size_name || ')' END ORDER BY i.seq)
+               FROM public.order_items i WHERE i.order_id = o.id AND i.id = ANY($2::uuid[])) AS lines
+       FROM public.orders o LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+      WHERE o.id = $1`,
+    [orderId, lineIds],
+  );
+  const table = rows[0]?.table_number ?? null;
+  const lines = rows[0]?.lines ?? [];
+  await recordAudit(client, audit, {
+    action,
+    target: { type: "order", id: orderId, label: table ? `Table ${table}` : "an order" },
+    detail: action === "order.line.cancel" ? { table, dish: lines[0] ?? null } : { table, lines },
+  });
+}
+
 // The 10-second Undo of a Start or Ready press (plan 9.5 rule 4): exactly the lines that press moved
 // go back one step. The server enforces what the screen shows (audit F11): only within the undo window (see
 // lib/utils/undo-window.ts), only while the lines still sit where the press put them, and, when the request names
@@ -1401,6 +1461,8 @@ export async function undoStationTicket(input: {
   lineIds: string[];
   undoOf: "preparing" | "ready";
   at?: string;
+  /** Who is undoing it, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   if (!isManagerRole(input.role) && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
@@ -1442,6 +1504,7 @@ export async function undoStationTicket(input: {
             AND id = ANY($6::uuid[]) AND status = $5`,
         [input.businessId, input.orderId, input.station, backTo, input.undoOf, checked.eligible],
       );
+      await recordLineChange(client, input.audit, "station.lines.undo", input.orderId, checked.eligible);
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
   } catch (error) {
@@ -1461,6 +1524,8 @@ export async function cancelPendingLine(input: {
   role: ManagerRole | StationRole;
   lineId: string;
   reason: string;
+  /** Who is cancelling it, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   const reason = cleanNote(input.reason);
   if (!reason.ok) return { ok: false, error: reason.error };
@@ -1495,6 +1560,7 @@ export async function cancelPendingLine(input: {
           WHERE business_id = $1 AND id = $2`,
         [input.businessId, input.lineId, input.userId, reason.note],
       );
+      await recordLineChange(client, input.audit, "order.line.cancel", input.orderId, [input.lineId]);
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
   } catch (error) {
@@ -1628,6 +1694,8 @@ export async function unserveLines(input: {
   role: ManagerRole | "waiter";
   lineIds: string[];
   at?: string;
+  /** Who is undoing it, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
   try {
@@ -1660,6 +1728,7 @@ export async function unserveLines(input: {
           WHERE business_id = $1 AND order_id = $2 AND id = ANY($3::uuid[]) AND status = 'served'`,
         [input.businessId, input.orderId, checked.eligible],
       );
+      await recordLineChange(client, input.audit, "order.serve.undo", input.orderId, checked.eligible);
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
     });
   } catch (error) {

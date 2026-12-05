@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // PR 3b of the next-party plan (docs/plans/next-party-and-write-offs.md, 6.1): the locks, Reset, the write-offs,
 // "Nobody at this table?", the expiry sweep and the staff session list act on ONE group's bill, never on "the table's"
@@ -116,7 +119,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
   const emptyBill = async (orderId: string) => {
     const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND status <> 'cancelled'`, [orderId])).rows;
     for (const line of lines) {
-      const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+      const r = await orders.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
       if (!r.ok) throw new Error(r.error);
     }
   };
@@ -135,7 +138,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
     const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
     if (!sent.ok) throw new Error(sent.reason);
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId)!;
-    const accepted = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
     if (!accepted.ok) throw new Error(accepted.reason);
     return { token: started.token, sessionId: started.sessionId, orderId: accepted.orderId! };
   }
@@ -149,7 +152,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
   describe("the owner's Reset wipes the group's own bill only (6.3 rule 5)", () => {
     it("cancels and writes off the group's bill; the waiter's bill at the same table is untouched", async () => {
       const { group, waiter } = await groupAndWaiterBill();
-      const result = await sessions.closeTableSession({
+      const result = await sessions.closeTableSession({ audit: ownerAudit(),
         ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: group.orderId, expectedSessionId: group.sessionId,
       });
       expect(result).toEqual({ closed: true });
@@ -160,7 +163,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
 
     it("is refused, with nothing changed, when the confirmation named another bill at the table", async () => {
       const { group, waiter } = await groupAndWaiterBill();
-      const result = await sessions.closeTableSession({
+      const result = await sessions.closeTableSession({ audit: ownerAudit(),
         ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 460, expectedOrderId: waiter, expectedSessionId: group.sessionId,
       });
       expect(result).toEqual({ closed: false, changed: { total: 230, replaced: true } });
@@ -173,7 +176,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
       const { group, waiter } = await groupAndWaiterBill();
       await emptyBill(group.orderId);
       await emptyBill(waiter);
-      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+      await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
       expect(await bill(group.orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
       expect((await bill(waiter)).payment_status).toBe("pending"); // empty too, but not this group's
     });
@@ -199,7 +202,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
   describe("the owner's write-off of a bill closes only that bill's group", () => {
     it("writing off the waiter's bill leaves the group ordering by phone open", async () => {
       const { group, waiter } = await groupAndWaiterBill();
-      expect(await tabs.writeOffTab({ ...owner, orderId: waiter, note: "Left without paying", expectedTotal: 460 })).toMatchObject({ ok: true });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId: waiter, note: "Left without paying", expectedTotal: 460 })).toMatchObject({ ok: true });
       expect((await bill(waiter)).payment_status).toBe("written_off");
       expect((await session(group.sessionId)).status).toBe("open");
       expect((await bill(group.orderId)).payment_status).toBe("pending");
@@ -207,7 +210,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
 
     it("writing off the group's bill closes the group (unpaid_walkout) and leaves the waiter's bill", async () => {
       const { group, waiter } = await groupAndWaiterBill();
-      expect(await tabs.writeOffTab({ ...owner, orderId: group.orderId, note: "Left without paying", expectedTotal: 230 })).toMatchObject({ ok: true });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId: group.orderId, note: "Left without paying", expectedTotal: 230 })).toMatchObject({ ok: true });
       expect(await session(group.sessionId)).toEqual({ status: "closed", close_reason: "unpaid_walkout" });
       expect((await bill(waiter)).payment_status).toBe("pending");
     });
@@ -216,7 +219,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
       const { group, waiter } = await groupAndWaiterBill();
       await emptyBill(group.orderId);
       await emptyBill(waiter);
-      expect(await tabs.writeOffTab({ ...owner, orderId: waiter, note: "Nothing on it", expectedTotal: 0 })).toMatchObject({ ok: true, empty: true });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId: waiter, note: "Nothing on it", expectedTotal: 0 })).toMatchObject({ ok: true, empty: true });
       expect((await bill(waiter)).write_off_reason).toBe("empty");
       expect((await bill(group.orderId)).payment_status).toBe("pending");
     });
@@ -226,7 +229,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
     it("takes back the group's first order and leaves another empty bill at the table alone", async () => {
       const { group, waiter } = await groupAndWaiterBill();
       await emptyBill(waiter);
-      expect(await tabs.nobodyAtTable({ ...owner, tableId: T1 })).toEqual({ ok: true, cancelledLines: 1 });
+      expect(await tabs.nobodyAtTable({ audit: ownerAudit(), ...owner, tableId: T1 })).toEqual({ ok: true, cancelledLines: 1 });
       expect(await bill(group.orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
       expect((await bill(waiter)).payment_status).toBe("pending"); // empty, but not the group's
       expect(await session(group.sessionId)).toEqual({ status: "closed", close_reason: "nobody_there" });
@@ -283,7 +286,7 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
       if (!joined.ok) throw new Error(joined.reason);
       const allowed = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Karma" });
       if (!allowed.ok) throw new Error(allowed.reason);
-      expect((await sessions.decideJoinRequest({ requestId: allowed.requestId, decision: "allow", by: { kind: "owner", ...owner } })).ok).toBe(true);
+      expect((await sessions.decideJoinRequest({ requestId: allowed.requestId, decision: "allow", by: { kind: "owner", audit: ownerAudit(), ...owner } })).ok).toBe(true);
       await db.query(`UPDATE public.table_sessions SET status = 'settling' WHERE id = $1`, [group.sessionId]);
       return { group, waitingAsk: joined.requestId };
     }
@@ -298,8 +301,8 @@ suite("one group's bill: locks, reset, write-offs and the sweep (real database)"
 
     it("nobody new is let in, and nobody is removed", async () => {
       const { group, waitingAsk } = await settlingGroupWithAsk();
-      expect(await sessions.decideJoinRequest({ requestId: waitingAsk, decision: "allow", by: { kind: "owner", ...owner } })).toEqual({ ok: false, reason: "session_closed" });
-      expect(await sessions.removeMember({ sessionId: group.sessionId, guestNumber: 3, by: { kind: "owner", ...owner } })).toEqual({ ok: false, reason: "not_allowed" });
+      expect(await sessions.decideJoinRequest({ requestId: waitingAsk, decision: "allow", by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: false, reason: "session_closed" });
+      expect(await sessions.removeMember({ sessionId: group.sessionId, guestNumber: 3, by: { kind: "owner", audit: ownerAudit(), ...owner } })).toEqual({ ok: false, reason: "not_allowed" });
     });
   });
 });

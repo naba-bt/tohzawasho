@@ -2,6 +2,7 @@
 import PasswordResetService from "@/lib/services/password-reset";
 import { verifyOtpSchema } from "@/lib/validations/auth/verify-otp";
 import { NextRequest, NextResponse } from "next/server";
+import { log, requestIdOf } from "@/lib/log";
 
 // Rate limiting for OTP verification
 const otpRateLimitMap = new Map<string, { count: number; resetTime: number }>();
@@ -103,7 +104,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log(`✅ OTP verified successfully for ${email}`);
+    log.info("password reset code verified", { requestId: requestIdOf(request.headers) });
 
     return NextResponse.json({
       success: true,
@@ -111,7 +112,7 @@ export async function POST(request: NextRequest) {
       resetToken: verificationResult.token,
     });
   } catch (error) {
-    console.error("Verify OTP error:", error);
+    log.error("password reset code check failed unexpectedly", { requestId: requestIdOf(request.headers), error });
     return NextResponse.json(
       {
         success: false,

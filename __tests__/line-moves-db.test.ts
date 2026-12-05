@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // What a station press moves, and the batch bookkeeping behind the bulk groups, against a REAL Postgres
 // (migration 026): Start and Ready for named lines (one dish of a table, or a bulk group across tables), a
@@ -174,7 +177,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       const started = await lineMoves.advanceLines({ ...admin, station: "kitchen", to: "preparing", moves: [kitchenLine] });
       expect(started.ok && started.moves).toHaveLength(1);
       expect(await statuses()).toEqual(["preparing", "pending"]);
-      const undone = await lineMoves.undoLineMoves({ ...admin, station: "kitchen", undoOf: "preparing", moves: started.ok ? started.moves : [] });
+      const undone = await lineMoves.undoLineMoves({ audit: ownerAudit(), ...admin, station: "kitchen", undoOf: "preparing", moves: started.ok ? started.moves : [] });
       expect(undone.ok).toBe(true);
       expect(await statuses()).toEqual(["pending", "pending"]);
 
@@ -252,7 +255,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       if (!started.ok) throw new Error("start failed");
       // T2 is then marked ready before the undo is pressed
       await service.advanceStationTicket({ ...owner, orderId: t2.id, station: "kitchen", to: "ready" });
-      const undone = await lineMoves.undoLineMoves({ ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves });
+      const undone = await lineMoves.undoLineMoves({ audit: ownerAudit(), ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves });
       expect(undone.ok).toBe(true);
       const byOrder = (await db.query(`SELECT order_id, status FROM public.order_items`)).rows as { order_id: string; status: string }[];
       expect(byOrder.find((r) => r.order_id === t1.id)?.status).toBe("pending");
@@ -361,7 +364,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       const t1 = await place([momo(1)], T1);
       const started = onlyOk(await startMoves([await dish(t1)]));
       const first = await gidOf("T1");
-      onlyOk(await lineMoves.undoLineMoves({ ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves }));
+      onlyOk(await lineMoves.undoLineMoves({ audit: ownerAudit(), ...owner, station: "kitchen", undoOf: "preparing", moves: started.moves }));
       expect(await groups()).toEqual([{ table: "T1", item: "Pork Momo", status: "pending", gid: null }]);
       onlyOk(await startMoves([await dish(t1)]));
       expect(await gidOf("T1")).toBeTruthy();
@@ -406,7 +409,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       return r;
     };
     const undo = (undoOf: "preparing" | "ready", moves: Array<{ orderId: string; lineIds: string[]; at?: string }>) =>
-      lineMoves.undoLineMoves({ ...owner, station: "kitchen", undoOf, moves });
+      lineMoves.undoLineMoves({ audit: ownerAudit(), ...owner, station: "kitchen", undoOf, moves });
     const dish = async (order: { id: string }) => ({ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") });
     // a press made this long ago, as the database sees it (the stamp the Undo must then name is the aged one)
     const makeOld = async (orderId: string, column: "preparing_started_at" | "ready_at" | "served_at", seconds: number) => {
@@ -505,8 +508,8 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       await separateBar();
       const order = await place([momo(1), beer(1)], T1);
       const started = await start([{ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") }]);
-      expect(await lineMoves.undoLineMoves({ businessId: BIZ_A, role: "bar", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false });
-      expect(await lineMoves.undoLineMoves({ businessId: BIZ_B, role: "restaurant-owner", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false, code: "not_found" });
+      expect(await lineMoves.undoLineMoves({ audit: ownerAudit(), businessId: BIZ_A, role: "bar", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false });
+      expect(await lineMoves.undoLineMoves({ audit: ownerAudit(), businessId: BIZ_B, role: "restaurant-owner", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false, code: "not_found" });
       expect(await statuses()).toEqual(["preparing", "pending"]);
     });
 
@@ -521,7 +524,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
         await ready([await dish(order)]);
       };
       const unserve = (orderId: string, lineIds: string[], at?: string) =>
-        service.unserveLines({ businessId: BIZ_A, orderId, role: "waiter", lineIds, at });
+        service.unserveLines({ audit: ownerAudit(), businessId: BIZ_A, orderId, role: "waiter", lineIds, at });
 
       it("undoes inside the window, with the stamp and without it", async () => {
         const order = await place([momo(1)], T1);
@@ -582,7 +585,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       const order = await place([momo(1)]);
       await sendNow({ ...owner, station: "kitchen" });
       const [l] = await service.readOrderLines(BIZ_A, order.id);
-      await service.cancelPendingLine({ businessId: BIZ_A, orderId: order.id, userId: USER_A, role: "restaurant-owner", lineId: l.id, reason: "x" });
+      await service.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, userId: USER_A, role: "restaurant-owner", lineId: l.id, reason: "x" });
       expect((await db.query(`SELECT public.finish_done_batches() AS n`)).rows[0].n).toBe(1);
     });
   });

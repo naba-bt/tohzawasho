@@ -88,6 +88,10 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   // --- platform account audit ---
   [`${A}/audit/actions.ts#getPlatformAccountHistory`]: P("platform:account-audit.view"),
 
+  // --- activity log (docs/plans/audit-logging.md, phase 2) ---
+  [`${A}/audit/actions.ts#getPlatformActivity`]: P("platform:audit.view"),
+  [`${A}/audit/actions.ts#getRestaurantActivity`]: P("audit:view"),
+
   // --- sign-in rollout (phase 4) ---
   [`${A}/rollout/actions.ts#getSignInRollout`]: P("platform:signin-rollout.view"),
 
@@ -217,6 +221,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/admin/restaurants/route.ts#PATCH"]: P("restaurant:suspend"),
   ["app/api/admin/signup-requests/route.ts#GET"]: P("signup:review"),
   ["app/api/admin/signup-requests/route.ts#POST"]: P("signup:review"),
+  ["app/api/admin/activity/export/route.ts#POST"]: P("platform:audit.view"),
 
   // --- analytics ---
   ["app/api/analytics/revenue/route.ts#GET"]: D(`${A}/analytics/actions.ts#getRevenueAnalytics`, "getRevenueAnalytics"),

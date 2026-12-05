@@ -19,6 +19,7 @@ import {
   type Role,
 } from "@/lib/auth/permissions";
 import { readGrants } from "@/lib/auth/grants";
+import { noteAccessDenied } from "@/lib/audit/security";
 
 export const OWNER_ONLY = ["restaurant-owner"] as const;
 /** Platform-level decisions (which restaurants get which features). A super admin has no business of their own. */
@@ -62,6 +63,7 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
   if (!context) return { ok: false, error: "User not authenticated" };
 
   if (!isRole(context.role) || !(can(context.role, permission) || (await grantedTo(context.role, context.businessId, permission)))) {
+    await noteAccessDenied(context.userId, permission);
     return { ok: false, error: FORBIDDEN_MESSAGE };
   }
 

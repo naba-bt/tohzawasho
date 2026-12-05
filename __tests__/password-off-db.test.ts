@@ -150,7 +150,7 @@ suite("password sign-in switched off per role (real database)", () => {
       `INSERT INTO public.password_reset_tokens (user_id, email, token, otp_code, expires_at) VALUES ($1, 'owner@example.test', 'tok-o', '123456', now() + interval '10 minutes')`,
       [OWNER],
     );
-    expect((await resets.resetPassword("tok-o", "BrandNew123!")).success).toBe(false);
+    expect((await resets.resetPassword("tok-o", "BrandNew123!", new Headers())).success).toBe(false);
 
     // the compatibility auth client, as the signed-in-user and as the admin methods
     const client = pgrest.createDbClient();

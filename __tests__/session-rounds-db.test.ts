@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Later rounds of an open table against a REAL Postgres (migrations 013 to 018): the shared list, the
 // submissions, the order lines, the large-order request, the undo and the locks are all SQL-backed, so a
@@ -117,7 +120,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
     const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
     if (!sent.ok) throw new Error(sent.reason);
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId);
-    const accepted = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
     if (!accepted.ok) throw new Error(accepted.reason);
     await age();
     return { captain: started, orderId: accepted.orderId! };
@@ -313,7 +316,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       if (!sent.ok) throw new Error(sent.reason);
       expect(await status(started.token, firstKey)).toMatchObject({ ok: true, state: "waiting", undoSeconds: null });
       const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId);
-      await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
+      await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
       expect(await status(started.token, firstKey)).toMatchObject({ ok: true, state: "placed" });
       await age();
 
@@ -922,19 +925,19 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const sent = (await sendAll(captain.token)) as { requestId: string; submissionId: string };
       const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
 
-      const stale = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total + 10 });
+      const stale = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total + 10 });
       expect(stale).toMatchObject({ ok: false, reason: "price_changed", newTotal: card.total });
-      const missing = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept" });
+      const missing = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept" });
       expect(missing).toMatchObject({ ok: false, reason: "price_changed" });
 
-      const done = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      const done = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(done).toEqual({ ok: true, decision: "accept", orderId });
       expect(await liveLines()).toHaveLength(1 + 16);
       expect(await request(sent.requestId)).toMatchObject({ status: "approved" });
       expect(await submission(sent.submissionId)).toMatchObject({ status: "accepted", order_id: orderId, decided_by: USER_A });
       expect(await rounds.listLargeOrderCards(BIZ_A)).toEqual([]);
       // first answer wins
-      expect(await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "decline" })).toEqual({ ok: false, reason: "already_answered" });
+      expect(await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "decline" })).toEqual({ ok: false, reason: "already_answered" });
     });
 
     it("Accept names a dish that sold out meanwhile and changes nothing", async () => {
@@ -943,7 +946,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const sent = (await sendAll(captain.token)) as { requestId: string };
       const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
       await db.query(`UPDATE public.menu_items SET is_available = false WHERE id = $1`, [TEA]);
-      const result = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      const result = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(result).toMatchObject({ ok: false, reason: "dishes_unavailable", unavailable: ["Suja"] });
       expect(await request(sent.requestId)).toMatchObject({ status: "pending" });
       expect(await liveLines()).toHaveLength(1);
@@ -953,7 +956,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const { captain } = await openTable();
       await bigList(captain.token);
       const sent = (await sendAll(captain.token)) as { requestId: string; submissionId: string };
-      expect(await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
+      expect(await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
       expect(await request(sent.requestId)).toMatchObject({ status: "declined" });
       expect(await submission(sent.submissionId)).toMatchObject({ status: "rejected" });
       const back = await rowsOf(captain.token);
@@ -970,7 +973,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const { captain } = await openTable();
       await bigList(captain.token);
       const sent = (await sendAll(captain.token)) as { requestId: string };
-      expect(await rounds.decideLargeOrder({ requestId: sent.requestId, businessId: BIZ_B, userId: USER_B, decision: "decline" })).toEqual({ ok: false, reason: "not_found" });
+      expect(await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, businessId: BIZ_B, userId: USER_B, decision: "decline" })).toEqual({ ok: false, reason: "not_found" });
       expect(await rounds.listLargeOrderCards(BIZ_B)).toEqual([]);
     });
 
@@ -979,7 +982,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       await bigList(captain.token);
       const sent = (await sendAll(captain.token)) as { requestId: string; submissionId: string };
       await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second' WHERE id = $1`, [sent.requestId]);
-      expect(await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "expired" });
+      expect(await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "expired" });
       expect(await rounds.listLargeOrderCards(BIZ_A)).toEqual([]);
 
       // the customer's own read settles it
@@ -1011,7 +1014,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       try {
         await payer.query("BEGIN");
         await payer.query(`SELECT 1 FROM public.orders WHERE id = $1 FOR UPDATE`, [orderId]);
-        const deciding = rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+        const deciding = rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
         await new Promise((r) => setTimeout(r, 400)); // waits on the order, holding no session lock
         await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]);
         await payer.query("COMMIT");
@@ -1123,7 +1126,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).toEqual({ ok: true, undone: "withdrawn", returnedRows: 16 });
       expect(await request(sent.requestId)).toMatchObject({ status: "cancelled" });
       expect(await rounds.listLargeOrderCards(BIZ_A)).toEqual([]);
-      expect(await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: 1 })).toEqual({ ok: false, reason: "session_closed" });
+      expect(await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: 1 })).toEqual({ ok: false, reason: "session_closed" });
       expect(await rowsOf(captain.token)).toHaveLength(16);
     });
 
@@ -1132,7 +1135,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       for (let i = 0; i < 16; i++) await add(captain.token, TEA, TEA_R);
       const sent = (await sendAll(captain.token)) as { submissionId: string; requestId: string };
       const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
-      await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(await rounds.undoRound({ cookieToken: captain.token, submissionId: sent.submissionId })).toMatchObject({ ok: true, undone: "cancelled" });
     });
   });
@@ -1156,7 +1159,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
       expect(card.total).toBe(basket.totalWithCharges(16 * 40, 5, 10)); // what the tab will be billed
       const before = Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [orderId])).rows[0].total);
-      const done = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      const done = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(done.ok).toBe(true);
       const after = Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [orderId])).rows[0].total);
       expect(Math.round((after - before) * 100) / 100).toBe(card.total); // the card is what was billed
@@ -1180,7 +1183,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect((await db.query(`SELECT public.table_session_expired(s) AS e FROM public.table_sessions s`)).rows[0].e).toBe(true);
       expect((await db.query(`SELECT 1 FROM public.table_access_requests WHERE id = $1 AND expires_at > now()`, [sent.requestId])).rowCount).toBe(1); // the request itself is still in time
 
-      const result = await rounds.decideLargeOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      const result = await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(result).toEqual({ ok: false, reason: "session_closed" });
       expect(await liveLines()).toHaveLength(1); // nothing placed
       expect(Number((await db.query(`SELECT count(*) AS n FROM public.order_items WHERE order_id = $1`, [orderId])).rows[0].n)).toBe(1);
@@ -1343,7 +1346,7 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       const big = (await sendAll(captain.token)) as { requestId: string; submissionId: string };
       const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
       await settings("ordering_paused = true");
-      expect((await rounds.decideLargeOrder({ requestId: big.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: big.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: big.submissionId })).ok).toBe(true);
     });
   });

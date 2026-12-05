@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { can, type Permission, type Role } from "@/lib/auth/permissions";
+import { shows, type Permission, type Role } from "@/lib/auth/permissions";
 
 // Define types
 interface UserProfile {
@@ -178,5 +178,5 @@ export const useAuthProfile = () => {
 export const useCan = (permission: Permission): boolean => {
   const { profile } = useAuthContext();
   if (!profile) return false;
-  return profile.permissions ? profile.permissions.includes(permission) : can(profile.role, permission);
+  return shows(profile.role, profile.permissions, permission);
 };

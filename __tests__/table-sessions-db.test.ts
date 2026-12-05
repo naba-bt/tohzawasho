@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Table sessions against a REAL Postgres: the one-live-session index, the close trigger that clears
 // names, and the expiry function live in SQL (migration 017), so a fake would prove nothing. Same
@@ -89,7 +92,7 @@ suite("table sessions (real database)", () => {
     svc.startDraft({ businessId: BIZ_A, tableId: table, nickname, cookieToken });
   const join = (nickname = "Dorji", table = T1, cookieToken?: string) =>
     svc.requestJoin({ businessId: BIZ_A, tableId: table, nickname, cookieToken });
-  const owner = { kind: "owner" as const, userId: USER_A, businessId: BIZ_A };
+  const owner = { kind: "owner" as const, userId: USER_A, businessId: BIZ_A, audit: ownerAudit() };
 
   async function draft(nickname = "Pema") {
     const r = await start(nickname);
@@ -164,7 +167,7 @@ suite("table sessions (real database)", () => {
     it("allows at most 5 new drafts per table in 10 minutes", async () => {
       for (let i = 0; i < 5; i++) {
         const r = await draft(`P${i}`);
-        await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
+        await svc.closeTableSession({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
         expect(r.ok).toBe(true);
       }
       expect(await start("P6")).toEqual({ ok: false, reason: "too_many_drafts" });
@@ -260,7 +263,7 @@ suite("table sessions (real database)", () => {
       const otherOwner = await svc.decideJoinRequest({
         requestId: karma.requestId,
         decision: "allow",
-        by: { kind: "owner", userId: USER_B, businessId: BIZ_B },
+        by: { kind: "owner", audit: ownerAudit(), userId: USER_B, businessId: BIZ_B },
       });
       expect(otherOwner).toEqual({ ok: false, reason: "not_found" });
       const captainGives = await svc.decideJoinRequest({
@@ -270,6 +273,37 @@ suite("table sessions (real database)", () => {
       });
       expect(captainGives).toEqual({ ok: false, reason: "not_allowed" });
       expect((await svc.readMemberView(karma.token)).state).toBe("visitor");
+    });
+
+    it("the owner's answers are in the activity log, a guest's are not, and no guest is named", async () => {
+      const captain = await draft("Pema");
+      const dorji = await joiner("Dorji");
+      const karma = await joiner("Karma");
+      const mark = (await db.query(`SELECT coalesce(max(id), 0)::int AS id FROM public.audit_log`)).rows[0].id as number;
+      const logged = async (action: string) => (await db.query(`SELECT * FROM public.audit_log WHERE action = $1 AND id > $2 ORDER BY id`, [action, mark])).rows;
+
+      await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "allow", by: { kind: "guest", cookieToken: captain.token } });
+      expect(await logged("session.join.decide")).toHaveLength(0); // the table's own answer is a guest action
+
+      expect(await svc.decideJoinRequest({ requestId: karma.requestId, decision: "decline", by: owner })).toEqual({ ok: true, decision: "decline" });
+      const [join] = await logged("session.join.decide");
+      expect(join).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, target_type: "table", detail: { decision: "declined" } });
+      expect(join.target_label).toMatch(/^Table /);
+
+      const sessionId = (await db.query(`SELECT id FROM public.table_sessions WHERE status <> 'closed'`)).rows[0].id as string;
+      expect(await svc.removeMember({ sessionId, guestNumber: 2, by: owner })).toEqual({ ok: true });
+      const [removed] = await logged("session.guest.remove");
+      expect(removed).toMatchObject({ actor_id: USER_A, business_id: BIZ_A });
+
+      await db.query(`UPDATE public.table_session_devices SET blocked_until = now() + interval '1 day' WHERE table_id = $1`, [T1]);
+      expect((await svc.unblockTablePhones({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, userId: USER_A })).unblocked).toBeGreaterThan(0);
+      expect(await logged("session.phones.unblock")).toHaveLength(1);
+      expect((await svc.unblockTablePhones({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, userId: USER_A })).unblocked).toBe(0);
+      expect(await logged("session.phones.unblock")).toHaveLength(1); // nothing to unblock, nothing recorded
+
+      expect(await svc.closeTableSession({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" })).toEqual({ closed: true });
+      expect(await logged("session.close")).toHaveLength(1);
+      expect(JSON.stringify(await logged("session.close"))).not.toMatch(/Pema|Dorji|Karma/);
     });
 
     it("refuses an answer after the request expired", async () => {
@@ -383,9 +417,9 @@ suite("table sessions (real database)", () => {
     it("a browser blocked for the day (the first-order Decline, part 2) is refused everywhere until the owner's Reset", async () => {
       const captain = await draft();
       await db.query(`UPDATE public.table_session_devices SET blocked_until = now() + interval '1 day' WHERE id = $1`, [captain.deviceId]);
-      await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
+      await svc.closeTableSession({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_closed" });
       expect(await start("Pema", T2, captain.token)).toEqual({ ok: false, reason: "blocked" });
-      await svc.closeTableSession({ businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_reset" });
+      await svc.closeTableSession({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, userId: USER_A, reason: "owner_reset" });
       expect((await start("Pema", T2, captain.token)).ok).toBe(true);
     });
 

@@ -4,9 +4,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // tests pin the lookup rules the order and payment actions rely on.
 
 const state = vi.hoisted(() => ({
-  user: null as { id: string } | null,
+  user: null as { id: string; email?: string } | null,
   businesses: [] as { id: string; user_id: string }[],
-  profiles: [] as { id: string; role: string; employer_business_id: string | null }[],
+  profiles: [] as { id: string; role: string; employer_business_id: string | null; username?: string }[],
   profileError: false,
 }));
 
@@ -57,6 +57,7 @@ describe("getCurrentUserContext", () => {
       userId: "u1",
       role: "restaurant-owner",
       businessId: "biz-1",
+      label: null,
     });
   });
 
@@ -67,7 +68,16 @@ describe("getCurrentUserContext", () => {
       userId: "w1",
       role: "waiter",
       businessId: "biz-9",
+      label: null,
     });
+  });
+
+  it("labels the person by username, else by sign-in email, for the records that name them", async () => {
+    state.user = { id: "w1", email: "w1@tzs.internal" };
+    state.profiles = [{ id: "w1", role: "waiter", employer_business_id: "biz-9", username: "dorji" }];
+    expect((await getCurrentUserContext())?.label).toBe("dorji");
+    state.profiles = [{ id: "w1", role: "waiter", employer_business_id: "biz-9" }];
+    expect((await getCurrentUserContext())?.label).toBe("w1@tzs.internal");
   });
 
   it("prefers the owned business over an employer", async () => {
@@ -81,6 +91,7 @@ describe("getCurrentUserContext", () => {
       userId: "u1",
       role: null,
       businessId: "biz-1",
+      label: null,
     });
   });
 
@@ -92,6 +103,7 @@ describe("getCurrentUserContext", () => {
       userId: "x",
       role: null,
       businessId: null,
+      label: null,
     });
   });
 });

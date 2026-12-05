@@ -569,11 +569,16 @@ suite("invitations (real database)", () => {
     it("two callbacks racing on one invitation create exactly one account", async () => {
       const first = await invite(owner);
       const results = await Promise.all([
-        invites.acceptInvite({ inviteId: first.id, subject: "g-1", email: "new.admin@gmail.test" }),
-        invites.acceptInvite({ inviteId: first.id, subject: "g-1", email: "new.admin@gmail.test" }),
-        invites.acceptInvite({ inviteId: first.id, subject: "g-2", email: "new.admin@gmail.test" }),
+        invites.acceptInvite({ inviteId: first.id, subject: "g-1", email: "new.admin@gmail.test", headers: new Headers() }),
+        invites.acceptInvite({ inviteId: first.id, subject: "g-1", email: "new.admin@gmail.test", headers: new Headers() }),
+        invites.acceptInvite({ inviteId: first.id, subject: "g-2", email: "new.admin@gmail.test", headers: new Headers() }),
       ]);
       expect(results.filter((r) => r.ok)).toHaveLength(1);
+      // the account and its security event came from the same transaction: one of each
+      const created = results.find((r) => r.ok) as { userId: string };
+      const accepted = await rows(`SELECT actor_id, business_id, category, detail FROM public.audit_log WHERE action = 'auth.invite.accept' AND target_id = $1`, [created.userId]);
+      expect(accepted).toHaveLength(1);
+      expect(accepted[0]).toMatchObject({ category: "security", business_id: BIZ_A, detail: { role: "restaurant-admin" } });
       expect(await count("user_identities")).toBe(1);
       expect((await rows(`SELECT 1 FROM public.users WHERE email = 'new.admin@gmail.test'`)).length).toBe(1);
     });
@@ -629,7 +634,7 @@ suite("invitations (real database)", () => {
 
     it("acceptInvite itself re-checks the switches and Google's eligibility for the role, whatever started the flow", async () => {
       const first = await invite(owner);
-      const claims = { inviteId: first.id, subject: "g-1", email: "new.admin@gmail.test" };
+      const claims = { inviteId: first.id, subject: "g-1", email: "new.admin@gmail.test", headers: new Headers() };
       process.env.ADMIN_ROLES_ENABLED = "false";
       expect(await invites.acceptInvite(claims)).toEqual({ ok: false, code: "invite_unavailable" });
       process.env.ADMIN_ROLES_ENABLED = "true";
@@ -643,7 +648,7 @@ suite("invitations (real database)", () => {
 
     it("a platform invitation needs its inviter to still be an approved platform account", async () => {
       const first = await invite(superAdmin, "p.admin@gmail.test", "platform-admin");
-      const claims = { inviteId: first.id, subject: "g-p", email: "p.admin@gmail.test" };
+      const claims = { inviteId: first.id, subject: "g-p", email: "p.admin@gmail.test", headers: new Headers() };
       await db.query(`UPDATE public.user_profiles SET status = 'rejected' WHERE id = $1`, [SUPER]);
       expect(await invites.acceptInvite(claims)).toEqual({ ok: false, code: "invite_unavailable" });
       await db.query(`UPDATE public.user_profiles SET status = 'approved', role = 'platform-admin' WHERE id = $1`, [SUPER]); // can no longer manage platform admins
@@ -676,7 +681,7 @@ suite("invitations (real database)", () => {
       const first = await invite(owner);
       await db.query(`ALTER TABLE public.user_identities ADD CONSTRAINT boom CHECK (provider_subject <> 'boom')`);
       try {
-        const result = await invites.acceptInvite({ inviteId: first.id, subject: "boom", email: "new.admin@gmail.test" });
+        const result = await invites.acceptInvite({ inviteId: first.id, subject: "boom", email: "new.admin@gmail.test", headers: new Headers() });
         expect(result.ok).toBe(false);
       } finally {
         await db.query(`ALTER TABLE public.user_identities DROP CONSTRAINT boom`);

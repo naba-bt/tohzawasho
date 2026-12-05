@@ -302,6 +302,7 @@ suite("billing readers (real database)", () => {
 
       // The very payment the group recorded for this order, sent again as a single-table payment.
       const result = await paymentService.recordOrderPayment({
+        audit: { actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null },
         businessId: BIZ_A,
         actorUserId: USER_A,
         requestId: "req-grouped-retry-0001",

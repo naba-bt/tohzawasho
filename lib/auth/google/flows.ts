@@ -6,7 +6,9 @@
 // is a random value held in an httpOnly cookie (hashed here). A callback that has the state but not the cookie
 // does not consume the flow. A flow is consumed by one atomic UPDATE, so a replayed callback, or two callbacks
 // racing, get nothing the second time.
-import { query, queryOne } from "@/lib/db";
+import { query, queryOne, withTransaction } from "@/lib/db";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordAudit } from "@/lib/audit/record";
 import { decryptSecret, encryptSecret, randomToken, sha256Hex } from "@/lib/auth/google/crypto";
 
 export const FLOW_MINUTES = 10;
@@ -141,14 +143,20 @@ export type LinkResult = "linked" | "subject_in_use" | "user_already_linked";
  * Attaches a Google account to a local account. A Google account that belongs to another local account is never
  * moved (no matter what its e-mail says), and an account keeps the one Google identity it first linked.
  */
-export async function linkIdentity(input: { userId: string; subject: string; email: string }): Promise<LinkResult> {
-  const inserted = await queryOne<{ id: string }>(
-    `INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link)
-     VALUES ($1, 'google', $2, $3)
-     ON CONFLICT DO NOTHING
-     RETURNING id`,
-    [input.userId, input.subject, input.email],
-  );
+export async function linkIdentity(input: { userId: string; subject: string; email: string; audit: AuditContext }): Promise<LinkResult> {
+  // The link and its security event commit together: a Google login method is never attached without a record of it.
+  const inserted = await withTransaction(async (client) => {
+    const { rows } = await client.query<{ id: string }>(
+      `INSERT INTO user_identities (user_id, provider, provider_subject, email_at_link)
+       VALUES ($1, 'google', $2, $3)
+       ON CONFLICT DO NOTHING
+       RETURNING id`,
+      [input.userId, input.subject, input.email],
+    );
+    if (!rows[0]) return null;
+    await recordAudit(client, input.audit, { action: "auth.google.link", target: { type: "user", id: input.userId, label: input.audit.actorLabel ?? null } });
+    return rows[0];
+  });
   if (inserted) return "linked";
   const owner = await findIdentityBySubject(input.subject);
   if (owner) return owner.userId === input.userId ? "linked" : "subject_in_use";

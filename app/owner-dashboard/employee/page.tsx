@@ -8,6 +8,7 @@ import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 import EmployeeClient from "./employee-client";
 import { confirmationState } from "@/lib/auth/reauth";
 import { getSessionUser } from "@/lib/auth/session";
+import { isAuditUiEnabled } from "@/lib/audit/flag";
 
 // Loads the staff list on the server so it arrives with the page. If that fails the
 // client falls back to fetching it itself (and shows the usual retry on error).
@@ -30,7 +31,7 @@ export default async function EmployeePage() {
       {admins?.success && (isAdminRolesEnabled() || admins.view.admins.length > 0 || admins.view.invites.length > 0) ? (
         <AdminInvitesPanel noun="admin" endpoint="/api/invites/restaurant-admin" view={admins.view} remove={removeRestaurantAdmin} />
       ) : null}
-      {history?.success && history.entries ? <AccountHistory entries={history.entries} /> : null}
+      {history?.success && history.entries ? <AccountHistory entries={history.entries} activityHref={isAuditUiEnabled() ? "/owner-dashboard/activity?group=accounts" : undefined} /> : null}
     </>
   );
 }

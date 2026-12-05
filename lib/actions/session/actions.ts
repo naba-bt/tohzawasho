@@ -11,6 +11,7 @@
 import { revalidatePath, revalidateTag } from "next/cache";
 import { pool } from "@/lib/db";
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom, type AuditContext } from "@/lib/audit/context";
 import { EntitlementLost, type Entitlement } from "@/lib/auth/entitlement";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { listFirstOrderCards, decideFirstOrder, type FirstOrderCard } from "@/lib/sessions/first-order";
@@ -97,12 +98,19 @@ function invalidate(businessId: string) {
 // (cancel an order, close or clear a table, remove a guest, write off a bill: the owner and an admin only, never granted).
 // The entitlement travels with the call into the service, which checks it again inside its transaction: a waiter the owner
 // had allowed, and then stopped, cannot finish what is already running.
-type Who = { businessId: string; userId: string; entitlement: Entitlement } | { error: string };
+type Who = { businessId: string; userId: string; entitlement: Entitlement; audit: AuditContext } | { error: string };
 type Checked = Awaited<ReturnType<typeof requirePermission>>;
-const entitled = (check: Checked, permission: "session:answer" | "session:write-off"): Who =>
-  check.ok
-    ? { businessId: check.businessId, userId: check.userId, entitlement: { role: check.role, businessId: check.businessId, permission } }
+// `audit` travels with the call into each service, which writes the record of the decision in its own transaction.
+async function entitled(check: Checked, permission: "session:answer" | "session:write-off"): Promise<Who> {
+  return check.ok
+    ? {
+        businessId: check.businessId,
+        userId: check.userId,
+        entitlement: { role: check.role, businessId: check.businessId, permission },
+        audit: await auditContextFrom(check),
+      }
     : { error: check.error };
+}
 // One helper per permission, each calling requirePermission with its own literal, so the entry-point guard test can read it.
 async function answerer(): Promise<Who> {
   return entitled(await requirePermission("session:answer"), "session:answer");
@@ -269,7 +277,7 @@ export async function answerJoin(data: {
     const result = await decideJoinRequest({
       requestId: data.requestId,
       decision: data.decision,
-      by: { kind: "owner", userId: who.userId, businessId: who.businessId, entitlement: who.entitlement },
+      by: { kind: "owner", userId: who.userId, businessId: who.businessId, entitlement: who.entitlement, audit: who.audit },
     });
     if (!result.ok) return refused(result);
     revalidatePath("/owner-dashboard/order");
@@ -291,7 +299,7 @@ export async function removeGuest(data: { sessionId: string; guestNumber: number
     const result = await removeMember({
       sessionId: data.sessionId,
       guestNumber: data.guestNumber,
-      by: { kind: "owner", userId: who.userId, businessId: who.businessId, entitlement: who.entitlement },
+      by: { kind: "owner", userId: who.userId, businessId: who.businessId, entitlement: who.entitlement, audit: who.audit },
     });
     if (!result.ok) return refused(result);
     revalidatePath("/owner-dashboard/order");

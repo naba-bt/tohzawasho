@@ -6,11 +6,14 @@ import { redirect } from "next/navigation";
 import { getPlatformAccountHistory } from "@/lib/actions/audit/actions";
 import { describeEntry, roleName, when } from "@/components/employee/AccountHistory";
 import { PLATFORM_HOME } from "@/lib/auth/routing";
+import { isAuditUiEnabled } from "@/lib/audit/flag";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 export default async function AccountHistoryPage({ searchParams }: { searchParams: SearchParams }) {
+  // With the Activity pages on, this one is replaced (its history is part of Activity). Off, it stays exactly as it was.
+  if (isAuditUiEnabled()) redirect("/super-admin-dashboard/activity");
   const params = await searchParams;
   const requestedPage = Number.parseInt(first(params.page) ?? "1", 10);
   const result = await getPlatformAccountHistory({ page: Number.isFinite(requestedPage) ? requestedPage : 1, scope: first(params.scope) }).catch(() => null);

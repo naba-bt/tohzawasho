@@ -12,6 +12,7 @@ export type OwnerPageKey =
   | "employee"
   | "transactions"
   | "settings"
+  | "activity"
   | "profile"
   | "guide"
   | "setup";
@@ -24,6 +25,7 @@ export const OWNER_PAGES: Record<OwnerPageKey, { title: string; icon: string }> 
   employee: { title: "Staff", icon: "Users" },
   transactions: { title: "Transactions", icon: "Receipt" },
   settings: { title: "Settings", icon: "Settings" },
+  activity: { title: "Activity", icon: "History" },
   profile: { title: "Profile", icon: "Store" },
   guide: { title: "Guide", icon: "BookOpen" },
   setup: { title: "Setup", icon: "ListChecks" },
@@ -37,7 +39,7 @@ export interface NavGroup {
 // Owners see everything, grouped by when they use it; waiter, kitchen and bar staff see Orders only.
 export const OWNER_NAV_GROUPS: NavGroup[] = [
   { label: "Business", items: ["dashboard", "order", "tables", "menu-setup", "employee", "transactions"] },
-  { label: "Restaurant", items: ["settings", "profile"] },
+  { label: "Restaurant", items: ["settings", "activity", "profile"] },
   { label: "Help", items: ["guide"] },
 ];
 
@@ -49,6 +51,23 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
   { label: "Restaurant", items: ["settings"] },
   { label: "Help", items: ["guide"] },
 ];
+
+// A restaurant admin's sidebar is a list that depends on what the owner granted: Activity is delegable (audit:view), so it joins only
+// for an admin who holds it, and only while the Activity pages are switched on (lib/audit/flag.ts). `permissions` is what
+// getEffectivePermissions returned.
+export function adminNavGroups(permissions: readonly string[] | undefined, activityEnabled = false): NavGroup[] {
+  const activity = activityEnabled && !!permissions?.includes("audit:view");
+  return activity
+    ? ADMIN_NAV_GROUPS.map((g) => (g.label === "Restaurant" ? { ...g, items: [...g.items, "activity" as const] } : g))
+    : ADMIN_NAV_GROUPS;
+}
+
+// The owner's sidebar, without Activity while the pages are switched off (the route is not found then, so the link must not show).
+export function ownerNavGroups(activityEnabled = false): NavGroup[] {
+  return activityEnabled
+    ? OWNER_NAV_GROUPS
+    : OWNER_NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((key) => key !== "activity") }));
+}
 
 export const STAFF_NAV_GROUPS: NavGroup[] = [{ label: "Service", items: ["order"] }];
 

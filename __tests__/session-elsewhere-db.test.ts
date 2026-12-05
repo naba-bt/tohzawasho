@@ -3,6 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { NextRequest } from "next/server";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // "You already have an order at another table" (audit F19, issue #131) against a REAL Postgres: which of a phone's
 // other tables are listed is decided in SQL over sessions, tabs and devices. Runs only with TEST_DATABASE_ADMIN_URL
@@ -130,7 +133,7 @@ suite("the notice for a phone that already has an order at another table (real d
   const openAt = async (tableId: string) => {
     const { captain, requestId } = await sentAt(tableId);
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
-    const accepted = await first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0 });
     if (!accepted.ok) throw new Error(accepted.reason);
     return { captain, orderId: accepted.orderId! };
   };

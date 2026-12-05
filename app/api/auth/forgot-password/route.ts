@@ -4,9 +4,11 @@ import {
   retryAfterSeconds,
 } from "@/lib/auth/rate-limit";
 import { sendPasswordResetOtpEmail } from "@/lib/email/service";
+import { recordPasswordResetRequest } from "@/lib/audit/security";
 import PasswordResetService from "@/lib/services/password-reset";
 import { forgotPasswordSchema } from "@/lib/validations/auth/forgot-password";
 import { NextRequest, NextResponse } from "next/server";
+import { log, requestIdOf } from "@/lib/log";
 
 // Rate limiting map (in production, use Redis or similar)
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
@@ -99,6 +101,8 @@ export async function POST(request: NextRequest) {
       );
     }
     await recordAttempt("reset_account", accountKey);
+    // Observed, whether or not the account exists; the answer below is the same either way.
+    await recordPasswordResetRequest(request.headers, accountKey);
 
     // Create password reset token and OTP
     const resetResult = await PasswordResetService.createPasswordResetToken(
@@ -108,7 +112,7 @@ export async function POST(request: NextRequest) {
     if (!resetResult.success) {
       // Don't reveal whether email exists or not for security
       // Always return success but log the actual error
-      console.log(`Password reset failed for ${email}: ${resetResult.error}`);
+      log.info("password reset code not issued", { requestId: requestIdOf(request.headers), reason: resetResult.error });
 
       return NextResponse.json({
         success: true,
@@ -126,7 +130,7 @@ export async function POST(request: NextRequest) {
     );
 
     if (!emailResult.success) {
-      console.error(`Failed to send OTP email to ${email}:`, emailResult.error);
+      log.error("password reset code could not be sent", { requestId: requestIdOf(request.headers), error: emailResult.error });
 
       return NextResponse.json(
         {
@@ -137,7 +141,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log(`✅ Password reset OTP sent successfully to ${email}`);
+    log.info("password reset code sent", { requestId: requestIdOf(request.headers) });
 
     return NextResponse.json({
       success: true,
@@ -146,7 +150,7 @@ export async function POST(request: NextRequest) {
       expiresInMinutes: 5,
     });
   } catch (error) {
-    console.error("Forgot password error:", error);
+    log.error("password reset request failed unexpectedly", { requestId: requestIdOf(request.headers), error });
     return NextResponse.json(
       {
         success: false,

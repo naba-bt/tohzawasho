@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import { query, queryOne } from "@/lib/db";
 import type { Role } from "@/lib/auth/permissions";
 import { mayUsePassword } from "@/lib/auth/password-policy";
+import type { Subject } from "@/lib/audit/security";
 
 export const SESSION_COOKIE = "tzs_session";
 const SESSION_DAYS = 7;
@@ -26,7 +27,15 @@ export const hashPassword = (password: string) => bcrypt.hash(password, 10);
 export const verifyPassword = (password: string, hash: string) =>
   bcrypt.compare(password, hash);
 
-export type PasswordResult = { ok: true; user: SessionUser } | { ok: false; reason: "invalid" | "password_off" };
+/**
+ * `subject` is the account the email matched, for the audit log only (plan 5.3): who it is, its role and its restaurant, read in
+ * the SAME query that checks the password, so a known account costs no extra lookup and an unknown one skips none. It is
+ * null when no account matched. It carries no hash and never leaves the server: callers pass it to the audit helpers and
+ * keep the HTTP answer exactly as it was.
+ */
+export type PasswordResult =
+  | { ok: true; user: SessionUser; subject: Subject }
+  | { ok: false; reason: "invalid" | "password_off"; subject: Subject | null };
 
 /**
  * Check email + password, and say why when it fails. Every password check in the app ends here (the login route,
@@ -38,17 +47,20 @@ export type PasswordResult = { ok: true; user: SessionUser } | { ok: false; reas
  *     someone who knew the password could see a different answer, which is exactly what a credential-stuffing list wants.
  */
 export async function checkPassword(email: string, password: string): Promise<PasswordResult> {
-  const row = await queryOne<{ id: string; email: string; password_hash: string | null; role: string | null }>(
-    `SELECT u.id, u.email, u.password_hash, p.role
-       FROM users u LEFT JOIN user_profiles p ON p.id = u.id
+  const row = await queryOne<{ id: string; email: string; password_hash: string | null; role: string | null; username: string | null; business_id: string | null }>(
+    `SELECT u.id, u.email, u.password_hash, p.role, p.username, coalesce(b.id, p.employer_business_id) AS business_id
+       FROM users u
+       LEFT JOIN user_profiles p ON p.id = u.id
+       LEFT JOIN business_information b ON b.user_id = u.id
       WHERE u.email = $1`,
     [email.toLowerCase().trim()],
   );
   const hash = row?.password_hash ?? DUMMY_PASSWORD_HASH;
   const matches = await verifyPassword(password, hash);
-  if (!row || row.password_hash === null || !matches) return { ok: false, reason: "invalid" };
-  if (!mayUsePassword(row.role)) return { ok: false, reason: "password_off" };
-  return { ok: true, user: { id: row.id, email: row.email } };
+  const subject: Subject | null = row ? { id: row.id, role: row.role, label: row.username ?? row.email, businessId: row.business_id } : null;
+  if (!row || row.password_hash === null || !matches) return { ok: false, reason: "invalid", subject };
+  if (!mayUsePassword(row.role)) return { ok: false, reason: "password_off", subject };
+  return { ok: true, user: { id: row.id, email: row.email }, subject: subject! };
 }
 
 /** Check email + password. Returns the user, or null for any failure. */

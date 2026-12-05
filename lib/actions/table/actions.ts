@@ -17,11 +17,15 @@ import { randomUUID } from "crypto";
 import QRCode from "qrcode";
 import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { requirePermission } from "@/lib/auth/roles";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
+import { auditContextFrom } from "@/lib/audit/context";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
+import { recordAudit, recordAuditAfter } from "@/lib/audit/record";
 import { isKnownRestaurant } from "@/lib/menu/availability";
 import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
 import { isUuid } from "@/lib/utils/uuid";
 import { sanitizeQrCardStyle, type QrCardStyle } from "@/lib/qr-card/style";
+import { userError } from "@/lib/audit/user-error";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
 // or deleting it must show up on the QR link straight away, including a cached 404
@@ -88,7 +92,7 @@ export async function getTables(): Promise<TableResponse> {
     console.error("Error fetching tables:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch tables",
+      error: await userError(error, "Failed to fetch tables"),
     };
   }
 }
@@ -128,13 +132,20 @@ export async function createTable(
 
     if (error) throw error;
 
+    // Best effort, after the response: this path goes through the pgrest client and cannot share a transaction (plan 5.2).
+    recordAuditAfter(await auditContextFrom(access), {
+      action: "table.create",
+      target: { id: table.id, label: `Table ${table.table_number}` },
+      changes: { name: { from: null, to: `Table ${table.table_number}` }, active: { from: null, to: table.is_active !== false } },
+    });
+
     revalidatePath("/owner-dashboard/tables");
     return { success: true, table };
   } catch (error) {
     console.error("Error creating table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to create table",
+      error: await userError(error, "Failed to create table"),
     };
   }
 }
@@ -166,6 +177,13 @@ export async function updateTable(
       }
     }
 
+    const { data: before } = await supabase
+      .from("restaurant_tables")
+      .select("table_number, is_active")
+      .eq("id", tableId)
+      .eq("business_id", businessId)
+      .maybeSingle();
+
     const { data: table, error } = await supabase
       .from("restaurant_tables")
       .update(updates)
@@ -176,6 +194,15 @@ export async function updateTable(
 
     if (error) throw error;
 
+    const changes = diffChanges(
+      { name: before ? `Table ${before.table_number}` : null, active: before ? before.is_active !== false : null },
+      { name: `Table ${table.table_number}`, active: table.is_active !== false },
+      ["name", "active"],
+    );
+    if (before && hasChanges(changes)) {
+      recordAuditAfter(await auditContextFrom(access), { action: "table.update", target: { id: tableId, label: `Table ${table.table_number}` }, changes });
+    }
+
     revalidatePath("/owner-dashboard/tables");
     invalidateCustomerMenu(businessId, tableId);
     if (table?.public_token) invalidateTableToken(table.public_token);
@@ -184,7 +211,7 @@ export async function updateTable(
     console.error("Error updating table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to update table",
+      error: await userError(error, "Failed to update table"),
     };
   }
 }
@@ -227,11 +254,13 @@ export async function deleteTable(tableId: string): Promise<{
       .update({ archived_at: new Date().toISOString(), is_active: false })
       .eq("id", tableId)
       .eq("business_id", businessId)
-      .select("public_token")
+      .select("public_token, table_number")
       .maybeSingle();
 
     if (error) throw error;
     if (!table) return { success: false, error: "Table not found" };
+
+    recordAuditAfter(await auditContextFrom(access), { action: "table.delete", target: { id: tableId, label: `Table ${table.table_number}` } });
 
     revalidateTag(`order-tables-${businessId}`, { expire: 0 });
     revalidatePath("/owner-dashboard/tables");
@@ -242,7 +271,7 @@ export async function deleteTable(tableId: string): Promise<{
     console.error("Error archiving table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to delete table",
+      error: await userError(error, "Failed to delete table"),
     };
   }
 }
@@ -258,31 +287,29 @@ export async function replaceTableQR(tableId: string): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
-
-    const { data: current, error: currentError } = await supabase
-      .from("restaurant_tables")
-      .select("public_token")
-      .eq("id", tableId)
-      .eq("business_id", businessId)
-      .maybeSingle();
-
-    if (currentError) throw currentError;
-    if (!current) return { success: false, error: "Table not found" };
-
-    const { data: table, error } = await supabase
-      .from("restaurant_tables")
-      .update({
-        public_token: randomUUID().replace(/-/g, "").slice(0, 12),
-        legacy_redirect: false,
-      })
-      .eq("id", tableId)
-      .eq("business_id", businessId)
-      .select("public_token")
-      .maybeSingle();
-
-    if (error) throw error;
-    if (!table) return { success: false, error: "Table not found" };
+    // One transaction (it was two pgrest requests): the token is replaced, and the record of it commits with it. The old printed QR
+    // stops working the moment this commits, which is why it is worth its own event.
+    const audit = await auditContextFrom(access);
+    const replaced = await withTransaction(async (client) => {
+      const { rows } = await client.query<{ public_token: string; table_number: string }>(
+        `SELECT public_token, table_number FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        [tableId, businessId],
+      );
+      if (!rows[0]) return null;
+      const next = randomUUID().replace(/-/g, "").slice(0, 12);
+      await client.query(
+        `UPDATE public.restaurant_tables SET public_token = $3, legacy_redirect = false, updated_at = now() WHERE id = $1 AND business_id = $2`,
+        [tableId, businessId, next],
+      );
+      await recordAudit(client, audit, {
+        action: "table.qr.replace",
+        target: { type: "table", id: tableId, label: `Table ${rows[0].table_number}` },
+      });
+      return { oldToken: rows[0].public_token, newToken: next };
+    });
+    if (!replaced) return { success: false, error: "Table not found" };
+    const current = { public_token: replaced.oldToken };
+    const table = { public_token: replaced.newToken };
 
     revalidatePath("/owner-dashboard/tables");
     invalidateCustomerMenu(businessId, tableId);
@@ -293,7 +320,7 @@ export async function replaceTableQR(tableId: string): Promise<{
     console.error("Error replacing table QR:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to replace QR",
+      error: await userError(error, "Failed to replace QR"),
     };
   }
 }
@@ -344,7 +371,7 @@ export async function generateTableQRCode(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to generate QR code",
+        await userError(error, "Failed to generate QR code"),
     };
   }
 }
@@ -425,7 +452,7 @@ export async function generateTableQRCodeWithTemplate(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to generate QR code",
+        await userError(error, "Failed to generate QR code"),
     };
   }
 }
@@ -778,7 +805,7 @@ export async function getPublicMenuData(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to fetch menu data",
+        await userError(error, "Failed to fetch menu data"),
     };
   }
 }
@@ -799,7 +826,7 @@ export async function getPublicRestaurantMenu(
     if (!(await isKnownRestaurant(businessId))) return { success: false, error: RESTAURANT_NOT_FOUND };
     return { success: true, data: await getCachedData() };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "Failed to fetch menu data" };
+    return { success: false, error: await userError(error, "Failed to fetch menu data") };
   }
 }
 

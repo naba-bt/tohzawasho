@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // The next group at a table (plan next-party 3.2, 3.3, 3.4 and 4.4, PR 5), against a REAL Postgres: migration 044 lets a
 // table hold several bills, one group ordering, one starting and any number paying (settling). Each rule below is a rule
@@ -116,7 +119,7 @@ suite("the next group at a table (real database)", () => {
     const sent = await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
     if (!sent.ok) throw new Error(`send: ${sent.reason}`);
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId)!;
-    const accepted = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total, bill: { kind: "new" } });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total, bill: { kind: "new" } });
     if (!accepted.ok) throw new Error(`accept: ${accepted.reason}`);
     return { token: started.token, sessionId: started.sessionId, orderId: accepted.orderId!, tableId };
   }
@@ -250,7 +253,7 @@ suite("the next group at a table (real database)", () => {
       return { ...started, requestId: sent.requestId, card };
     }
     const accept = (g: { requestId: string; card: { total: number } }, extra: object = {}) =>
-      first.decideFirstOrder({ requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total, ...extra } as Parameters<typeof first.decideFirstOrder>[0]);
+      first.decideFirstOrder({ audit: ownerAudit(), requestId: g.requestId, ...owner, decision: "accept", expectedTotal: g.card.total, ...extra } as Parameters<typeof first.decideFirstOrder>[0]);
 
     it("the card says which bill a group holds by phone, and which has no phones", async () => {
       const a = await openGroup();
@@ -302,7 +305,7 @@ suite("the next group at a table (real database)", () => {
       if (!sent.ok) throw new Error(sent.reason);
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
       expect(card.unpaid_bills[0].group).toBeNull();
-      const answered = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total, bill: { kind: "new" } });
+      const answered = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total, bill: { kind: "new" } });
       expect(answered.ok).toBe(true);
       expect(await bill(w)).toMatchObject({ payment_status: "pending" });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.orders WHERE table_id = $1 AND payment_status = 'pending'`, [T1])).rows[0].n).toBe(2);
@@ -332,7 +335,7 @@ suite("the next group at a table (real database)", () => {
 
   describe("Seat the next group (3.3, D28)", () => {
     const seat = (g: { sessionId: string; orderId: string | null }, over: Partial<{ businessId: string; expectedOrderId: string | null }> = {}) =>
-      group.seatNextGroup({ ...owner, sessionId: g.sessionId, expectedOrderId: g.orderId, ...over });
+      group.seatNextGroup({ audit: ownerAudit(), ...owner, sessionId: g.sessionId, expectedOrderId: g.orderId, ...over });
 
     it("the group stops ordering and pays its own bill; nothing is cancelled and the dishes still being made are named", async () => {
       const a = await openGroup();
@@ -394,7 +397,7 @@ suite("the next group at a table (real database)", () => {
       if (!asked.ok) throw new Error(asked.reason);
       return { a, asked };
     }
-    const seatNew = (requestId: string, by: Parameters<typeof sessions.decideJoinRequest>[0]["by"] = { kind: "owner", ...owner }) =>
+    const seatNew = (requestId: string, by: Parameters<typeof sessions.decideJoinRequest>[0]["by"] = { kind: "owner", audit: ownerAudit(), ...owner }) =>
       sessions.decideJoinRequest({ requestId, decision: "seat_new", by });
 
     it("the earlier group stops ordering, and the phone that asked becomes the captain of a new group, in one step", async () => {
@@ -433,7 +436,7 @@ suite("the next group at a table (real database)", () => {
 
     it("a request for another restaurant's table is not found", async () => {
       const { asked } = await visitorAsks();
-      expect(await seatNew(asked.requestId, { kind: "owner", userId: "11111111-0000-0000-0000-00000000000b", businessId: BIZ_B })).toEqual({ ok: false, reason: "not_found" });
+      expect(await seatNew(asked.requestId, { kind: "owner", audit: ownerAudit(), userId: "11111111-0000-0000-0000-00000000000b", businessId: BIZ_B })).toEqual({ ok: false, reason: "not_found" });
     });
   });
 
@@ -511,7 +514,9 @@ suite("the next group at a table (real database)", () => {
       expect(await bill(w)).toMatchObject({ table_id: T2 });
       expect(await session(c.sessionId)).toMatchObject({ status: "open", table_id: T2 });
       const a = await openGroup(T1);
-      await group.seatNextGroup({ ...owner, sessionId: a.sessionId, expectedOrderId: a.orderId });
+      await group.seatNextGroup({ audit: ownerAudit(), ...owner, sessionId: a.sessionId, expectedOrderId: a.orderId });
+      const seated = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'session.next-group.seat' ORDER BY id DESC LIMIT 1`)).rows[0];
+      expect(seated).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, target_type: "table" });
       expect(await group.billMoveBlocked(await poolOf(), BIZ_A, a.orderId, T2)).toBe(false);
       await db.query(`UPDATE public.orders SET table_id = $2 WHERE id = $1`, [a.orderId, T2]);
       expect(await session(a.sessionId)).toMatchObject({ status: "settling", table_id: T2 });
@@ -533,7 +538,7 @@ suite("the next group at a table (real database)", () => {
 
     it("a paying group that nobody ever asks about again is closed by the sweep as idle: names cleared, bill still unpaid", async () => {
       const a = await openGroup();
-      await group.seatNextGroup({ ...owner, sessionId: a.sessionId, expectedOrderId: a.orderId });
+      await group.seatNextGroup({ audit: ownerAudit(), ...owner, sessionId: a.sessionId, expectedOrderId: a.orderId });
       await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '3 hours' WHERE id = $1`, [a.sessionId]);
       await sessions.sweepExpiredSessions();
       expect(await session(a.sessionId)).toMatchObject({ status: "closed", close_reason: "idle" });
@@ -543,7 +548,7 @@ suite("the next group at a table (real database)", () => {
 
     it("a paying group is never 'empty': a bill with nothing left on it does not close its group as empty_timeout", async () => {
       const a = await openGroup();
-      await group.seatNextGroup({ ...owner, sessionId: a.sessionId, expectedOrderId: a.orderId });
+      await group.seatNextGroup({ audit: ownerAudit(), ...owner, sessionId: a.sessionId, expectedOrderId: a.orderId });
       await db.query(`UPDATE public.order_items SET status = 'cancelled', cancelled_at = now() - interval '1 hour' WHERE order_id = $1`, [a.orderId]);
       await db.query(`UPDATE public.table_sessions SET last_activity_at = now() - interval '1 hour' WHERE id = $1`, [a.sessionId]);
       expect(

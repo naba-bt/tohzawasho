@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // The shared list and the first order against a REAL Postgres (migrations 013 to 017): the list's
 // versions, the held submission, the close trigger and the order lines are all SQL, so a fake would
@@ -128,7 +131,7 @@ suite("shared list and first order (real database)", () => {
   // What the owner's Accept sends back: the total on the card in front of them.
   const accept = async (requestId: string, extra: { unpaidTab?: "continue" | "write_off" } = {}) => {
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
-    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
+    return first.decideFirstOrder({ audit: ownerAudit(), requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
   };
   const count = async (table: string) => (await db.query(`SELECT 1 FROM public.${table}`)).rowCount;
 
@@ -299,7 +302,7 @@ suite("shared list and first order (real database)", () => {
       expect(unlocked.rows.map((r) => r.version)).toEqual(oldVersions.map((r) => r.version + 1));
       expect((await db.query(`SELECT status FROM public.table_access_requests`)).rows[0].status).toBe("expired");
       expect((await db.query(`SELECT status FROM public.order_submissions`)).rows[0].status).toBe("cancelled");
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "expired" });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "expired" });
 
       expect(await send(captain.token, oldVersions.map((r) => ({ id: r.id, version: r.version })), "stale-key-01")).toEqual({ ok: false, reason: "list_changed" });
       expect((await send(captain.token, await rowsOf(captain.token), "fresh-key-01")).ok).toBe(true);
@@ -335,15 +338,23 @@ suite("shared list and first order (real database)", () => {
       expect((await basket.readBasket(captain.token))!.rows).toEqual([]);
       expect(await sessions.readStaffSessions(BIZ_A)).toEqual([expect.objectContaining({ status: "open", guest_numbers: [1, 2] })]);
       expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
+      // the owner's decision is in the activity log: which table and what was decided, and none of the guests' names
+      const logged = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'session.first-order.decide'`)).rows;
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, target_type: "table", detail: { decision: "accepted" } });
+      expect(JSON.stringify(logged[0])).not.toMatch(/Pema|Dorji/);
     });
 
     it("is answered once, by this restaurant's owner, and not after it expired", async () => {
       const { request } = await sentFirstOrder();
-      expect(await first.decideFirstOrder({ requestId: request.requestId, businessId: BIZ_B, userId: USER_B, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "not_found" });
+      const mark = (await db.query(`SELECT coalesce(max(id), 0)::int AS id FROM public.audit_log`)).rows[0].id as number;
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, businessId: BIZ_B, userId: USER_B, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "not_found" });
       expect((await accept(request.requestId)).ok).toBe(true);
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "already_answered" });
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" })).toEqual({ ok: false, reason: "already_answered" });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 })).toEqual({ ok: false, reason: "already_answered" });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "decline" })).toEqual({ ok: false, reason: "already_answered" });
       expect(await count("orders")).toBe(1);
+      // one decision, one record: the refused repeats and the other restaurant's try wrote nothing
+      expect((await db.query(`SELECT 1 FROM public.audit_log WHERE action = 'session.first-order.decide' AND id > $1`, [mark])).rowCount).toBe(1);
     });
 
     it("does not add to an unpaid tab unless the owner chooses to continue it", async () => {
@@ -392,11 +403,11 @@ suite("shared list and first order (real database)", () => {
       expect(card.total_if_continued).toBeLessThan(card.total);
 
       // a number that is neither is refused, and told the real one
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total + 1 }))
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total + 1 }))
         .toEqual({ ok: false, reason: "price_changed", newTotal: card.total_if_continued });
       // the card's main total is still accepted (the customer is charged less than the owner saw) ...
       const before = await orderTotal();
-      const done = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total });
+      const done = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total });
       expect(done).toMatchObject({ ok: true, orderId: staff.order.id });
       // ... and what is billed is the tab-rate total, which is what the card said "if continued"
       expect(Math.round((await orderTotal() - before) * 100) / 100).toBe(card.total_if_continued);
@@ -406,7 +417,7 @@ suite("shared list and first order (real database)", () => {
       await staffTabAt(0, 0);
       const { request } = await sentFirstOrder();
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total_if_continued! })).toMatchObject({ ok: true });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total_if_continued! })).toMatchObject({ ok: true });
     });
 
     it("continuing a DEARER tab: the card's main total is refused, because the customer would be charged more than the owner saw", async () => {
@@ -414,11 +425,11 @@ suite("shared list and first order (real database)", () => {
       const { request } = await sentFirstOrder();
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
       expect(card.total_if_continued).toBeGreaterThan(card.total);
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total }))
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total }))
         .toEqual({ ok: false, reason: "price_changed", newTotal: card.total_if_continued });
       expect(await count("order_items")).toBe(1); // nothing was placed
       const before = await orderTotal();
-      const done = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total_if_continued! });
+      const done = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "continue", expectedTotal: card.total_if_continued! });
       expect(done).toMatchObject({ ok: true, orderId: staff.order.id });
       expect(Math.round((await orderTotal() - before) * 100) / 100).toBe(card.total_if_continued);
     });
@@ -427,9 +438,9 @@ suite("shared list and first order (real database)", () => {
       await staffTabAt(0, 0);
       const { request } = await sentFirstOrder();
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: card.total_if_continued! }))
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: card.total_if_continued! }))
         .toMatchObject({ ok: false, reason: "price_changed", newTotal: card.total });
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: card.total })).toMatchObject({ ok: true });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", unpaidTab: "write_off", expectedTotal: card.total })).toMatchObject({ ok: true });
     });
 
     it("a card without an unpaid tab has no 'if continued' total", async () => {
@@ -440,7 +451,7 @@ suite("shared list and first order (real database)", () => {
     it("names a dish that sold out meanwhile and changes nothing", async () => {
       const { request } = await sentFirstOrder();
       await db.query(`UPDATE public.menu_items SET is_available = false WHERE id = $1`, [TEA]);
-      const result = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 });
+      const result = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 });
       expect(result).toEqual({ ok: false, reason: "dishes_unavailable", unavailable: ["Suja"] });
       expect(await count("orders")).toBe(0);
       expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
@@ -449,7 +460,7 @@ suite("shared list and first order (real database)", () => {
     it("names a dish the owner hid meanwhile and changes nothing", async () => {
       const { request } = await sentFirstOrder();
       await db.query(`UPDATE public.menu_items SET is_hidden = true WHERE id = $1`, [TEA]);
-      const result = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 });
+      const result = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 0 });
       expect(result).toEqual({ ok: false, reason: "dishes_unavailable", unavailable: ["Suja"] });
       expect(await count("orders")).toBe(0);
     });
@@ -488,7 +499,7 @@ suite("shared list and first order (real database)", () => {
            VALUES ($1, $2, '[]'::jsonb, 0, 0, 0, 77, 'pending')`,
           [BIZ_A, T1],
         );
-        const answered = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+        const answered = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
         expect(answered.ok).toBe(true);
         await staff.query("COMMIT");
       } finally {
@@ -504,7 +515,7 @@ suite("shared list and first order (real database)", () => {
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
       await db.query(`UPDATE public.menu_item_sizes SET price = 120 WHERE id = $1`, [MOMO_R]);
 
-      const stale = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      const stale = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       expect(stale).toMatchObject({ ok: false, reason: "price_changed" });
       expect((stale as { newTotal: number }).newTotal).toBeCloseTo(280 * 1.15, 5);
       expect(await count("orders")).toBe(0);
@@ -517,7 +528,7 @@ suite("shared list and first order (real database)", () => {
 
     it("an Accept with a total that is not the card's is refused", async () => {
       const { request } = await sentFirstOrder();
-      const result = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 1 });
+      const result = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 1 });
       expect(result).toMatchObject({ ok: false, reason: "price_changed" });
     });
 
@@ -528,7 +539,7 @@ suite("shared list and first order (real database)", () => {
       const results = await Promise.all([
         accept(request.requestId),
         sessions.readMemberView(captain.token),
-        first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" }),
+        first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "decline" }),
         sessions.readMemberView(captain.token),
       ]);
       expect(results).toHaveLength(4); // all four settled: none was aborted with a deadlock error
@@ -541,7 +552,7 @@ suite("shared list and first order (real database)", () => {
       const friend = await guestJoins(captain.token);
       expect((await basket.readBasket(captain.token))!).toMatchObject({ locked: true, rows: [] }); // held while the owner decides
 
-      const declined = await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
+      const declined = await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "decline" });
       expect(declined).toEqual({ ok: true, decision: "decline" });
       expect(await count("orders")).toBe(0);
       expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
@@ -564,7 +575,7 @@ suite("shared list and first order (real database)", () => {
 
     it("an old Send of the declined rows is refused; the rows sent again are a new first order, and the note goes", async () => {
       const { captain, request } = await sentFirstOrder();
-      await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
+      await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "decline" });
       // the first send's key, with what it named: withdrawn, not replayed as "sent"
       const back = await rowsOf(captain.token);
       expect(await send(captain.token, back.map((r) => ({ ...r, version: 1 })), "req-key-0002")).toEqual({ ok: false, reason: "list_changed" });
@@ -580,12 +591,12 @@ suite("shared list and first order (real database)", () => {
       const { captain, request } = await sentFirstOrder();
       let requestId = request.requestId;
       for (const key of ["req-key-0002", "req-key-0003"]) {
-        expect(await first.decideFirstOrder({ requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
+        expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
         const r = await send(captain.token, await rowsOf(captain.token), key);
         if (!r.ok) throw new Error(r.reason);
         requestId = r.requestId;
       }
-      expect(await first.decideFirstOrder({ requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId, ...owner, decision: "decline" })).toEqual({ ok: true, decision: "decline" });
       expect((await db.query(`SELECT 1 FROM public.table_session_devices WHERE blocked_until IS NOT NULL`)).rowCount).toBe(0);
       const last = await send(captain.token, await rowsOf(captain.token), "req-key-0004");
       if (!last.ok) throw new Error(last.reason);
@@ -605,11 +616,11 @@ suite("shared list and first order (real database)", () => {
 
     it("undo_decline from an owner screen of the previous build is told it was already answered, and changes nothing", async () => {
       const { captain, request } = await sentFirstOrder();
-      await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "decline" });
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "undo_decline" })).toEqual({ ok: false, reason: "already_answered" });
+      await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "decline" });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "undo_decline" })).toEqual({ ok: false, reason: "already_answered" });
       expect(await sessions.readMemberView(captain.token)).toMatchObject({ status: "draft", lastFirstOrder: "declined" });
       expect(await first.listFirstOrderCards(BIZ_A)).toEqual([]);
-      expect(await first.decideFirstOrder({ requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 1 })).toEqual({ ok: false, reason: "already_answered" });
+      expect(await first.decideFirstOrder({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: 1 })).toEqual({ ok: false, reason: "already_answered" });
     });
 
     it("a session the previous build declined (still awaiting, request declined) closes once its undo window passed", async () => {

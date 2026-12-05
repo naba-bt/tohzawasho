@@ -1,6 +1,9 @@
 "use server";
 
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { assertEntitled, EntitlementLost, type Entitlement } from "@/lib/auth/entitlement";
 import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
@@ -50,6 +53,7 @@ import {
 import { mergeReceiptLines } from "@/lib/utils/group-lines";
 import type { TransactionsType } from "@/lib/utils/transactions-query";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { userError } from "@/lib/audit/user-error";
 
 
 function round2(value: number) {
@@ -169,6 +173,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
       entitlement: entitlementOf(access),
+      audit: await auditContextFrom(access),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
@@ -184,7 +189,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to record payment",
+        await userError(error, "Failed to record payment"),
     };
   }
 }
@@ -340,6 +345,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
       requestId: dto.request_id,
       quoteFingerprint: dto.quote_fingerprint,
       participants,
+      audit: await auditContextFrom(access),
       entitlement: entitlementOf(access, "payment:combine"),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
@@ -356,7 +362,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
     // The permission was taken away while the request was running: nothing was paid, and the person is told why.
     if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error recording the combined payment:", error);
-    return { success: false, error: "Could not record the payment. Please check the payments list before trying again." };
+    return { success: false, error: await userError(error, "Could not record the payment. Please check the payments list before trying again.") };
   }
 }
 
@@ -370,14 +376,14 @@ export async function updateCombinedPayer(
     if (typeof groupId !== "string" || !updates || typeof updates !== "object") {
       return { success: false, error: "The payer details are not valid" };
     }
-    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates, entitlement: entitlementOf(access, "payment:correct") });
+    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates, audit: await auditContextFrom(access), entitlement: entitlementOf(access, "payment:correct") });
     if (!result.ok) return { success: false, error: result.error };
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: result.participant };
   } catch (error) {
     if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error updating the combined payment:", error);
-    return { success: false, error: "Could not update the payment" };
+    return { success: false, error: await userError(error, "Could not update the payment") };
   }
 }
 
@@ -402,15 +408,22 @@ export async function updatePayment(
 
     // One transaction: the grant (if this person acts on one) is checked again where the row is changed, and the row is
     // locked so two corrections cannot interleave. Another restaurant's payment is "not found", as before.
+    const audit = await auditContextFrom(access);
     const payment = await withTransaction(async (db) => {
       await assertEntitled(db, entitlementOf(access, "payment:correct"));
-      const found = await db.query<{ payment_group_id: string | null }>(
-        `SELECT payment_group_id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+      const found = await db.query<{ payment_mode: string; split_strategy: string; table_number: string | null; payment_group_id: string | null }>(
+        `SELECT p.payment_mode, p.split_strategy, p.payment_group_id, t.table_number
+           FROM public.payments p
+           JOIN public.orders o ON o.id = p.order_id
+           LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+          WHERE p.id = $1 AND p.business_id = $2
+            FOR UPDATE OF p`,
         [paymentId, businessId],
       );
-      if (!found.rows[0]) return null;
+      const before = found.rows[0];
+      if (!before) return null;
       // A row of a combined payment is never edited alone: its payer, method and split belong to the whole payment.
-      if (found.rows[0].payment_group_id) return "grouped" as const;
+      if (before.payment_group_id) return "grouped" as const;
       const updated = await db.query(
         `UPDATE public.payments
             SET payment_mode = COALESCE($3, payment_mode), split_strategy = COALESCE($4, split_strategy)
@@ -418,7 +431,20 @@ export async function updatePayment(
         RETURNING *`,
         [paymentId, businessId, updates.payment_mode ?? null, updates.split_strategy ?? null],
       );
-      return updated.rows[0] ?? null;
+      const row = updated.rows[0] ?? null;
+      if (row) {
+        // Written in this transaction, from the state locked above. Nothing changed, nothing recorded.
+        const changes = diffChanges(before, row, ["payment_mode", "split_strategy"]);
+        if (hasChanges(changes)) {
+          await recordAudit(db, audit, {
+            action: "payment.update",
+            target: { type: "payment", id: paymentId, label: before.table_number ? `Table ${before.table_number}` : "a bill" },
+            changes,
+            detail: { table: before.table_number ?? "" },
+          });
+        }
+      }
+      return row;
     });
     if (payment === "grouped") return { success: false, error: GROUPED_PAYMENT_NOT_EDITABLE };
     if (!payment) return { success: false, error: "Payment not found" };
@@ -430,7 +456,7 @@ export async function updatePayment(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to update payment",
+        await userError(error, "Failed to update payment"),
     };
   }
 }
@@ -458,11 +484,17 @@ export async function updatePaymentParticipant(
 
     // One transaction, the payment row locked: the grant (if this person acts on one) is checked again where the row is
     // changed, and two corrections cannot overwrite each other's participants.
+    const audit = await auditContextFrom(access);
     const outcome = await withTransaction(
       async (db): Promise<{ error: string } | { participant: PaymentParticipant }> => {
         await assertEntitled(db, entitlementOf(access, "payment:correct"));
-        const found = await db.query<{ participants_json: PaymentParticipant[] | null; payment_group_id: string | null }>(
-          `SELECT participants_json, payment_group_id FROM public.payments WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+        const found = await db.query<{ participants_json: PaymentParticipant[] | null; table_number: string | null; payment_group_id: string | null }>(
+          `SELECT p.participants_json, p.payment_group_id, t.table_number
+             FROM public.payments p
+             JOIN public.orders o ON o.id = p.order_id
+             LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+            WHERE p.id = $1 AND p.business_id = $2
+              FOR UPDATE OF p`,
           [paymentId, businessId],
         );
         if (!found.rows[0]) return { error: "Payment participant not found" };
@@ -501,6 +533,17 @@ export async function updatePaymentParticipant(
             WHERE id = $1 AND business_id = $2`,
           [paymentId, businessId, JSON.stringify(updatedParticipants), headerSummary.phone_number, headerSummary.journal_number, headerSummary.bank_name],
         );
+
+        // Which fields were corrected, never their values (phone and journal numbers are personal and payment details).
+        const fields = (["phone_number", "journal_number", "bank_name"] as const).filter((key) => (current[key] ?? null) !== (nextParticipant[key] ?? null));
+        if (fields.length > 0) {
+          await recordAudit(db, audit, {
+            action: "payment.participant.update",
+            target: { type: "payment", id: paymentId, label: found.rows[0].table_number ? `Table ${found.rows[0].table_number}` : "a bill" },
+            changes: diffChanges({ method: current.bank_name }, { method: nextParticipant.bank_name }, ["method"]),
+            detail: { table: found.rows[0].table_number ?? "", participant: `Person ${current.person_index ?? targetIndex + 1}`, fields },
+          });
+        }
         return { participant: nextParticipant };
       },
     );
@@ -514,9 +557,7 @@ export async function updatePaymentParticipant(
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to update payment participant",
+        await userError(error, "Failed to update payment participant"),
     };
   }
 }
@@ -593,9 +634,7 @@ export async function getPaymentHistory(
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to fetch payment history",
+        await userError(error, "Failed to fetch payment history"),
     };
   }
 }
@@ -783,7 +822,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     console.error("Error fetching receipt data:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch receipt",
+      error: await userError(error, "Failed to fetch receipt"),
     };
   }
 }

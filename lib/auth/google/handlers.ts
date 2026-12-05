@@ -17,6 +17,7 @@ import { confirmPassword } from "@/lib/auth/reauth";
 import { clientIp, recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
 import { landingPath, accountPath } from "@/lib/auth/landing";
 import { query, queryOne } from "@/lib/db";
+import { recordLoginFailure, recordLoginSuccess, recordReauth, securityContext, subjectOf } from "@/lib/audit/security";
 import { googleRedirectUri, isGoogleConfigured, mayUseGoogle, platformDomainAllows } from "@/lib/auth/google/config";
 import { sha256Hex } from "@/lib/auth/google/crypto";
 import {
@@ -292,7 +293,7 @@ async function completeLink(request: NextRequest, flowUserId: string | null, cla
   if (!profile || profile.status !== "approved" || !mayUseGoogle(profile.role)) return back("not_allowed");
   if (!platformDomainAllows(profile.role, claims.hostedDomain)) return back("not_allowed");
 
-  const result = await linkIdentity({ userId: user.id, subject: claims.sub, email: claims.email });
+  const result = await linkIdentity({ userId: user.id, subject: claims.sub, email: claims.email, audit: securityContext(request.headers, await subjectOf(user.id)) });
   if (result === "linked") return back("linked");
   return back(result === "subject_in_use" ? "in_use" : "already_linked");
 }
@@ -303,7 +304,7 @@ async function completeLink(request: NextRequest, flowUserId: string | null, cla
  */
 async function completeInvite(request: NextRequest, inviteId: string | null, claims: Claims): Promise<NextResponse> {
   if (!inviteId) return loginError(request, "invite_invalid");
-  const result = await acceptInvite({ inviteId, subject: claims.sub, email: claims.email, hostedDomain: claims.hostedDomain });
+  const result = await acceptInvite({ inviteId, subject: claims.sub, email: claims.email, hostedDomain: claims.hostedDomain, headers: request.headers });
   if (!result.ok) return loginError(request, result.code);
 
   const oldToken = (await cookies()).get(SESSION_COOKIE)?.value;
@@ -330,11 +331,19 @@ async function completeReauth(request: NextRequest, flowUserId: string | null, c
   if (!user || !flowUserId || user.id !== flowUserId) return loginError(request, "google_session");
   const profile = await queryOne<{ role: string; status: string }>("SELECT role, status FROM user_profiles WHERE id = $1", [user.id]);
   const back = (result: string) => NextResponse.redirect(appUrl(request, `${returnPath(profile?.role ?? "")}?confirmed=${result}`));
-  if (!profile || profile.status !== "approved" || !mayUseGoogle(profile.role) || !platformDomainAllows(profile.role, claims.hostedDomain)) return back("not_allowed");
+  if (!profile || profile.status !== "approved" || !mayUseGoogle(profile.role) || !platformDomainAllows(profile.role, claims.hostedDomain)) {
+    await recordReauth(request.headers, user.id, { method: "google", ok: false, reason: "not_allowed" });
+    return back("not_allowed");
+  }
   // Only the Google account this one linked counts: another Google account that is merely signed in proves nothing.
   const identity = await findIdentityForUser(user.id);
-  if (!identity || identity.subject !== claims.sub) return back("wrong_account");
-  return back((await markSessionConfirmed(user.id)) ? "ok" : "failed");
+  if (!identity || identity.subject !== claims.sub) {
+    await recordReauth(request.headers, user.id, { method: "google", ok: false, reason: "wrong_account" });
+    return back("wrong_account");
+  }
+  const marked = await markSessionConfirmed(user.id);
+  await recordReauth(request.headers, user.id, marked ? { method: "google", ok: true } : { method: "google", ok: false, reason: "failed" });
+  return back(marked ? "ok" : "failed");
 }
 
 /** Where "confirm with Google" returns to: the page that asked for it. */
@@ -353,16 +362,25 @@ async function completeRecover(request: NextRequest, recoveryId: string | null, 
 
 async function completeSignIn(request: NextRequest, claims: Claims): Promise<NextResponse> {
   const identity = await findIdentityBySubject(claims.sub);
-  if (!identity) return loginError(request, "google_not_linked"); // no account is created or matched by e-mail
+  if (!identity) {
+    // No account is created or matched by e-mail; the e-mail is kept only as a hash prefix, like any unknown identifier.
+    recordLoginFailure(request.headers, { identifier: claims.email, subject: null, reason: "not_linked", method: "google" });
+    return loginError(request, "google_not_linked");
+  }
+  const subject = await subjectOf(identity.userId);
 
   const profile = await queryOne<{ role: string; status: string; first_login: boolean }>(
     "SELECT role, status, first_login FROM user_profiles WHERE id = $1",
     [identity.userId],
   );
-  if (!profile || profile.status !== "approved") return loginError(request, "google_not_approved");
+  if (!profile || profile.status !== "approved") {
+    recordLoginFailure(request.headers, { identifier: claims.email, subject, reason: "not_approved", method: "google" });
+    return loginError(request, "google_not_approved");
+  }
   // A known identity still needs today's role and domain policy: an account whose role was changed or whose
   // access was switched off cannot sign in just because it linked Google once.
   if (!mayUseGoogle(profile.role) || !platformDomainAllows(profile.role, claims.hostedDomain)) {
+    recordLoginFailure(request.headers, { identifier: claims.email, subject, reason: "not_allowed", method: "google" });
     return loginError(request, "google_not_allowed");
   }
 
@@ -371,6 +389,7 @@ async function completeSignIn(request: NextRequest, claims: Claims): Promise<Nex
   if (oldToken) await query("DELETE FROM sessions WHERE token_hash = $1", [sha256Hex(oldToken)]);
   await createSession(identity.userId);
   await recordGoogleSignIn(identity.id);
+  if (subject) recordLoginSuccess(request.headers, subject, "google");
 
   return NextResponse.redirect(appUrl(request, landingPath(profile)));
 }
