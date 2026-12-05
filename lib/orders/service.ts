@@ -37,6 +37,8 @@ export type LineSnapshot = {
 export type NewLine = LineSnapshot & {
   quantity: number;
   note?: string | null;
+  // Absent = pending (not started). A dish added already preparing, ready or served is saved so and does not go to a queue.
+  status?: "pending" | "preparing" | "ready" | "served";
 };
 
 export type LineRow = LineSnapshot & {
@@ -97,7 +99,9 @@ export function hashPlacement(input: {
   const canonical = JSON.stringify({
     t: input.tableId,
     n: input.specialNote ?? null,
-    l: input.lines.map((l) => [l.menu_item_id, l.size_id, l.quantity, l.note ?? null]),
+    // The status joins the fingerprint only when it is not "pending", so a request made before dishes could start with a
+    // status still hashes the same.
+    l: input.lines.map((l) => [l.menu_item_id, l.size_id, l.quantity, l.note ?? null, ...(l.status && l.status !== "pending" ? [l.status] : [])]),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -467,7 +471,7 @@ async function insertLines(
   if (args.lines.length === 0) return;
   const values: unknown[] = [];
   const tuples = args.lines.map((l, i) => {
-    const base = i * 11;
+    const base = i * 12;
     values.push(
       args.businessId,
       args.orderId,
@@ -480,17 +484,22 @@ async function insertLines(
       l.quantity,
       l.note ?? null,
       l.addedByDeviceId ?? null,
+      l.status ?? "pending",
     );
     const slots = Array.from({ length: 11 }, (_, k) => `$${base + k + 1}`);
+    const status = `$${base + 12}::text`;
     // The station and the kind (food or drink) are decided now, when the line is placed, and copied onto it
     // like the name and price snapshot: a later menu change never moves work that is already in a queue
     // (plan 12) and never rewrites what was sold (Best sellers' Food and Drinks).
-    return `(${slots.join(", ")}, 'pending', public.effective_station($${base + 1}, $${base + 4}), public.effective_kind($${base + 1}, $${base + 4}))`;
+    // A line added already preparing, ready or served has those times stamped now, as if it had been moved by hand.
+    // Only a pending line joins a batch and is announced (the triggers look at status = 'pending').
+    return `(${slots.join(", ")}, ${status}, public.effective_station($${base + 1}, $${base + 4}), public.effective_kind($${base + 1}, $${base + 4}), CASE WHEN ${status} IN ('preparing', 'ready', 'served') THEN now() END, CASE WHEN ${status} IN ('ready', 'served') THEN now() END, CASE WHEN ${status} = 'served' THEN now() END)`;
   });
   await client.query(
     `INSERT INTO public.order_items
        (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
-        unit_price, quantity, note, added_by_device_id, status, station, kind_at_order)
+        unit_price, quantity, note, added_by_device_id, status, station, kind_at_order,
+        preparing_started_at, ready_at, served_at)
      VALUES ${tuples.join(", ")}`,
     values,
   );
@@ -891,6 +900,9 @@ export async function editStaffOrder(input: {
   specialNote?: string;
   /** Who is editing: the record of the edit is written in this transaction, so the edit and its record commit together. */
   audit: AuditContext;
+  // Dishes added with a status of their own (owner only, checked by the caller): saved as given, outside the
+  // quantity edit above.
+  startedLines?: NewLine[];
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   try {
     return await withTransaction(async (client) => {
@@ -968,6 +980,22 @@ export async function editStaffOrder(input: {
             lines: plan.inserts,
           });
         }
+      }
+
+      if (input.startedLines && input.startedLines.length > 0) {
+        const submissionId = await insertSubmission(client, {
+          businessId: input.businessId,
+          orderId: input.orderId,
+          userId: input.userId,
+          clientRequestId: `edit-${randomUUID()}`,
+          payloadHash: createHash("sha256").update(JSON.stringify(input.startedLines)).digest("hex"),
+        });
+        await insertLines(client, {
+          businessId: input.businessId,
+          orderId: input.orderId,
+          submissionId,
+          lines: input.startedLines,
+        });
       }
 
       const setters: string[] = [];

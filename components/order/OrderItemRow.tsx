@@ -23,6 +23,8 @@ export interface CartItem {
   unit_price: number;
   quantity: number;
   status: ItemStatus;
+  /** Owner only: a new dish saved already preparing, ready or served (a wrong plate eaten at another table). */
+  startAs?: "preparing" | "ready" | "served";
 }
 
 interface OrderItemRowProps {
@@ -31,6 +33,8 @@ interface OrderItemRowProps {
   item: CartItem;
   onQuantityChange: (lineId: string, delta: number) => void;
   onDelete: (lineId: string) => void;
+  /** Given only to the owner: lets a new dish be saved with a status other than not started. */
+  onStartAs?: (lineId: string, status: CartItem["startAs"]) => void;
 }
 
 function getStatusLabel(status: ItemStatus): string {
@@ -59,7 +63,7 @@ function getStatusClasses(status: ItemStatus): string {
 
 // One dish in the order: its name and size, the line's price, and either the − and + buttons (not started yet, so it can
 // still change) or where the kitchen is with it (it can no longer change, so there is nothing to press).
-export default function OrderItemRow({ item, onQuantityChange, onDelete }: OrderItemRowProps) {
+export default function OrderItemRow({ item, onQuantityChange, onDelete, onStartAs }: OrderItemRowProps) {
   const [showConfirm, setShowConfirm] = useState(false);
   const isPendingItem = item.status === "pending";
   const size = item.size_name !== "Regular" ? item.size_name : null;
@@ -109,6 +113,21 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
             {size && <>{size} · </>}
             <span className="tabular-nums">{formatNu(item.unit_price * item.quantity)}</span>
           </p>
+          {onStartAs && isPendingItem && item.line_id.startsWith("new-") && (
+            <label className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+              Add as
+              <select
+                value={item.startAs ?? "pending"}
+                onChange={(e) => onStartAs(item.line_id, e.target.value === "pending" ? undefined : (e.target.value as CartItem["startAs"]))}
+                className="h-8 rounded-md border border-input bg-background px-1.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:h-11"
+              >
+                <option value="pending">Not started</option>
+                <option value="preparing">Preparing</option>
+                <option value="ready">Ready</option>
+                <option value="served">Served</option>
+              </select>
+            </label>
+          )}
         </div>
 
         {isPendingItem ? (

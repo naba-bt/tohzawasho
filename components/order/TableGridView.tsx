@@ -27,7 +27,7 @@ import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/ord
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { statusCounts } from "@/lib/utils/table-status";
-import { waited } from "@/lib/utils/waited";
+import { Elapsed } from "@/components/ui/elapsed";
 import { billClock, billsOf, tableCards, type TableCard } from "@/lib/utils/table-bills";
 
 interface TableGridViewProps {
@@ -59,17 +59,20 @@ type Group = "serve" | "kitchen" | "pay" | "empty";
 
 const GROUPS: Array<{ key: Group; title: string }> = [
   { key: "serve", title: "Ready to serve" },
-  { key: "kitchen", title: "In the kitchen" },
+  { key: "kitchen", title: "Preparing" },
   { key: "pay", title: "Ready to pay" },
   { key: "empty", title: "Empty tables" },
 ];
 
-function groupOf({ bill }: TableCard): Group {
-  if (!bill) return "empty";
+// The groups a card is in. A bill with one dish ready and another not finished is in two: Ready to serve for the first
+// and Preparing for the second, so the second never disappears because the first is done (kitchen and bar alike).
+function groupsOf({ bill }: TableCard): Group[] {
+  if (!bill) return ["empty"];
   const c = statusCounts(bill.items);
-  if (c.ready > 0) return "serve";
-  if (c.pending + c.preparing > 0) return "kitchen";
-  return "pay";
+  const groups: Group[] = [];
+  if (c.ready > 0) groups.push("serve");
+  if (c.pending + c.preparing > 0) groups.push("kitchen");
+  return groups.length > 0 ? groups : ["pay"];
 }
 
 // The tables as a grid of cards that never change size. A card shows what needs doing; tapping it opens the
@@ -93,12 +96,6 @@ export default function TableGridView({
 }: TableGridViewProps) {
   const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
   const canWriteOff = useCan("session:write-off"); // closing a bill that will not be paid: the same permission as in OrderSummary
-  // A tick every half minute keeps the "12 min" on each card true without a new order arriving.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const clock = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(clock);
-  }, []);
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
     currentTableNumber: string;
@@ -234,6 +231,7 @@ export default function TableGridView({
               pop-up and the hover title. */}
           <span className="min-w-0 truncate font-semibold" title={`Table ${table.table_number}`}>
             Table {table.table_number}
+            {order.host_name && <span className="font-normal text-muted-foreground"> · {order.host_name}</span>}
           </span>
           {!isStationRole(role) && (
             <span className="whitespace-nowrap text-sm font-medium tabular-nums text-muted-foreground">
@@ -245,7 +243,7 @@ export default function TableGridView({
           <TableStatusPills items={order.items} since={shared ? order.since : undefined} />
           {/* The server and the browser read the clock a moment apart, so the minute can differ by one. */}
           <span suppressHydrationWarning className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-            {waited(Date.parse(order.created_at), now)}
+            <Elapsed since={order.created_at} />
           </span>
         </span>
       </button>
@@ -264,7 +262,7 @@ export default function TableGridView({
         <div className="space-y-10">
           {GROUPS.map(({ key, title }) => {
             if (key === "serve" && serveList) return null;
-            const members = cards.filter((c) => groupOf(c) === key);
+            const members = cards.filter((c) => groupsOf(c).includes(key));
             if (members.length === 0) return null;
             return (
               <section key={key} aria-label={title}>

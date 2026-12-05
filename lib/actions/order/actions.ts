@@ -31,6 +31,7 @@ import { readBillSince } from "@/lib/orders/bill-since";
 import { withTransaction } from "@/lib/db";
 import { auditContextFrom } from "@/lib/audit/context";
 import { recordAudit } from "@/lib/audit/record";
+import { readBillHosts } from "@/lib/orders/bill-host";
 import { billMoveBlocked } from "@/lib/sessions/next-group";
 import { byBillAge } from "@/lib/utils/table-bills";
 import { userError } from "@/lib/audit/user-error";
@@ -241,7 +242,8 @@ export async function getTablesWithOrderStatus(): Promise<{
           activeOrders = (orders || []) as Order[];
           // each bill's "since" time, for the card's label (plan next-party 3.1, D29)
           const since = await readBillSince(businessId, activeOrders.map((o) => o.id));
-          activeOrders = activeOrders.map((o) => ({ ...o, since: since.get(o.id) ?? null }));
+          const hosts = await readBillHosts(businessId, activeOrders.map((o) => o.id));
+          activeOrders = activeOrders.map((o) => ({ ...o, since: since.get(o.id) ?? null, host_name: hosts.get(o.id) ?? null }));
         }
 
         // Every unpaid bill per table, oldest first (plan next-party 6.1): `active_order` is the oldest, so a table
@@ -370,6 +372,10 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
+    // A dish may be added already preparing, ready or served (a wrong plate eaten at another table): the owner only.
+    const startError = await checkStartStatuses(data.items.map((item) => item.status));
+    if (startError) return { success: false, error: startError };
+
     // A retry of a request that already succeeded (the answer was lost) gets the first order back.
     // This comes before every other check: the table now has an active order (this one), and a dish
     // may have sold out since. The same key with a different order is refused.
@@ -386,6 +392,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
             size_id: item.size_id,
             quantity: item.quantity,
             note: (noteChecks[i] as { ok: true; note: string | null }).note,
+            status: item.status,
             item_name: "",
             size_name: "",
             unit_price: 0,
@@ -441,6 +448,8 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     const built = await buildOrderItems(supabase, businessId, data.items);
     if (!built.success || !built.lines)
       return { success: false, error: built.error };
+    // The lines come back in the order of the request: each keeps the status it was asked for.
+    const lines = built.lines.map((line, i) => ({ ...line, status: data.items[i].status ?? "pending" }));
 
     const rates = await getBusinessTaxRates(supabase, businessId);
     if (!rates.success) return { success: false, error: rates.error };
@@ -451,7 +460,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       businessId,
       userId: access.userId,
       tableId: data.table_id,
-      lines: built.lines,
+      lines,
       specialNote: data.special_note || null,
       gstRate: rates.gstRate,
       serviceChargeRate: rates.serviceChargeRate,
@@ -488,6 +497,13 @@ export async function updateOrder(
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
+    const startedItems = data.started_items ?? [];
+    const startError = await checkStartStatuses(startedItems.map((item) => item.status));
+    if (startError) return { success: false, error: startError };
+    if (startedItems.some((item) => (item.status as string) === "pending" || !(item.quantity > 0))) {
+      return { success: false, error: "Each dish added with a status needs a quantity and a status other than not started" };
+    }
+
     const supabase = await createSupabaseServerClient();
     const { data: existingOrder, error: fetchError } = await supabase
       .from("orders")
@@ -509,6 +525,21 @@ export async function updateOrder(
     let snapshots: Map<string, LineSnapshot> | undefined;
     let verifiedDemandKeys: Set<string> | undefined;
     let rates: { gstRate: number; serviceChargeRate: number } | undefined;
+    let startedLines: NewLine[] | undefined;
+
+    if (startedItems.length > 0) {
+      // Dishes added with a status are on this menu too (and not sold out), with the menu's own name and price.
+      const built = await buildOrderItems(supabase, businessId, startedItems);
+      if (!built.success || !built.lines) return { success: false, error: built.error };
+      startedLines = built.lines.map((line, i) => ({ ...line, status: startedItems[i].status }));
+    }
+
+    if (data.items || startedLines) {
+      // Priced at the restaurant's current rates, as any edit of the lines is.
+      const taxRates = await getBusinessTaxRates(supabase, businessId);
+      if (!taxRates.success) return { success: false, error: taxRates.error };
+      rates = { gstRate: taxRates.gstRate, serviceChargeRate: taxRates.serviceChargeRate };
+    }
 
     if (data.items) {
       requested = groupInputQuantities(data.items);
@@ -565,14 +596,6 @@ export async function updateOrder(
         }
       }
 
-      // An edit of the lines is priced at the restaurant's current rates (as the order page always
-      // did); a note-only edit keeps the rates the order already has. The caller's values are ignored.
-      const taxRates = await getBusinessTaxRates(supabase, businessId);
-      if (!taxRates.success) return { success: false, error: taxRates.error };
-      rates = {
-        gstRate: taxRates.gstRate,
-        serviceChargeRate: taxRates.serviceChargeRate,
-      };
     }
 
     const edited = await editStaffOrder({
@@ -585,6 +608,7 @@ export async function updateOrder(
       rates,
       specialNote: data.special_note,
       audit: await auditContextFrom(access),
+      startedLines,
     });
     if (!edited.ok) return { success: false, error: edited.error };
     const updatedOrder = edited.order;
@@ -757,6 +781,20 @@ export async function updateItemStatus(
 // ---------------------------------------------------------------------------
 // Internal: snapshot helper
 // ---------------------------------------------------------------------------
+
+// Only someone who may edit the menu (the owner, or an admin they allowed) can add a dish already preparing, ready or
+// served; nobody may send a status that does not exist.
+const START_STATUSES = ["pending", "preparing", "ready", "served"];
+async function checkStartStatuses(statuses: Array<string | undefined>): Promise<string | null> {
+  for (const status of statuses) {
+    if (status !== undefined && !START_STATUSES.includes(status)) return "Invalid dish status";
+  }
+  if (statuses.some((status) => status !== undefined && status !== "pending")) {
+    const allowed = await requirePermission("menu:edit");
+    if (!allowed.ok) return "You are not allowed to add a dish with a status";
+  }
+  return null;
+}
 
 async function buildOrderItems(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

@@ -704,7 +704,8 @@ export default function OrderClient({
         </div>
       )}
       {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
-      {!activePanel && <CallsStrip />}
+      {/* With the Requests column on screen the calls are in it; otherwise (a waiter, guest ordering off, the Guest ordering view) they are here. */}
+      {!activePanel && !(canAnswerRequests && requests.visible && view === "tables") && <CallsStrip />}
       {/* While an order is open its panel has the page's heading (the table, or New takeaway), so there is one. */}
       {!activePanel && (
       <PageHeader
@@ -730,12 +731,6 @@ export default function OrderClient({
           ) : undefined
         }
       />
-      )}
-
-      {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
-        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          No orders yet. Orders appear here as tables order.
-        </p>
       )}
 
       {/* From 1280px a request that needs an answer stays in a column beside the tables, where it cannot be missed.
@@ -827,6 +822,12 @@ export default function OrderClient({
               {canTakeaway && filter === "takeaway" && (
                 <TakeawaySection actions={takeaways} canAdd onNew={() => setActivePanel({ mode: "takeaway" })}
                       onChange={(t) => setActivePanel({ mode: "takeaway", existing: t })} />
+              )}
+              {/* With nothing ordered, the note sits here, under the tabs and beside the Requests column, not above the page. */}
+              {tables.length > 0 && filter === "all" && !tables.some((t) => t.active_order) && (
+                <p className="mb-4 text-sm text-muted-foreground">
+                  No orders yet. Orders appear here as tables order.
+                </p>
               )}
               {tables.length > 0 && filter !== "takeaway" && shownTables.length === 0 && (
                 <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">

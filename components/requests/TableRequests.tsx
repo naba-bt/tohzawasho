@@ -37,6 +37,8 @@ import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { primeAudioContext } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "@/components/staff/StaffAlerts";
+import { Elapsed } from "@/components/ui/elapsed";
+import { answerWaiterCall } from "@/lib/actions/waiter-call/actions";
 import { useFillToBottom } from "@/components/order/useFillToBottom";
 import { formatElapsed } from "@/lib/utils/ticket-age";
 import { billClock } from "@/lib/utils/table-bills";
@@ -131,7 +133,7 @@ export default function TableRequests({
 
   // The ringing (once when a request arrives, again every 60 seconds until its card is tapped or it is answered) is the
   // staff app's alert centre's, so it works on every page; a card here is highlighted until it is tapped.
-  const { unacknowledged, acknowledge } = useStaffAlerts();
+  const { unacknowledged, acknowledge, items: alerts, refresh: refreshAlerts } = useStaffAlerts();
   useEffect(() => {
     // Back online: read what was missed (the focus refresh above covers a phone woken from sleep).
     window.addEventListener("online", refresh);
@@ -242,9 +244,28 @@ export default function TableRequests({
   // goes back to the guests' list, so such a group is never left with no card at all.
   const seated = useMemo(() => (board?.sessions ?? []).filter((s) => s.status !== "awaiting_staff"), [board]);
 
+  // Tables calling a waiter sit in the column with the requests, so there is one place to look for who needs an answer.
+  // (Only in the column: the full Guest ordering view is not where the owner is waiting to be called.)
+  const calls = useMemo(() => (column ? alerts.filter((a) => a.kind === "waiter_call") : []), [alerts, column]);
+  const doneCall = async (id: string) => {
+    primeAudioContext();
+    acknowledge(id); // stop its repeating ring at once
+    setBusy(id);
+    try {
+      const result = await answerWaiterCall({ callId: id, answer: "done" });
+      if (!result.success) toast.error(result.error);
+    } catch (error) {
+      if (!noteIfStale(error)) toast.error("Something went wrong. Try again.");
+    } finally {
+      setBusy(null);
+      refreshAlerts();
+    }
+  };
+
   const sorted = useMemo(() => {
     if (!board) return [];
     return [
+      ...calls.map((call) => ({ kind: "call" as const, at: call.at, call })),
       ...board.firstOrders.map((card) => ({ kind: "first" as const, at: card.asked_at, card })),
       ...board.largeOrders.map((card) => ({ kind: "large" as const, at: card.asked_at, card })),
       ...board.resumes.map((card) => ({ kind: "resume" as const, at: card.asked_at, card })),
@@ -254,7 +275,7 @@ export default function TableRequests({
       // matters more than a guest waiting to be let in. Within a kind, the oldest first.
       (a, b) => REQUEST_RANK[a.kind] - REQUEST_RANK[b.kind] || a.at.localeCompare(b.at),
     );
-  }, [board]);
+  }, [board, calls]);
 
   // Nothing to answer: the wide-screen column still runs down to the bottom of the screen, like the empty Takeaway tab
   // beside it, with the message in the middle, so the page does not stop halfway. (`visible` too: the section only
@@ -388,7 +409,7 @@ export default function TableRequests({
             title={board.orderingEnabled ? "No requests right now" : "Guest ordering is off"}
             detail={
               board.orderingEnabled
-                ? "First orders and friends asking to join will show up here."
+                ? "First orders, friends asking to join and waiter calls will show up here."
                 : "Turn it on to get orders and join requests from guests' phones."
             }
           />
@@ -410,6 +431,36 @@ export default function TableRequests({
           onScroll={checkMore}
         >
           {sorted.map((item) => {
+            if (item.kind === "call") {
+              const call = item.call;
+              return (
+                <Card
+                  key={call.id}
+                  id={call.id}
+                  fresh={unacknowledged.has(call.id)}
+                  onTap={acknowledge}
+                  title={`Table ${call.table}`}
+                  tag="Calling a waiter"
+                  // A call answered with On my way on the previous release still shows who is going.
+                  who={call.state === "on_the_way" ? (call.by ? `${call.by} is on the way` : "You're on the way") : undefined}
+                  age={call.at}
+                  // A call has no end of its own; the colour of its wait runs to 15 minutes.
+                  ends={new Date(Date.parse(call.at) + 15 * 60_000).toISOString()}
+                  now={now}
+                  row={column}
+                >
+                  <button
+                    type="button"
+                    disabled={busy === call.id}
+                    onClick={() => doneCall(call.id)}
+                    aria-label={`Done: Table ${call.table} has been seen to`}
+                    className="min-h-11 rounded-lg bg-primary-strong px-4 text-sm font-semibold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40 md:min-h-9"
+                  >
+                    Done
+                  </button>
+                </Card>
+              );
+            }
             if (item.kind === "first") {
               const card = item.card;
               // Every unpaid bill at the table, each named in the answer (plan next-party 6.3), so Accept can only land on a bill
@@ -857,7 +908,7 @@ export default function TableRequests({
 }
 
 // What the owner is shown first. A first order outranks everything; a friend asking to join comes last.
-const REQUEST_RANK = { first: 0, large: 1, resume: 2, join: 3 } as const;
+const REQUEST_RANK = { first: 0, call: 1, large: 2, resume: 3, join: 4 } as const;
 
 // Each kind of request has its own chip colour so the column can be read at a glance.
 const TAG_TONE: Record<string, string> = {
@@ -865,6 +916,7 @@ const TAG_TONE: Record<string, string> = {
   "Large order": "bg-status-pay-soft text-status-pay-ink",
   "Continue the tab": "bg-status-pay-soft text-status-pay-ink",
   "Wants to join": "bg-status-idle-soft text-status-idle-ink",
+  "Calling a waiter": "bg-status-late-soft text-status-late-ink",
 };
 
 // Nothing to answer (or nothing loaded yet): an icon, what it means and what will appear. On a wide screen it is a dashed
@@ -930,7 +982,6 @@ function Card({
   children: React.ReactNode;
 }) {
   const tone = waitTone(age, ends, now);
-  const ago = formatElapsed(now - new Date(age).getTime());
   return (
     <article
       onClick={() => onTap(id)}
@@ -969,7 +1020,7 @@ function Card({
           )}
         >
           <span className="sr-only">Waiting </span>
-          {ago}
+          <Elapsed since={age} />
         </span>
       </p>
       <div className={cn("flex flex-wrap items-center gap-x-2", row ? "gap-y-3" : "gap-y-4")}>{children}</div>
