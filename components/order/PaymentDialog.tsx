@@ -690,6 +690,7 @@ export default function PaymentDialog({
             >
               <Button
                 type="button"
+                size="touch"
                 variant={paymentMode === "pay_all" ? "default" : "outline"}
                 onClick={() => setPaymentMode("pay_all")}
               >
@@ -697,6 +698,7 @@ export default function PaymentDialog({
               </Button>
               <Button
                 type="button"
+                size="touch"
                 variant={paymentMode === "split_bill" ? "default" : "outline"}
                 onClick={() => setPaymentMode("split_bill")}
               >
@@ -1073,6 +1075,7 @@ export default function PaymentDialog({
 
         <div className="px-6 pb-6 flex gap-3">
           <Button
+            size="touch"
             variant="outline"
             className="flex-1"
             onClick={onClose}
@@ -1081,6 +1084,7 @@ export default function PaymentDialog({
             Cancel
           </Button>
           <Button
+            size="touch"
             className="flex-1"
             onClick={handleConfirm}
             disabled={isPending || !quote || !userId || !!unresolved || checking || billMismatch}

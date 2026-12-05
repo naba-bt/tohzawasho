@@ -33,6 +33,8 @@ interface AddOrderPanelProps {
   onOrderUpdated?: (tableId: string, orderId: string) => void;
   /** Owners can jump to the Menu page from the empty picker. */
   canEditMenu?: boolean;
+  /** May add a dish already preparing, ready or served (order:add-with-status). */
+  canSetStatus?: boolean;
 }
 
 function makeItemKey(menuItemId: string, sizeId: string): string {
@@ -41,6 +43,21 @@ function makeItemKey(menuItemId: string, sizeId: string): string {
 
 function makeLineId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+// Dishes the owner chose to add already preparing, ready or served: sent apart from the dishes still to be made.
+function buildStartedItems(
+  cartItems: CartItem[],
+): Array<{ menu_item_id: string; size_id: string; quantity: number; status: "preparing" | "ready" | "served" }> {
+  const grouped = new Map<string, { menu_item_id: string; size_id: string; quantity: number; status: "preparing" | "ready" | "served" }>();
+  for (const item of cartItems) {
+    if (item.quantity <= 0 || !item.startAs) continue;
+    const key = `${makeItemKey(item.menu_item_id, item.size_id)}|${item.startAs}`;
+    const existing = grouped.get(key);
+    if (existing) existing.quantity += item.quantity;
+    else grouped.set(key, { menu_item_id: item.menu_item_id, size_id: item.size_id, quantity: item.quantity, status: item.startAs });
+  }
+  return [...grouped.values()];
 }
 
 function buildRequestItems(
@@ -52,7 +69,7 @@ function buildRequestItems(
   >();
 
   for (const item of cartItems) {
-    if (item.quantity <= 0) continue;
+    if (item.quantity <= 0 || item.startAs) continue;
     const key = makeItemKey(item.menu_item_id, item.size_id);
     const existing = grouped.get(key);
     if (existing) {
@@ -121,6 +138,7 @@ export default function AddOrderPanel({
   onOrderSubmitting,
   onOrderFailed,
   canEditMenu = false,
+  canSetStatus = false,
 }: AddOrderPanelProps) {
   // A new order that was started and not sent (the page was reloaded, for instance by the "An update is ready"
   // banner) is given back. An edit always starts again from the order as the server has it.
@@ -167,7 +185,7 @@ export default function AddOrderPanel({
     ]),
   );
   const currentSignature = JSON.stringify([
-    cartItems.map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}`),
+    cartItems.map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}${i.startAs ? `:${i.startAs}` : ""}`),
     specialNote,
   ]);
   const hasUnsavedChanges = currentSignature !== initialSignature;
@@ -267,6 +285,7 @@ export default function AddOrderPanel({
       const editableLine = prev.find(
         (c) =>
           c.status === "pending" &&
+          !c.startAs &&
           makeItemKey(c.menu_item_id, c.size_id) === key,
       );
 
@@ -311,6 +330,10 @@ export default function AddOrderPanel({
     );
   };
 
+  const handleStartAs = (lineId: string, status: CartItem["startAs"]) => {
+    setCartItems((prev) => prev.map((c) => (c.line_id === lineId ? { ...c, startAs: status } : c)));
+  };
+
   const handleDelete = (lineId: string) => {
     setCartItems((prev) =>
       prev.filter((c) => !(c.line_id === lineId && c.status === "pending")),
@@ -325,6 +348,7 @@ export default function AddOrderPanel({
 
     startTransition(async () => {
       let items = buildRequestItems(cartItems);
+      const startedItems = canSetStatus ? buildStartedItems(cartItems) : [];
       let othersChanged = false;
 
       // An edit is put on top of the order as it is now, so dishes others added while it was open are kept.
@@ -349,8 +373,8 @@ export default function AddOrderPanel({
       const requestId = requestIdRef.current;
       const called = await attempt(() =>
         existingOrder
-          ? updateOrder(existingOrder.id, { items, special_note: specialNote })
-          : createOrder({ table_id: tableId, items, special_note: specialNote, client_request_id: requestId, ...(newBill ? { new_bill: true } : {}) }),
+          ? updateOrder(existingOrder.id, { items, special_note: specialNote, ...(startedItems.length ? { started_items: startedItems, client_request_id: requestId } : {}) })
+          : createOrder({ table_id: tableId, items: [...items, ...startedItems], special_note: specialNote, client_request_id: requestId, ...(newBill ? { new_bill: true } : {}) }),
       );
       if (!called.ok) {
         // The cart stays as it is (and saved). An old build is told by the update banner; otherwise the answer was
@@ -408,7 +432,10 @@ export default function AddOrderPanel({
       }
       const merged = mergeEdit(new Map(), countByDish(buildRequestItems(cartItems)), countByDish(order.items));
       const note = [...new Set([order.special_note, specialNote].map((n) => n?.trim()).filter(Boolean))].join(", ");
-      const saved = await attempt(() => updateOrder(order.id, { items: merged.items, special_note: note }));
+      const startedItems = canSetStatus ? buildStartedItems(cartItems) : [];
+      requestIdRef.current ??= crypto.randomUUID();
+      const requestId = requestIdRef.current;
+      const saved = await attempt(() => updateOrder(order.id, { items: merged.items, special_note: note, ...(startedItems.length ? { started_items: startedItems, client_request_id: requestId } : {}) }));
       if (!saved.ok) {
         if (!saved.stale) toast.error("We could not confirm that. Look at the table before you try again.");
         return;
@@ -451,7 +478,7 @@ export default function AddOrderPanel({
           type="button"
           variant="ghost"
           size="icon"
-          className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9"
+          className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9 coarse:size-11"
           onClick={handleBack}
           aria-label="Back to tables"
         >
@@ -463,7 +490,7 @@ export default function AddOrderPanel({
             {existingOrder
               ? notStarted > 0
                 ? `Add dishes, or change the ${notStarted} not started yet`
-                : "Add dishes · the rest is already with the kitchen"
+                : "Add dishes · the rest is already sent"
               : newBill
                 ? "New bill for the next group · tap a dish to add it"
                 : "New order · tap a dish to add it"}
@@ -515,14 +542,14 @@ export default function AddOrderPanel({
                 <div className="divide-y">
                   {editableItems.map((item) => (
                     <div key={item.line_id} data-line-id={item.line_id}>
-                      <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} />
+                      <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} onStartAs={canSetStatus ? handleStartAs : undefined} />
                     </div>
                   ))}
                 </div>
                 {existingOrder && lockedItems.length > 0 && (
                   <>
                     {/* Started dishes cannot change: they show where the kitchen is with them instead of buttons. */}
-                    <p className="mb-1 mt-3 text-xs font-medium text-muted-foreground">Already with the kitchen</p>
+                    <p className="mb-1 mt-3 text-xs font-medium text-muted-foreground">Already sent</p>
                     <div className="divide-y">
                       {lockedItems.map((item) => (
                         <div key={item.line_id} data-line-id={item.line_id}>
@@ -546,7 +573,7 @@ export default function AddOrderPanel({
               {noteOpen ? (
                 <>
                   <label htmlFor="order-special-note" className="mb-1.5 block text-sm font-medium">
-                    Note for the kitchen
+                    Note for the kitchen or bar
                   </label>
                   <textarea
                     id="order-special-note"
@@ -562,7 +589,7 @@ export default function AddOrderPanel({
                 <button
                   type="button"
                   onClick={() => setNoteOpen(true)}
-                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9 coarse:min-h-11"
                 >
                   <Plus className="size-4" aria-hidden />
                   Add a note
@@ -599,7 +626,7 @@ export default function AddOrderPanel({
         description={
           existingOrder
             ? "Your changes to this order will not be saved. The order stays as it was."
-            : "They have not been sent to the kitchen yet."
+            : "They have not been sent yet."
         }
         confirmLabel="Discard"
         cancelLabel="Keep editing"

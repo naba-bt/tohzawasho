@@ -77,6 +77,7 @@ export default function OrderClient({
   // waiter only what the owner has granted. The server checks every action again.
   const canAnswerRequests = useCan("session:answer");
   const canEditMenu = useCan("menu:edit");
+  const canSetStatus = useCan("order:add-with-status");
 
   // For waiter/kitchen the profile already carries employer_business_id, so we
   // can start the realtime subscription before the first table fetch resolves.
@@ -683,7 +684,6 @@ export default function OrderClient({
     <Button
       type="button"
       variant="outline"
-      size="header"
       onClick={() => setView(view === "tables" ? "requests" : "tables")}
       aria-pressed={view === "requests"}
       className="aria-pressed:border-transparent aria-pressed:bg-primary-strong aria-pressed:text-white aria-pressed:hover:bg-copper-800 aria-pressed:hover:text-white"
@@ -698,13 +698,14 @@ export default function OrderClient({
       {refresh.warning && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>{refresh.warning}</span>
-          <button type="button" onClick={fetchData} className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9">
+          <button type="button" onClick={fetchData} className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9 coarse:min-h-11">
             Try again
           </button>
         </div>
       )}
       {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
-      {!activePanel && <CallsStrip />}
+      {/* With the Requests column on screen the calls are in it; otherwise (a waiter, guest ordering off, the Guest ordering view) they are here. */}
+      {!activePanel && !(canAnswerRequests && requests.visible && view === "tables") && <CallsStrip />}
       {/* While an order is open its panel has the page's heading (the table, or New takeaway), so there is one. */}
       {!activePanel && (
       <PageHeader
@@ -721,7 +722,7 @@ export default function OrderClient({
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
               {canAnswerRequests && requests.reachable && guestOrderingButton}
               {canTakeaway && view === "tables" && (
-                <Button type="button" size="header" onClick={() => setActivePanel({ mode: "takeaway" })}>
+                <Button type="button" onClick={() => setActivePanel({ mode: "takeaway" })}>
                   <ShoppingBag className="mr-1.5 size-4" aria-hidden="true" />
                   New takeaway
                 </Button>
@@ -730,12 +731,6 @@ export default function OrderClient({
           ) : undefined
         }
       />
-      )}
-
-      {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
-        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          No orders yet. Orders appear here as tables order.
-        </p>
       )}
 
       {/* From 1280px a request that needs an answer stays in a column beside the tables, where it cannot be missed.
@@ -792,6 +787,7 @@ export default function OrderClient({
               existingOrder={activePanel.existingOrder}
               newBill={activePanel.newBill}
               canEditMenu={canEditMenu}
+              canSetStatus={canSetStatus}
               onBack={() => setActivePanel(null)}
               onOrderPlaced={handleOrderPlaced}
               onOrderSubmitting={handleOrderSubmitting}
@@ -827,6 +823,12 @@ export default function OrderClient({
               {canTakeaway && filter === "takeaway" && (
                 <TakeawaySection actions={takeaways} canAdd onNew={() => setActivePanel({ mode: "takeaway" })}
                       onChange={(t) => setActivePanel({ mode: "takeaway", existing: t })} />
+              )}
+              {/* With nothing ordered, the note sits here, under the tabs and beside the Requests column, not above the page. */}
+              {tables.length > 0 && filter === "all" && !tables.some((t) => t.active_order) && (
+                <p className="mb-4 text-sm text-muted-foreground">
+                  No orders yet. Orders appear here as tables order.
+                </p>
               )}
               {tables.length > 0 && filter !== "takeaway" && shownTables.length === 0 && (
                 <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">

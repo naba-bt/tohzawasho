@@ -1,3 +1,4 @@
+import { CheckCheck } from "lucide-react";
 import type { OrderItemDetail } from "@/lib/types/order";
 import { statusPills } from "@/lib/utils/table-status";
 import { cn } from "@/lib/utils";
@@ -22,13 +23,16 @@ export default function TableStatusPills({
   className,
   since,
   plain = false,
+  only,
 }: {
   items: OrderItemDetail[];
   className?: string;
   since?: string | null;
   plain?: boolean;
+  /** Show only these states (the Preparing group shows not started and preparing, nothing else). */
+  only?: ReadonlyArray<string>;
 }) {
-  const pills = statusPills(items);
+  const pills = statusPills(items).filter((p) => !only || only.includes(p.key));
   const clock = billClock(since);
   if (pills.length === 0) return null;
   if (plain) {
@@ -45,18 +49,26 @@ export default function TableStatusPills({
   }
   return (
     <span className={cn("flex flex-wrap gap-1.5", className)}>
-      {pills.map((p) => (
-        <span
-          key={p.key}
-          className={cn(
-            "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold",
-            TONE[p.tone].pill,
-          )}
-        >
-          <span className={cn("h-2 w-2 rounded-full", TONE[p.tone].dot)} />
-          {p.text}
-        </span>
-      ))}
+      {pills.map((p) =>
+        // Served is done, not something to act on: quiet text with a tick, not a chip beside the ones that need doing.
+        p.key === "served" ? (
+          <span key={p.key} className="inline-flex items-center gap-1 whitespace-nowrap px-1 py-0.5 text-xs text-muted-foreground">
+            <CheckCheck className="h-3.5 w-3.5" aria-hidden />
+            {p.text}
+          </span>
+        ) : (
+          <span
+            key={p.key}
+            className={cn(
+              "inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold",
+              TONE[p.tone].pill,
+            )}
+          >
+            <span className={cn("h-2 w-2 rounded-full", TONE[p.tone].dot)} />
+            {p.text}
+          </span>
+        ),
+      )}
       {clock && <span className="ml-auto self-center text-xs text-muted-foreground">since {clock}</span>}
     </span>
   );

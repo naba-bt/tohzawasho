@@ -37,6 +37,8 @@ export interface Order {
   updated_at: string;
   /** When this bill's first dish was placed (plan next-party 3.1: the "since" time every staff screen shows beside the table). Null until it has a dish. Added on reads and on live updates; not a column. */
   since?: string | null;
+  /** The name of the guest who started this bill from their phone (the table's host). Null for a bill a waiter took. Added on reads; not a column. */
+  host_name?: string | null;
 }
 
 // Table with its active (pending) order if any
@@ -55,6 +57,11 @@ export interface TableWithOrder {
 }
 
 // DTOs for API requests
+// The status a dish is saved with when staff add it. A dish that was already served (a wrong plate eaten at another
+// table) is added as "served" instead of being added and then moved by hand. Only the owner may choose; the default,
+// "pending" (not started), is what every other line has always been.
+export type StartStatus = "pending" | "preparing" | "ready" | "served";
+
 export interface CreateOrderDTO {
   table_id: string;
   items: Array<{
@@ -62,6 +69,7 @@ export interface CreateOrderDTO {
     size_id: string;
     quantity: number;
     note?: string; // optional per-line note, at most 200 characters
+    status?: StartStatus; // owner only; absent = not started
   }>;
   special_note?: string;
   // A bill for a group of its own at a table that already has one (plan next-party 3.4, D30: "A new group: new bill").
@@ -79,6 +87,16 @@ export interface UpdateOrderDTO {
     menu_item_id: string;
     size_id: string;
     quantity: number;
+  }>;
+  // Dishes added with a status other than not started (owner only). They are separate from `items`, which says how
+  // many of each dish are still to be made: these are saved as they are and are never part of that count.
+  // The panel's request key: a retry of the same press does not add the started dishes twice.
+  client_request_id?: string;
+  started_items?: Array<{
+    menu_item_id: string;
+    size_id: string;
+    quantity: number;
+    status: Exclude<StartStatus, "pending">;
   }>;
   special_note?: string;
 }

@@ -716,7 +716,7 @@ export default function MenuSetupClient({
             actions={
               <>
                 {/* The page's main "make something" action sits with the other page actions, at every width. */}
-                <Button variant="outline" size="header" onClick={handleAddManualCategory}>
+                <Button variant="outline" onClick={handleAddManualCategory}>
                   <Plus className="h-4 w-4" aria-hidden="true" />
                   Add category
                 </Button>
@@ -732,7 +732,7 @@ export default function MenuSetupClient({
                 <MenuPreviewButton version={previewVersion} />
                 {/* Only show template button if menu is NOT already setup */}
                 {!isMenuAlreadySetup && (
-                  <Button onClick={startQuickSetup} variant="outline" size="header">
+                  <Button onClick={startQuickSetup} variant="outline">
                     <Plus className="h-4 w-4" />
                     Quick setup
                   </Button>
@@ -801,7 +801,7 @@ export default function MenuSetupClient({
                     }}
                     placeholder="Search dishes and categories"
                     aria-label="Search dishes and categories"
-                    className="h-11 rounded-lg bg-background pl-10 pr-11 text-base shadow-sm md:h-9 md:text-sm [&::-webkit-search-cancel-button]:appearance-none"
+                    className="h-11 rounded-lg bg-background pl-10 pr-11 text-base shadow-sm md:h-9 coarse:h-11 md:text-sm [&::-webkit-search-cancel-button]:appearance-none"
                   />
                   {categorySearch && (
                     <button

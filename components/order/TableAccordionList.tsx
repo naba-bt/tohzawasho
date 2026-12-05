@@ -18,7 +18,7 @@ import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { statusCounts } from "@/lib/utils/table-status";
 import { billsOf, tableCards } from "@/lib/utils/table-bills";
-import { waited } from "@/lib/utils/waited";
+import { Elapsed } from "@/components/ui/elapsed";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
@@ -195,7 +195,7 @@ export default function TableAccordionList({
                           : "text-muted-foreground",
                     )}
                   >
-                    {minutes < 1 ? "ready just now" : `ready ${waited(since, now)}`}
+                    {minutes < 1 ? "ready just now" : <>ready <Elapsed since={since} /></>}
                   </span>
                 )}
                 <span className="ml-auto flex items-center gap-2">
@@ -238,7 +238,7 @@ export default function TableAccordionList({
                       <Button
                         type="button"
                         variant="outline"
-                        className="h-11 md:h-9"
+                        className="h-11 md:h-9 coarse:h-11"
                         disabled={availableTargetTables.length === 0}
                         onClick={() => askSwitch(bill!, table, availableTargetTables)}
                       >

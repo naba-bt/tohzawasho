@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { CheckCheck, Circle, Clock, Loader2 } from "lucide-react";
 import SectionHeading from "./SectionHeading";
 import { Button } from "@/components/ui/shadcn-button";
 import { TableWithOrder } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 import { serveReadyDishes, type ShownLine } from "./serveReady";
 import { waited } from "@/lib/utils/waited";
+import { Elapsed } from "@/components/ui/elapsed";
 import { dishName } from "@/lib/utils/station-queue";
 import { billTitle, billsOf } from "@/lib/utils/table-bills";
 
@@ -33,7 +34,8 @@ const TONE = {
 
 const NONE: ReadonlySet<string> = new Set();
 
-// The dishes waiting to be carried out, by table, the longest wait first. It is read straight from the tables, so
+// The dishes waiting to be carried out, by table: the tables whose whole order is ready first, each part the longest
+// wait first. It is read straight from the tables, so
 // it is always true: a dish leaves the list the moment it is served, with nothing to dismiss. Each card names the
 // dishes and has its own Serve button, so a waiter can clear the list without opening a single table.
 export default function ReadyToServe({
@@ -78,7 +80,12 @@ export default function ReadyToServe({
       shownLines?: ShownLine[];
       count: number;
       since: number;
-      cooking: number;
+      // What is still to come on the same bill, by status, so the row says it plainly: not started, being made.
+      notStarted: number;
+      preparing: number;
+      // Dishes already carried out, and every dish on the bill: "Served 3 of 10".
+      served: number;
+      total: number;
     }> = [];
     for (const table of tables) {
       const bills = billsOf(table);
@@ -98,14 +105,18 @@ export default function ReadyToServe({
         // A Small and a Large Momo are different dishes to carry out, so the size is shown unless it is "Regular".
         lines: ready.map((i, idx) => ({ key: i.line_id ?? `${i.menu_item_id}-${idx}`, qty: i.quantity, name: dishName(i) })),
         shownLines: shownLines.length === ready.length ? shownLines : undefined,
-        cooking: order.items
-          .filter((i) => i.status === "pending" || i.status === "preparing")
-          .reduce((n, i) => n + i.quantity, 0),
+        notStarted: order.items.filter((i) => i.status === "pending").reduce((n, i) => n + i.quantity, 0),
+        preparing: order.items.filter((i) => i.status === "preparing").reduce((n, i) => n + i.quantity, 0),
+        served: order.items.filter((i) => i.status === "served").reduce((n, i) => n + i.quantity, 0),
+        total: order.items.reduce((n, i) => n + i.quantity, 0),
         since: Number.isFinite(since) ? since : Date.now(),
       });
       }
     }
-    return list.sort((a, b) => a.since - b.since);
+    // A table whose whole order is ready ("Serve all") goes first: one trip finishes it. Within that, and among the
+    // rest, the dish that has waited longest leads.
+    const allReady = (r: (typeof list)[number]) => r.notStarted === 0 && r.preparing === 0;
+    return list.sort((a, b) => Number(allReady(b)) - Number(allReady(a)) || a.since - b.since);
   }, [tables, served]);
 
   if (rows.length === 0) return null;
@@ -134,7 +145,10 @@ export default function ReadyToServe({
       {/* One row per table, longest wait first: the eye goes straight down, and Serve is in the same place on every row.
           The rows sit on one white card, like everything else on the warm page. */}
       <ul className="overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm">
-        {shown.map(({ orderId, name, lines, shownLines, count, since, cooking }) => {
+        {shown.map(({ orderId, name, lines, shownLines, count, since, notStarted, preparing, served, total }) => {
+          const servedText = served > 0 ? `Served ${served} of ${total}` : null;
+          const stillToCome = [notStarted > 0 ? `${notStarted} not started` : null, preparing > 0 ? `${preparing} preparing` : null].filter(Boolean).join(" · ");
+          const progress = [servedText, stillToCome].filter(Boolean).join(" · ");
           const minutes = Math.max(0, Math.floor((now - since) / 60000));
           const tone = minutes >= LATE_MIN ? TONE.late : minutes >= WARN_MIN ? TONE.warn : TONE.fresh;
           const isServing = serving.has(orderId);
@@ -142,7 +156,7 @@ export default function ReadyToServe({
           const openLabel =
             `${name}, ${minutes < 1 ? "ready just now" : `waited ${waited(since, now)}`}: ` +
             lines.map((line) => `${line.qty} × ${line.name}`).join(", ") +
-            (cooking > 0 ? `; ${cooking} more cooking` : "") +
+            (progress ? `; ${progress}` : "") +
             ". Open table";
           return (
             <li
@@ -151,7 +165,7 @@ export default function ReadyToServe({
               className={cn(
                 // The coloured edge says how long it has waited (grey, amber, red); the row lights up under the pointer so
                 // the eye can follow it from the table to its Serve button.
-                "flex items-center gap-3 border-b border-l-[3px] border-b-border/60 px-3 py-2.5 transition-colors last:border-b-0 hover:bg-muted/50 sm:gap-4",
+                "flex items-center gap-3 border-b border-l-[3px] border-b-border/60 px-3 py-3.5 transition-colors last:border-b-0 hover:bg-muted/50 sm:gap-4",
                 tone.edge,
               )}
             >
@@ -163,7 +177,7 @@ export default function ReadyToServe({
                 // The wait in the label (and in the row's colour and time below) is read from the clock, which the server
                 // and the browser read a moment apart: the minute can differ by one.
                 suppressHydrationWarning
-                className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-start sm:gap-5"
+                className="flex min-w-0 flex-1 flex-col gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-5"
               >
                 {/* The table and how long it has waited, together: that is what the waiter needs to place the row. On a phone
                     they share one line, so the dishes below get the row's whole width. */}
@@ -173,39 +187,51 @@ export default function ReadyToServe({
                     suppressHydrationWarning
                     className={cn("shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums sm:mt-0.5 sm:block", tone.text)}
                   >
-                    {waited(since, now)}
+                    <Elapsed since={since} />
                   </span>
                 </span>
-                {/* Running text, not one line per dish: a few dishes stay on one line, and a big order wraps instead of
-                    making every row a tall ticket. From sm up a dish never breaks across two lines; a phone is too narrow
-                    for a long name to stay whole. */}
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium leading-snug text-foreground">
-                    {(lines.length > ALL_UP_TO ? lines.slice(0, CUT_TO) : lines).map((line, i) => (
-                      <span key={line.key}>
-                        {i > 0 && <span className="font-normal text-muted-foreground"> · </span>}
-                        <span className="sm:whitespace-nowrap">
-                          <span className="font-semibold tabular-nums">{line.qty} ×</span> {line.name}
-                        </span>
-                      </span>
-                    ))}
-                    {lines.length > ALL_UP_TO && (
-                      <span className="font-normal text-muted-foreground sm:whitespace-nowrap">
-                        {" "}
-                        · +{lines.length - CUT_TO} more, tap to see all
-                      </span>
-                    )}
-                  </span>
-                  {cooking > 0 && <span className="mt-0.5 block text-xs text-muted-foreground">{cooking} more cooking</span>}
+                {/* The dishes, each with its count set in copper so a quantity is not lost in the text. A few stay on one
+                    line and a big order wraps; from sm up a dish never breaks across two lines. */}
+                <span className="min-w-0 flex-1 text-sm leading-relaxed text-foreground">
+                  {(lines.length > ALL_UP_TO ? lines.slice(0, CUT_TO) : lines).map((line) => (
+                    <span key={line.key} className="mr-3 inline-block sm:whitespace-nowrap">
+                      <span className="mr-1 font-semibold tabular-nums text-primary-ink">{line.qty}×</span>
+                      {line.name}
+                    </span>
+                  ))}
+                  {lines.length > ALL_UP_TO && (
+                    <span className="text-muted-foreground sm:whitespace-nowrap">+{lines.length - CUT_TO} more, tap to see all</span>
+                  )}
+                </span>
+                {/* Where the rest of the table is, in a column of its own so the rows line up. */}
+                <span className="flex flex-wrap content-start gap-1 text-xs font-medium sm:w-44 sm:shrink-0 sm:justify-end">
+                  {served > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-status-idle-soft px-2 py-0.5 text-status-idle-ink">
+                      <CheckCheck className="h-3 w-3" aria-hidden />
+                      Served {served} of {total}
+                    </span>
+                  )}
+                  {notStarted > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-status-idle-soft px-2 py-0.5 text-status-idle-ink">
+                      <Circle className="h-3 w-3" aria-hidden />
+                      {notStarted} not started
+                    </span>
+                  )}
+                  {preparing > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-copper-100 px-2 py-0.5 text-copper-900">
+                      <Clock className="h-3 w-3" aria-hidden />
+                      {preparing} preparing
+                    </span>
+                  )}
                 </span>
               </button>
               <Button
-                className="min-w-[6.5rem] shrink-0"
+                className="w-[9.5rem] shrink-0 whitespace-nowrap"
                 disabled={isServing}
                 onClick={() => serve(orderId, shownLines)}
-                aria-label={`Serve ${count} ${count === 1 ? "dish" : "dishes"} for ${name}`}
+                aria-label={`Serve ${stillToCome ? "the" : "all"} ${count} ready ${count === 1 ? "dish" : "dishes"} for ${name}`}
               >
-                {isServing ? <Loader2 className="h-4 w-4 animate-spin" /> : `Serve ${count}`}
+                {isServing ? <Loader2 className="h-4 w-4 animate-spin" /> : stillToCome ? `Serve ${count} ready` : "Serve all"}
               </Button>
             </li>
           );

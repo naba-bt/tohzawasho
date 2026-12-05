@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Minus, Plus, Trash2, Check, CheckCheck, Circle, Clock } from "lucide-react";
+import { Minus, Plus, Trash2, Check, CheckCheck, ChevronDown, Circle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { ItemStatus } from "@/lib/types/order";
 import {
@@ -23,6 +23,8 @@ export interface CartItem {
   unit_price: number;
   quantity: number;
   status: ItemStatus;
+  /** Owner only: a new dish saved already preparing, ready or served (a wrong plate eaten at another table). */
+  startAs?: "preparing" | "ready" | "served";
 }
 
 interface OrderItemRowProps {
@@ -31,6 +33,8 @@ interface OrderItemRowProps {
   item: CartItem;
   onQuantityChange: (lineId: string, delta: number) => void;
   onDelete: (lineId: string) => void;
+  /** Given only to the owner: lets a new dish be saved with a status other than not started. */
+  onStartAs?: (lineId: string, status: CartItem["startAs"]) => void;
 }
 
 function getStatusLabel(status: ItemStatus): string {
@@ -59,7 +63,7 @@ function getStatusClasses(status: ItemStatus): string {
 
 // One dish in the order: its name and size, the line's price, and either the − and + buttons (not started yet, so it can
 // still change) or where the kitchen is with it (it can no longer change, so there is nothing to press).
-export default function OrderItemRow({ item, onQuantityChange, onDelete }: OrderItemRowProps) {
+export default function OrderItemRow({ item, onQuantityChange, onDelete, onStartAs }: OrderItemRowProps) {
   const [showConfirm, setShowConfirm] = useState(false);
   const isPendingItem = item.status === "pending";
   const size = item.size_name !== "Regular" ? item.size_name : null;
@@ -109,6 +113,31 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
             {size && <>{size} · </>}
             <span className="tabular-nums">{formatNu(item.unit_price * item.quantity)}</span>
           </p>
+          {onStartAs && isPendingItem && item.line_id.startsWith("new-") && (
+            // The status the dish is added with, as a pill like the ones on dishes already sent; tap it to change.
+            <span
+              className={cn(
+                "relative mt-1.5 inline-flex items-center rounded-full text-xs font-semibold focus-within:ring-2 focus-within:ring-ring",
+                getStatusClasses(item.startAs ?? "pending"),
+              )}
+            >
+              <span className="pointer-events-none absolute left-2">
+                <StatusIcon status={item.startAs ?? "pending"} />
+              </span>
+              <select
+                aria-label={`Status of ${item.item_name}`}
+                value={item.startAs ?? "pending"}
+                onChange={(e) => onStartAs(item.line_id, e.target.value === "pending" ? undefined : (e.target.value as CartItem["startAs"]))}
+                className="h-7 cursor-pointer appearance-none rounded-full bg-transparent pl-6 pr-6 focus:outline-none coarse:h-9"
+              >
+                <option value="pending">Not started</option>
+                <option value="preparing">Preparing</option>
+                <option value="ready">Ready</option>
+                <option value="served">Served</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 opacity-70" aria-hidden />
+            </span>
+          )}
         </div>
 
         {isPendingItem ? (
@@ -116,7 +145,7 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
             <Button
               variant="outline"
               size="icon"
-              className="size-11 md:size-8"
+              className="size-11 md:size-8 coarse:size-11"
               onClick={() => onQuantityChange(item.line_id, -1)}
               disabled={item.quantity <= 1}
               aria-label={`Decrease quantity of ${item.item_name}`}
@@ -129,7 +158,7 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
             <Button
               variant="outline"
               size="icon"
-              className="size-11 md:size-8"
+              className="size-11 md:size-8 coarse:size-11"
               onClick={() => onQuantityChange(item.line_id, 1)}
               aria-label={`Increase quantity of ${item.item_name}`}
             >
@@ -139,7 +168,7 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
             <Button
               variant="ghost"
               size="icon"
-              className="ml-0.5 size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-8"
+              className="ml-0.5 size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-8 coarse:size-11"
               onClick={() => setShowConfirm(true)}
               aria-label={`Remove ${item.item_name}`}
             >

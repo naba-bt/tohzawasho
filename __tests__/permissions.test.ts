@@ -11,6 +11,7 @@ vi.mock("@/lib/auth/business", () => ({
 import {
   can,
   canManageRole,
+  isDelegable,
   creatableRolesFor,
   PERMISSION_ROLES,
   permissionsOf,
@@ -49,10 +50,16 @@ describe("permission map", () => {
     }
   });
 
+  it("never lets anyone be granted adding a dish with a status (it skips the kitchen and changes the bill)", () => {
+    for (const role of ROLES) expect(isDelegable(role, "order:add-with-status"), role).toBe(false);
+    expect(can("waiter", "order:add-with-status")).toBe(false);
+    expect(can("restaurant-owner", "order:add-with-status")).toBe(true);
+  });
+
   it("matches what the existing guards allow today (owner and staff roles)", () => {
     const staff = (p: Permission) => [...roleSet(p)].filter((r) => ["restaurant-owner", "waiter", "kitchen", "bar"].includes(r)).sort();
     // OWNER_ONLY
-    for (const p of ["menu:edit", "table:manage", "qr-card:edit", "settings:manage", "session:answer", "session:write-off", "payment:correct", "payment:combine", "payment:discount", "payment:record", "payment:history"] as Permission[]) {
+    for (const p of ["menu:edit", "table:manage", "qr-card:edit", "settings:manage", "session:answer", "session:write-off", "payment:correct", "payment:combine", "payment:discount", "payment:record", "payment:history", "order:add-with-status"] as Permission[]) {
       expect(staff(p), p).toEqual(["restaurant-owner"]);
     }
     // OWNER_OR_WAITER

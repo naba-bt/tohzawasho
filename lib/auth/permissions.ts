@@ -88,6 +88,7 @@ export const PERMISSION_ROLES = {
   "order:create": FRONT_OF_HOUSE,
   "order:edit": FRONT_OF_HOUSE, // edit an order, move it to another table
   "order:serve": FRONT_OF_HOUSE, // mark a table served, and undo it
+  "order:add-with-status": OWNER_ADMIN, // add a dish already preparing, ready or served (a wrong plate eaten at another table): it skips the kitchen and changes the bill. Never delegable
   "order:item-status": ALL_BUSINESS, // which statuses each role may set is decided by the order service
   "station:view": STATION_STAFF, // kitchen and bar screens
   "station:advance": STATION_STAFF,

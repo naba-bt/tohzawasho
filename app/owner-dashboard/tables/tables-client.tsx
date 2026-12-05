@@ -177,14 +177,14 @@ export default function TablesClient({
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="Search tables"
                     aria-label="Search tables"
-                    className="h-11 pl-9 pr-9 md:h-9"
+                    className="h-11 pl-9 pr-9 md:h-9 coarse:h-11"
                   />
                   {query && (
                     <button
                       type="button"
                       onClick={() => setQuery("")}
                       aria-label="Clear search"
-                      className="absolute right-0 top-1/2 flex h-11 w-11 md:h-9 md:w-9 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
+                      className="absolute right-0 top-1/2 flex h-11 w-11 md:h-9 md:w-9 coarse:h-11 coarse:w-11 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:text-foreground"
                     >
                       <X className="h-3.5 w-3.5" />
                     </button>
@@ -195,7 +195,7 @@ export default function TablesClient({
                   modal, so the dialog it opens can take the focus. */}
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="header">
+                  <Button variant="outline">
                     <QrCode className="h-4 w-4" />
                     QR cards
                     <ChevronDown className="h-4 w-4 text-muted-foreground" />
@@ -240,7 +240,7 @@ export default function TablesClient({
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>
-              <Button variant="default" size="header" onClick={handleAddTable}>
+              <Button variant="default" onClick={handleAddTable}>
                 <Plus className="h-4 w-4" />
                 Add table
               </Button>
