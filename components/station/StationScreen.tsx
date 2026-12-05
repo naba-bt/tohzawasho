@@ -212,7 +212,7 @@ export default function StationScreen({
     }
     setError(
       result.skipped > 0
-        ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved just now (already moved, or just sent). Tap again for them.`
+        ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved just now (already moved on). Tap again for them.`
         : null,
     );
     showUndo({ moves: result.moves, undoOf: to, label: `${label} ${to === "preparing" ? "started" : "ready"}` });

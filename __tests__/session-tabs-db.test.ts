@@ -142,8 +142,6 @@ suite("tabs, write-off and session cleanup (real database)", () => {
   };
   // A dish's state changed the way the app does it (the order's JSON copy follows); raw SQL would be put back by the re-sync.
   const setDish = async (orderId: string, status: string, menuItemId = MOMO, sizeId = MOMO_R) => {
-    // a customer's send cannot be started until its undo window has passed
-    await db.query(`UPDATE public.order_submissions SET decided_at = decided_at - interval '1 minute'`);
     const r = await orders.setLineStatus({ businessId: BIZ_A, orderId, role: "restaurant-owner", menuItemId, sizeId, status });
     if (!r.ok) throw new Error(r.error);
   };

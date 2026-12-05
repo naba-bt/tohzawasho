@@ -1114,14 +1114,6 @@ export async function setLineStatus(input: {
       const refused = checkStatusChange(input.role, line.status, input.status);
       if (refused) return { ok: false as const, error: refused };
 
-      if (input.status === "preparing" && line.status === "pending") {
-        const fresh = await client.query(
-          `SELECT 1 FROM public.order_items i WHERE i.business_id = $1 AND i.id = $2 AND ${inUndoWindow("i")}`,
-          [input.businessId, line.id],
-        );
-        if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
-      }
-
       // A line the owner moves to Preparing by hand is a press of its own (its own preparation-group id).
       await client.query(
         `UPDATE public.order_items
@@ -1344,19 +1336,10 @@ export async function readStationCancellations(businessId: string, station: Stat
   return [...byOrder.values()];
 }
 
-// A customer's send has an undo time after it was sent (plan 9.2, S48): its lines are "just sent" and
-// cannot be started until it has passed, so an order the customer takes back is never cooked by mistake.
-// The window starts when the send became an order line (decided_at: at once for a later round, at Accept
-// for the first order) and is business_settings.undo_seconds long. Staff orders have no such window.
-// `line` is the alias of the order_items row being tested.
-export const inUndoWindow = (line: string) => `EXISTS (
-  SELECT 1 FROM public.order_submissions sub
-  LEFT JOIN public.business_settings bs ON bs.business_id = sub.business_id
-  WHERE sub.id = ${line}.submission_id AND sub.business_id = ${line}.business_id AND sub.source = 'customer'
-    AND sub.decided_at IS NOT NULL
-    AND sub.decided_at + make_interval(secs => coalesce(bs.undo_seconds, 10)) > now())`;
-
-const JUST_SENT = "Just sent. Start is available in a few seconds, while the customer can still take it back.";
+// A customer's send has an undo time after it was sent (plan 9.2, S48), but Start does not wait for it: the moment the
+// kitchen starts a line the dish is being made, so the customer's undo of that send ends (undoRound answers
+// `too_late`, and the guest's screen drops the Undo button). Waiting for the window made a bulk Start skip the
+// tables that had just sent, and the second press then formed a group of its own.
 
 // A station's button (plan 9.2): Start moves pending lines of this station forward to preparing, Ready
 // preparing lines to ready. Since 2026-11-21 a press names the lines it moves (one dish of a table, or a bulk
@@ -1394,8 +1377,6 @@ export async function advanceStationTicket(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
-      // Start leaves out a line that is still inside its customer's undo time; older lines of the same
-      // ticket move on, and the fresh ones are started by the next tap.
       // `at` is the exact time this press stamped on its lines (as text, to the microsecond): the Undo of this press
       // must name it, so it can never undo a later press of the same dish.
       const { rows } = await client.query<{ id: string; at: string }>(
@@ -1406,20 +1387,10 @@ export async function advanceStationTicket(input: {
                 ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
             AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
-            AND ($4 <> 'preparing' OR NOT ${inUndoWindow("i")})
           RETURNING i.id, (CASE WHEN $4 = 'preparing' THEN i.preparing_started_at ELSE i.ready_at END)::text AS at`,
         [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null, input.preparationGroupId ?? randomUUID()],
       );
       if (rows.length === 0) {
-        if (input.to === "preparing") {
-          const fresh = await client.query(
-            `SELECT 1 FROM public.order_items i
-              WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = 'pending'
-                AND ($4::uuid[] IS NULL OR i.id = ANY($4::uuid[])) AND ${inUndoWindow("i")} LIMIT 1`,
-            [input.businessId, input.orderId, input.station, input.lineIds ?? null],
-          );
-          if (fresh.rows.length > 0) return { ok: false as const, code: "conflict" as const, error: JUST_SENT };
-        }
         return { ok: false as const, code: "conflict" as const, error: "Already done" };
       }
       return {
