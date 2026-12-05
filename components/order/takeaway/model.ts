@@ -119,9 +119,6 @@ export function takeawayStage(t: Pick<Takeaway, "items">): TakeawayStage {
 
 export const minutesSince = (iso: string) => Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
 
-const NEXT: Record<ItemStatus, ItemStatus | null> = { pending: "preparing", preparing: "ready", ready: "served", served: null };
-export const nextStatus = (s: ItemStatus): ItemStatus | null => NEXT[s];
-
 let counter = 0;
 export const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${++counter}`;
 
@@ -221,10 +218,8 @@ export function useTakeaways(enabled = true) {
     [],
   );
 
-  const toggleWaive = useCallback((id: string) => update(id, (t) => ({ ...t, packagingWaived: !t.packagingWaived })), [update]);
-
   // A changed takeaway (its dishes, packaging or who it is for) in place of the old one.
   const replace = useCallback((changed: Takeaway) => update(changed.id, () => changed), [update]);
 
-  return { takeaways, add, replace, setItemStatus, handOver, pay, unpay, toggleWaive };
+  return { takeaways, add, replace, setItemStatus, handOver, pay, unpay };
 }

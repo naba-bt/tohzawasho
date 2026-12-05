@@ -30,7 +30,8 @@ const PILL: Record<ItemStatus, string> = {
   pending: "bg-status-idle-soft text-status-idle-ink",
   preparing: "bg-copper-100 text-copper-900",
   ready: "bg-status-ready-soft text-status-ready-ink",
-  served: "bg-status-idle-soft text-status-idle-ink",
+  // Handed over is done: an outlined pill on white, so it does not read as the grey of a dish not started yet.
+  served: "bg-background text-muted-foreground ring-1 ring-inset ring-border",
 };
 const PILL_ICON: Record<ItemStatus, typeof Circle> = { pending: Circle, preparing: Clock, ready: Check, served: CheckCheck };
 
