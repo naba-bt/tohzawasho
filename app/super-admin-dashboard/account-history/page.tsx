@@ -5,6 +5,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getPlatformAccountHistory } from "@/lib/actions/audit/actions";
 import { describeEntry, roleName, when } from "@/components/employee/AccountHistory";
+import { homeAfterRefusal } from "@/lib/auth/refusal";
 import { PLATFORM_HOME } from "@/lib/auth/routing";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
 
@@ -17,7 +18,7 @@ export default async function AccountHistoryPage({ searchParams }: { searchParam
   const params = await searchParams;
   const requestedPage = Number.parseInt(first(params.page) ?? "1", 10);
   const result = await getPlatformAccountHistory({ page: Number.isFinite(requestedPage) ? requestedPage : 1, scope: first(params.scope) }).catch(() => null);
-  if (!result?.success) redirect(PLATFORM_HOME);
+  if (!result?.success) redirect(homeAfterRefusal(PLATFORM_HOME, result?.error));
   const { entries, page, hasMore, scope, restaurants } = result.audit;
   const link = (nextPage: number) => `?${new URLSearchParams({ ...(scope !== "all" ? { scope } : {}), page: String(nextPage) })}`;
 

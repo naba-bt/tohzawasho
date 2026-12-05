@@ -23,6 +23,13 @@ export const PLATFORM_HOME = "/super-admin-dashboard/dashboard";
 export const RESTAURANT_HOME = "/owner-dashboard";
 export const STAFF_HOME = "/owner-dashboard/order";
 
+/**
+ * The notice a person is sent back with when they opened a page they may not use. Without it they were moved to
+ * another page and told nothing. The dashboards show it once and drop it from the address (components/errors/NoAccessNotice.tsx).
+ */
+export const NO_ACCESS_NOTICE = "no_access";
+export const withNoAccessNotice = (path: string): string => `${path}${path.includes("?") ? "&" : "?"}notice=${NO_ACCESS_NOTICE}`;
+
 /** Where a role goes when it opens an area that is not its own. */
 export function homeFor(role: string | null | undefined): string | null {
   if (isPlatformRole(role)) return PLATFORM_HOME;

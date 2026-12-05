@@ -10,7 +10,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: "*",
         allow: ["/", "/about", "/restaurants", "/business-owners", "/contact"],
-        disallow: ["/owner-dashboard", "/super-admin-dashboard", "/login", "/signup", "/verify-otp", "/forgot-password", "/reset-password", "/information-setup"],
+        disallow: ["/owner-dashboard", "/super-admin-dashboard", "/login", "/signup", "/verify-otp", "/forgot-password", "/reset-password", "/information-setup", "/receipt", "/menu-preview"],
       },
     ],
     sitemap: `${appUrl}/sitemap.xml`,

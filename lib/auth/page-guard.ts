@@ -5,9 +5,11 @@
 import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/auth/roles";
 import type { Permission } from "@/lib/auth/permissions";
+import { withNoAccessNotice } from "@/lib/auth/routing";
 
 export async function requirePagePermission(permission: Permission): Promise<void> {
   const access = await requirePermission(permission).catch(() => null);
   if (access?.ok) return;
-  redirect(access === null || access.error === "User not authenticated" ? "/login" : "/owner-dashboard/order");
+  // Signed out: to the sign-in. Signed in but not allowed: back to the order page, with a word about why.
+  redirect(access === null || access.error === "User not authenticated" ? "/login" : withNoAccessNotice("/owner-dashboard/order"));
 }

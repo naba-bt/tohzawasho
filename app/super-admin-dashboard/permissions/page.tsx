@@ -2,6 +2,7 @@
 import { redirect } from "next/navigation";
 import RoleGrantsPanel from "@/components/permissions/RoleGrantsPanel";
 import { isDelegationEnabled } from "@/lib/auth/permissions";
+import { homeAfterRefusal } from "@/lib/auth/refusal";
 import { PLATFORM_HOME } from "@/lib/auth/routing";
 import { requirePermission } from "@/lib/auth/roles";
 
@@ -9,7 +10,7 @@ import { requirePermission } from "@/lib/auth/roles";
 // never grantable, so a platform admin can neither reach this page nor change anything on it.
 export default async function SuperAdminPermissionsPage() {
   const access = await requirePermission("platform:permissions.delegate").catch(() => null);
-  if (!access?.ok) redirect(PLATFORM_HOME);
+  if (!access?.ok) redirect(homeAfterRefusal(PLATFORM_HOME, access?.error));
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 px-4 pb-10 sm:px-6">
       <div>

@@ -4,6 +4,7 @@
 // without that permission goes to Orders, not to the Dashboard and back).
 import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/auth/roles";
+import { NO_ACCESS_NOTICE, withNoAccessNotice } from "@/lib/auth/routing";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -61,10 +62,14 @@ async function isOpenNow(): Promise<boolean> {
   }
 }
 
-export default async function OwnerHome() {
-  if (await isOpenNow()) redirect("/owner-dashboard/order");
+export default async function OwnerHome({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  // A person the proxy sent here from a page they may not use keeps the notice on the way to the page that opens.
+  const { notice } = await searchParams;
+  const go = (target: string): never => redirect(notice === NO_ACCESS_NOTICE ? withNoAccessNotice(target) : target);
+
+  if (await isOpenNow()) go("/owner-dashboard/order");
   // Not signed in (or the check failed): the Dashboard's own guard sends them to the login page, as before.
   const access = await requirePermission("analytics:view").catch(() => null);
   const refused = access !== null && !access.ok && access.error !== "User not authenticated";
-  redirect(refused ? "/owner-dashboard/order" : "/owner-dashboard/dashboard");
+  return go(refused ? "/owner-dashboard/order" : "/owner-dashboard/dashboard");
 }

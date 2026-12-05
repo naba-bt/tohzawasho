@@ -1,10 +1,11 @@
 // app/super-admin-dashboard/layout.tsx
-import React from "react";
+import React, { Suspense } from "react";
 import type { Metadata } from "next";
 import { SuperAdminSidebar } from "@/components/super-admin-nav/super-admin-sidebar";
 import { Breadcrumbs } from "@/components/breadcrumbs";
 import { Separator } from "@/components/ui/separator";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import NoAccessNotice from "@/components/errors/NoAccessNotice";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
 import { PLATFORM_ROLES } from "@/lib/auth/routing";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
@@ -50,6 +51,9 @@ export default function SuperAdminLayout({
               <Breadcrumbs />
             </div>
           </header>
+          <Suspense fallback={null}>
+            <NoAccessNotice />
+          </Suspense>
           <GoogleLinkBanner />
           {children}
         </SidebarInset>

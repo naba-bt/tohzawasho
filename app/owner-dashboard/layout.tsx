@@ -1,7 +1,8 @@
 // Replace the entire app/owner-dashboard/layout.tsx file
-import React from "react";
+import React, { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { AppSidebar } from "@/components/owner-nav/app-sidebar";
+import NoAccessNotice from "@/components/errors/NoAccessNotice";
 import UpdateNotice from "@/components/staff/UpdateNotice";
 import { AlertsBell } from "@/components/staff/AlertsBell";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
@@ -54,6 +55,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       <TabletSidebarDefault />
       <StaffAlertsProvider>
         <UpdateNotice />
+        {/* Says why a person was sent here from a page they may not use (reads the address, so it waits in a Suspense). */}
+        <Suspense fallback={null}>
+          <NoAccessNotice />
+        </Suspense>
         <AppSidebar />
         <SidebarInset>
           {/* Only on a phone: the way to open the hidden sidebar, and the bell. From 768px there is no top bar (it only

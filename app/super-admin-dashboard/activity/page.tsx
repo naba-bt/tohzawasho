@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { getPlatformActivity } from "@/lib/actions/audit/actions";
 import { ActivityView } from "@/components/audit/ActivityView";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
+import { homeAfterRefusal } from "@/lib/auth/refusal";
 import { PLATFORM_HOME } from "@/lib/auth/routing";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -29,7 +30,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: Sea
           Could not load activity
         </div>
       ) : (
-        redirect(PLATFORM_HOME)
+        redirect(homeAfterRefusal(PLATFORM_HOME, result.error))
       )}
     </div>
   );

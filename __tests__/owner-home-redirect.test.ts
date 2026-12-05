@@ -24,10 +24,10 @@ vi.mock("@/lib/supabase/server", () => ({
   }),
 }));
 
-async function landing(): Promise<string> {
+async function landing(query: Record<string, string> = {}): Promise<string> {
   const { default: OwnerHome } = await import("@/app/owner-dashboard/page");
   try {
-    await OwnerHome();
+    await OwnerHome({ searchParams: Promise.resolve(query) });
   } catch (e) {
     return (e as Error).message.replace("REDIRECT:", "");
   }
@@ -52,5 +52,18 @@ describe("/owner-dashboard", () => {
   it("leaves a signed-out visitor to the Dashboard's own guard", async () => {
     state.access = { ok: false, error: "User not authenticated" };
     expect(await landing()).toBe("/owner-dashboard/dashboard");
+  });
+
+  // A person the proxy sent here from a page they may not use keeps the notice on the way to the page that opens.
+  it("keeps the no-access notice on the way to the Dashboard, and to Orders for a refused admin", async () => {
+    state.access = { ok: true };
+    expect(await landing({ notice: "no_access" })).toBe("/owner-dashboard/dashboard?notice=no_access");
+    state.access = { ok: false, error: "Not allowed" };
+    expect(await landing({ notice: "no_access" })).toBe("/owner-dashboard/order?notice=no_access");
+  });
+
+  it("carries nothing else from the address", async () => {
+    state.access = { ok: true };
+    expect(await landing({ notice: "something_else", x: "1" })).toBe("/owner-dashboard/dashboard");
   });
 });
