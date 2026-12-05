@@ -104,7 +104,7 @@ describe("the guest routes' table lookup (tableOrReply)", () => {
 describe("the guest error page", () => {
   it("says something went wrong in plain words, with a Try again button", async () => {
     const { default: MenuError } = await import("@/components/customer-menu/MenuError");
-    const html = renderToStaticMarkup(createElement(MenuError, { error: new Error("boom"), reset: () => {} }));
+    const html = renderToStaticMarkup(createElement(MenuError, { error: new Error("boom"), retry: () => {} }));
 
     expect(html).toContain("Something went wrong");
     expect(html).toContain("Try again");
