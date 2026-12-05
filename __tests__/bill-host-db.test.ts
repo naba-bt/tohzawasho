@@ -108,6 +108,18 @@ suite("bill host name (real database)", () => {
     expect(hosts.has(none.order)).toBe(false);
   });
 
+  it("names the host of the newest live session when a bill has two", async () => {
+    const older = await bill();
+    await makeCaptain(older.session, await guest(older.session, 1, "Pema", 2, "captain"));
+    await db.query(`UPDATE public.table_sessions SET created_at = now() - interval '1 hour' WHERE id = $1`, [older.session]);
+    const newer = (await db.query(
+      `INSERT INTO public.table_sessions (business_id, table_id, status, start_mode, order_id) VALUES ($1, $2, 'open', 'staff_accept', $3) RETURNING id`,
+      [BIZ, T2, older.order],
+    )).rows[0].id as string;
+    await makeCaptain(newer, await guest(newer, 1, "Karma", 2, "captain", T2));
+    expect((await readBillHosts(BIZ, [older.order])).get(older.order)).toBe("Karma");
+  });
+
   it("follows the captain role when it changes hands", async () => {
     const { order, session } = await bill();
     const first = await guest(session, 1, "Pema", 2, "captain");
