@@ -48,9 +48,28 @@ export function readStoredCheckout(userId: string, orderId: string): StoredCheck
   }
 }
 
+/** A saved id nobody resolved for this long is dropped: if the payment went through, its order is paid and has no Pay button. */
+export const STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+function pruneStale(storage: Storage, now: number): void {
+  for (let i = storage.length - 1; i >= 0; i--) {
+    const name = storage.key(i);
+    if (!name || !name.startsWith(PREFIX)) continue;
+    let startedAt = 0;
+    try {
+      startedAt = Number((JSON.parse(storage.getItem(name) ?? "{}") as { startedAt?: unknown }).startedAt) || 0;
+    } catch {
+      // unreadable: treated as old
+    }
+    if (now - startedAt > STALE_AFTER_MS) storage.removeItem(name);
+  }
+}
+
 export function writeStoredCheckout(userId: string, entry: StoredCheckout): void {
   try {
-    store()?.setItem(key(userId, entry.orderId), JSON.stringify({ requestId: entry.requestId, orderId: entry.orderId, quoteFingerprint: entry.quoteFingerprint, startedAt: entry.startedAt }));
+    const storage = store();
+    if (storage) pruneStale(storage, entry.startedAt);
+    storage?.setItem(key(userId, entry.orderId), JSON.stringify({ requestId: entry.requestId, orderId: entry.orderId, quoteFingerprint: entry.quoteFingerprint, startedAt: entry.startedAt }));
   } catch {
     // blocked or full: the server still answers for the id
   }
