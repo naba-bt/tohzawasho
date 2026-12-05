@@ -20,7 +20,8 @@ export function itemPrice(item: DatabaseMenuItem): string {
 }
 
 // One tap: mark a dish sold out, or back in stock. The name says which dish, because the same
-// button is repeated down a list.
+// button is repeated down a list. Both are outline buttons: a list of them in copper would shout louder than the page's
+// one main action, and bringing a dish back is a quiet, routine tap.
 export function AvailabilityButton({
   item,
   busy,
@@ -35,7 +36,7 @@ export function AvailabilityButton({
   return (
     <Button
       type="button"
-      variant={item.is_available ? "outline" : "default"}
+      variant="outline"
       size="sm"
       onClick={onToggle}
       disabled={busy}
@@ -107,7 +108,7 @@ export function SoldOutToday({
   const soldOut = soldOutEntries(categories);
   if (soldOut.length === 0) {
     return (
-      <section aria-labelledby="sold-out-today" className="rounded-lg border border-dashed p-4">
+      <section aria-labelledby="sold-out-today" className="rounded-xl border bg-muted/40 p-4">
         <h2 id="sold-out-today" className="text-base font-semibold">
           Sold out
         </h2>
@@ -119,7 +120,7 @@ export function SoldOutToday({
   }
 
   return (
-    <section aria-labelledby="sold-out-today" className="rounded-lg border border-primary/40 bg-primary/5 p-4">
+    <section aria-labelledby="sold-out-today" className="rounded-xl border bg-muted/40 p-4">
       <h2 id="sold-out-today" className="text-base font-semibold">
         Sold out ({soldOut.length})
       </h2>
@@ -374,7 +375,7 @@ export function StatusFilter({
     <div
       role="group"
       aria-label="Show dishes"
-      className="inline-flex h-11 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-10"
+      className="inline-flex h-11 shrink-0 items-center gap-0.5 rounded-lg border bg-muted/50 p-0.5 md:h-9"
     >
       {options.map((o) => {
         const active = value === o.value;

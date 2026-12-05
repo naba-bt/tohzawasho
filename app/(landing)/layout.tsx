@@ -16,7 +16,7 @@ export default function LandingLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <div className={`font-poppins w-screen h-screen  bg-screen`}>
+    <div className={`font-sans w-screen h-screen  bg-screen`}>
       <LandingHeader />
       {children}
     </div>
