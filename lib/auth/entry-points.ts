@@ -138,6 +138,11 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/payment/actions.ts#abandonCheckout`]: P("payment:record"),
   [`${A}/payment/actions.ts#updatePayment`]: P("payment:correct"),
   [`${A}/payment/actions.ts#updatePaymentParticipant`]: P("payment:correct"),
+  [`${A}/payment/actions.ts#updateCombinedPayer`]: P("payment:correct"),
+  [`${A}/payment/actions.ts#canCombineTables`]: P("payment:combine"),
+  [`${A}/payment/actions.ts#getCombineOptions`]: P("payment:combine"),
+  [`${A}/payment/actions.ts#getCombinedReview`]: P("payment:combine"),
+  [`${A}/payment/actions.ts#recordCombined`]: P("payment:combine"),
   [`${A}/payment/actions.ts#getPaymentHistory`]: P("payment:history"),
   [`${A}/payment/actions.ts#getReceiptData`]: P("receipt:view"),
 

@@ -8,6 +8,18 @@ import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
 import {
+  hasCombineCandidate,
+  listCombineOptions,
+  MAX_COMBINED_TABLES,
+  MIN_COMBINED_TABLES,
+  normaliseOrderIds,
+  readCombinedReview,
+  recordCombinedPayment,
+  updateGroupPayer,
+  type CombinedTableView,
+} from "@/lib/orders/combined-payment";
+import { combinedBillingEnabled } from "@/lib/billing/switches";
+import {
   abandonCheckoutRequest,
   buildQuote,
   isValidRequestId,
@@ -27,6 +39,7 @@ import {
   PaymentParticipant,
   ReceiptData,
   ReceiptGroupTable,
+  RecordCombinedPaymentDTO,
   RecordPaymentDTO,
   type TransactionEntry,
 } from "@/lib/types/order";
@@ -48,7 +61,7 @@ function round2(value: number) {
 }
 
 // The rows of a combined payment (payment_group_id set) cannot be edited one by one: the payer details are the whole
-// payment's, and the group-wide edit comes with combined billing (#158).
+// payment's, and the group-wide edit is updateCombinedPayer (#158).
 const GROUPED_PAYMENT_NOT_EDITABLE =
   "This payment was taken for several tables together, so it cannot be edited here.";
 
@@ -225,6 +238,146 @@ export async function abandonCheckout(requestId: string): Promise<{ success: boo
   } catch (error) {
     console.error("Error abandoning the checkout request:", error);
     return { success: false, error: "Could not reach the server. It is still unresolved: try again." };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Combined billing (billing 4/5, #158): several tables in ONE payment, one payer. Owner and restaurant admin only, never
+// delegable (payment:combine; the group edit is payment:correct), filtered by the signed-in person's business. `enabled` is the server switch COMBINED_BILLING_ENABLED: the screens hide the action when it is off, and the
+// server refuses a new combined quote or confirm anyway (a recorded result is still answered).
+//   getCombineOptions   the other open tables that could be added, each with its dishes, charges, amount and why not
+//   getCombinedReview   the selected tables' review and the combined total with its fingerprint
+//   recordCombined      confirm the payment (one transaction, all tables or none)
+//   updateCombinedPayer the group edit: payer details on the group and every row, never amounts
+// ---------------------------------------------------------------------------
+/** The payment dialog's button check: one cheap query, not the full list (that is read when the picker opens). */
+export async function canCombineTables(orderId: string): Promise<{ success: boolean; available?: boolean; error?: string }> {
+  try {
+    const access = await requirePermission("payment:combine");
+    if (!access.ok) return { success: false, error: access.error };
+    if (!combinedBillingEnabled()) return { success: true, available: false };
+    const ids = normaliseOrderIds([orderId]);
+    if (!ids) return { success: false, error: "Order not found" };
+    return { success: true, available: await hasCombineCandidate(access.businessId, ids[0]) };
+  } catch (error) {
+    console.error("Error checking whether tables can be combined:", error);
+    return { success: false, error: "Could not read the other tables" };
+  }
+}
+
+export async function getCombineOptions(orderId: string): Promise<{ success: boolean; enabled?: boolean; tables?: CombinedTableView[]; error?: string }> {
+  try {
+    const access = await requirePermission("payment:combine");
+    if (!access.ok) return { success: false, error: access.error };
+    const enabled = combinedBillingEnabled();
+    if (!enabled) return { success: true, enabled, tables: [] };
+    const ids = normaliseOrderIds([orderId]);
+    if (!ids) return { success: false, error: "Order not found" };
+    return { success: true, enabled, tables: await listCombineOptions(access.businessId, ids[0]) };
+  } catch (error) {
+    console.error("Error reading the tables that can be combined:", error);
+    return { success: false, error: "Could not read the other tables" };
+  }
+}
+
+export type CombinedReview = {
+  enabled: boolean;
+  tables: CombinedTableView[];
+  total: number;
+  subtotal: number;
+  gst: number;
+  service_charge: number;
+  fingerprint: string;
+};
+
+export async function getCombinedReview(orderIds: string[]): Promise<{ success: boolean; review?: CombinedReview; error?: string }> {
+  try {
+    const access = await requirePermission("payment:combine");
+    if (!access.ok) return { success: false, error: access.error };
+    // A new combined quote needs the switch (a lookup or a recorded result does not go through here).
+    if (!combinedBillingEnabled()) return { success: false, error: "Paying several tables together is switched off." };
+    const ids = normaliseOrderIds(orderIds);
+    if (!ids) return { success: false, error: "One of the tables is not valid" };
+    if (ids.length < MIN_COMBINED_TABLES || ids.length > MAX_COMBINED_TABLES) {
+      return { success: false, error: `Choose from ${MIN_COMBINED_TABLES} to ${MAX_COMBINED_TABLES} tables` };
+    }
+    const review = await readCombinedReview(access.businessId, ids);
+    if (!review) return { success: false, error: "One of the tables was not found" };
+    const { quote } = review;
+    return {
+      success: true,
+      review: {
+        enabled: true,
+        tables: review.tables,
+        total: quote.total,
+        subtotal: quote.subtotal,
+        gst: quote.gst,
+        service_charge: quote.service_charge,
+        fingerprint: quote.fingerprint,
+      },
+    };
+  } catch (error) {
+    console.error("Error reading the combined review:", error);
+    return { success: false, error: "Could not read the bills" };
+  }
+}
+
+export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
+  success: boolean;
+  /** One of the group's payments: the receipt page shows the whole group from any of them. */
+  paymentId?: string;
+  groupId?: string;
+  error?: string;
+  code?: string;
+}> {
+  try {
+    const access = await requirePermission("payment:combine");
+    if (!access.ok) return { success: false, error: access.error };
+    const businessId = access.businessId;
+    if (!dto.participants?.length) return { success: false, error: "At least one participant is required" };
+    const participants = sanitizeParticipantArray(dto.participants);
+
+    const recorded = await recordCombinedPayment({
+      businessId,
+      actorUserId: access.userId,
+      orderIds: dto.order_ids,
+      requestId: dto.request_id,
+      quoteFingerprint: dto.quote_fingerprint,
+      participants,
+    });
+    if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
+
+    revalidatePath("/owner-dashboard/order");
+    revalidatePath("/owner-dashboard/transactions");
+    revalidatePath("/owner-dashboard/dashboard");
+    invalidateOrderTablesCache(businessId);
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
+    return { success: true, paymentId: recorded.payments[0]?.id, groupId: recorded.group.id };
+  } catch (error) {
+    // An unexpected failure: log the detail here, show the owner a fixed message (never the raw error text).
+    console.error("Error recording the combined payment:", error);
+    return { success: false, error: "Could not record the payment. Please check the payments list before trying again." };
+  }
+}
+
+export async function updateCombinedPayer(
+  groupId: string,
+  updates: { phone_number?: string; journal_number?: string; bank_name?: string },
+): Promise<{ success: boolean; participant?: PaymentParticipant; error?: string }> {
+  try {
+    const access = await requirePermission("payment:correct");
+    if (!access.ok) return { success: false, error: access.error };
+    if (typeof groupId !== "string" || !updates || typeof updates !== "object") {
+      return { success: false, error: "The payer details are not valid" };
+    }
+    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates });
+    if (!result.ok) return { success: false, error: result.error };
+    revalidatePath("/owner-dashboard/transactions");
+    return { success: true, participant: result.participant };
+  } catch (error) {
+    console.error("Error updating the combined payment:", error);
+    return { success: false, error: "Could not update the payment" };
   }
 }
 
