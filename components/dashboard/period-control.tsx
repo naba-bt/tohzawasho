@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { useState } from "react";
 import { Button } from "@/components/ui/shadcn-button";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,8 @@ export function PeriodControl({
       aria-label="Time period"
       className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden"
     >
-      <div className="inline-flex min-w-full gap-1 rounded-lg bg-muted p-1 sm:min-w-0">
+      {/* White with a border, like the Orders tabs: a grey track would vanish into the warm page. */}
+      <div className="inline-flex min-w-full gap-1 rounded-lg border bg-background p-1 shadow-sm sm:min-w-0">
         {OPTIONS.map((option) => {
           const active = option.value === value;
           return (
@@ -42,11 +44,20 @@ export function PeriodControl({
                 e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" });
               }}
               className={cn(
-                "min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-9 sm:flex-none sm:px-5",
-                active ? "bg-primary-strong text-white shadow-sm" : "text-foreground hover:bg-background/70",
+                "relative min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:min-h-9 sm:flex-none sm:px-5",
+                active ? "text-white" : "text-foreground hover:bg-background/70",
               )}
             >
-              {option.label}
+              {/* One copper pill that slides to the chosen period, rather than jumping. */}
+              {active && (
+                <motion.span
+                  layoutId="dashboard-period-pill"
+                  aria-hidden="true"
+                  className="absolute inset-0 rounded-md bg-primary-strong shadow-sm"
+                  transition={{ type: "spring", bounce: 0, duration: 0.45 }}
+                />
+              )}
+              <span className="relative">{option.label}</span>
             </button>
           );
         })}
