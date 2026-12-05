@@ -44,7 +44,7 @@ export function PeriodControl({
                 e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest" });
               }}
               className={cn(
-                "relative min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:min-h-9 sm:flex-none sm:px-5",
+                "relative min-h-11 flex-1 whitespace-nowrap rounded-md px-4 text-sm font-medium transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 md:min-h-9 sm:flex-none sm:px-5 coarse:min-h-11",
                 active ? "text-white" : "text-foreground hover:bg-background/70",
               )}
             >
@@ -81,7 +81,7 @@ export function CustomRangePanel({
   const [end, setEnd] = useState(initial?.end ?? "");
   const invalid = Boolean(start && end && end < start);
   const inputClass =
-    "h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:w-44 md:h-9";
+    "h-11 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 sm:w-44 md:h-9 coarse:h-11";
 
   return (
     <form
@@ -119,10 +119,10 @@ export function CustomRangePanel({
           />
         </div>
         <div className="flex gap-2">
-          <Button type="submit" disabled={!start || !end || invalid} className="h-11 flex-1 sm:flex-none md:h-9">
+          <Button type="submit" disabled={!start || !end || invalid} className="h-11 flex-1 sm:flex-none md:h-9 coarse:h-11">
             Apply dates
           </Button>
-          <Button type="button" variant="outline" onClick={onCancel} className="h-11 md:h-9">
+          <Button type="button" variant="outline" onClick={onCancel} className="h-11 md:h-9 coarse:h-11">
             Cancel
           </Button>
         </div>

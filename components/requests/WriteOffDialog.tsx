@@ -66,7 +66,7 @@ export default function WriteOffStep({
             variant="ghost"
             onClick={onCancel}
             disabled={busy}
-            className="-ml-2 mb-1 h-11 gap-1.5 px-2 text-sm font-medium text-muted-foreground hover:text-foreground md:h-9"
+            className="-ml-2 mb-1 h-11 gap-1.5 px-2 text-sm font-medium text-muted-foreground hover:text-foreground md:h-9 coarse:h-11"
           >
             <ArrowLeft className="size-4" aria-hidden="true" />
             Back to the bill
@@ -115,7 +115,7 @@ export default function WriteOffStep({
                 disabled={busy}
                 onClick={() => setReason(on ? "" : r)}
                 className={cn(
-                  "min-h-11 rounded-full border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8",
+                  "min-h-11 rounded-full border px-3 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 coarse:min-h-11",
                   on
                     ? "border-primary-strong bg-primary-strong text-white"
                     : "border-input bg-background text-foreground hover:bg-muted",
@@ -146,13 +146,13 @@ export default function WriteOffStep({
             : `The reason is required and kept with your name on Transactions${unserved > 0 ? "; dishes not served yet leave the kitchen and bar screens" : ""}. This cannot be undone.`}
         </p>
         <div className="flex gap-2">
-          <Button type="button" variant="outline" className="h-11 flex-1 md:h-9" onClick={onCancel} disabled={busy}>
+          <Button type="button" variant="outline" className="h-11 flex-1 md:h-9 coarse:h-11" onClick={onCancel} disabled={busy}>
             Keep the bill
           </Button>
           <Button
             type="button"
             variant="destructive"
-            className="h-11 flex-1 md:h-9"
+            className="h-11 flex-1 md:h-9 coarse:h-11"
             disabled={!note || busy}
             onClick={() => note && onConfirm(note)}
           >

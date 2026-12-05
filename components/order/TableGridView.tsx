@@ -281,7 +281,7 @@ export default function TableGridView({
                           type="button"
                           onClick={() => onAddOrder(t.id, t.table_number)}
                           aria-label={`Add order at table ${t.table_number}`}
-                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-dashed px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-primary-ink md:min-h-9"
+                          className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-dashed px-3 text-sm text-muted-foreground transition-colors hover:border-primary hover:text-primary-ink md:min-h-9 coarse:min-h-11"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           {t.table_number}
@@ -349,7 +349,7 @@ export default function TableGridView({
                           ref={moreButton}
                           type="button"
                           aria-label={`More for Table ${open.table.table_number}`}
-                          className="-my-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9"
+                          className="-my-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9 coarse:size-11"
                         >
                           <MoreHorizontal className="size-5" aria-hidden="true" />
                         </button>

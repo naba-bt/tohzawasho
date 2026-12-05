@@ -224,7 +224,7 @@ export default function ItemStatusDropdown({
           aria-label={`Status for ${itemName ?? "item"}, currently ${STATUS_LABELS[status]}`}
           className={cn(
             // A soft chip, not a bordered control: a status first, something to change second (the small chevron).
-            "h-11 w-[8.5rem] shrink-0 gap-1.5 rounded-full border-0 px-3 text-[13px] font-medium shadow-none transition-[filter,background-color] focus:ring-2 focus:ring-ring focus:ring-offset-1 md:h-8 [&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-60",
+            "h-11 w-[8.5rem] shrink-0 gap-1.5 rounded-full border-0 px-3 text-[13px] font-medium shadow-none transition-[filter,background-color] focus:ring-2 focus:ring-ring focus:ring-offset-1 md:h-8 [&>svg:last-child]:size-3.5 [&>svg:last-child]:opacity-60 coarse:h-11",
             TRIGGER_STYLES[status],
             isPending && "opacity-50 pointer-events-none",
           )}
@@ -266,7 +266,7 @@ export default function ItemStatusDropdown({
         aria-label={itemName ? `${NEXT_BTN_LABELS[nextStatus]}: ${itemName}` : undefined}
         className={cn(
           // Touch-sized on a phone, where a waiter taps it on the move; the compact 32px from md.
-          "h-11 md:h-8 px-3 text-xs font-semibold rounded-full border transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "h-11 md:h-8 px-3 text-xs font-semibold rounded-full border transition-colors flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:h-11",
           NEXT_BTN_STYLES[nextStatus],
           isPending && "opacity-50 pointer-events-none",
         )}

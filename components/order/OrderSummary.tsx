@@ -339,13 +339,13 @@ export default function OrderSummary({
             )}
             {/* "Add dishes": what it is mostly for (a round more). The same page also changes or removes dishes the
                 kitchen has not started. */}
-            <Button variant="outline" className="h-11 border-primary px-4 text-primary-ink md:h-10" onClick={onEdit}>
+            <Button variant="outline" className="h-11 border-primary px-4 text-primary-ink md:h-10 coarse:h-11" onClick={onEdit}>
               <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
               Add dishes
             </Button>
             {isOwner && (
               <Button
-                className="h-11 px-5 md:h-10"
+                className="h-11 px-5 md:h-10 coarse:h-11"
                 onClick={() => setShowPayConfirm(true)}
                 disabled={!allServed}
                 aria-describedby={!allServed ? `paid-reason-${order.id}` : undefined}
@@ -416,7 +416,7 @@ export default function OrderSummary({
           {!headerOwnsStep && (onNewGroup || isOwner) && (
             <div className="mt-4 flex gap-2.5 border-t border-dashed pt-4 [&>*]:flex-1">
               {onNewGroup && (
-                <Button type="button" variant="outline" className="h-11 gap-1.5 px-3 text-sm md:h-10" onClick={onNewGroup}>
+                <Button type="button" variant="outline" className="h-11 gap-1.5 px-3 text-sm md:h-10 coarse:h-11" onClick={onNewGroup}>
                   <UserPlus className="size-3.5 shrink-0" aria-hidden="true" />
                   New group
                 </Button>
@@ -429,7 +429,7 @@ export default function OrderSummary({
                   variant="outline"
                   onClick={() => setWritingOff(true)}
                   disabled={writeOffBusy}
-                  className="h-11 gap-1.5 border-red-200 px-3 text-sm text-red-700 hover:bg-red-50 hover:text-red-800 md:h-10"
+                  className="h-11 gap-1.5 border-red-200 px-3 text-sm text-red-700 hover:bg-red-50 hover:text-red-800 md:h-10 coarse:h-11"
                 >
                   <Receipt className="size-3.5 shrink-0" aria-hidden="true" />
                   Write off

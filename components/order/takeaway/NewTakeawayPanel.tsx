@@ -71,7 +71,7 @@ function Segmented<T extends string | boolean>({
           aria-pressed={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            "h-11 flex-1 rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9",
+            "h-11 flex-1 rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 coarse:h-11",
             value === v ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
           )}
         >
@@ -260,7 +260,7 @@ export default function NewTakeawayPanel({
       {/* The page's one heading while it is open, Back beside it where the eye starts, and the alerts bell at its end
           (BellSlot), so the bell scrolls with the heading instead of floating over the order column. */}
       <header className="mb-5 flex items-start gap-2">
-        <Button type="button" variant="ghost" size="icon" className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9" onClick={handleBack} aria-label="Back to orders">
+        <Button type="button" variant="ghost" size="icon" className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9 coarse:size-11" onClick={handleBack} aria-label="Back to orders">
           <ArrowLeft className="size-5" />
         </Button>
         <div className="min-w-0">
@@ -289,14 +289,14 @@ export default function NewTakeawayPanel({
                   <label htmlFor={FIELD_ID.name} className="mb-1.5 block text-sm font-medium">
                     Name
                   </label>
-                  <Input {...field("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Who is it for?" autoComplete="off" className="h-11 md:h-9" />
+                  <Input {...field("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Who is it for?" autoComplete="off" className="h-11 md:h-9 coarse:h-11" />
                   {fieldError("name")}
                 </div>
                 <div>
                   <label htmlFor={FIELD_ID.phone} className="mb-1.5 block text-sm font-medium">
                     Phone
                   </label>
-                  <Input {...field("phone")} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="17 12 34 56" inputMode="tel" autoComplete="off" className="h-11 md:h-9" />
+                  <Input {...field("phone")} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="17 12 34 56" inputMode="tel" autoComplete="off" className="h-11 md:h-9 coarse:h-11" />
                   {fieldError("phone")}
                 </div>
               </div>
@@ -322,7 +322,7 @@ export default function NewTakeawayPanel({
                     onChange={(e) => setLocation(e.target.value)}
                     placeholder="Area and a landmark, e.g. Changzamtog, near the school"
                     autoComplete="off"
-                    className="h-11 md:h-9"
+                    className="h-11 md:h-9 coarse:h-11"
                   />
                   {fieldError("location")}
                 </div>
@@ -377,7 +377,7 @@ export default function NewTakeawayPanel({
                   <button
                     type="button"
                     onClick={() => setNoteOpen(true)}
-                    className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9"
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9 coarse:min-h-11"
                   >
                     <Plus className="size-4" aria-hidden />
                     Add a note
@@ -393,7 +393,7 @@ export default function NewTakeawayPanel({
                   <button
                     type="button"
                     onClick={() => setEditingList(true)}
-                    className="-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-md px-1 text-sm font-medium text-primary-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9"
+                    className="-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-md px-1 text-sm font-medium text-primary-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 coarse:min-h-11"
                   >
                     <Pencil className="size-3.5" aria-hidden />
                     Edit list
@@ -416,13 +416,13 @@ export default function NewTakeawayPanel({
                           <span className={cn(n > 0 && "font-medium text-foreground")}>{o.name}</span> · {formatNu(o.price)}
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
-                          <Button type="button" variant="outline" size="icon" className="size-11 md:size-8" disabled={n === 0} onClick={() => setPack(o, -1)} aria-label={`One fewer ${o.name}`}>
+                          <Button type="button" variant="outline" size="icon" className="size-11 md:size-8 coarse:size-11" disabled={n === 0} onClick={() => setPack(o, -1)} aria-label={`One fewer ${o.name}`}>
                             <Minus className="size-3.5" />
                           </Button>
                           <span className="w-6 text-center text-sm font-semibold tabular-nums" aria-live="polite">
                             {n}
                           </span>
-                          <Button type="button" variant="outline" size="icon" className="size-11 md:size-8" onClick={() => setPack(o, 1)} aria-label={`One more ${o.name}`}>
+                          <Button type="button" variant="outline" size="icon" className="size-11 md:size-8 coarse:size-11" onClick={() => setPack(o, 1)} aria-label={`One more ${o.name}`}>
                             <Plus className="size-3.5" />
                           </Button>
                         </span>
@@ -432,7 +432,7 @@ export default function NewTakeawayPanel({
                 </ul>
               )}
               {hasPackaging && (
-                <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-9">
+                <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-9 coarse:min-h-11">
                   <input type="checkbox" checked={waived} onChange={(e) => setWaived(e.target.checked)} className="size-4 accent-[var(--primary)]" />
                   Give the packaging free
                 </label>
@@ -467,7 +467,7 @@ export default function NewTakeawayPanel({
                     aria-label="Payment method"
                     value={method}
                     onChange={(e) => setMethod(e.target.value)}
-                    className="mt-2 h-11 w-full rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm"
+                    className="mt-2 h-11 w-full rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm coarse:h-11"
                   >
                     {BANK_OPTIONS.map((b) => (
                       <option key={b}>{b}</option>
