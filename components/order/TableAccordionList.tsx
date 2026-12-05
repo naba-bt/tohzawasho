@@ -35,7 +35,7 @@ interface TableAccordionListProps {
   onTableOpen?: (key: string) => void;
   onDismissTableNotification?: (key: string, notifId: string) => void;
   onClearTableNotifications?: (key: string) => void;
-  onAddOrder: (tableId: string, tableNumber: string) => void;
+  onAddOrder: (tableId: string, tableNumber: string, newBill?: boolean) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
@@ -58,7 +58,7 @@ export default function TableAccordionList({
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
     currentTableNumber: string;
-    availableTables: Array<{ id: string; table_number: string }>;
+    availableTables: Array<{ id: string; table_number: string; hasBill?: boolean }>;
   } | null>(null);
 
   // One card per bill (plan next-party 3.4); a table with no bill is one card of its own.
@@ -109,8 +109,9 @@ export default function TableAccordionList({
         // an empty table cannot be opened to read its updates, so it never shows a count
         const unread = hasOrder ? (unreadCounts[key] ?? 0) : 0;
         const availableTargetTables = tables
-          .filter((t) => billsOf(t).length === 0 && t.id !== table.id)
-          .map((t) => ({ id: t.id, table_number: t.table_number }));
+          .filter((t) => t.id !== table.id)
+          .map((t) => ({ id: t.id, table_number: t.table_number, hasBill: billsOf(t).length > 0 }))
+          .sort((a, b) => Number(a.hasBill) - Number(b.hasBill));
 
         return (
           <AccordionItem
@@ -257,6 +258,7 @@ export default function TableAccordionList({
                       bill!,
                     )
                   }
+                  onNewGroup={() => onAddOrder(table.id, table.table_number, true)}
                   onPaid={onTablePaid}
                 />
               ) : (

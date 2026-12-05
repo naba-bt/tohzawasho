@@ -36,7 +36,8 @@ import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderL
 type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string };
 
 /** The question the screen is asking this guest, or null. */
-export type Gate = "name" | "join" | "waiting" | "declined" | null;
+// "newGroup": the group at the table has finished eating, so the phone is asked whether it is a new group (plan next-party 3.2).
+export type Gate = "name" | "join" | "newGroup" | "waiting" | "declined" | null;
 
 export type SharedOrder = OrderList & {
   /** The guest's place at the table: none yet, waiting to be let in, or at the table. */
@@ -52,7 +53,8 @@ export type SharedOrder = OrderList & {
   resumeWaiting: boolean;
   /** The visit this tab was in ended (paid, written off, closed): the screen thanks the guests and leaves the table. */
   visitEnded: RecordedVisitAnswer | null;
-  submitName: (name: string) => Promise<void>;
+  /** `choice`: on the "New at Table X?" screen, Yes starts a group of its own and No asks to join the group there. */
+  submitName: (name: string, choice?: "newGroup" | "join") => Promise<void>;
   closeGate: () => void;
   reopenWaiting: () => void;
   respondToJoin: (requestId: string, decision: "allow" | "decline") => Promise<void>;
@@ -186,6 +188,10 @@ export function useSharedOrder(
   const refused = (): boolean => {
     const now = hereNow();
     if (!now) return true;
+    if (now.view.state === "member" && now.view.paying) {
+      tell("settling");
+      return true;
+    }
     if (now.basket?.locked) {
       tell("list_locked");
       return true;
@@ -299,7 +305,11 @@ export function useSharedOrder(
       const kept = loadPending(browserDishStore(), tableId, Date.now());
       if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null)) clearPending(browserDishStore(), tableId);
       const go = (now: SessionSnapshot | null) => {
-        if (isAtTable(now?.view, tableId)) return addNowRef.current(p);
+        if (isAtTable(now?.view, tableId)) {
+          // Their group is paying: nothing more goes on the list; the staff add it to the bill (plan next-party 3.3, D31).
+          if (now?.view.state === "member" && now.view.paying) return void tell("settling");
+          return addNowRef.current(p);
+        }
         holdDish(p);
         setGateError(null);
         // Someone who asked to join is waiting, or was told no (or got no answer) and may ask again; anyone
@@ -451,16 +461,16 @@ export function useSharedOrder(
           ? "waiting"
           : "none";
 
-  const submitName = async (rawName: string) => {
+  const submitName = async (rawName: string, choice?: "newGroup" | "join") => {
     const nickname = rawName.trim();
     if (!token || !nickname) return setGateError(explain("bad_name"));
     setBusy(true);
     setGateError(null);
     const canResume = resumeHere(snapshotRef.current?.resume, tableId)?.state === "can_resume";
-    const start = () => askForPlace(callApi, token, "draft", nickname);
+    const start = () => askForPlace(callApi, token, "draft", nickname, choice === "newGroup");
     let result = canResume
       ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
-      : gate === "join" || access === "declined"
+      : gate === "join" || choice === "join" || access === "declined"
         ? await askForPlace(callApi, token, "join", nickname)
         : await start();
     // If the session ended since the guest was told no, start a new draft instead of asking to join.
@@ -469,7 +479,8 @@ export function useSharedOrder(
       // Someone is already ordering here: the same name is used to ask to join.
       setBusy(false);
       setJoinCaptain(typeof result.captainName === "string" ? result.captainName : null);
-      setGate("join");
+      // The group there has finished eating (decided on the server): ask "New at Table X?" instead of "ask to join".
+      setGate(result.allServed === true && choice !== "newGroup" ? "newGroup" : "join");
       return;
     }
     if (!result.ok && alreadyAsked(result.reason)) {
@@ -547,6 +558,7 @@ export function useSharedOrder(
           members: member.members,
           removeMember,
           status: member.status,
+          paying: member.paying,
           rounds: snapshot?.order?.rounds ?? [],
           sentTotal: snapshot?.order?.total ?? null,
           sentSubtotal: snapshot?.order?.subtotal ?? null,

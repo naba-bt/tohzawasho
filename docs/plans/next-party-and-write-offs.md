@@ -22,12 +22,12 @@ Related plan: [customer-self-service-ordering.md](customer-self-service-ordering
 |---|---|---|
 | Who is at the table | Staff see guest numbers only | **The owner sees names, the captain and join times** on Requests (3.7, new PR 6, migration 040) |
 | Accepting over an unpaid bill (review P1) | The old "continue / write off" answer had no bill id, and the old write-off touched every unpaid bill at the table | **Every answer names the bill it is about.** An answer that does not, from an older screen, is accepted only when the table has exactly one unpaid bill, and otherwise refused with nothing changed. No write-off is ever table-wide (6.3) |
-| Settling sessions left behind (review P2) | Only the expiry rule knew about `settling` | **The expiry sweep (PR 3) and the QR replace and archive trigger (migration 042) close settling sessions too**, and every query that lists live sessions is classified (6.1, 4.3) |
+| Settling sessions left behind (review P2) | Only the expiry rule knew about `settling` | **The expiry sweep (PR 3) and the QR replace and archive trigger (migration 044) close settling sessions too**, and every query that lists live sessions is classified (6.1, 4.3) |
 | Three declines | Called an abuse limit | **Dropped.** The group can start again straight away anyway; abuse is limited by the owner's Accept and the existing per-table caps (D10) |
 | "Seat the next group" with dishes not served | Open question | **Allowed, with a warning that names the dishes; they stay on the group's bill** and the kitchen keeps making them (D13) |
 | Section 9 questions | Open | **Answered** with the reviewer's recommendations (D8 to D11, D13, D14). The owner can still overrule any of them |
 | A finished visit's browser tab | Not covered | **The tab leaves the table when the visit ends** and becomes the restaurant's view-only menu (3.8, new PR 7) |
-| Migration numbers | 039, 040 | 039 write-offs, **040 guest join times**, **042 several bills** |
+| Migration numbers | 039, 040 | 039 write-offs, **040 guest join times**, **044 several bills** |
 | Estimate | 11.5 to 15 days | **14.5 to 19.5 days** (PR 6, PR 7 and the review fixes) |
 
 ### What changed in revision 3
@@ -47,7 +47,7 @@ Related plan: [customer-self-service-ordering.md](customer-self-service-ordering
 | 2 | Write-offs keep their amount, reason and author, and are listed on the Transactions page; any bill can be written off from the Tables screen | PR 2 | 039 (expand) |
 | 3 | Every service, query and trigger finds a group's bill by the bill, not by the table; every answer names its bill | PR 3 | none (code only) |
 | 4 | The staff screens show one card, ticket and label per bill ("T1 · 3:30") | PR 4 | none (code only) |
-| 5 | Two bills at one table: the new group's question ("New at Table 1?"), the owner's first-order card over a bill (D25, D26), "Seat the next group" and "Seat as a new group", the staff "Who is this order for?" | PR 5 | 042 (drops the one-bill rule) |
+| 5 | Two bills at one table: the new group's question ("New at Table 1?"), the owner's first-order card over a bill (D25, D26), "Seat the next group" and "Seat as a new group", the staff "Who is this order for?" | PR 5 | 044 (drops the one-bill rule) |
 | 6 | The owner sees each table's guests by name, the captain and when each joined | PR 6 | 040 (expand) |
 | 7 | When a visit ends, its phones' tabs become the restaurant's view-only menu, with no table | PR 7 | none |
 
@@ -488,9 +488,9 @@ No backfill, on purpose (3.7, "Which names the owner sees"). Safe for the previo
 
 PR 3 and PR 4 change only code. Both unique indexes stay, so nothing can create a second bill yet, but every read, lock, placement and answer is already written for several bills (section 6), and the sweep already closes settling sessions (there are none yet).
 
-The SQL functions and triggers that pick "the table's bill" or list sessions by the three old statuses are replaced in migration 042, together with the index change. Until then there is only one bill and no settling session, so they are still correct.
+The SQL functions and triggers that pick "the table's bill" or list sessions by the three old statuses are replaced in migration 044, together with the index change. Until then there is only one bill and no settling session, so they are still correct.
 
-### 4.4 Migration 042: several bills per table (PR 5)
+### 4.4 Migration 044: several bills per table (PR 5)
 
 1. `table_sessions.status` CHECK gains `'settling'`; `close_reason` CHECK unchanged (a settling session closes as `paid`, `unpaid_walkout`, `idle`, `owner_reset` or `table_replaced`).
 2. The one-live-session index becomes two:
@@ -517,7 +517,7 @@ The previous version must keep working after a new schema is live, because `depl
 |---|---|---|---|---|
 | R1 | PR 1, PR 2 (039), PR 6 (040), PR 7 | No | today's app | 039 and 040 only add nullable columns; PR 7 has no migration |
 | R2 | PR 3, PR 4 (no migration) | No (both indexes still there) | R1 | no schema change |
-| R3 | PR 5 (042) | **Yes** | R2 | R2 finds every bill by its id, reads several bills per table, refuses any answer that does not name its bill without changing anything, treats `settling` as "not ordering" and closes settling sessions in its sweep |
+| R3 | PR 5 (044) | **Yes** | R2 | R2 finds every bill by its id, reads several bills per table, refuses any answer that does not name its bill without changing anything, treats `settling` as "not ordering" and closes settling sessions in its sweep |
 
 So there is no on/off switch. R3 must not be released until R2 has been deployed. Releasing R2 and R3 on the same day is fine as long as they are separate deploys.
 
@@ -549,7 +549,7 @@ The inventory below lists every place that looks a bill up by its table, or list
 | `service.ts:1095-1111` `readStaffSessions` | One session per table; bill by table | Every ordering and settling session, each with its own bill and `since` (names: PR 6, owner read only) |
 | `service.ts:1168-1231` `closeTableSession` (reset) | Cancels every line at the table, writes off every bill, unblocks every phone | Acts on the group's bill and session only; still revokes resume for that table's idle-closed sessions; unblocks phones at the table (as today) |
 | `lib/orders/service.ts:555-585` `cancelTableLines` | Every bill at the table | `cancelBillLines(orderId)` |
-| `lib/sessions/tab.ts:19-62` `writeOffTab` | Closes **every** open session at the table | Closes the bill's own session(s) only (the 042 trigger also does it) |
+| `lib/sessions/tab.ts:19-62` `writeOffTab` | Closes **every** open session at the table | Closes the bill's own session(s) only (the 044 trigger also does it) |
 | `tab.ts:71-105` `nobodyAtTable` | Empty write-off by table | By the session's bill |
 | `service.ts:1259-1264` `sweep` (review P2) | Selects `draft`, `awaiting_staff`, `open` | Also `settling`: the sweep is teardown, so it covers every live group |
 | `service.ts:200-217` `liveSession`, `:591-600` `tableHasLiveSession`, `startDraft`, `requestJoin`; `resume.ts:131` | One live session, by the three statuses | These ask "is a group ordering here?", so they keep the three statuses and **exclude** `settling`. `startDraft` refuses only when a group is starting, or a group is ordering and is not all served (3.2) |
@@ -634,10 +634,33 @@ Rules, checked under the locks:
   - `createOrder` and `switchOrderTable` read "has a bill" with `.limit(1)` and no longer ignore an error;
   - `getActiveOrderForTable` is deleted.
 - **One deliberate change.** A Reset with no live group at the table no longer wipes the table's bill (before, it wiped every unpaid bill there). Once a paying group can stay at a table, that bill may be theirs. Such a bill is written off on its own card (Orders → Tables, Write off). It still takes resume back and lets blocked phones in. The owner's screen offers Reset only on a live group's card, so nothing on screen changes.
-- **Left for PR 5**, as they need migration 042:
+- **Left for PR 5**, as they need migration 044:
   - `startDraft` beside an ordering group (3.2);
   - Switch table into a table with a bill (3.4);
   - the settling screens.
+
+**Done in PR 5a** (`feat/next-group`, the rules; PR 5b is the screens):
+- **Migration 044** as in 4.4, with two deliberate choices:
+  - the write-off trigger (item 6) does **not** act on an `empty` bill: the code that clears an empty bill (Cancel order, Nobody here, the sweep) closes the group with its own reason, and a trigger that closed it first would change that reason. The callers that write a non-empty bill off (Reset, the owner's Write off) close the group first, so their reason stays too; the trigger is a safety net for any other writer;
+  - the unpaid bill of a group from before bills were linked (no `order_id`) is still "the table's bill" in `table_session_empty_since`, but only while it is the table's only unpaid bill.
+- **A table has up to two live groups to meet**: one starting (draft or waiting for Accept) and one ordering (open), plus any number paying. `liveSessions` lists them starting group first; `liveSession` is what a newcomer meets (the starting group, else the ordering one). Locks are taken in that order (bills, then the starting group, then the ordering group).
+- **`startDraft`** answers `session_exists` with `allServed` (yes or no, nothing else) when a group is ordering and nobody is starting. With `newGroup: true` (the phone answered Yes to "New at Table 1?") it starts a draft beside the group before it, but only if `groupAllServed` (3.2) holds at that moment; else the answer is the same `session_exists`. A group starting at the table is joined, never started beside. The draft route accepts `newGroup`.
+- **Accept** (`decideFirstOrder`) takes `bill: { kind: "new" }`: the dishes go on a new bill, the bills already at the table stay, and **a group still ordering at the table becomes settling in the same transaction, before the new group opens**. `continue` over a bill a group holds by phone is refused (`table_changed`). `write_off_then_new` is kept for an owner screen of the previous build. The first-order card's `unpaid_bills` say which group (session id and status) holds each bill, so the card can tell D25 from D26.
+- **`settleGroup`** (`lib/sessions/next-group.ts`) is the one place a group stops ordering: its status becomes `settling`, its waiting large order goes back to its list, and anyone asking to join is let go. Its bill and the dishes being made are untouched.
+- **Seat the next group** is the owner action `seatNextGroup({ sessionId, expectedOrderId })`, bound to the bill the card showed. `readStaffSessions` returns `not_served` (the dishes still being made, in portions) for the D13 sentence.
+- **Seat as a new group** is the owner's `answerJoin` decision `seat_new`: the group asked of settles, the phone that asked becomes the captain of a new draft at the same table, in one transaction. Only the owner may; refused when a group is already starting, or the group asked of is not ordering.
+- **`closeTable`** takes the `sessionId` of the card the owner tapped. Without it, a table with two live groups changes nothing and says so.
+- **Staff**: `createOrder` takes `new_bill` (D30, "A new group: new bill"); without it a table that has a bill refuses, now decided by the service under the table's lock (two staff at once: one wins). `switchOrderTable` lets a bill move into a table that has bills, and refuses, in plain words, only when the bill's own group is ordering and the target already has a group ordering (`billMoveBlocked`).
+- **Tests**: `__tests__/next-group-db.test.ts` (35). Four older tests that built the second bill by dropping the one-bill index now rely on the migration, and three old-model tests were rewritten to the new rule (a draft at the target of a move stays; a staff order at the same moment as Accept is a second bill; a kind `new` is no longer unknown).
+
+**Done in PR 5b** (`feat/next-group-screens`, the screens on top of 5a):
+- **Guest**: after the name, a phone that meets a group that has finished eating is asked "New at Table X?" with **Yes, start our own order** and **No, join Pema's table** (D24; `allServed` from `session_exists`, the Gate `newGroup`). A group that is still eating gets today's "already has an order". A phone of a **paying** group (`paying` on the member view; `status` stays `open` for it) reads "Your order is closed. Pay at the counter when you're ready." and a tap on + says "Your order is closed. Please ask the staff if you'd like anything else. They add it to your bill." (D31).
+- **Owner, first-order card**: the earlier bill is a phone group's (D25): "A new bill. Pema's group (since 3:30 pm, Nu. 230.00) stops ordering and pays its own bill." and one **Accept** (`bill: { kind: "new" }`); it is a waiter's (D26): "Is this the same group?" with **Same group: add to that bill** and **New group: separate bill**, the new order's total shown once. **Write it off, new bill** is gone from the card (the server keeps `write_off_then_new` for a screen of the previous build).
+- **Owner, "At the tables"** (was "Tables ordering"): the card shows the group's time and bill; **Seat the next group** is its one main button (confirmation with the D13 sentence); **Nobody here?** and **Cancel order** are in a **⋯** menu; **Stop phone orders** is gone. A paying group shows "Paying · Nu. 230.00", no Remove, and only the ⋯ menu. The join card gains **Seat as a new group** (D27; the card now carries `session_id`).
+- **Staff**: a bill's card on Orders → Tables offers **A new group: new bill** (D30). **Deviation:** instead of a "Who is this order for?" dialog, the choice is made by the button: every bill already has its own card whose **Edit** is "for this bill", so a question would only repeat it. **Switch table** lists every other table, empty ones first, marking those with a bill; the server refuses in plain words when both groups order by phone (5a).
+- **Known limits** (review of #182): a table can hold two waiter bills (after "A new group: new bill"); the first-order card then offers "Same group: add to that bill" only for the oldest, and the owner cannot choose which. Rare; a bill picker is left for later. A paying group's phones are still treated like strangers in the waiter-call and "elsewhere" paths (as noted on #181).
+- **A dialog opened from the "⋯" menu** (Nobody here?, Cancel order) uses a non-modal menu (`modal={false}`): with the default modal menu, closing the dialog left `pointer-events: none` on the body and froze the screen (found in the review of #182, checked in a browser simulation).
+- **Tests**: unit tests for `notServedSentence` and for `newGroup` in `askForPlace`; browser simulations S1 to S4, D26, D27, S10 (PR body).
 
 ---
 
@@ -652,7 +675,7 @@ Each PR goes to `development`, is reviewed and merged by the author, and is test
 | 6 | `feat/guests-at-table` | Migration 040; 3.7: owner-only names, captain, join times on Requests; the name-screen wording | DB: `admitted_at` set on start, Allow (captain and owner), give_table and resume, never on a visitor; `name_notice` set only when the name arrives with the marker, never by Allow or give_table; a join asked without the marker and allowed later shows no name but a join time; an old guest given the table shows no name; a new waiting visitor shows a name; a resume request's marker is copied with its name; the owner read returns names and a waiter, kitchen or bar read never does (T24 test updated, not removed); names gone after close. Sim S11 | 2 to 2.5 |
 | 3 | `refactor/bill-answers` (3a), then 3b | Split in two for review (owner, 2026-12-02). **3a**: every answer and placement names its bill: `groupBill`, `placeAcceptedCustomerLines(billId)`, rounds and large orders on the group's own bill, `ratesFor` by bill, the first-order card's `unpaid_bills` and the 6.3 answer contract (with the owner's card sending the bill). **3b**: the locks, write-offs, reset (6.3 rule 5), the sweep, the status classification, resume, the staff session list and the order actions. Both ship in R2. Was: 6.1 and 6.3 (services, SQL, actions, the answer contract, the sweep) with no other behaviour change | DB: every existing test passes; new tests build two unpaid bills **directly in SQL with the index dropped in the test database** and check each service touches only its own bill; the 6.3 rules including old-style and unknown answers; the sweep closes a settling row inserted in SQL | 3.5 to 4.5 |
 | 4 | `feat/staff-per-bill-views` | 6.2 read side: Tables cards per bill, station labels, realtime handlers, types | Unit: `station-queue` labels and Bulk keys with two bills at one table; order-client reducers. Sim S5 on a test database with two bills | 1.5 to 2 |
-| 5 | `feat/next-group` | Migration 042; 3.2 guest screens, 3.3 owner card and Seat the next group, Add order "Start a new bill", Switch table rule, settling view | DB: the 042 rules (pay one bill closes only its group; write-off closes only its group; move moves only its group; two starting groups refused; all-served check; QR replace and archive close an open and a settling group and leave both bills unpaid); the S42 compatibility check of section 5. Sims S1 to S4, S10, S12 | 3 to 4 |
+| 5 | `feat/next-group` | Migration 044; 3.2 guest screens, 3.3 owner card and Seat the next group, Add order "Start a new bill", Switch table rule, settling view | DB: the 044 rules (pay one bill closes only its group; write-off closes only its group; move moves only its group; two starting groups refused; all-served check; QR replace and archive close an open and a settling group and leave both bills unpaid); the S42 compatibility check of section 5. Sims S1 to S4, S10, S12 | 3 to 4 |
 | 8 | `feat/shared-table` (after PR 6) | 3.9: anyone at the table lets people in and sends the first order; removing by join order; and the empty write-off message from the review of #167 | DB: a member answers a join, a waiting phone cannot, only the owner gives the table; a member sends the first order; `canRemove` and the server agree for four guests in join order, whoever let them in; a group of eight all get in (D23) while asks that are turned down still hit the limit; a phone without a join time counts as earliest; anyone turns away a waiting phone; `writeOffEmptyTab` reports what it cleared. Unit: send rules, the owner's lines. Sim S15 | 1 |
 | 7 | `feat/visit-ended` | 3.8: `visitId`, the recorded-visit answer, the tab's recorded visit, the thank-you sheet and redirect, the view-only restaurant menu | DB: `recordedVisit.ended` only for the listed reasons and only for a visit of the same restaurant; `idle`, `draft_ended`, `empty_timeout` and `declined` give no `ended`; the answer does not change with the cookie (no cookie, the old phone's cookie, a cookie now in a new visit); no request without a visit id ever gets `ended`. Unit: the tab records a visit only as captain or member, leaves on `ended` before any other call, and follows a new visit after a non-ending close. Sims S13, S14 | 1.5 to 2 |
 
@@ -767,7 +790,7 @@ Two points were read from the code, not simulated: P4 (payment closing the other
 | Point | Handled in revision 2 |
 |---|---|
 | **P1** A safe contract for old Accept answers before several bills exist: an old "write off" touched every bill at the table, an old "continue" picked any bill; an R2 rollback could not tell which bill an answer meant; compatibility must act, not only read | Section 6.3: every answer names its bill; old-style answers are bound only when the table has exactly one unpaid bill and are otherwise refused with nothing changed; unknown kinds refused; no write-off is ever table-wide. Section 5: the compatibility check sends both old answers to a table with two bills and expects no change |
-| **P2** Settling sessions are not closed by the sweep (`service.ts:1260-1263`) or by the QR replace and archive trigger (`021:65-71`) | The sweep includes `settling` from PR 3 (6.1); migration 042 replaces `restaurant_tables_close_session` (4.4, item 8); every query that lists sessions by status is classified (6.1). Tests: a settling session that is never read again (8.1, section 5) and QR replace or archive with an open and a settling group (PR 5 tests, S12) |
+| **P2** Settling sessions are not closed by the sweep (`service.ts:1260-1263`) or by the QR replace and archive trigger (`021:65-71`) | The sweep includes `settling` from PR 3 (6.1); migration 044 replaces `restaurant_tables_close_session` (4.4, item 8); every query that lists sessions by status is classified (6.1). Tests: a settling session that is never read again (8.1, section 5) and QR replace or archive with an open and a settling group (PR 5 tests, S12) |
 | Section 9: keep automatic Nu. 0 write-offs out of Transactions | D8 |
 | Section 9: keep "Nobody here?"'s explicit block | D9 |
 | Section 9: hide "Add to the bill" while its group is ordering by phone | D11 |
