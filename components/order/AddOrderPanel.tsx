@@ -1,18 +1,21 @@
 "use client";
 
 import { useState, useTransition, useRef, useEffect, useMemo } from "react";
-import { ArrowLeft, ShoppingBag } from "lucide-react";
+import { ArrowLeft, Plus, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import MenuSearchBar from "./MenuSearchBar";
 import MenuPicker from "./MenuPicker";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { BellSlot } from "@/components/owner-nav/pinned-bell";
 import OrderItemRow, { CartItem } from "./OrderItemRow";
 import SizePickerModal from "./SizePickerModal";
 import { Order, MenuSearchResult } from "@/lib/types/order";
-import { createOrder, updateOrder } from "@/lib/actions/order/actions";
+import { createOrder, getOrder, getTablesWithOrderStatus, updateOrder } from "@/lib/actions/order/actions";
+import { billsOf } from "@/lib/utils/table-bills";
 import { attempt } from "@/lib/client/stale-build";
 import { browserDraftStorage, clearOrderDraft, loadOrderDraft, saveOrderDraft, type DraftItem } from "@/lib/client/order-draft";
 import toast from "react-hot-toast";
+import { formatNu } from "@/lib/utils/menu-price";
 
 interface AddOrderPanelProps {
   tableId: string;
@@ -66,6 +69,47 @@ function buildRequestItems(
   return [...grouped.values()];
 }
 
+type DishCount = { menu_item_id: string; size_id: string; quantity: number };
+
+// How many of each dish (menu item and size) a list of lines holds.
+function countByDish(lines: DishCount[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const l of lines) {
+    if (l.quantity <= 0) continue;
+    const key = makeItemKey(l.menu_item_id, l.size_id);
+    counts.set(key, (counts.get(key) ?? 0) + l.quantity);
+  }
+  return counts;
+}
+
+/**
+ * The server takes an edit as the whole list and cancels any waiting dish that is not in it. So a list built from the
+ * order as it was when the panel opened would cancel a dish a guest's phone or another waiter added in the meantime.
+ * Instead this person's own change (what they added or removed since the panel opened) is put on top of the order as
+ * it is now, dish by dish. `othersChanged` says whether someone else changed the order while it was open.
+ */
+function mergeEdit(
+  start: Map<string, number>,
+  mine: Map<string, number>,
+  now: Map<string, number>,
+): { items: DishCount[]; othersChanged: boolean } {
+  const keys = [...new Set([...mine.keys(), ...now.keys(), ...start.keys()])];
+  const items: DishCount[] = [];
+  let othersChanged = false;
+  for (const key of keys) {
+    const before = start.get(key) ?? 0;
+    const current = now.get(key) ?? 0;
+    if (current !== before) othersChanged = true;
+    const quantity = current + (mine.get(key) ?? 0) - before;
+    if (quantity <= 0) continue;
+    const [menu_item_id, size_id] = key.split("::");
+    items.push({ menu_item_id, size_id, quantity });
+  }
+  return { items, othersChanged };
+}
+
+const ALREADY_HAS_ORDER = /already has an active order/i;
+
 export default function AddOrderPanel({
   tableId,
   tableNumber,
@@ -106,8 +150,14 @@ export default function AddOrderPanel({
   );
   const [isPending, startTransition] = useTransition();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // Someone else started an order at this table while this one was being put together.
+  const [tableTaken, setTableTaken] = useState(false);
+  // The order as it was when the panel opened, to tell this person's change from what others changed since.
+  const [startCounts] = useState(() => countByDish(existingOrder?.items ?? []));
   // If the tappable menu cannot load at all, the typed search stays available.
   const [pickerFailed, setPickerFailed] = useState(false);
+  // The note box opens on "Add a note", or straight away when the order already has one.
+  const [noteOpen, setNoteOpen] = useState(() => Boolean(existingOrder?.special_note ?? restored?.note));
 
   // What the cart looked like when the panel opened, to tell whether leaving would lose anything.
   const [initialSignature] = useState(() =>
@@ -274,7 +324,24 @@ export default function AddOrderPanel({
     }
 
     startTransition(async () => {
-      const items = buildRequestItems(cartItems);
+      let items = buildRequestItems(cartItems);
+      let othersChanged = false;
+
+      // An edit is put on top of the order as it is now, so dishes others added while it was open are kept.
+      if (existingOrder) {
+        const read = await attempt(() => getOrder(existingOrder.id));
+        if (!read.ok) {
+          if (!read.stale) toast.error("We could not reach the server. Your changes are still here: try again.");
+          return;
+        }
+        if (!read.value.success || !read.value.order) {
+          toast.error(read.value.error ?? "We could not read this order. Try again.");
+          return;
+        }
+        const merged = mergeEdit(startCounts, countByDish(items), countByDish(read.value.order.items));
+        items = merged.items;
+        othersChanged = merged.othersChanged;
+      }
 
       // The realtime INSERT can arrive before a new order's request resolves, so flag it first
       if (!existingOrder) onOrderSubmitting?.(tableId);
@@ -297,7 +364,14 @@ export default function AddOrderPanel({
       if (result.success) {
         requestIdRef.current = null;
         if (!existingOrder) clearOrderDraft(browserDraftStorage(), tableId);
-        toast.success(existingOrder ? "Order updated!" : "Order placed!");
+        toast.success(
+          !existingOrder
+            ? "Order placed!"
+            : othersChanged
+              ? "Order updated. Dishes someone else added while you edited are kept."
+              : "Order updated!",
+          { duration: othersChanged ? 6000 : undefined },
+        );
         if (existingOrder && onOrderUpdated) {
           onOrderUpdated(tableId, existingOrder.id);
         } else {
@@ -305,8 +379,47 @@ export default function AddOrderPanel({
         }
       } else {
         if (!existingOrder) onOrderFailed?.();
-        toast.error(result.error ?? "Failed to place order");
+        // Two people started this table at once and the other was first: offer to add these dishes to their order
+        // rather than lose the cart.
+        if (!existingOrder && ALREADY_HAS_ORDER.test(result.error ?? "")) setTableTaken(true);
+        else toast.error(result.error ?? "Failed to place order");
       }
+    });
+  };
+
+  // Puts this cart into the order someone else started at the table a moment ago.
+  const addToTheirOrder = () => {
+    setTableTaken(false);
+    startTransition(async () => {
+      const found = await attempt(() => getTablesWithOrderStatus());
+      if (!found.ok) {
+        if (!found.stale) toast.error("We could not reach the server. Your dishes are still here: try again.");
+        return;
+      }
+      // The bill someone started a moment ago: the newest one at the table.
+      const table = found.value.success ? found.value.tables?.find((t) => t.id === tableId) : undefined;
+      const order = table
+        ? [...billsOf(table)].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
+        : undefined;
+      if (!order) {
+        // Their order was paid or cancelled in the meantime: the table is free again.
+        toast("That order has closed. Press Place Order to send yours.");
+        return;
+      }
+      const merged = mergeEdit(new Map(), countByDish(buildRequestItems(cartItems)), countByDish(order.items));
+      const note = [...new Set([order.special_note, specialNote].map((n) => n?.trim()).filter(Boolean))].join(", ");
+      const saved = await attempt(() => updateOrder(order.id, { items: merged.items, special_note: note }));
+      if (!saved.ok) {
+        if (!saved.stale) toast.error("We could not confirm that. Look at the table before you try again.");
+        return;
+      }
+      if (!saved.value.success) {
+        toast.error(saved.value.error ?? "Failed to add the dishes");
+        return;
+      }
+      clearOrderDraft(browserDraftStorage(), tableId);
+      toast.success(`Added to the order at Table ${tableNumber}.`);
+      onOrderPlaced();
     });
   };
 
@@ -317,137 +430,163 @@ export default function AddOrderPanel({
     ? cartItems.filter((item) => item.status !== "pending")
     : [];
 
+  const subtotal = cartItems.reduce((n, i) => n + i.unit_price * i.quantity, 0);
+  const notStarted = editableItems.reduce((n, i) => n + i.quantity, 0);
+  const buttonLabel = isPending
+    ? existingOrder
+      ? "Updating..."
+      : "Placing..."
+    : existingOrder
+      ? hasUnsavedChanges
+        ? "Update order"
+        : "No changes yet"
+      : "Place order";
+
   return (
-    <div className="flex flex-col h-full">
-      {/* Header */}
-      <div className="flex items-center gap-3 pb-4 border-b mb-4">
+    <div className="flex flex-col pb-28 lg:pb-0">
+      {/* The page's one heading while an order is open (the Orders title steps aside): the table, and what is being done
+          to it. Back is beside it, where the eye starts. */}
+      <header className="mb-5 flex items-start gap-2">
         <Button
           type="button"
           variant="ghost"
           size="icon"
+          className="-ml-2 mt-0.5 size-11 shrink-0 md:size-9"
           onClick={handleBack}
           aria-label="Back to tables"
         >
-          <ArrowLeft className="h-5 w-5" />
+          <ArrowLeft className="size-5" />
         </Button>
-        <h2 className="font-semibold text-base leading-none flex-1">
-          {existingOrder ? "Edit Order" : newBill ? "Add Order · new bill" : "Add Order"}
-        </h2>
-        <span className="inline-flex items-center rounded-md border border-primary/30 bg-primary/10 px-3 py-1 text-sm font-semibold text-primary-ink">
-          Table {tableNumber}
-        </span>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-start">
-      {/* Menu: tap a dish to add it */}
-      <div className="min-w-0">
-        {pickerFailed ? (
-          <MenuSearchBar onSelect={handleSearchSelect} />
-        ) : (
-          <MenuPicker
-            onPick={handleSearchSelect}
-            quantities={quantities}
-            canEditMenu={canEditMenu}
-            onLoadFailed={() => setPickerFailed(true)}
-          />
-        )}
-      </div>
-
-      <div className="flex min-w-0 flex-col">
-      {/* Added items */}
-      <div ref={cartScrollRef} className="flex-1 min-h-0">
-        {cartItems.length > 0 ? (
-          <div className="border rounded-lg p-3 mb-4">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">
-              Added items
-            </p>
-            {existingOrder && (
-              <p className="text-xs text-muted-foreground mb-2">
-                Only <span className="font-medium">Not started</span> items can
-                be edited or removed.
-              </p>
-            )}
-            {editableItems.map((item, idx) => (
-              <div key={item.line_id} data-line-id={item.line_id}>
-                <OrderItemRow
-                  index={idx + 1}
-                  item={item}
-                  onQuantityChange={handleQuantityChange}
-                  onDelete={handleDelete}
-                />
-              </div>
-            ))}
-            {existingOrder && lockedItems.length > 0 && (
-              <>
-                <div className="my-3 flex items-center gap-3">
-                  <div className="h-px flex-1 bg-border" />
-                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                    Completed or In Progress
-                  </p>
-                  <div className="h-px flex-1 bg-border" />
-                </div>
-                {lockedItems.map((item, idx) => (
-                  <div key={item.line_id} data-line-id={item.line_id}>
-                    <OrderItemRow
-                      index={editableItems.length + idx + 1}
-                      item={item}
-                      onQuantityChange={handleQuantityChange}
-                      onDelete={handleDelete}
-                    />
-                  </div>
-                ))}
-              </>
-            )}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
-            <ShoppingBag className="h-10 w-10 mb-3 opacity-30" />
-            <p className="text-sm">No items added yet</p>
-            <p className="text-sm mt-1">Tap a dish to add it</p>
-          </div>
-        )}
-
-        {/* Special note */}
-        <div className="mb-4">
-          <label
-            htmlFor="order-special-note"
-            className="text-sm font-medium text-muted-foreground mb-1.5 block"
-          >
-            Special note (optional)
-          </label>
-          <textarea
-            id="order-special-note"
-            value={specialNote}
-            onChange={(e) => setSpecialNote(e.target.value)}
-            placeholder="e.g. Less spicy, extra sauce, no onions..."
-            rows={3}
-            className="w-full rounded-lg border bg-background px-3 py-2 text-base sm:text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 resize-none"
-          />
-          <p className="text-xs text-muted-foreground mt-1">
-            Separate multiple notes with a comma - e.g.{" "}
-            <span className="italic">Less spicy, no onions</span>
+        <div className="min-w-0">
+          <h1 className="font-heading text-2xl font-semibold tracking-tight">Table {tableNumber}</h1>
+          <p className="text-sm text-muted-foreground">
+            {existingOrder
+              ? notStarted > 0
+                ? `Add dishes, or change the ${notStarted} not started yet`
+                : "Add dishes · the rest is already with the kitchen"
+              : newBill
+                ? "New bill for the next group · tap a dish to add it"
+                : "New order · tap a dish to add it"}
           </p>
         </div>
-      </div>
+        {/* The alerts bell at the heading's end, so it scrolls with it instead of floating over the order column. */}
+        <div className="ml-auto shrink-0">
+          <BellSlot />
+        </div>
+      </header>
 
-      {/* Place order button */}
-      <div className="pt-4 border-t">
-        <Button
-          className="w-full"
-          disabled={cartItems.length === 0 || isPending}
-          onClick={handlePlaceOrder}
+      {/* The menu takes the width; the order sits at the right at a fixed width and stays in view while the menu scrolls. */}
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start xl:grid-cols-[minmax(0,1fr)_25rem]">
+        <div className="min-w-0">
+          {pickerFailed ? (
+            <MenuSearchBar onSelect={handleSearchSelect} />
+          ) : (
+            <MenuPicker
+              onPick={handleSearchSelect}
+              quantities={quantities}
+              canEditMenu={canEditMenu}
+              onLoadFailed={() => setPickerFailed(true)}
+            />
+          )}
+        </div>
+
+        <section
+          aria-label="This order"
+          className="flex min-w-0 flex-col rounded-xl border bg-card lg:sticky lg:top-4 lg:max-h-[calc(100dvh-7rem)]"
         >
-          {isPending
-            ? existingOrder
-              ? "Updating..."
-              : "Placing..."
-            : existingOrder
-              ? "Update Order"
-              : "Place Order"}
-        </Button>
-      </div>
+          <div className="flex items-baseline justify-between gap-3 border-b px-4 py-3">
+            <h2 className="text-base font-semibold">This order</h2>
+            {unitCount > 0 && (
+              <span className="text-sm text-muted-foreground tabular-nums">
+                {unitCount} {unitCount === 1 ? "dish" : "dishes"}
+              </span>
+            )}
+          </div>
 
-      </div>
+          <div ref={cartScrollRef} className="min-h-0 flex-1 overflow-y-auto px-4">
+            {cartItems.length > 0 ? (
+              <>
+                {/* Editing, with nothing new yet: say where new dishes come from, above what the kitchen already has. */}
+                {existingOrder && editableItems.length === 0 && (
+                  <p className="mt-3 rounded-lg border border-dashed px-3 py-3 text-center text-sm text-muted-foreground">
+                    Tap a dish on the menu to add it to this order.
+                  </p>
+                )}
+                <div className="divide-y">
+                  {editableItems.map((item) => (
+                    <div key={item.line_id} data-line-id={item.line_id}>
+                      <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} />
+                    </div>
+                  ))}
+                </div>
+                {existingOrder && lockedItems.length > 0 && (
+                  <>
+                    {/* Started dishes cannot change: they show where the kitchen is with them instead of buttons. */}
+                    <p className="mb-1 mt-3 text-xs font-medium text-muted-foreground">Already with the kitchen</p>
+                    <div className="divide-y">
+                      {lockedItems.map((item) => (
+                        <div key={item.line_id} data-line-id={item.line_id}>
+                          <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} />
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </>
+            ) : (
+              <div className="flex flex-col items-center justify-center py-10 text-center text-muted-foreground">
+                <ShoppingBag className="mb-3 size-9 opacity-30" aria-hidden />
+                <p className="text-sm font-medium text-foreground">No dishes yet</p>
+                <p className="mt-0.5 text-sm">Tap a dish on the menu to add it.</p>
+              </div>
+            )}
+
+            {/* The note: a link until it is wanted, so an order without one has no empty box. */}
+            <div className="py-3">
+              {noteOpen ? (
+                <>
+                  <label htmlFor="order-special-note" className="mb-1.5 block text-sm font-medium">
+                    Note for the kitchen
+                  </label>
+                  <textarea
+                    id="order-special-note"
+                    value={specialNote}
+                    onChange={(e) => setSpecialNote(e.target.value)}
+                    placeholder="e.g. Less spicy, no onions"
+                    rows={2}
+                    autoFocus={!specialNote}
+                    className="w-full resize-none rounded-lg border bg-background px-3 py-2 text-base placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 md:text-sm"
+                  />
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setNoteOpen(true)}
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-md text-sm font-medium text-primary-ink hover:underline md:min-h-9"
+                >
+                  <Plus className="size-4" aria-hidden />
+                  Add a note
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* What it comes to, and the one button. Pinned to the bottom of the panel; on a phone to the bottom of the
+              screen, so it is there whatever is scrolled. The bill adds GST and the service charge on top. */}
+          <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background px-4 py-3 shadow-[0_-4px_12px_rgba(60,40,20,0.06)] lg:static lg:z-auto lg:rounded-b-xl lg:bg-card lg:shadow-none">
+            <div className="mb-2.5 flex items-baseline justify-between gap-3">
+              <span className="text-sm text-muted-foreground">Subtotal</span>
+              <span className="text-base font-semibold tabular-nums">{formatNu(subtotal)}</span>
+            </div>
+            <Button
+              className="h-11 w-full"
+              disabled={cartItems.length === 0 || isPending || (!!existingOrder && !hasUnsavedChanges)}
+              onClick={handlePlaceOrder}
+            >
+              {buttonLabel}
+            </Button>
+          </div>
+        </section>
       </div>
 
       <ConfirmDialog
@@ -471,6 +610,16 @@ export default function AddOrderPanel({
           if (!existingOrder) clearOrderDraft(browserDraftStorage(), tableId);
           onBack();
         }}
+      />
+
+      <ConfirmDialog
+        open={tableTaken}
+        title={`Table ${tableNumber} already has an order`}
+        description={`Someone started an order here a moment ago. Add your ${unitCount} ${unitCount === 1 ? "dish" : "dishes"} to it? Nothing has been sent yet.`}
+        confirmLabel="Add to their order"
+        cancelLabel="Not now"
+        onCancel={() => setTableTaken(false)}
+        onConfirm={addToTheirOrder}
       />
 
       {/* Size picker */}

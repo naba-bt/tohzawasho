@@ -12,17 +12,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-
-const businessTypeOptions = [
-  { value: "restaurant", label: "Restaurant" },
-  { value: "cafe", label: "Cafe" },
-  { value: "bakery", label: "Bakery" },
-  { value: "fast-food", label: "Fast Food" },
-  { value: "bar", label: "Bar" },
-  { value: "food-truck", label: "Food Truck" },
-  { value: "catering", label: "Catering" },
-  { value: "other", label: "Other" },
-];
+import { BUSINESS_TYPES } from "@/lib/business-types";
 
 export default function InformationSetupPage() {
   const router = useRouter();
@@ -378,7 +368,7 @@ export default function InformationSetupPage() {
               <SelectField
                 label="Business Type"
                 name="businessType"
-                options={businessTypeOptions}
+                options={[...BUSINESS_TYPES]}
                 value={formData.businessType}
                 onChange={handleChange}
                 error={fieldErrors.businessType}

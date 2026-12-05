@@ -30,15 +30,43 @@
   animation: accordion-up 0.2s ease-out;
 }
 
-::-webkit-scrollbar {
-  width: 8px;
+/* Quiet scrollbars: thin, and hidden until something scrolls. QuietScrollbars (components/ui/quiet-scrollbars.tsx) puts
+   `is-scrolling` on the box being scrolled (the page itself is html) and takes it off shortly after it stops. The page
+   always keeps the bar's thin space, so content does not shift sideways between pages that scroll and pages that do not. */
+html {
+  scrollbar-gutter: stable;
 }
-::-webkit-scrollbar-track {
+/* A pop-up locks the page's scrolling and pads the page by a scrollbar's width, in place of the bar it hides. The
+   space above is kept anyway, so that padding would count it twice and the page would jump sideways as a pop-up opens
+   and closes. */
+html body[data-scroll-locked] {
+  margin-right: 0 !important;
+}
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background-color: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background-color: #b1b1b0;
-  border-radius: 4px;
+  background-color: transparent;
+  border-radius: 9999px;
+}
+.is-scrolling::-webkit-scrollbar-thumb {
+  background-color: rgb(0 0 0 / 0.22);
+}
+/* Firefox has no ::-webkit-scrollbar: the standard properties do the same there. (Chrome would drop the rules above if
+   it saw these, so they are kept to Firefox.) */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
+  .is-scrolling {
+    scrollbar-color: rgb(0 0 0 / 0.22) transparent;
+  }
 }
 
 @layer base {
@@ -61,21 +89,26 @@
     --destructive-foreground: 0 0% 100%;
     --border: 240 5.9% 90%;
     --input: 240 5.9% 90%;
-    --ring: 27 51% 55%;
+    /* A deeper copper than the brand tint, so a focus ring stands out at 4.6:1 on white (the lighter one was 3:1). */
+    --ring: 27 55% 42%;
     --chart-1: 12 76% 61%;
     --chart-2: 173 58% 39%;
     --chart-3: 197 37% 24%;
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
     --radius: 0.5rem;
-    --sidebar-background: 0 0% 98%;
+    /* White: the sidebar is a panel beside the warm page, like the cards (the old light grey looked muddy beside it). */
+    /* A soft warm off-white (#FBFAF9), so the sidebar sits just apart from the white page. */
+    --sidebar-background: 30 20% 98%;
     --sidebar-foreground: 240 5.3% 26.1%;
     --sidebar-primary: 240 5.9% 10%;
     --sidebar-primary-foreground: 0 0% 98%;
-    --sidebar-accent: 240 4.8% 95.9%;
+    /* Hover on the sidebar: a slightly deeper shade of the same warm off-white. */
+    --sidebar-accent: 30 18% 93%;
     --sidebar-accent-foreground: 240 5.9% 10%;
-    --sidebar-border: 220 13% 91%;
-    --sidebar-ring: 217.2 91.2% 59.8%;
+    --sidebar-border: 30 12% 90%;
+    /* The same copper focus ring as the rest of the app (it was the library's default blue). */
+    --sidebar-ring: 27 55% 42%;
   }
   .dark {
     --background: 240 10% 3.9%;
@@ -119,6 +152,22 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+  /* One digit style everywhere: the plain, straight 1. Fixed-width digits draw the 1 with a foot (Inter has no way around
+     that), so the `tabular-nums` classes used in places are switched off. The cost is that columns of numbers line up a
+     little less exactly. */
+  .tabular-nums {
+    font-variant-numeric: normal !important;
+  }
+  /* Headings are set in the heading face (Plus Jakarta Sans); everything else in the text face (Inter). The customer menu keeps
+     its own face (the same Plus Jakarta Sans), so its headings follow it (app/t/layout.tsx puts it on .font-menu). */
+  h1,
+  h2 {
+    font-family: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
+  }
+  .font-menu h1,
+  .font-menu h2 {
+    font-family: inherit;
   }
 }
 /* Add these classes to your global CSS file (app/globals.css) */

@@ -63,7 +63,7 @@ export default function ForgotPasswordPage() {
   };
 
   return (
-    <div className="font-poppins relative min-h-screen flex items-center justify-center">
+    <div className="font-sans relative min-h-screen flex items-center justify-center">
       <div className="w-full max-w-6xl px-6 py-8">
         <div className="absolute top-8 left-4 md:top-10 md:left-8">
           <BackButton onClick={() => router.back()} title="" />
