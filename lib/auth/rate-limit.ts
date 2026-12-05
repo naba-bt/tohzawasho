@@ -28,11 +28,22 @@ export function clientIp(headers: Headers): string {
   );
 }
 
-/** Seconds until another attempt is allowed, or 0 when under the limit. */
-export async function retryAfterSeconds(
-  kind: AttemptKind,
-  key: string,
-): Promise<number> {
+/** A limit that is holding: which one, for what, and the moment it lifts. */
+export interface Lockout {
+  kind: AttemptKind;
+  key: string;
+  /** When the oldest of the last `max` attempts leaves the window, in epoch milliseconds. */
+  liftsAt: number;
+  /** Seconds from now until then (at least 1). */
+  seconds: number;
+}
+
+/**
+ * The lockout on this kind and key, or null when under the limit. The throttle is a rolling window: it locks when the last
+ * `max` attempts are all inside it, and lifts when the oldest of them leaves. `liftsAt` is that moment, which stays the same for
+ * as long as no further attempt is recorded; the audit log keys its "blocked" event on it (plan section 7).
+ */
+export async function lockoutOf(kind: AttemptKind, key: string): Promise<Lockout | null> {
   const { max, windowMinutes } = LIMITS[kind];
   const rows = await query<{ created_at: string }>(
     `SELECT created_at FROM auth_attempts
@@ -41,12 +52,20 @@ export async function retryAfterSeconds(
       LIMIT $4`,
     [kind, key, windowMinutes, max],
   );
-  if (rows.length < max) return 0;
+  if (rows.length < max) return null;
 
   // The limit lifts when the oldest of the last `max` attempts leaves the window.
   const oldest = new Date(rows[rows.length - 1].created_at).getTime();
   const liftsAt = oldest + windowMinutes * 60 * 1000;
-  return Math.max(1, Math.ceil((liftsAt - Date.now()) / 1000));
+  return { kind, key, liftsAt, seconds: Math.max(1, Math.ceil((liftsAt - Date.now()) / 1000)) };
+}
+
+/** Seconds until another attempt is allowed, or 0 when under the limit. */
+export async function retryAfterSeconds(
+  kind: AttemptKind,
+  key: string,
+): Promise<number> {
+  return (await lockoutOf(kind, key))?.seconds ?? 0;
 }
 
 export async function recordAttempt(

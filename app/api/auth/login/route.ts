@@ -5,9 +5,10 @@ import type { Role } from "@/lib/auth/permissions";
 import {
   clearAttempts,
   clientIp,
+  lockoutOf,
   recordAttempt,
-  retryAfterSeconds,
 } from "@/lib/auth/rate-limit";
+import { recordLoginBlocked, recordLoginFailure, recordLoginSuccess } from "@/lib/audit/security";
 import { landingPath } from "@/lib/auth/landing";
 import { queryOne } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth/login";
@@ -44,11 +45,12 @@ export async function POST(request: NextRequest) {
     // before the password is looked at, so a locked account refuses even the right password.
     const ip = clientIp(request.headers);
     const accountKey = email.toLowerCase();
-    const retryAfter = Math.max(
-      await retryAfterSeconds("login_ip", ip),
-      await retryAfterSeconds("login_account", accountKey)
-    );
-    if (retryAfter > 0) {
+    const lockouts = [await lockoutOf("login_ip", ip), await lockoutOf("login_account", accountKey)];
+    const holding = lockouts.reduce((a, b) => (b && (!a || b.seconds > a.seconds) ? b : a), null);
+    const retryAfter = holding?.seconds ?? 0;
+    if (holding && retryAfter > 0) {
+      // Audit: one event per observed lockout end, platform-only, no account looked up (plan 5.3). No attempt is recorded.
+      recordLoginBlocked(request.headers, holding);
       return NextResponse.json(
         {
           success: false,
@@ -63,10 +65,12 @@ export async function POST(request: NextRequest) {
     // The right password for a role that has moved to Google: not a failed guess, so it is not counted against the
     // account, and it says what to do instead. Only someone who knew the password gets to see this.
     if (!checked.ok && checked.reason === "password_off") {
+      recordLoginFailure(request.headers, { identifier: raw, subject: checked.subject, reason: "password_off", method: "password" });
       return NextResponse.json({ success: false, error: PASSWORD_OFF_MESSAGE, passwordOff: true }, { status: 403 });
     }
     const user = checked.ok ? checked.user : null;
     if (!user) {
+      recordLoginFailure(request.headers, { identifier: raw, subject: checked.ok ? null : checked.subject, reason: "invalid", method: "password" });
       await recordAttempt("login_ip", ip);
       await recordAttempt("login_account", accountKey);
       return NextResponse.json(
@@ -108,6 +112,12 @@ export async function POST(request: NextRequest) {
           break;
       }
 
+      recordLoginFailure(request.headers, {
+        identifier: raw,
+        subject: checked.ok ? checked.subject : null,
+        reason: profile.status === "pending" ? "pending" : profile.status === "rejected" ? "suspended" : "invalid_status",
+        method: "password",
+      });
       return NextResponse.json(
         { success: false, error: errorMessage, status: profile.status },
         { status: 403 }
@@ -115,6 +125,7 @@ export async function POST(request: NextRequest) {
     }
 
     await createSession(user.id);
+    if (checked.ok) recordLoginSuccess(request.headers, checked.subject, "password");
 
     return NextResponse.json({
       success: true,

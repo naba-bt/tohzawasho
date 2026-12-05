@@ -72,7 +72,7 @@ describe("audit coverage: audited entries", () => {
           continue;
         }
         const src = read(file);
-        if (!new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=)`).test(src)) problems.push(`${id}: ${step} is not defined`);
+        if (!new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=|static\\s+async\\s+${name}\\b)`).test(src)) problems.push(`${id}: ${step} is not defined`);
       }
     }
     expect(problems).toEqual([]);
@@ -103,7 +103,7 @@ describe("audit coverage: audited entries", () => {
           problems.push(`${id}: does not call ${name}`);
           break;
         }
-        last = spanOf(read(file), new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=)`)) ?? "";
+        last = spanOf(read(file), new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=|static\\s+async\\s+${name}\\b)`)) ?? "";
         caller = last;
       }
       if (!WRITES_AUDIT.test(last)) problems.push(`${id}: ${chain[chain.length - 1]} does not write an audit record`);

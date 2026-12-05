@@ -4,6 +4,7 @@ import {
   retryAfterSeconds,
 } from "@/lib/auth/rate-limit";
 import { sendPasswordResetOtpEmail } from "@/lib/email/service";
+import { recordPasswordResetRequest } from "@/lib/audit/security";
 import PasswordResetService from "@/lib/services/password-reset";
 import { forgotPasswordSchema } from "@/lib/validations/auth/forgot-password";
 import { NextRequest, NextResponse } from "next/server";
@@ -99,6 +100,8 @@ export async function POST(request: NextRequest) {
       );
     }
     await recordAttempt("reset_account", accountKey);
+    // Observed, whether or not the account exists; the answer below is the same either way.
+    await recordPasswordResetRequest(request.headers, accountKey);
 
     // Create password reset token and OTP
     const resetResult = await PasswordResetService.createPasswordResetToken(

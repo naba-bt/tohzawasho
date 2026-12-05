@@ -4,8 +4,13 @@
 
 import { pool } from "@/lib/db";
 import { pruneStaleAuthData } from "@/lib/auth/session";
+import { AUDIT_RETENTION } from "@/lib/audit/record";
 
 export const AUTH_CLEANUP_EVERY = "24 hours";
+export const AUDIT_PRUNE_EVERY = "24 hours";
+/** Rows deleted per batch, and how long one run keeps going between batches (plan section 10). A batch size, not a daily ceiling. */
+export const AUDIT_PRUNE_BATCH = 5000;
+export const AUDIT_PRUNE_BUDGET_MS = 5000;
 
 export type AuthCleanup = { sessions: number; attempts: number; resetTokens: number };
 
@@ -30,17 +35,79 @@ export async function runAuthCleanup(): Promise<AuthCleanup> {
   return { ...pruned, resetTokens: tokens.rowCount ?? 0 };
 }
 
-export type Housekeeping = { authCleanup: AuthCleanup | null };
+export type AuditPrune = {
+  /** Rows deleted in this run. */
+  deleted: number;
+  batches: number;
+  /** Expired rows are still there (the budget ran out): the claim was given back so the next tick continues. */
+  backlog: boolean;
+  /** The oldest row that is past its retention and still here (ISO), or null. */
+  oldestExpiredAt: string | null;
+  /** The backlog has outlived a whole day: the job is not keeping up, and it says so in the logs. */
+  overdue: boolean;
+};
+
+/**
+ * Deletes audit rows past their retention (24 months for `audit`, 90 days for `security`), at most `batch` rows at a time, each
+ * batch in its own transaction through prune_audit_log (the only way rows leave the table), until none are left or the time budget
+ * is spent. Reports whether expired rows remain, so the caller can keep the daily claim only once the backlog is drained.
+ */
+export async function pruneAuditLog(options: { batch?: number; budgetMs?: number; now?: () => number } = {}): Promise<AuditPrune> {
+  const batch = options.batch ?? AUDIT_PRUNE_BATCH;
+  const budget = options.budgetMs ?? AUDIT_PRUNE_BUDGET_MS;
+  const now = options.now ?? Date.now;
+  const started = now();
+  let deleted = 0;
+  let batches = 0;
+  for (;;) {
+    const { rows } = await pool.query<{ n: number }>(`SELECT public.prune_audit_log($1, $2, $3) AS n`, [
+      AUDIT_RETENTION.auditMonths,
+      AUDIT_RETENTION.securityDays,
+      batch,
+    ]);
+    const n = rows[0].n;
+    batches += 1;
+    deleted += n;
+    if (n < batch) break; // a short batch: nothing expired is left
+    if (now() - started >= budget) break;
+  }
+  // "Overdue": something has been past its retention for more than a day, so the daily job is not keeping up.
+  const { rows } = await pool.query<{ oldest: string | null; overdue: boolean }>(
+    `SELECT min(at) AS oldest,
+            coalesce(bool_or((category = 'audit' AND at < now() - make_interval(months => $1) - interval '1 day')
+                          OR (category = 'security' AND at < now() - make_interval(days => $2) - interval '1 day')), false) AS overdue
+       FROM public.audit_log
+      WHERE (category = 'audit' AND at < now() - make_interval(months => $1))
+         OR (category = 'security' AND at < now() - make_interval(days => $2))`,
+    [AUDIT_RETENTION.auditMonths, AUDIT_RETENTION.securityDays],
+  );
+  const oldestExpiredAt = rows[0].oldest ? new Date(rows[0].oldest).toISOString() : null;
+  const overdue = rows[0].overdue;
+  return { deleted, batches, backlog: oldestExpiredAt !== null, oldestExpiredAt, overdue };
+}
+
+export type Housekeeping = { authCleanup: AuthCleanup | null; auditPrune: AuditPrune | null };
 
 /** The daily jobs that are due, run now. A failing job is logged and tried again on the next tick. */
 export async function runDailyHousekeeping(): Promise<Housekeeping> {
-  const result: Housekeeping = { authCleanup: null };
+  const result: Housekeeping = { authCleanup: null, auditPrune: null };
   if (await claimHousekeeping("auth_cleanup", AUTH_CLEANUP_EVERY)) {
     try {
       result.authCleanup = await runAuthCleanup();
     } catch (error) {
       console.error("[tick] the daily sign-in cleanup failed; it will be tried again:", error);
       await giveBack("auth_cleanup");
+    }
+  }
+  if (await claimHousekeeping("audit_prune", AUDIT_PRUNE_EVERY)) {
+    try {
+      result.auditPrune = await pruneAuditLog();
+      // Held for the day only once nothing past its retention is left; otherwise the next tick carries on.
+      if (result.auditPrune.backlog) await giveBack("audit_prune");
+      console.log(JSON.stringify({ level: result.auditPrune.overdue ? "error" : "info", msg: "audit_prune", ...result.auditPrune }));
+    } catch (error) {
+      console.error("[tick] pruning the audit log failed; it will be tried again:", (error as Error).message);
+      await giveBack("audit_prune");
     }
   }
   return result;

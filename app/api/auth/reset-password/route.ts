@@ -38,7 +38,8 @@ export async function POST(request: NextRequest) {
     // Reset password using the service
     const resetResult = await PasswordResetService.resetPassword(
       resetToken,
-      newPassword
+      newPassword,
+      request.headers
     );
 
     if (!resetResult.success) {

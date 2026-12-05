@@ -1,7 +1,10 @@
 // lib/services/password-reset.ts
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { hasPassword } from "@/lib/auth/session";
+import { destroyAllSessions, hasPassword, hashPassword } from "@/lib/auth/session";
 import { mayUsePassword } from "@/lib/auth/password-policy";
+import { queryOne, withTransaction } from "@/lib/db";
+import { recordAudit } from "@/lib/audit/record";
+import { securityContext } from "@/lib/audit/security";
 import crypto from "crypto";
 
 export interface PasswordResetToken {
@@ -263,65 +266,65 @@ export class PasswordResetService {
   }
 
   /**
-   * Reset password using valid token
+   * Reset password using valid token.
+   *
+   * ONE transaction: the token is locked, the account is checked again, the password changes, the tokens go, and the security
+   * event is written, or none of it happens (docs/plans/audit-logging.md, 5.3). Other sessions are ended after the commit.
    */
   static async resetPassword(
     token: string,
-    newPassword: string
+    newPassword: string,
+    headers: Headers
   ): Promise<ResetPasswordResult> {
+    const invalid: ResetPasswordResult = {
+      success: false,
+      error: "Invalid or expired reset token. Please start the password reset process again.",
+    };
     try {
-      // Find and validate the token
-      const { data: tokenData, error: fetchError } = await supabaseAdmin
-        .from("password_reset_tokens")
-        .select("*")
-        .eq("token", token)
-        .eq("used", false)
-        .gte("expires_at", new Date().toISOString())
-        .single();
+      // Cheap look first, so a made-up token never costs a password hash.
+      const known = await queryOne<{ id: string }>(
+        `SELECT id FROM public.password_reset_tokens WHERE token = $1 AND used = false AND expires_at >= now()`,
+        [token],
+      );
+      if (!known) return invalid;
 
-      if (fetchError || !tokenData) {
-        return {
-          success: false,
-          error:
-            "Invalid or expired reset token. Please start the password reset process again.",
-        };
-      }
+      // Hashing is slow; do it before the transaction opens so no lock is held while it runs.
+      const hash = await hashPassword(newPassword);
 
-      // Checked again here, not only when the token was issued: an account with no password never gets one by reset,
-      // and neither does one whose role has moved to Google since the link was sent (updateAccount refuses that too).
-      if (!(await hasPassword(tokenData.user_id))) {
-        return {
-          success: false,
-          error: "Invalid or expired reset token. Please start the password reset process again.",
-        };
-      }
+      const userId = await withTransaction(async (client): Promise<string | null> => {
+        const found = await client.query<{ user_id: string }>(
+          `SELECT user_id FROM public.password_reset_tokens WHERE token = $1 AND used = false AND expires_at >= now() FOR UPDATE`,
+          [token],
+        );
+        if (!found.rows[0]) return null;
+        const id = found.rows[0].user_id;
 
-      // Update the user's password using Supabase Admin
-      const { error: updateError } =
-        await supabaseAdmin.auth.admin.updateUserById(tokenData.user_id, {
-          password: newPassword,
-        });
+        // Checked again here, not only when the token was issued: an account with no password never gets one by reset,
+        // and neither does one whose role has moved to Google since the link was sent (updateAccount refuses that too).
+        const account = await client.query<{ password_hash: string | null; role: string | null; label: string | null; business_id: string | null }>(
+          `SELECT u.password_hash, p.role, coalesce(p.username, u.email) AS label, coalesce(b.id, p.employer_business_id) AS business_id
+             FROM public.users u
+             LEFT JOIN public.user_profiles p ON p.id = u.id
+             LEFT JOIN public.business_information b ON b.user_id = u.id
+            WHERE u.id = $1 FOR UPDATE OF u`,
+          [id],
+        );
+        const row = account.rows[0];
+        if (!row || row.password_hash === null || !mayUsePassword(row.role)) return null;
 
-      if (updateError) {
-        console.error("Error updating password:", updateError);
-        return {
-          success: false,
-          error: "Failed to update password. Please try again.",
-        };
-      }
+        await client.query(`UPDATE public.users SET password_hash = $2, updated_at = now() WHERE id = $1`, [id, hash]);
+        await client.query(`DELETE FROM public.password_reset_tokens WHERE user_id = $1`, [id]);
+        await recordAudit(
+          client,
+          securityContext(headers, { id, role: row.role, label: row.label, businessId: row.business_id }),
+          { action: "auth.password.reset", target: { type: "user", id, label: row.label } },
+        );
+        return id;
+      });
+      if (!userId) return invalid;
 
-      // Mark token as used
-      await supabaseAdmin
-        .from("password_reset_tokens")
-        .update({ used: true })
-        .eq("id", tokenData.id);
-
-      // Clean up all tokens for this user
-      await supabaseAdmin
-        .from("password_reset_tokens")
-        .delete()
-        .eq("user_id", tokenData.user_id);
-
+      // A changed password ends every session the account has.
+      await destroyAllSessions(userId);
       return { success: true };
     } catch (error) {
       console.error("Error in resetPassword:", error);

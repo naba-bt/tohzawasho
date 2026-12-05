@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -145,6 +145,73 @@ suite("daily housekeeping (real database)", () => {
       }
       expect((await db.query(`SELECT last_run < now() - interval '1 year' AS given_back FROM public.housekeeping_runs WHERE job = 'auth_cleanup'`)).rows[0].given_back).toBe(true);
       expect(await tick.runTick()).toMatchObject({ housekeeping: { authCleanup: { resetTokens: 2 } } });
+    });
+  });
+
+  // The audit log's own daily job (plan section 10): delete what is past its retention, in bounded batches, and keep the daily claim
+  // only once nothing expired is left.
+  describe("pruning the audit log", () => {
+    const insertAt = (at: string, category: "audit" | "security", n = 1) =>
+      db.query(`INSERT INTO public.audit_log (at, category, action) SELECT $1::timestamptz, $2, 'signup.approve' FROM generate_series(1, $3)`, [at, category, n]);
+    const clear = async () => {
+      await db.query(`SELECT set_config('app.audit_prune', 'on', false)`);
+      await db.query(`DELETE FROM public.audit_log`);
+      await db.query(`SELECT set_config('app.audit_prune', '', false)`);
+    };
+    const remaining = async () => (await db.query(`SELECT count(*)::int AS n FROM public.audit_log`)).rows[0].n as number;
+
+    it("deletes expired rows of both kinds and never an unexpired one", async () => {
+      await clear();
+      await insertAt("2020-01-01T00:00:00Z", "audit", 3); // far past 24 months
+      await insertAt("2020-01-01T00:00:00Z", "security", 2);
+      await insertAt(new Date(Date.now() - 30 * 86_400_000).toISOString(), "audit", 2); // 30 days old: kept
+      await insertAt(new Date(Date.now() - 30 * 86_400_000).toISOString(), "security", 1); // inside 90 days: kept
+      await insertAt(new Date(Date.now() - 100 * 86_400_000).toISOString(), "security", 1); // past 90 days: goes
+      const result = await housekeeping.pruneAuditLog();
+      expect(result).toMatchObject({ deleted: 6, backlog: false, oldestExpiredAt: null, overdue: false });
+      expect(await remaining()).toBe(3);
+    });
+
+    it("works through a backlog in batches, and says so while expired rows remain", async () => {
+      await clear();
+      await insertAt("2020-01-01T00:00:00Z", "audit", 25);
+      // a budget of zero stops after the first batch: 10 deleted, 15 left, and that is a backlog
+      const first = await housekeeping.pruneAuditLog({ batch: 10, budgetMs: 0 });
+      expect(first).toMatchObject({ deleted: 10, batches: 1, backlog: true, overdue: true });
+      expect(first.oldestExpiredAt).not.toBeNull();
+      expect(await remaining()).toBe(15);
+      // with time, it carries on to the end in one run (two full batches, then a short one)
+      const rest = await housekeeping.pruneAuditLog({ batch: 10 });
+      expect(rest).toMatchObject({ deleted: 15, batches: 2, backlog: false });
+      expect(await remaining()).toBe(0);
+    });
+
+    it("keeps the daily claim once drained, gives it back while a backlog remains, and gives it back on failure", async () => {
+      await clear();
+      await insertAt("2020-01-01T00:00:00Z", "audit", 3);
+      const done = await housekeeping.runDailyHousekeeping();
+      expect(done.auditPrune).toMatchObject({ deleted: 3, backlog: false });
+      expect((await housekeeping.runDailyHousekeeping()).auditPrune).toBeNull(); // claimed for the day
+      // a failure gives the claim back
+      await db.query(`ALTER FUNCTION public.prune_audit_log(integer, integer, integer) RENAME TO prune_audit_log_away`);
+      const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        await db.query(`UPDATE public.housekeeping_runs SET last_run = 'epoch' WHERE job = 'audit_prune'`);
+        expect((await housekeeping.runDailyHousekeeping()).auditPrune).toBeNull();
+      } finally {
+        spy.mockRestore();
+        await db.query(`ALTER FUNCTION public.prune_audit_log_away(integer, integer, integer) RENAME TO prune_audit_log`);
+      }
+      expect((await db.query(`SELECT last_run < now() - interval '1 year' AS given_back FROM public.housekeeping_runs WHERE job = 'audit_prune'`)).rows[0].given_back).toBe(true);
+      expect((await housekeeping.runDailyHousekeeping()).auditPrune).toMatchObject({ deleted: 0, backlog: false });
+    });
+
+    it("restores the bypass flag, so a later delete in the same session is still refused", async () => {
+      await clear();
+      await insertAt("2020-01-01T00:00:00Z", "audit", 1);
+      await insertAt(new Date().toISOString(), "audit", 1);
+      await housekeeping.pruneAuditLog();
+      await expect(db.query(`DELETE FROM public.audit_log`)).rejects.toThrow(/append-only/);
     });
   });
 

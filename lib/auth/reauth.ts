@@ -6,6 +6,7 @@ import { authenticate, sessionRecentlyConfirmed } from "@/lib/auth/session";
 import { mayUsePassword } from "@/lib/auth/password-policy";
 import { queryOne } from "@/lib/db";
 import { clearAttempts, clientIp, recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
+import { recordReauth } from "@/lib/audit/security";
 
 export type PasswordCheck =
   | { ok: true }
@@ -27,9 +28,11 @@ export async function confirmPassword(
   if (!confirmed || confirmed.id !== user.id) {
     await recordAttempt("login_ip", ip);
     await recordAttempt("login_account", accountKey);
+    await recordReauth(headers, user.id, { method: "password", ok: false, reason: "wrong" });
     return { ok: false, reason: "wrong", error: "Incorrect password" };
   }
   await clearAttempts("login_account", accountKey);
+  await recordReauth(headers, user.id, { method: "password", ok: true });
   return { ok: true };
 }
 

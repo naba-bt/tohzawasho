@@ -32,7 +32,7 @@ export type Coverage =
 const audited = (kind: WriterKind, at: string, ...events: string[]): Coverage => ({ status: "audited", writer: { kind, at }, events });
 const readOnly = (): Coverage => ({ status: "read-only" });
 const exempt = (reason: string): Coverage => ({ status: "exempt", reason });
-const todo = (...events: string[]): Coverage => ({ status: "todo", events });
+export const todo = (...events: string[]): Coverage => ({ status: "todo", events });
 
 const ROUTINE = "routine order flow (plan 5.4): too frequent to be an audit event; the order and its status history are the record";
 const GUEST = "a guest's own table-session action (a customer capability, plan 5.4); the session service keeps its own operational log";
@@ -43,8 +43,11 @@ const VERIFY = "checks a reset code and changes nothing; the reset itself is the
 const FIRST = "flips the signed-in user's own first-login flag; no security or business effect";
 const START = "starts the Google redirect and changes nothing; the callback is the audited event";
 const SETUP = "first business setup, before the restaurant has staff or history; the signup approval is the audited event";
+const PROXY = "a thin proxy that posts to the matching /api/auth route; that route writes the security event, so writing one here too would count it twice";
 const IMAGE = "stores an uploaded image only; the menu item event records that the image changed";
 
+const H = "lib/auth/google/handlers.ts";
+const SEC = "lib/audit/security.ts";
 const A = "lib/actions";
 const R = "app/api";
 
@@ -54,12 +57,12 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getPeakHoursAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getItemCombinations`]: readOnly(),
-  [`${A}/auth/actions.ts#loginAction`]: todo("auth.login.success", "auth.login.failure", "auth.login.blocked"),
+  [`${A}/auth/actions.ts#loginAction`]: exempt(PROXY),
   [`${A}/auth/actions.ts#signupAction`]: exempt(FLOW),
   [`${A}/auth/actions.ts#completeFirstLoginAction`]: exempt(FIRST),
-  [`${A}/auth/actions.ts#forgotPasswordAction`]: todo("auth.password.reset-request"),
+  [`${A}/auth/actions.ts#forgotPasswordAction`]: exempt(PROXY),
   [`${A}/auth/actions.ts#verifyOtpAction`]: exempt(VERIFY),
-  [`${A}/auth/actions.ts#resetPasswordAction`]: todo("auth.password.reset"),
+  [`${A}/auth/actions.ts#resetPasswordAction`]: exempt(PROXY),
   [`${A}/business/actions.ts#completeBusinessSetupAction`]: exempt(SETUP),
   [`${A}/information-setup/action.ts#setupBusinessAction`]: exempt(SETUP),
   [`${A}/employee/actions.ts#getWaiters`]: readOnly(),
@@ -172,21 +175,21 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${R}/analytics/dashboard/route.ts#GET`]: readOnly(),
   [`${R}/analytics/dashboard/stream/route.ts#GET`]: readOnly(),
   [`${R}/analytics/dashboard/stream/route.ts#POST`]: readOnly(),
-  [`${R}/auth/login/route.ts#POST`]: todo("auth.login.success", "auth.login.failure", "auth.login.blocked"),
-  [`${R}/auth/logout/route.ts#POST`]: todo("auth.logout"),
+  [`${R}/auth/login/route.ts#POST`]: audited("service", "lib/audit/security.ts#recordLoginFailure", "auth.login.success", "auth.login.failure", "auth.login.blocked"),
+  [`${R}/auth/logout/route.ts#POST`]: audited("service", "lib/audit/security.ts#recordLogout", "auth.logout"),
   [`${R}/auth/me/route.ts#GET`]: readOnly(),
   [`${R}/auth/signup/route.ts#POST`]: exempt(FLOW),
-  [`${R}/auth/forgot-password/route.ts#POST`]: todo("auth.password.reset-request"),
+  [`${R}/auth/forgot-password/route.ts#POST`]: audited("service", "lib/audit/security.ts#recordPasswordResetRequest", "auth.password.reset-request"),
   [`${R}/auth/verify-reset-otp/route.ts#POST`]: exempt(VERIFY),
-  [`${R}/auth/reset-password/route.ts#POST`]: todo("auth.password.reset"),
+  [`${R}/auth/reset-password/route.ts#POST`]: audited("service", "lib/services/password-reset.ts#resetPassword", "auth.password.reset"),
   [`${R}/auth/complete-first-login/route.ts#POST`]: exempt(FIRST),
   [`${R}/invites/restaurant-admin/route.ts#POST`]: audited("legacy", "lib/auth/invites.ts#createInvite", "invite.create"),
   [`${R}/invites/platform-admin/route.ts#POST`]: audited("legacy", "lib/auth/invites.ts#createInvite", "invite.create"),
   [`${R}/auth/signup/google/route.ts#POST`]: exempt(FLOW),
-  [`${R}/auth/google/reauth/route.ts#POST`]: todo("auth.reauth.success", "auth.reauth.failure"),
+  [`${R}/auth/google/reauth/route.ts#POST`]: exempt(START),
   [`${R}/auth/google/start/route.ts#GET`]: exempt(START),
-  [`${R}/auth/google/callback/route.ts#GET`]: todo("auth.login.success", "auth.login.failure"),
-  [`${R}/auth/google/link/route.ts#POST`]: todo("auth.google.link"),
+  [`${R}/auth/google/callback/route.ts#GET`]: audited("service", `${H}#handleGoogleCallback>${H}#completeSignIn>${SEC}#recordLoginFailure`, "auth.login.success", "auth.login.failure", "auth.google.link", "auth.invite.accept", "auth.reauth.success", "auth.reauth.failure"),
+  [`${R}/auth/google/link/route.ts#POST`]: audited("service", `${H}#linkGoogleAccount>lib/auth/reauth.ts#confirmPassword>${SEC}#recordReauth`, "auth.reauth.success", "auth.reauth.failure"),
   [`${R}/auth/google/status/route.ts#GET`]: readOnly(),
   [`${R}/auth/providers/route.ts#GET`]: readOnly(),
   [`${R}/auth/cleanup-expired-tokens/route.ts#POST`]: exempt(JOB),
@@ -241,15 +244,4 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${R}/table-session/members/[guestNumber]/remove/route.ts#POST`]: exempt(GUEST),
 };
 /** The `todo` entries allowed to remain. Remove an id here when its entry becomes `audited`; adding one needs a reviewed reason. */
-export const BASELINE_TODO: readonly string[] = [
-  "lib/actions/auth/actions.ts#loginAction",
-  "lib/actions/auth/actions.ts#forgotPasswordAction",
-  "lib/actions/auth/actions.ts#resetPasswordAction",
-  "app/api/auth/login/route.ts#POST",
-  "app/api/auth/logout/route.ts#POST",
-  "app/api/auth/forgot-password/route.ts#POST",
-  "app/api/auth/reset-password/route.ts#POST",
-  "app/api/auth/google/reauth/route.ts#POST",
-  "app/api/auth/google/callback/route.ts#GET",
-  "app/api/auth/google/link/route.ts#POST",
-];
+export const BASELINE_TODO: readonly string[] = [];

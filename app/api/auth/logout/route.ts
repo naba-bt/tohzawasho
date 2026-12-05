@@ -1,10 +1,14 @@
 // app/api/auth/logout/route.ts
-import { destroySession } from "@/lib/auth/session";
+import { destroySession, getSessionUser } from "@/lib/auth/session";
+import { recordLogout } from "@/lib/audit/security";
 import { NextResponse } from "next/server";
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
+    // Who is signing out has to be read before the session is gone; the event is best effort and never changes the answer.
+    const who = await getSessionUser().catch(() => null);
     await destroySession();
+    if (who) await recordLogout(request.headers, who.id);
   } catch (error) {
     // Still report success so the client clears its state and redirects.
     console.error("Logout API error:", error);

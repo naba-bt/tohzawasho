@@ -16,6 +16,8 @@
 //   - every create, resend and revoke, and the account an acceptance creates, leave an audit row.
 import type { PoolClient } from "pg";
 import { query, queryOne, withTransaction } from "@/lib/db";
+import { recordAudit } from "@/lib/audit/record";
+import { securityContext } from "@/lib/audit/security";
 import { audit, recheckActor, Refusal, refuse, NOT_ALLOWED, NOT_FOUND, type AccountOutcome, type Actor } from "@/lib/auth/accounts";
 import {
   can,
@@ -236,7 +238,7 @@ const deny = (code: InviteFailure): never => {
  * the accepted mark and the audit row, or nothing. Called with the Google account's verified e-mail and `sub`.
  * Two callbacks racing take the invite's row lock in turn; the second finds it accepted.
  */
-export async function acceptInvite(input: { inviteId: string; subject: string; email: string; hostedDomain?: string }): Promise<AcceptResult> {
+export async function acceptInvite(input: { inviteId: string; subject: string; email: string; hostedDomain?: string; headers: Headers }): Promise<AcceptResult> {
   try {
     return await withTransaction(async (client): Promise<AcceptResult> => {
       const { rows } = await client.query<{ id: string; email: string; role: string; business_id: string | null; invited_by: string | null; status: string; live: boolean }>(
@@ -302,6 +304,12 @@ export async function acceptInvite(input: { inviteId: string; subject: string; e
         client,
         { userId: by.id, role: by.role, businessId: byBusiness },
         { action: "create", target: { id: userId, label: invite.email }, toRole: role, detail: { via: "invite", invite: invite.id } },
+      );
+      // The security event is the new account's own and is written here, in the same transaction: the account exists exactly when this row does.
+      await recordAudit(
+        client,
+        securityContext(input.headers, { id: userId, role, label: invite.email, businessId: invite.business_id }),
+        { action: "auth.invite.accept", target: { type: "user", id: userId, label: invite.email }, detail: { role } },
       );
       return { ok: true, userId, role };
     });
