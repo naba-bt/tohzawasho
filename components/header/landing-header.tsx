@@ -131,11 +131,11 @@ export default function LandingHeader() {
     >
       <Link href="/" className="flex-shrink-0">
         <Image
-          src="/tzs-logo.png"
+          src="/tzs-logo.svg"
           alt="Toh Zawa Sho Logo"
-          width={190}
-          height={215}
-          className={`h-auto lg:w-[70px] ${isScrolled ? "w-[50px]" : "w-[60px]"}`}
+          width={isScrolled ? 50 : 60}
+          height={isScrolled ? 54 : 65}
+          className="lg:w-[70px] lg:h-auto"
         />
       </Link>
 

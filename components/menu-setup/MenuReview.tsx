@@ -378,7 +378,7 @@ export default function MenuReview({
       <Dialog open={!!editingItem} onOpenChange={() => setEditingItem(null)}>
         <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Edit menu item</DialogTitle>
+            <DialogTitle>Edit Menu Item</DialogTitle>
           </DialogHeader>
 
           {editingItem && (
@@ -500,7 +500,7 @@ export default function MenuReview({
                 </div>
               </div>
 
-              <div className="flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
+              <div className="flex justify-end gap-2 pt-4 border-t">
                 <Button
                   variant="outline"
                   onClick={() => setEditingItem(null)}

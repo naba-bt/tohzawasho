@@ -16,8 +16,6 @@ interface ImageUploaderProps {
   onLogoChange: (file: File) => void;
   uploading?: boolean;
   businessName?: string;
-  /** A small card: a 16:9 cover with the logo at its lower left and no name (the page shows its own). */
-  compact?: boolean;
 }
 
 export default function ImageUploader({
@@ -29,7 +27,6 @@ export default function ImageUploader({
   onLogoChange,
   uploading = false,
   businessName,
-  compact = false,
 }: ImageUploaderProps) {
   const coverPhotoInputRef = useRef<HTMLInputElement>(null);
   const logoInputRef = useRef<HTMLInputElement>(null);
@@ -181,13 +178,7 @@ export default function ImageUploader({
       />
 
       {/* Cover Photo */}
-      <div
-        className={
-          compact
-            ? "relative aspect-[16/9] w-full overflow-hidden rounded-xl bg-gray-100 group sm:aspect-[3/1] xl:aspect-[16/9] xl:[@media(max-height:860px)]:aspect-[5/2] xl:[@media(max-height:700px)]:aspect-[3/1]"
-            : "relative w-full h-48 sm:h-56 md:h-64 lg:h-80 bg-gray-100 rounded-md md:rounded-lg overflow-hidden shadow-sm group"
-        }
-      >
+      <div className="relative w-full h-48 sm:h-56 md:h-64 lg:h-80 bg-gray-100 rounded-md md:rounded-lg overflow-hidden shadow-sm group">
         {coverPreviewUrl ? (
           <>
             <Image
@@ -198,7 +189,7 @@ export default function ImageUploader({
               sizes="(max-width: 768px) 100vw, 50vw"
             />
             {/* Cover photo overlay */}
-            <div className={compact ? "hidden" : "absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-30 transition-all duration-200 flex items-center justify-center"}>
+            <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-30 transition-all duration-200 flex items-center justify-center">
               <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-200 flex gap-2">
                 <Button
                   variant="secondary"
@@ -239,18 +230,6 @@ export default function ImageUploader({
           </div>
         )}
 
-        {compact && coverPreviewUrl && (
-          <button
-            type="button"
-            onClick={triggerCoverPhotoInput}
-            disabled={uploading}
-            className="absolute bottom-2 right-2 inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/95 px-3 text-sm font-medium text-gray-900 shadow-sm transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-          >
-            <Camera className="h-4 w-4" aria-hidden />
-            Change cover
-          </button>
-        )}
-
         {/* Upload progress indicator */}
         {uploading && (
           <div className="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center">
@@ -263,13 +242,7 @@ export default function ImageUploader({
       </div>
 
       {/* Logo - Centered and Larger */}
-      <div
-        className={
-          compact
-            ? "absolute -bottom-10 left-5 size-20 bg-white rounded-full shadow-md overflow-hidden border-4 border-white group"
-            : "absolute -bottom-8 left-1/2 -translate-x-1/2 w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 lg:w-36 lg:h-36 bg-white rounded-full shadow-lg overflow-hidden border-4 border-white group"
-        }
-      >
+      <div className="absolute -bottom-8 left-1/2 -translate-x-1/2 w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 lg:w-36 lg:h-36 bg-white rounded-full shadow-lg overflow-hidden border-4 border-white group">
         {logoPreviewUrl ? (
           <>
             <Image
@@ -280,7 +253,7 @@ export default function ImageUploader({
               sizes="(max-width: 640px) 96px, (max-width: 768px) 112px, (max-width: 1024px) 128px, 144px"
             />
             {/* Logo overlay */}
-            <div className={compact ? "hidden" : "absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 transition-all duration-200 flex items-center justify-center"}>
+            <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-50 transition-all duration-200 flex items-center justify-center">
               <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-200">
                 <Button
                   variant="secondary"
@@ -303,18 +276,6 @@ export default function ImageUploader({
           </div>
         )}
       </div>
-
-      {compact && logoPreviewUrl && (
-        <button
-          type="button"
-          onClick={triggerLogoInput}
-          disabled={uploading}
-          aria-label="Change logo"
-          className="absolute -bottom-10 left-[4.25rem] grid size-8 place-items-center rounded-full border-2 border-white bg-gray-900 text-white shadow-sm transition-colors hover:bg-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-        >
-          <Camera className="h-4 w-4" aria-hidden />
-        </button>
-      )}
 
       {/* NEW: Business Name Display - Below Logo */}
       {businessName && (

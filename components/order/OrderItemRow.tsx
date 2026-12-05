@@ -12,7 +12,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { formatNu } from "@/lib/utils/menu-price";
 
 export interface CartItem {
   line_id: string;
@@ -26,8 +25,7 @@ export interface CartItem {
 }
 
 interface OrderItemRowProps {
-  /** Kept for callers that still pass it; the list is not numbered. */
-  index?: number;
+  index: number;
   item: CartItem;
   onQuantityChange: (lineId: string, delta: number) => void;
   onDelete: (lineId: string) => void;
@@ -49,20 +47,22 @@ function StatusIcon({ status }: { status: ItemStatus }) {
   return <CheckCheck className={cls} aria-hidden />;
 }
 
-// The same colours as the chips on a table card (TableStatusPills).
 function getStatusClasses(status: ItemStatus): string {
-  if (status === "pending") return "bg-status-idle-soft text-status-idle-ink";
-  if (status === "preparing") return "bg-copper-100 text-copper-900";
-  if (status === "ready") return "bg-status-ready-soft text-status-ready-ink";
-  return "bg-status-idle-soft text-status-idle-ink";
+  if (status === "pending") return "bg-gray-100 text-gray-700 border-gray-200";
+  if (status === "preparing")
+    return "bg-copper-100 text-copper-900 border-copper-200";
+  if (status === "ready") return "bg-copper-900 text-white border-copper-900";
+  return "bg-copper-50 text-primary-ink border-copper-200";
 }
 
-// One dish in the order: its name and size, the line's price, and either the − and + buttons (not started yet, so it can
-// still change) or where the kitchen is with it (it can no longer change, so there is nothing to press).
-export default function OrderItemRow({ item, onQuantityChange, onDelete }: OrderItemRowProps) {
+export default function OrderItemRow({
+  index,
+  item,
+  onQuantityChange,
+  onDelete,
+}: OrderItemRowProps) {
   const [showConfirm, setShowConfirm] = useState(false);
   const isPendingItem = item.status === "pending";
-  const size = item.size_name !== "Regular" ? item.size_name : null;
 
   return (
     <>
@@ -74,23 +74,29 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
       >
         <DialogContent className="max-w-sm rounded-xl p-6" hideClose>
           <DialogHeader className="mb-1">
-            <DialogTitle className="text-base font-semibold">Remove item?</DialogTitle>
+            <DialogTitle className="text-base font-semibold">
+              Remove item?
+            </DialogTitle>
             <DialogDescription className="text-sm text-muted-foreground">
               Remove{" "}
               <span className="font-medium text-foreground">
                 {item.item_name}
-                {size ? ` (${size})` : ""}
+                {item.size_name !== "Regular" ? ` (${item.size_name})` : ""}
               </span>{" "}
               from the order?
             </DialogDescription>
           </DialogHeader>
-          <div className="mt-4 flex gap-3">
-            <Button variant="outline" className="flex-1" onClick={() => setShowConfirm(false)}>
+          <div className="flex gap-3 mt-4">
+            <Button
+              variant="outline"
+              className="flex-1"
+              onClick={() => setShowConfirm(false)}
+            >
               Cancel
             </Button>
             <Button
               variant="destructive"
-              className="flex-1"
+              className="flex-1 bg-red-600 hover:bg-red-700 text-white border-0"
               onClick={() => {
                 setShowConfirm(false);
                 onDelete(item.line_id);
@@ -102,64 +108,77 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete }: Order
         </DialogContent>
       </Dialog>
 
-      <div className="flex items-center gap-3 py-3">
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{item.item_name}</p>
-          <p className="truncate text-xs text-muted-foreground">
-            {size && <>{size} · </>}
-            <span className="tabular-nums">{formatNu(item.unit_price * item.quantity)}</span>
+      <div className="py-2.5 border-b last:border-0">
+        <div className="flex items-center justify-between gap-2 mb-1.5">
+          <p className="text-sm font-medium min-w-0">
+            {index}. {item.item_name}
+            {item.size_name !== "Regular" && (
+              <span className="text-muted-foreground font-normal ml-1 text-xs">
+                ({item.size_name})
+              </span>
+            )}
           </p>
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border",
+              getStatusClasses(item.status),
+            )}
+          >
+            <StatusIcon status={item.status} />
+            {getStatusLabel(item.status)}
+          </span>
         </div>
 
-        {isPendingItem ? (
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="outline"
-              size="icon"
-              className="size-11 md:size-8"
-              onClick={() => onQuantityChange(item.line_id, -1)}
-              disabled={item.quantity <= 1}
-              aria-label={`Decrease quantity of ${item.item_name}`}
-            >
-              <Minus className="size-4" />
-            </Button>
-            <span className="w-7 text-center text-sm font-semibold tabular-nums" aria-live="polite">
-              {item.quantity}
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold tabular-nums text-primary-ink">
+            Nu. {(item.unit_price * item.quantity).toFixed(2)}
+          </span>
+
+          {isPendingItem ? (
+            <>
+              <div className="flex items-center gap-1 ml-auto">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="shrink-0"
+                  onClick={() => onQuantityChange(item.line_id, -1)}
+                  disabled={item.quantity <= 1}
+                  aria-label={`Decrease quantity of ${item.item_name}`}
+                >
+                  <Minus className="h-4 w-4" />
+                </Button>
+
+                <span className="w-8 text-center text-sm font-medium tabular-nums">
+                  {item.quantity}
+                </span>
+
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="shrink-0"
+                  onClick={() => onQuantityChange(item.line_id, 1)}
+                  aria-label={`Increase quantity of ${item.item_name}`}
+                >
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
+
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0 text-red-600 hover:text-red-700 hover:bg-red-50"
+                onClick={() => setShowConfirm(true)}
+                aria-label={`Remove ${item.item_name}`}
+              >
+                <Trash2 className="h-4 w-4 text-red-600" />
+              </Button>
+            </>
+          ) : (
+            <span className="ml-auto text-xs font-medium text-muted-foreground">
+              Qty: {item.quantity}
             </span>
-            <Button
-              variant="outline"
-              size="icon"
-              className="size-11 md:size-8"
-              onClick={() => onQuantityChange(item.line_id, 1)}
-              aria-label={`Increase quantity of ${item.item_name}`}
-            >
-              <Plus className="size-4" />
-            </Button>
-            {/* Quiet until it is meant: grey, red only under the pointer. */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="ml-0.5 size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-8"
-              onClick={() => setShowConfirm(true)}
-              aria-label={`Remove ${item.item_name}`}
-            >
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
-        ) : (
-          <div className="flex shrink-0 items-center gap-2">
-            <span className="text-sm font-semibold tabular-nums">× {item.quantity}</span>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold",
-                getStatusClasses(item.status),
-              )}
-            >
-              <StatusIcon status={item.status} />
-              {getStatusLabel(item.status)}
-            </span>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </>
   );

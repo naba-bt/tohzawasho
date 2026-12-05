@@ -8,7 +8,6 @@ import { Badge } from "../ui/badge";
 import { Waiter } from "@/lib/types/employee";
 import { deleteWaiter } from "@/lib/actions/employee/actions";
 import toast from "react-hot-toast";
-import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 
 const ROLE_LABELS: Record<string, string> = {
   waiter: "Waiter",
@@ -80,16 +79,34 @@ export default function EmployeeCard({ waiter, onDeleted }: EmployeeCardProps) {
         </div>
       </Card>
 
-      <ConfirmDialog
-        open={showConfirm}
-        title="Remove employee?"
-        description={`@${waiter.username} will lose access to the app.`}
-        confirmLabel="Remove"
-        destructive
-        isPending={isPending}
-        onConfirm={handleDelete}
-        onCancel={() => setShowConfirm(false)}
-      />
+      {showConfirm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-background rounded-xl shadow-xl p-6 max-w-sm w-full mx-4">
+            <h3 className="font-semibold text-base mb-2">Remove employee?</h3>
+            <p className="text-sm text-muted-foreground mb-4">
+              <span className="font-medium">@{waiter.username}</span> will lose
+              access to the app.
+            </p>
+            <div className="flex gap-3">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => setShowConfirm(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                className="flex-1"
+                onClick={handleDelete}
+                disabled={isPending}
+              >
+                {isPending ? "Removing..." : "Remove"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

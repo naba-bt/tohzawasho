@@ -166,7 +166,7 @@ export function ResponsiveModal({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={requestOpenChange}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/60 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           ref={contentRef}
           // On a computer the field marked data-autofocus is ready to type in. On a touch screen nothing is
@@ -208,7 +208,7 @@ export function ResponsiveModal({
               <div className="h-1 w-10 rounded-full bg-muted-foreground/30" />
             </div>
             <div className="px-5 pb-3 pr-14 pt-2 sm:px-6 sm:pt-6">
-              <DialogPrimitive.Title className="text-base font-semibold leading-snug tracking-tight">
+              <DialogPrimitive.Title className="text-xl font-semibold leading-tight tracking-tight">
                 {title}
               </DialogPrimitive.Title>
               {description ? (

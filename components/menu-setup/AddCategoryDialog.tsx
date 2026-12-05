@@ -149,7 +149,7 @@ export function AddCategoryDialog({
             aria-invalid={!!error}
             aria-describedby={error ? `${uid}-error` : undefined}
             className={cn(
-              "h-11 w-full text-base md:h-9 md:text-sm",
+              "h-11 w-full text-base md:h-10 md:text-sm",
               error && "border-red-500",
             )}
           />

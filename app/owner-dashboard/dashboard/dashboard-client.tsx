@@ -8,8 +8,6 @@ import { BestSellersCard, LowPerformersCard } from "@/components/dashboard/dish-
 import { describeLoaded, periodName } from "@/components/dashboard/format";
 import { BusiestHoursCard, CombinationsCard } from "@/components/dashboard/insight-cards";
 import { KpiCards } from "@/components/dashboard/kpi-cards";
-import { DashboardMotion, MotionCard, fadeUp, stagger } from "@/components/dashboard/motion";
-import { PageHeader } from "@/components/owner-nav/page-header";
 import { CustomRangePanel, PeriodControl } from "@/components/dashboard/period-control";
 import {
   RevenueChart,
@@ -17,9 +15,9 @@ import {
   visiblePoints,
 } from "@/components/dashboard/revenue-chart";
 import type { DateRange, LoadedAnalytics, TimePeriod } from "@/components/dashboard/types";
+import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
-import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { motion } from "framer-motion";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/shadcn-button";
 import type { DashboardAnalytics } from "@/lib/analytics/dashboard-data";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
@@ -248,14 +246,11 @@ export default function DashboardClient({
   const isToday = loaded?.period === "daily";
 
   return (
-    <DashboardMotion>
-    <PageShell animate={false}>
-      <PageHeader title="Dashboard" description="Sales, orders and your best dishes, for today or any period you choose." />
+    <PageShell>
+      <PageHeader title="Dashboard" />
 
-      <motion.div variants={stagger} initial="hidden" animate="show" className="space-y-3">
-        <motion.div variants={fadeUp}>
-          <PeriodControl value={period} onChange={choosePeriod} />
-        </motion.div>
+      <div className="space-y-3">
+        <PeriodControl value={period} onChange={choosePeriod} />
 
         {period === "custom" && customOpen && (
           <CustomRangePanel
@@ -268,7 +263,7 @@ export default function DashboardClient({
           />
         )}
 
-        <motion.div variants={fadeUp} className="flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+        <div className="flex min-h-6 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           {loaded && (
             <p className="text-muted-foreground">
               Showing <span className="font-medium text-foreground">{describeLoaded(loaded)}</span>
@@ -289,8 +284,8 @@ export default function DashboardClient({
           {needsDates && (
             <p className="font-medium text-foreground">Choose a start and end date</p>
           )}
-        </motion.div>
-      </motion.div>
+        </div>
+      </div>
 
       {error && (
         <div
@@ -301,19 +296,14 @@ export default function DashboardClient({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
             {error}
           </p>
-          <Button variant="outline" size="header" onClick={() => void fetchAnalytics(false)}>
+          <Button variant="outline" className="h-11 sm:h-10" onClick={() => void fetchAnalytics(false)}>
             Retry
           </Button>
         </div>
       )}
 
       {loaded ? (
-        // The cards come in one after another when the numbers first arrive: the four key numbers, then the
-        // chart and the lists. Choosing another period keeps them in place; the numbers and bars move instead.
-        <motion.div
-          variants={stagger}
-          initial="hidden"
-          animate="show"
+        <div
           aria-busy={loading}
           className={cn("space-y-6 transition-opacity duration-150", loading && "opacity-50")}
         >
@@ -325,7 +315,7 @@ export default function DashboardClient({
           {/* From 1280px the revenue chart takes two thirds of the first row with Best sellers beside it, and the
               other three cards share the row below. Narrower, it is the same one-then-two-columns layout as before. */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <MotionCard className="rounded-2xl md:col-span-2 xl:col-span-2">
+            <Card className="md:col-span-2 xl:col-span-2">
               <CardHeader className="pb-0">
                 <CardTitle className="text-base sm:text-lg">{revenueChartTitle(loaded.period)}</CardTitle>
               </CardHeader>
@@ -340,7 +330,7 @@ export default function DashboardClient({
                   </p>
                 )}
               </CardContent>
-            </MotionCard>
+            </Card>
 
             <BestSellersCard menuItems={loaded.menuItems} isToday={isToday} />
             <BusiestHoursCard hours={loaded.peakHours} isToday={isToday} />
@@ -352,11 +342,10 @@ export default function DashboardClient({
               onSizeChange={chooseSize}
             />
           </div>
-        </motion.div>
+        </div>
       ) : (
         !error && <p className="text-sm text-muted-foreground">Loading dashboard...</p>
       )}
     </PageShell>
-    </DashboardMotion>
   );
 }

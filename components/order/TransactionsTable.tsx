@@ -624,7 +624,7 @@ export default function TransactionsTable({
               placeholder="Journal no., phone, table or reason"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="pl-9 pr-11 h-11 md:h-9"
+              className="pl-9 pr-11 h-11 md:h-10"
             />
             {searchInput && (
               <button
@@ -658,14 +658,14 @@ export default function TransactionsTable({
                 type="date"
                 value={query.date}
                 onChange={(e) => navigate({ date: e.target.value })}
-                className="pl-9 w-full sm:w-44 h-11 md:h-9"
+                className="pl-9 w-full sm:w-44 h-11 md:h-10"
               />
             </div>
             {query.date && (
               <button
                 type="button"
                 onClick={() => navigate({ date: "" })}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:h-9 md:w-9"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:h-10 md:w-10"
                 aria-label="Clear date"
               >
                 <X className="h-4 w-4" />
@@ -686,7 +686,7 @@ export default function TransactionsTable({
             value={query.bank}
             onValueChange={(v) => navigate({ bank: v })}
           >
-            <SelectTrigger id={methodId} className="w-full h-11 md:h-9">
+            <SelectTrigger id={methodId} className="w-full h-11 md:h-10">
               <SelectValue placeholder="All methods" />
             </SelectTrigger>
             <SelectContent className="bg-white">
