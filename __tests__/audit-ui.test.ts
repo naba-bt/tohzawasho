@@ -140,6 +140,8 @@ describe("describeEvent", () => {
     expect(describeEvent({ action: "settings.waiter-call.update", changes: { enabled: { from: false, to: true } }, detail: {} })).toBe("changed waiter calls from off to on");
     expect(describeEvent({ action: "payment.refund", targetLabel: "Table 4", changes: { amount: { to: 250 } }, detail: {} })).toBe("refunded Nu. 250 on Table 4");
     expect(formatValue("gst_rate", 5)).toBe("5%");
+    expect(formatValue("permission", "restaurant:list")).toBe("restaurant:list");
+    expect(formatValue("until", "2026-12-05T07:14:05.367Z")).toBe("5 Dec, 13:14");
     expect(formatValue("role", "restaurant-admin")).toBe("Restaurant admin");
     expect(formatValue("fields", ["phone_number", "hours"])).toBe("phone number, hours");
     expect(formatValue("fields", [])).toBe("none");

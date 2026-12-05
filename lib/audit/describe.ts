@@ -10,6 +10,7 @@
 import { AUDIT_GROUPS, eventDef } from "@/lib/audit/events";
 import { PERMISSION_LABELS } from "@/lib/auth/permission-labels";
 import type { DelegablePermission } from "@/lib/auth/permissions";
+import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 
 /** What the describer needs of a row: a subset of ActivityRow from lib/audit/query.ts. */
 export interface DescribableRow {
@@ -54,6 +55,7 @@ const FIELD_LABELS: Record<string, string> = {
   order_id: "Order",
   session_id: "Table session",
   throttle: "Limit",
+  until: "Lifts at",
 };
 const humanize = (key: string): string => {
   const text = key.replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
@@ -78,7 +80,12 @@ export function formatValue(key: string, value: unknown): string {
   }
   if (typeof value === "string") {
     if (ROLE_KEYS.has(key)) return roleLabel(value);
-    if (key === "permission") return PERMISSION_LABELS[value as DelegablePermission]?.title ?? humanize(value);
+    // A permission with no friendly title (one nobody can be granted) is shown as its own name, not re-cased.
+    if (key === "permission") return PERMISSION_LABELS[value as DelegablePermission]?.title ?? value;
+    // A moment (when a lockout lifts) reads as a date in the restaurants' time zone, not as an ISO string.
+    if (key === "until" && !Number.isNaN(Date.parse(value))) {
+      return new Date(value).toLocaleString("en-GB", { timeZone: APP_TIME_ZONE, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    }
     if (key === "method" || key === "payment_mode" || key === "split_strategy" || key === "reason") return value.replace(/[_-]+/g, " ");
     return value;
   }

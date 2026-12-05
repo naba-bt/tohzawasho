@@ -200,12 +200,12 @@ function ActivityRowItem({ row, platform }: { row: ActivityRow; platform: boolea
       <p className="text-sm">
         <span className="font-medium">{describeActor(row)}</span> {describeEvent(row)}
       </p>
-      <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
         {platform ? <span>{restaurantLabel(row)}</span> : null}
         {groupLabel(row.action) ? <Badge variant="outline">{groupLabel(row.action)}</Badge> : null}
         {row.outcome !== "success" ? <Badge variant="secondary">{row.outcome === "denied" ? "Refused" : "Failed"}</Badge> : null}
         <time dateTime={new Date(row.at).toISOString()}>{when(row.at)}</time>
-      </p>
+      </div>
     </>
   );
   if (!expandable) return <li className="px-4 py-3">{body}</li>;
