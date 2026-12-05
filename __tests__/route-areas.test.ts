@@ -88,6 +88,14 @@ describe("a person sent away from a page they may not use", () => {
     expect(await location("/owner-dashboard/order")).toBe("http://localhost:3000/super-admin-dashboard/dashboard?notice=no_access");
   });
 
+  it("is not told anything for the bare dashboard address, which is only their home", async () => {
+    for (const role of ["waiter", "kitchen", "bar"]) {
+      signedInAs(role);
+      expect(await location("/owner-dashboard"), role).toBe("http://localhost:3000/owner-dashboard/order");
+      expect(await location("/owner-dashboard/"), role).toBe("http://localhost:3000/owner-dashboard/order");
+    }
+  });
+
   it("adds the mark to an address with or without a query", () => {
     expect(withNoAccessNotice("/owner-dashboard/order")).toBe("/owner-dashboard/order?notice=no_access");
     expect(withNoAccessNotice("/owner-dashboard/order?a=1")).toBe("/owner-dashboard/order?a=1&notice=no_access");

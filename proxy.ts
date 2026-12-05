@@ -163,8 +163,10 @@ export async function proxy(request: NextRequest) {
     !(profile?.role === "waiter" && isDelegationEnabled() && GRANTABLE_PAGE_PATHS.some((route) => path.startsWith(route))) &&
     !path.startsWith("/api/")
   ) {
+    // The bare /owner-dashboard (a bookmark) is staff's home, not a page they may not use: no notice for that one.
+    const bareHome = path === "/owner-dashboard" || path === "/owner-dashboard/";
     return NextResponse.redirect(
-      new URL(withNoAccessNotice("/owner-dashboard/order"), request.url),
+      new URL(bareHome ? "/owner-dashboard/order" : withNoAccessNotice("/owner-dashboard/order"), request.url),
     );
   }
 
