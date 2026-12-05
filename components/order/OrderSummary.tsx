@@ -344,13 +344,13 @@ export default function OrderSummary({
             )}
             {/* "Add dishes": what it is mostly for (a round more). The same page also changes or removes dishes the
                 kitchen has not started. */}
-            <Button variant="outline" className="h-11 border-primary px-4 text-primary-ink md:h-10 coarse:h-11" onClick={onEdit}>
+            <Button variant="outline" className="h-11 w-36 shrink-0 border-primary px-4 text-primary-ink md:h-10 coarse:h-11" onClick={onEdit}>
               <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
               Add dishes
             </Button>
             {canTakePayment && (
               <Button
-                className="h-11 px-5 md:h-10 coarse:h-11"
+                className="h-11 w-36 shrink-0 px-4 md:h-10 coarse:h-11"
                 onClick={() => setShowPayConfirm(true)}
                 disabled={!allServed}
                 aria-describedby={!allServed ? `paid-reason-${order.id}` : undefined}

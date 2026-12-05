@@ -77,6 +77,7 @@ export default function OrderClient({
   // waiter only what the owner has granted. The server checks every action again.
   const canAnswerRequests = useCan("session:answer");
   const canEditMenu = useCan("menu:edit");
+  const canSetStatus = useCan("order:add-with-status");
 
   // For waiter/kitchen the profile already carries employer_business_id, so we
   // can start the realtime subscription before the first table fetch resolves.
@@ -703,7 +704,8 @@ export default function OrderClient({
         </div>
       )}
       {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
-      {!activePanel && <CallsStrip />}
+      {/* With the Requests column on screen the calls are in it; otherwise (a waiter, guest ordering off, the Guest ordering view) they are here. */}
+      {!activePanel && !(canAnswerRequests && requests.visible && view === "tables") && <CallsStrip />}
       {/* While an order is open its panel has the page's heading (the table, or New takeaway), so there is one. */}
       {!activePanel && (
       <PageHeader
@@ -785,6 +787,7 @@ export default function OrderClient({
               existingOrder={activePanel.existingOrder}
               newBill={activePanel.newBill}
               canEditMenu={canEditMenu}
+              canSetStatus={canSetStatus}
               onBack={() => setActivePanel(null)}
               onOrderPlaced={handleOrderPlaced}
               onOrderSubmitting={handleOrderSubmitting}

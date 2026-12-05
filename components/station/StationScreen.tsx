@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
+import { Elapsed } from "@/components/ui/elapsed";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import CancelledPanel from "./CancelledPanel";
 import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
@@ -24,7 +25,6 @@ import type { LineMove } from "@/lib/orders/line-moves";
 import type { Station, StationCancellation } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import {
-  ageText,
   dishName,
   flattenTickets,
   movesOf,
@@ -32,7 +32,6 @@ import {
   preparingQueue,
   readyQueue,
   billLabel,
-  billSince,
   splitCancellation,
   type BulkGroup,
   type DishRow,
@@ -55,6 +54,33 @@ const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call
 const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;
 // Only a notice with a dish that was being made rings: nothing else is on the stove (plan next-party section 10).
 const needsStop = (c: StationCancellation) => splitCancellation(c.lines).stop.length > 0;
+
+// How long a dish has waited sets how loud its card is: calm, then amber from 10 minutes, then red from 15, so the
+// cook sees what is oldest without reading a number.
+const URGENCY = {
+  fresh: { edge: "border-l-gray-200", time: "text-gray-500" },
+  slow: { edge: "border-l-amber-500", time: "font-semibold text-amber-700" },
+  late: { edge: "border-l-red-600", time: "font-semibold text-red-700" },
+} as const;
+const urgencyOf = (since: string, now: number) => {
+  const minutes = (now - new Date(since).getTime()) / 60_000;
+  return minutes >= 15 ? URGENCY.late : minutes >= 10 ? URGENCY.slow : URGENCY.fresh;
+};
+// "Waiting 4:07" while a dish is not ready, "Ready 2:10 ago" once it is: a timer that counts up each second.
+const AgeLabel = ({ status, since }: { status: "pending" | "preparing" | "ready"; since: string }) =>
+  status === "ready" ? (
+    <>
+      Ready <Elapsed since={since} /> ago
+    </>
+  ) : (
+    <>
+      Waiting <Elapsed since={since} />
+    </>
+  );
+const tableBadge = "rounded-md bg-gray-100 px-2 py-0.5 text-sm font-bold text-gray-800";
+
+// "2 x" in the brand colour ahead of the dish: the cook scans for what to make and how many.
+const Qty = ({ n }: { n: number }) => <span className="mr-2 tabular-nums text-primary-ink">{n} ×</span>;
 
 const tablesText = (group: BulkGroup) => group.tables.map((t) => `${billLabel(t.table_number, t.bill_since)} ×${t.quantity}`).join(", ");
 
@@ -215,9 +241,9 @@ export default function StationScreen({
   const ready = useMemo(() => readyQueue(lines), [lines]);
 
   const columns = [
-    { key: "new", title: "New", accent: "border-t-primary", count: newItems.length },
-    { key: "preparing", title: "Preparing", accent: "border-t-gray-400", count: preparing.bulk.length + preparing.tables.length },
-    { key: "ready", title: "Ready", accent: "border-t-copper-900", count: ready.length },
+    { key: "new", title: "New", accent: "border-t-primary", count: newItems.length, empty: "No new orders" },
+    { key: "preparing", title: "Preparing", accent: "border-t-gray-400", count: preparing.bulk.length + preparing.tables.length, empty: "Nothing being made" },
+    { key: "ready", title: "Ready", accent: "border-t-copper-900", count: ready.length, empty: "Nothing waiting to be served" },
   ] as const;
 
   const note = (text: string | null, className: string) => (text ? <p className={className}>“{text}”</p> : null);
@@ -226,15 +252,15 @@ export default function StationScreen({
     <article
       key={row.key}
       onClick={() => alarm.acknowledge(...waitingIds(row.lines))}
-      className={`rounded-lg border bg-white p-3 shadow-sm ${isUnheard(row.lines) ? "ring-2 ring-primary" : ""}`}
+      className={`rounded-lg border border-l-4 bg-white p-3 shadow-sm ${urgencyOf(row.since, now).edge} ${isUnheard(row.lines) ? "ring-2 ring-primary" : ""}`}
     >
-      <header className="mb-1 flex items-baseline justify-between">
-        <span className="text-lg font-bold">Table {row.table_number}</span>
-        <span className="text-sm text-gray-500">{ageText("pending", row.since, now)}</span>
+      <header className="mb-2 flex items-center justify-between">
+        <span className={tableBadge}>Table {row.table_number}</span>
+        <span className={`text-sm tabular-nums ${urgencyOf(row.since, now).time}`}><AgeLabel status="pending" since={row.since} /></span>
       </header>
-      {billSince(row.bill_since) && <p className="-mt-1 mb-1 text-xs text-gray-500">{billSince(row.bill_since)}</p>}
-      <p className="text-lg font-semibold">
-        {row.quantity} × {dishName(row.first)}
+      <p className="text-2xl font-bold leading-tight">
+        <Qty n={row.quantity} />
+        {dishName(row.first)}
       </p>
       {note(row.first.note, "text-sm text-primary-ink")}
       {note(row.special_note, "mt-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
@@ -252,18 +278,19 @@ export default function StationScreen({
     <article
       key={group.key}
       onClick={() => alarm.acknowledge(...waitingIds(group.lines))}
-      className={`rounded-lg border-2 bg-white p-3 shadow-sm ${
+      className={`rounded-lg border-2 border-l-4 bg-white p-3 shadow-sm ${
         isUnheard(group.lines) ? "ring-2 ring-primary " : ""
-      }${to === "preparing" ? "border-copper-200" : "border-copper-900/40"}`}
+      }${to === "preparing" ? "border-copper-200" : "border-copper-900/40"} ${urgencyOf(group.since, now).edge}`}
     >
       <header className="mb-1 flex items-center justify-between">
         <span className="rounded bg-copper-100 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-primary-ink">
           Bulk
         </span>
-        <span className="text-sm text-gray-500">{ageText(to === "preparing" ? "pending" : "preparing", group.since, now)}</span>
+        <span className={`text-sm tabular-nums ${urgencyOf(group.since, now).time}`}><AgeLabel status={to === "preparing" ? "pending" : "preparing"} since={group.since} /></span>
       </header>
-      <p className="text-xl font-bold">
-        {group.quantity} × {dishName(group.first)}
+      <p className="text-2xl font-bold leading-tight">
+        <Qty n={group.quantity} />
+        {dishName(group.first)}
       </p>
       {note(group.first.note, "text-sm text-primary-ink")}
       {group.tables.some((t) => t.notes.length > 0) ? (
@@ -300,19 +327,24 @@ export default function StationScreen({
   // A table's card in Preparing (each dish has its own Ready) and in Ready (nothing to press: the owner or the
   // waiter serves it from the table's card on the Orders page).
   const tableCard = (card: TableCard, status: "preparing" | "ready") => (
-    <article key={card.order_id} className="rounded-lg border bg-white p-3 shadow-sm">
-      <header className="mb-1 flex items-baseline justify-between">
-        <span className="text-lg font-bold">Table {card.table_number}</span>
-        <span className="text-sm text-gray-500">{ageText(status, card.since, now)}</span>
+    <article
+      key={card.order_id}
+      className={`rounded-lg border border-l-4 bg-white p-3 shadow-sm ${status === "preparing" ? urgencyOf(card.since, now).edge : "border-l-copper-900"}`}
+    >
+      <header className="mb-2 flex items-center justify-between">
+        <span className={tableBadge}>Table {card.table_number}</span>
+        <span className={`text-sm tabular-nums ${status === "preparing" ? urgencyOf(card.since, now).time : "text-gray-500"}`}>
+          <AgeLabel status={status} since={card.since} />
+        </span>
       </header>
-      {billSince(card.bill_since) && <p className="-mt-1 mb-1 text-xs text-gray-500">{billSince(card.bill_since)}</p>}
       {note(card.special_note, "mb-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <ul className="divide-y">
         {card.rows.map((row) => (
           <li key={row.key} className="flex items-center justify-between gap-2 py-1.5">
             <div className="min-w-0">
-              <p className="font-medium">
-                {row.quantity} × {dishName(row.first)}
+              <p className="text-lg font-semibold leading-snug">
+                <Qty n={row.quantity} />
+                {dishName(row.first)}
               </p>
               {note(row.first.note, "text-sm text-primary-ink")}
             </div>
@@ -320,7 +352,7 @@ export default function StationScreen({
               <button
                 disabled={busy}
                 onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${billLabel(row.table_number, row.bill_since)})`)}
-                className="h-10 shrink-0 rounded-lg bg-copper-900 px-4 font-semibold text-white active:bg-copper-950 disabled:opacity-40"
+                className="h-12 shrink-0 rounded-lg bg-copper-900 px-5 font-semibold text-white active:bg-copper-950 disabled:opacity-40"
               >
                 Ready
               </button>
@@ -328,7 +360,21 @@ export default function StationScreen({
           </li>
         ))}
       </ul>
-      {status === "ready" && <p className="pt-2 text-center text-sm font-medium text-copper-900">Waiting to be served</p>}
+      {status === "preparing" && card.rows.length > 1 && (
+        <button
+          disabled={busy}
+          onClick={() => press(card.rows.flatMap((row) => row.lines), "ready", `All of ${billLabel(card.table_number, card.bill_since)}`)}
+          className="mt-2 h-12 w-full rounded-lg border-2 border-copper-900 text-base font-semibold text-copper-900 active:bg-copper-50 disabled:opacity-40"
+        >
+          All ready
+        </button>
+      )}
+      {status === "ready" && (
+        <p className="mt-2 flex items-center gap-2 border-t pt-2 text-sm font-medium text-copper-900">
+          <span aria-hidden className="size-2 rounded-full bg-copper-900" />
+          Waiting to be served
+        </p>
+      )}
     </article>
   );
 
@@ -371,15 +417,21 @@ export default function StationScreen({
         }}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1fr)] md:overflow-visible">
         {columns.map((col) => (
           <section key={col.key} className={`flex min-h-0 flex-col rounded-lg border border-t-4 bg-gray-50 ${col.accent}`}>
             <h2 className="flex items-baseline justify-between px-3 py-2 text-sm font-semibold uppercase tracking-wide text-gray-600">
               {col.title}
-              <span className="text-base text-gray-800">{col.count}</span>
+              <span
+                className={`min-w-7 rounded-full px-2 py-0.5 text-center text-sm tabular-nums ${
+                  col.count > 0 && col.key === "new" ? "bg-primary text-text" : "bg-white text-gray-800 ring-1 ring-gray-200"
+                }`}
+              >
+                {col.count}
+              </span>
             </h2>
             <div className="flex flex-col gap-2 overflow-y-auto px-2 pb-2">
-              {loaded && col.count === 0 && <p className="px-2 py-6 text-center text-sm text-gray-400">Nothing here</p>}
+              {loaded && col.count === 0 && <p className="px-2 py-10 text-center text-sm text-gray-500">{col.empty}</p>}
               {col.key === "new" && newItems.map((item) => (item.kind === "bulk" ? bulkCard(item.group, "preparing") : dishCard(item.row)))}
               {col.key === "preparing" && (
                 <>

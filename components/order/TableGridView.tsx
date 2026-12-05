@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, MoreHorizontal, Plus, Receipt, UserPlus } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, MoreHorizontal, Plus, Receipt, UserPlus, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +14,7 @@ import toast from "react-hot-toast";
 import SectionHeading from "./SectionHeading";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -27,7 +28,7 @@ import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/ord
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { statusCounts } from "@/lib/utils/table-status";
-import { waited } from "@/lib/utils/waited";
+import { Elapsed } from "@/components/ui/elapsed";
 import { billClock, billsOf, tableCards, type TableCard } from "@/lib/utils/table-bills";
 
 interface TableGridViewProps {
@@ -59,17 +60,20 @@ type Group = "serve" | "kitchen" | "pay" | "empty";
 
 const GROUPS: Array<{ key: Group; title: string }> = [
   { key: "serve", title: "Ready to serve" },
-  { key: "kitchen", title: "In the kitchen" },
+  { key: "kitchen", title: "Preparing" },
   { key: "pay", title: "Ready to pay" },
   { key: "empty", title: "Empty tables" },
 ];
 
-function groupOf({ bill }: TableCard): Group {
-  if (!bill) return "empty";
+// The groups a card is in. A bill with one dish ready and another not finished is in two: Ready to serve for the first
+// and Preparing for the second, so the second never disappears because the first is done (kitchen and bar alike).
+function groupsOf({ bill }: TableCard): Group[] {
+  if (!bill) return ["empty"];
   const c = statusCounts(bill.items);
-  if (c.ready > 0) return "serve";
-  if (c.pending + c.preparing > 0) return "kitchen";
-  return "pay";
+  const groups: Group[] = [];
+  if (c.ready > 0) groups.push("serve");
+  if (c.pending + c.preparing > 0) groups.push("kitchen");
+  return groups.length > 0 ? groups : ["pay"];
 }
 
 // The tables as a grid of cards that never change size. A card shows what needs doing; tapping it opens the
@@ -93,12 +97,6 @@ export default function TableGridView({
 }: TableGridViewProps) {
   const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
   const canWriteOff = useCan("session:write-off"); // closing a bill that will not be paid: the same permission as in OrderSummary
-  // A tick every half minute keeps the "12 min" on each card true without a new order arriving.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const clock = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(clock);
-  }, []);
   const [switchDialog, setSwitchDialog] = useState<{
     orderId: string;
     currentTableNumber: string;
@@ -234,6 +232,7 @@ export default function TableGridView({
               pop-up and the hover title. */}
           <span className="min-w-0 truncate font-semibold" title={`Table ${table.table_number}`}>
             Table {table.table_number}
+            {order.host_name && <span className="font-normal text-muted-foreground"> · {order.host_name}</span>}
           </span>
           {!isStationRole(role) && (
             <span className="whitespace-nowrap text-sm font-medium tabular-nums text-muted-foreground">
@@ -245,7 +244,7 @@ export default function TableGridView({
           <TableStatusPills items={order.items} since={shared ? order.since : undefined} />
           {/* The server and the browser read the clock a moment apart, so the minute can differ by one. */}
           <span suppressHydrationWarning className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-            {waited(Date.parse(order.created_at), now)}
+            <Elapsed since={order.created_at} />
           </span>
         </span>
       </button>
@@ -264,7 +263,7 @@ export default function TableGridView({
         <div className="space-y-10">
           {GROUPS.map(({ key, title }) => {
             if (key === "serve" && serveList) return null;
-            const members = cards.filter((c) => groupOf(c) === key);
+            const members = cards.filter((c) => groupsOf(c).includes(key));
             if (members.length === 0) return null;
             return (
               <section key={key} aria-label={title}>
@@ -308,6 +307,8 @@ export default function TableGridView({
           // Wide enough for each dish on one line (name, price, status). One column that may shrink (minmax 0): the
           // bill's own width must not push its pills, its buttons and the ⋯ past the pop-up's edge.
           className="max-w-md grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
+          // The close button sits in the heading row beside the ⋯, at the same size and height (below).
+          hideClose
           // The pop-up has no trigger of its own (a card, a Ready to serve row or Find table opens it), so on close focus
           // goes back by hand to what opened it, else the table's card, instead of falling to the top of the page.
           onCloseAutoFocus={(event) => {
@@ -323,7 +324,7 @@ export default function TableGridView({
         >
           {open?.bill && (
             <>
-              <DialogHeader className="pr-9 text-left">
+              <DialogHeader className="text-left">
                 {writingOff ? (
                 <>
                   {/* Back sits above the question, top left, where a way back is looked for. */}
@@ -335,16 +336,26 @@ export default function TableGridView({
                     <ArrowLeft className="size-4" aria-hidden="true" />
                     Back to the bill
                   </button>
-                  <DialogTitle>{writeOffQuestion(open.table.table_number)}</DialogTitle>
+                  <DialogTitle className="pr-9">{writeOffQuestion(open.table.table_number)}</DialogTitle>
+                  <DialogClose
+                    aria-label="Close"
+                    className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9 coarse:size-11"
+                  >
+                    <X className="size-5" aria-hidden="true" />
+                  </DialogClose>
                 </>
                 ) : (
                 // The table's name as the pop-up's heading, in the page's heading face. The less common actions (Switch
                 // table, New group, Write off) are in the ⋯ menu beside the close button, so the bottom keeps only Edit and
                 // Paid. Write off is last, set apart and in red.
                 <div className="flex items-center justify-between gap-3">
-                  <DialogTitle className="font-heading text-2xl font-semibold tracking-tight">
+                  <DialogTitle className="min-w-0 truncate font-heading text-2xl font-semibold tracking-tight">
                     Table {open.table.table_number}
+                    {open.bill.host_name && (
+                      <span className="font-sans text-lg font-normal text-muted-foreground"> · {open.bill.host_name}</span>
+                    )}
                   </DialogTitle>
+                  <span className="-my-1 -mr-2 flex shrink-0 items-center gap-1">
                   {!isStationRole(role) && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
@@ -352,7 +363,7 @@ export default function TableGridView({
                           ref={moreButton}
                           type="button"
                           aria-label={`More for Table ${open.table.table_number}`}
-                          className="-my-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9 coarse:size-11"
+                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9 coarse:size-11"
                         >
                           <MoreHorizontal className="size-5" aria-hidden="true" />
                         </button>
@@ -389,6 +400,13 @@ export default function TableGridView({
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
+                  <DialogClose
+                    aria-label="Close"
+                    className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9 coarse:size-11"
+                  >
+                    <X className="size-5" aria-hidden="true" />
+                  </DialogClose>
+                  </span>
                 </div>
                 )}
                 <DialogDescription>
