@@ -228,9 +228,9 @@ export default function OrderClient({
   const businessId = profileBusinessId ?? tablesBusinessId;
   // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
   const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
-  // Owner and waiter get the Ready to serve list at the top of the tables. The column beside the tables is for what
-  // needs an answer from the owner.
-  const showServeList = role === "restaurant-owner" || role === "waiter";
+  // Whoever may mark a table served (owner, restaurant admin, waiter) gets the Ready to serve list at the top of the
+  // tables. The column beside the tables is for what needs an answer from the owner.
+  const showServeList = useCan("order:serve");
   // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them). Hidden
   // until the backend saves them (takeaway/flag.ts).
   const canTakeaway = showServeList && TAKEAWAY_ENABLED;

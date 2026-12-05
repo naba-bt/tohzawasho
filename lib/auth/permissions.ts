@@ -95,6 +95,7 @@ export const PERMISSION_ROLES = {
   "session:write-off": OWNER_ADMIN, // cancel an order, close or clear a table, remove a guest, write off a bill. Never delegable
   "waiter-call:answer": FRONT_OF_HOUSE,
   "payment:record": OWNER_ADMIN,
+  "payment:correct": OWNER_ADMIN, // change the bank, journal number or phone of a payment already recorded. Never delegable
   "payment:history": OWNER_ADMIN,
   "receipt:view": FRONT_OF_HOUSE, // kitchen and bar never see bills
   "push:receive": ALL_BUSINESS,

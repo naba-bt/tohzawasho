@@ -118,10 +118,10 @@ function invalidateOrderTablesCache(businessId: string) {
 // amount this payment was worked out for; a repeat of the same payment returns the one already recorded.
 // ---------------------------------------------------------------------------
 // What an action was let through on, handed to the service so it can check it again inside its transaction.
-const entitlementOf = (access: { role: string; businessId: string }): Entitlement => ({
+const entitlementOf = (access: { role: string; businessId: string }, permission: "payment:record" | "payment:correct" = "payment:record"): Entitlement => ({
   role: access.role,
   businessId: access.businessId,
-  permission: "payment:record",
+  permission,
 });
 
 export async function recordPayment(dto: RecordPaymentDTO): Promise<{
@@ -242,7 +242,7 @@ export async function updatePayment(
   error?: string;
 }> {
   try {
-    const access = await requirePermission("payment:record");
+    const access = await requirePermission("payment:correct");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -250,7 +250,7 @@ export async function updatePayment(
     // locked so two corrections cannot interleave. Another restaurant's payment is "not found", as before.
     const audit = await auditContextFrom(access);
     const payment = await withTransaction(async (db) => {
-      await assertEntitled(db, entitlementOf(access));
+      await assertEntitled(db, entitlementOf(access, "payment:correct"));
       const found = await db.query<{ payment_mode: string; split_strategy: string; table_number: string | null; payment_group_id: string | null }>(
         `SELECT p.payment_mode, p.split_strategy, p.payment_group_id, t.table_number
            FROM public.payments p
@@ -318,7 +318,7 @@ export async function updatePaymentParticipant(
   error?: string;
 }> {
   try {
-    const access = await requirePermission("payment:record");
+    const access = await requirePermission("payment:correct");
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
@@ -327,7 +327,7 @@ export async function updatePaymentParticipant(
     const audit = await auditContextFrom(access);
     const outcome = await withTransaction(
       async (db): Promise<{ error: string } | { participant: PaymentParticipant }> => {
-        await assertEntitled(db, entitlementOf(access));
+        await assertEntitled(db, entitlementOf(access, "payment:correct"));
         const found = await db.query<{ participants_json: PaymentParticipant[] | null; table_number: string | null; payment_group_id: string | null }>(
           `SELECT p.participants_json, p.payment_group_id, t.table_number
              FROM public.payments p

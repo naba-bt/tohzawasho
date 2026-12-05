@@ -1,37 +1,13 @@
+// app/api/analytics/dashboard/stream/route.ts
+// The dashboard's "something changed, fetch again" pings. Only a person who may see the analytics can listen or
+// trigger one: the ping carries no figures, but a kitchen or bar login has no business knowing when revenue moves.
+import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { notifyAnalyticsUpdate, subscribe } from "@/lib/realtime/eventBus";
-import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
-// import { NextRequest } from "next/server";
-
-async function resolveBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // Try owner first
-  const { data: businessInfo } = await supabaseAdmin
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-  if (businessInfo?.id) return businessInfo.id;
-
-  // Fallback: waiter profile
-  const { data: profile } = await supabaseAdmin
-    .from("user_profiles")
-    .select("employer_business_id")
-    .eq("id", user.id)
-    .single();
-
-  return profile?.employer_business_id || null;
-}
 
 export async function GET() {
-  const businessId = await resolveBusinessId();
-  if (!businessId) {
-    return new Response("Unauthorized", { status: 401 });
-  }
+  const access = await requirePermissionForRoute("analytics:view");
+  if (!access.ok) return access.response;
+  const { businessId } = access;
 
   const stream = new ReadableStream({
     start(controller) {
@@ -54,10 +30,8 @@ export async function GET() {
 
 // Optional: endpoint to manually trigger (useful for future webhooks/testing)
 export async function POST() {
-  const businessId = await resolveBusinessId();
-  if (!businessId) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-  notifyAnalyticsUpdate(businessId);
+  const access = await requirePermissionForRoute("analytics:view");
+  if (!access.ok) return access.response;
+  notifyAnalyticsUpdate(access.businessId);
   return new Response("ok", { status: 200 });
 }

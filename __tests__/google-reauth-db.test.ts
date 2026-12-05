@@ -34,7 +34,7 @@ vi.mock("@/lib/auth/google/oidc", async (importOriginal) => {
   return {
     ...real,
     exchangeCode: vi.fn(async () => state.idToken),
-    verifyIdToken: (token: string, expected: { clientId: string; nonce: string }) => real.verifyIdToken(token, expected, state.keys as never),
+    verifyIdToken: (token: string, expected: { clientId: string; nonce: string; maxAgeSeconds?: number }) => real.verifyIdToken(token, expected, state.keys as never),
   };
 });
 vi.mock("@/lib/auth/roles", async (original) => {
@@ -133,8 +133,9 @@ suite("confirm with Google (real database)", () => {
   const start = (headers: Record<string, string> = { origin: APP, host: "localhost:3000" }) =>
     handlers.startGoogleReauth(new NextRequest(`${APP}/api/auth/google/reauth`, { method: "POST", headers }));
   const setCookies = (response: Response) => response.headers.getSetCookie().map((line) => line.split(";")[0]);
-  const googleSays = async (nonce: string, sub: string) => {
-    state.idToken = await new SignJWT({ nonce, email: "x@gmail.test", email_verified: true })
+  /** Google's answer. `authTime`: when the person last signed in at Google (seconds ago; null: no such claim). */
+  const googleSays = async (nonce: string, sub: string, authAgo: number | null = 5) => {
+    state.idToken = await new SignJWT({ nonce, email: "x@gmail.test", email_verified: true, ...(authAgo === null ? {} : { auth_time: Math.floor(Date.now() / 1000) - authAgo }) })
       .setProtectedHeader({ alg: "RS256", kid: "k1" })
       .setSubject(sub)
       .setIssuer("https://accounts.google.com")
@@ -150,11 +151,11 @@ suite("confirm with Google (real database)", () => {
     return `${location.pathname}${location.search}`;
   };
   /** The whole thing: start, Google answers as `sub`, back to the callback. */
-  const confirmAs = async (sub: string) => {
+  const confirmAs = async (sub: string, authAgo: number | null = 5) => {
     const started = await start();
     expect(started.status).toBe(200);
     const url = new URL(((await started.clone().json()) as { url: string }).url);
-    await googleSays(url.searchParams.get("nonce")!, sub);
+    await googleSays(url.searchParams.get("nonce")!, sub, authAgo);
     return { url, response: await callback(url.searchParams.get("state")!, setCookies(started).find((c) => c.startsWith("tzs_oauth_") && !c.endsWith("="))) };
   };
   const reauthedAt = async () => (await db.query(`SELECT reauthed_at FROM public.sessions WHERE user_id = $1`, [OWNER])).rows[0]?.reauthed_at;
@@ -174,6 +175,7 @@ suite("confirm with Google (real database)", () => {
     const { response, url } = await confirmAs("owner-sub");
     expect(where(response)).toBe("/owner-dashboard/employee?confirmed=ok");
     expect(url.searchParams.get("prompt")).toBe("login"); // Google asks the person to sign in again
+    expect(url.searchParams.get("max_age")).toBe("0"); // and cannot reuse a session it already held, even if prompt is dropped
     expect(await reauthedAt()).not.toBeNull();
     expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: true });
     expect(await resetPw()).toMatchObject({ success: true });
@@ -181,6 +183,16 @@ suite("confirm with Google (real database)", () => {
 
     await signedInAs(OWNER); // another session of the same owner has not confirmed
     expect(await rename()).toMatchObject({ success: false, needsGoogle: true });
+  });
+
+  it("a sign-in at Google that is not recent confirms nothing, whether it is old or has no auth_time (prompt=login dropped from the URL)", async () => {
+    await signedInAs(OWNER);
+    for (const authAgo of [3600, 600, null]) {
+      const { response } = await confirmAs("owner-sub", authAgo);
+      expect(where(response), String(authAgo)).toContain("/login?error=google_failed");
+      expect(await reauthedAt()).toBeNull();
+      expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false });
+    }
   });
 
   it("a confirmation runs out after ten minutes", async () => {
@@ -240,6 +252,14 @@ suite("confirm with Google (real database)", () => {
     expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "password", confirmed: false });
     expect(await employee.updateWaiterUsername(WAITER, "waiter_b", "wrong")).toMatchObject({ success: false, error: "Incorrect password" });
     expect(await employee.updateWaiterUsername(WAITER, "waiter_b", PASSWORD)).toMatchObject({ success: true });
+  });
+
+  it("under the default settings, an account with no password (an invited admin, a Google sign-up) is asked for Google, not for a password it does not have", async () => {
+    process.env.PASSWORD_LOGIN_ROLES = ""; // every role takes a password
+    await db.query(`UPDATE public.users SET password_hash = NULL WHERE id = $1`, [OWNER]);
+    await signedInAs(OWNER);
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false });
+    expect(await employee.updateWaiterUsername(WAITER, "waiter_b", "anything")).toMatchObject({ success: false, needsGoogle: true });
   });
 
   it("a password cannot stand in for Google once the role is off, even a correct one from before", async () => {

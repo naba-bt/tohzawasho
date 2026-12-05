@@ -49,10 +49,10 @@ CREATE TABLE IF NOT EXISTS public.oauth_flows (
 );
 CREATE INDEX IF NOT EXISTS oauth_flows_expires_idx ON public.oauth_flows (expires_at);
 
--- Rate limits for the two Google routes use the same table as sign-in (lib/auth/rate-limit.ts).
+-- Rate limits for the two Google routes and for sending invitations use the same table as sign-in (lib/auth/rate-limit.ts).
 ALTER TABLE public.auth_attempts DROP CONSTRAINT IF EXISTS auth_attempts_kind_check;
 ALTER TABLE public.auth_attempts
   ADD CONSTRAINT auth_attempts_kind_check
-  CHECK (kind IN ('login_ip', 'login_account', 'reset_account', 'google_start_ip', 'google_callback_ip'));
+  CHECK (kind IN ('login_ip', 'login_account', 'reset_account', 'google_start_ip', 'google_callback_ip', 'invite_actor', 'invite_address'));
 
 COMMIT;

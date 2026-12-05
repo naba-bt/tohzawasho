@@ -43,7 +43,9 @@ export type SensitiveCheck = { ok: true } | { ok: false; error: string; needsGoo
  * the account holder is accepted:
  *   - they confirmed with Google in this session in the last few minutes (anyone who has linked Google can do this), or
  *   - they type their password, if their role still has one.
- * A role whose password is switched off, and who has not just confirmed with Google, is told to confirm with Google.
+ * A role whose password is switched off, or an account that has no password (an invited admin, a Google sign-up), and who
+ * has not just confirmed with Google, is told to confirm with Google: asking for a password they do not have only ever says
+ * "incorrect".
  */
 export async function confirmSensitive(
   user: { id: string; email: string },
@@ -51,14 +53,21 @@ export async function confirmSensitive(
   headers: Headers,
 ): Promise<SensitiveCheck> {
   if (await sessionRecentlyConfirmed(user.id)) return { ok: true };
-  const profile = await queryOne<{ role: string }>("SELECT role FROM user_profiles WHERE id = $1", [user.id]);
-  if (!mayUsePassword(profile?.role)) return { ok: false, needsGoogle: true, error: "Confirm with Google to continue" };
+  if (!(await takesPassword(user.id))) return { ok: false, needsGoogle: true, error: "Confirm with Google to continue" };
   const check = await confirmPassword(user, password, headers);
   return check.ok ? { ok: true } : { ok: false, error: check.error };
 }
 
 /** What the staff-credential screens need to ask: a password, or "confirm with Google" (and whether that was just done). */
 export async function confirmationState(userId: string): Promise<{ mode: "password" | "google"; confirmed: boolean }> {
-  const profile = await queryOne<{ role: string }>("SELECT role FROM user_profiles WHERE id = $1", [userId]);
-  return { mode: mayUsePassword(profile?.role) ? "password" : "google", confirmed: await sessionRecentlyConfirmed(userId) };
+  return { mode: (await takesPassword(userId)) ? "password" : "google", confirmed: await sessionRecentlyConfirmed(userId) };
+}
+
+/** Can this person prove themselves with a password: their role allows one AND the account has one. */
+async function takesPassword(userId: string): Promise<boolean> {
+  const row = await queryOne<{ role: string; has_password: boolean }>(
+    "SELECT p.role, (u.password_hash IS NOT NULL) AS has_password FROM user_profiles p JOIN users u ON u.id = p.id WHERE p.id = $1",
+    [userId],
+  );
+  return !!row && row.has_password && mayUsePassword(row.role);
 }

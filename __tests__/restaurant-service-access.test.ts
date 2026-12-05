@@ -77,8 +77,8 @@ const actions: Array<{ name: string; permission: Permission; call: Call }> = [
   { name: "getCheckoutQuote", permission: "payment:record", call: () => payments.getCheckoutQuote(ID) },
   { name: "lookupCheckout", permission: "payment:record", call: () => payments.lookupCheckout(ID) },
   { name: "abandonCheckout", permission: "payment:record", call: () => payments.abandonCheckout(ID) },
-  { name: "updatePayment", permission: "payment:record", call: () => payments.updatePayment(ID, {}) },
-  { name: "updatePaymentParticipant", permission: "payment:record", call: () => payments.updatePaymentParticipant(ID, "p1", {}) },
+  { name: "updatePayment", permission: "payment:correct", call: () => payments.updatePayment(ID, {}) },
+  { name: "updatePaymentParticipant", permission: "payment:correct", call: () => payments.updatePaymentParticipant(ID, "p1", {}) },
   { name: "getPaymentHistory", permission: "payment:history", call: () => payments.getPaymentHistory({}) },
   { name: "getReceiptData", permission: "receipt:view", call: () => payments.getReceiptData(ID) },
   // the station screens and serving

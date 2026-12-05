@@ -195,6 +195,22 @@ describe("ID token verification", () => {
     await expect(verify(await make())).rejects.toBeInstanceOf(IdTokenError);
   });
 
+  it("with maxAgeSeconds, wants a recent auth_time and refuses an old, future or missing one", async () => {
+    const recent = (token: string) => verifyIdToken(token, { clientId: CLIENT_ID, nonce: NONCE, maxAgeSeconds: 120 }, keys);
+    const now = Math.floor(Date.now() / 1000);
+    expect((await recent(await sign({ auth_time: now - 10 }))).sub).toBe("sub-1");
+    for (const claims of [{ auth_time: now - 3600 }, { auth_time: now + 3600 }, { auth_time: "yesterday" }, {}]) {
+      await expect(recent(await sign(claims)), JSON.stringify(claims)).rejects.toBeInstanceOf(IdTokenError);
+    }
+    expect((await verify(await sign({}))).sub).toBe("sub-1"); // an ordinary sign-in does not ask for it
+  });
+
+  it("builds a max_age into the URL when asked", () => {
+    const url = new URL(buildAuthUrl({ clientId: CLIENT_ID, redirectUri: "https://app.example.test/cb", state: "st", nonce: NONCE, verifier: "v".repeat(43), prompt: "login", maxAge: 0 }));
+    expect(url.searchParams.get("max_age")).toBe("0");
+    expect(new URL(buildAuthUrl({ clientId: CLIENT_ID, redirectUri: "https://app.example.test/cb", state: "st", nonce: NONCE, verifier: "v".repeat(43) })).searchParams.has("max_age")).toBe(false);
+  });
+
   it("accepts several audiences when we are the authorised party", async () => {
     expect((await verify(await sign({ azp: CLIENT_ID }, { audience: [CLIENT_ID, "other"] }))).sub).toBe("sub-1");
   });

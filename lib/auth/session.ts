@@ -42,8 +42,9 @@ export type PasswordResult =
  * "type your password again", the compatibility sign-in), so the rules below hold for all of them:
  *   - an account with no password (Google only: password_hash is NULL) never passes, not even with the dummy hash's own
  *     password. The comparison for it still runs against a throwaway hash, so it costs what any failure costs;
- *   - a role that PASSWORD_LOGIN_ROLES has switched off never passes, even with the right password. "password_off" is
- *     returned only AFTER the password was right, so it tells nobody anything about accounts they cannot already sign in to.
+ *   - a role that PASSWORD_LOGIN_ROLES has switched off never passes, even with the right password. the reason
+ *     is "password_off" for the caller's own records, but the login route must answer it like any wrong password: only
+ *     someone who knew the password could see a different answer, which is exactly what a credential-stuffing list wants.
  */
 export async function checkPassword(email: string, password: string): Promise<PasswordResult> {
   const row = await queryOne<{ id: string; email: string; password_hash: string | null; role: string | null; username: string | null; business_id: string | null }>(

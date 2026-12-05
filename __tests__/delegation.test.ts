@@ -173,6 +173,10 @@ describe("what is never handed over", () => {
       expect(isDelegable(role, "session:write-off"), role).toBe(false);
     }
     expect(Object.keys(DELEGABLE)).not.toContain("session:write-off");
+    for (const p of ["session:write-off", "payment:correct"] as const) {
+      expect(Object.hasOwn(DELEGABLE, p), p).toBe(false);
+      expect(canWith("waiter", p, [p]), p).toBe(false);
+    }
     expect(canWith("waiter", "session:write-off", ["session:answer"])).toBe(false);
     expect(canWith("waiter", "session:write-off", ["session:write-off"])).toBe(false);
   });

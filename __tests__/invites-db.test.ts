@@ -254,14 +254,38 @@ suite("invitations (real database)", () => {
       for (const email of ["", "no-at-sign", "a@b", "a b@c.test", "x".repeat(260) + "@c.test", null, 5]) {
         expect((await invites.createInvite(owner, { email, role: "restaurant-admin" })).ok, String(email)).toBe(false);
       }
-      expect((await invites.createInvite(owner, { email: "OWNER-B@example.test", role: "restaurant-admin" })).ok).toBe(false);
       expect(await count("user_invites")).toBe(0);
+    });
+
+    it("does not tell an owner whether an address already has an account: the answer is the same as for a new one, and nothing is sent", async () => {
+      const fresh = await invites.createInvite(owner, { email: "brand.new@gmail.test", role: "restaurant-admin" });
+      const existing = await invites.createInvite(owner, { email: "OWNER-B@example.test", role: "restaurant-admin" }); // any letter case
+      expect(fresh.ok).toBe(true);
+      expect(existing).toMatchObject({ ok: true, email: "owner-b@example.test" });
+      expect(await count("user_invites")).toBe(1); // only the new address got an invitation
+      expect(await count("invite_deliveries")).toBe(1);
+      expect(await rows(`SELECT 1 FROM public.user_invites WHERE email = 'owner-b@example.test'`)).toHaveLength(0);
+    });
+
+    it("bounds how often one address can be mailed, and how many invitations one person can send, whatever the outcome", async () => {
+      const email = "spam.target@gmail.test";
+      for (let i = 0; i < 3; i++) {
+        const made = await invites.createInvite(owner, { email, role: "restaurant-admin" });
+        if (made.ok && made.id) await invites.revokeInvite(owner, made.id);
+      }
+      expect(await invites.createInvite(owner, { email, role: "restaurant-admin" })).toMatchObject({ ok: false, error: expect.stringContaining("Too many") });
+      expect(await invites.createInvite(ownerB, { email, role: "restaurant-admin" })).toMatchObject({ ok: false, error: expect.stringContaining("Too many") }); // the address, not the sender
+      await db.query(`TRUNCATE public.auth_attempts`);
+      for (let i = 0; i < 20; i++) await invites.createInvite(owner, { email: `person${i}@gmail.test`, role: "restaurant-admin" });
+      expect(await invites.createInvite(owner, { email: "one.more@gmail.test", role: "restaurant-admin" })).toMatchObject({ ok: false, error: expect.stringContaining("Too many") });
+      expect((await invites.createInvite(ownerB, { email: "one.more@gmail.test", role: "restaurant-admin" })).ok).toBe(true); // another sender is not affected
     });
 
     it("allows one open invitation per address, across restaurants too", async () => {
       await invite(owner, "same@gmail.test");
       expect((await invites.createInvite(owner, { email: "same@gmail.test", role: "restaurant-admin" })).ok).toBe(false);
-      expect((await invites.createInvite(ownerB, { email: "SAME@gmail.test", role: "restaurant-admin" })).ok).toBe(false);
+      // another restaurant is not told that the address has an invitation elsewhere: it looks like any other success
+      expect(await invites.createInvite(ownerB, { email: "SAME@gmail.test", role: "restaurant-admin" })).toMatchObject({ ok: true, id: "" });
       expect(await count("user_invites")).toBe(1);
     });
 
@@ -368,7 +392,7 @@ suite("invitations (real database)", () => {
       await db.query(`INSERT INTO public.sessions (user_id, token_hash, expires_at) VALUES ($1, 'tok', now() + interval '1 day')`, [ADMIN_A]);
       expect(await accounts.removeAccount(owner, WAITER_A, "restaurant-admin")).toEqual({ ok: false, error: "Account not found" });
       expect((await rows(`SELECT 1 FROM public.users WHERE id = $1`, [WAITER_A])).length).toBe(1);
-      expect(await accounts.removeAccount(owner, ADMIN_A, "restaurant-admin")).toEqual({ ok: true });
+      expect(await accounts.removeAccount(owner, ADMIN_A, "restaurant-admin")).toMatchObject({ ok: true, kept: false });
       expect((await rows(`SELECT 1 FROM public.users WHERE id = $1`, [ADMIN_A])).length).toBe(0);
       expect((await rows(`SELECT 1 FROM public.sessions WHERE user_id = $1`, [ADMIN_A])).length).toBe(0);
       expect((await rows(`SELECT action, target_label FROM public.account_audit_log WHERE action = 'remove'`))[0]).toMatchObject({ target_label: "admin-a@example.test" });
@@ -378,7 +402,7 @@ suite("invitations (real database)", () => {
       const first = await invite(owner);
       await accept(first.token);
       const created = (await rows(`SELECT id FROM public.users WHERE email = 'new.admin@gmail.test'`))[0].id;
-      expect(await accounts.removeAccount(owner, created, "restaurant-admin")).toEqual({ ok: true });
+      expect(await accounts.removeAccount(owner, created, "restaurant-admin")).toMatchObject({ ok: true, kept: false });
       expect(await count("user_identities")).toBe(0);
       const again = await invite(owner);
       expect(where(await accept(again.token))).toBe("/owner-dashboard");
@@ -386,7 +410,7 @@ suite("invitations (real database)", () => {
 
     it("a platform admin removed by the super admin cannot be removed by an owner", async () => {
       expect((await accounts.removeAccount(owner, PLATFORM_ADMIN, "platform-admin")).ok).toBe(false);
-      expect(await accounts.removeAccount(superAdmin, PLATFORM_ADMIN, "platform-admin")).toEqual({ ok: true });
+      expect(await accounts.removeAccount(superAdmin, PLATFORM_ADMIN, "platform-admin")).toMatchObject({ ok: true, kept: false });
     });
   });
 
@@ -585,7 +609,7 @@ suite("invitations (real database)", () => {
         ["restaurant owner no longer approved", () => db.query(`UPDATE public.user_profiles SET status = 'pending' WHERE id = $1`, [OWNER_A])],
       ];
       for (const [name, change] of cases) {
-        await db.query(`TRUNCATE public.invite_deliveries, public.user_invites, public.user_identities CASCADE`);
+        await db.query(`TRUNCATE public.invite_deliveries, public.user_invites, public.user_identities, public.auth_attempts CASCADE`);
         await db.query(`UPDATE public.user_profiles SET status = 'approved' WHERE id IN ($1, $2)`, [OWNER_A, OWNER_B]);
         const first = await invite(owner);
         await change();

@@ -103,15 +103,17 @@ suite("password sign-in switched off per role (real database)", () => {
     }
   });
 
-  it("an owner and an admin with the RIGHT password are refused once their roles are off, with what to do instead", async () => {
+  it("an owner and an admin with the RIGHT password are refused once their roles are off, exactly like a wrong password", async () => {
     switchOff();
+    const wrong = await postLogin("owner@example.test", "wrong-password");
+    const wrongBody = await wrong.json();
     for (const email of ["owner@example.test", "admin-a@example.test"]) {
       const response = await postLogin(email);
-      expect(response.status, email).toBe(403);
-      expect(await response.json()).toMatchObject({ success: false, passwordOff: true, error: expect.stringContaining("Continue with Google") });
+      expect(response.status, email).toBe(401);
+      expect(await response.json(), email).toEqual(wrongBody); // nothing tells a stolen-password list that this one was right
     }
     expect(await rows(`SELECT 1 FROM public.sessions`)).toHaveLength(0);
-    expect(await attempts()).toBe(0); // the right password is not a failed guess
+    expect(await attempts()).toBe(6); // each one counted as a failed guess (per IP and per account)
   });
 
   it("a wrong password is still the ordinary refusal: nothing about the role leaks to someone who does not know the password", async () => {
