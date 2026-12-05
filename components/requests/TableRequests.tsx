@@ -48,7 +48,8 @@ const REFRESH_MS = 15_000;
 
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
 
-export type RequestsState = { count: number; visible: boolean };
+// `visible`: the request column is shown. `reachable`: the full Guest ordering view is (always true when `visible` is).
+export type RequestsState = { count: number; visible: boolean; reachable: boolean };
 
 // Every Decline asks first (plan next-party 3.5): a mistaken tap costs nothing, so there is no Undo to race against.
 // `calm`: nothing is lost by it (seating the next group), so its button is not red.
@@ -142,9 +143,12 @@ export default function TableRequests({
   // A first load the server refused also shows the column, with the error and a way to try again, rather than hiding
   // the place requests appear without a word.
   const visible = board !== null ? board.orderingEnabled || count > 0 : error !== null;
+  // The full Guest ordering view (and its button) stays reachable while anything is left to handle, even with ordering
+  // switched off: a group still at a table (Cancel order, Seat the next group) or a blocked phone.
+  const reachable = visible || (board !== null && (board.sessions.length > 0 || board.blockedTables.length > 0));
   useEffect(() => {
-    onState?.({ count, visible });
-  }, [count, visible, onState]);
+    onState?.({ count, visible, reachable });
+  }, [count, visible, reachable, onState]);
 
   // A new request: below 1280px the bar opens by itself (it starts closed only when there is nothing in it), screen
   // readers hear it, and on a wide screen scrolled down the tables a pill points back up to it.
@@ -1076,14 +1080,17 @@ function Secondary({ children, ...rest }: React.ButtonHTMLAttributes<HTMLButtonE
   );
 }
 
+// The hint sits under the buttons, not in a tooltip, so it reads on a phone or tablet too.
 function Decline({ hint, ...rest }: { hint?: string } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
-    <button
-      {...rest}
-      title={hint}
-      className="h-11 min-w-[6rem] flex-1 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-    >
-      Decline
-    </button>
+    <>
+      <button
+        {...rest}
+        className="h-11 min-w-[6rem] flex-1 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted disabled:opacity-40 md:h-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        Decline
+      </button>
+      {hint && <p className="order-last -mt-1 basis-full text-xs text-muted-foreground">{hint}</p>}
+    </>
   );
 }

@@ -33,7 +33,8 @@ export function businessTypeLabel(value: string | null | undefined): string {
 
 /**
  * The options for a select. A saved type that is not in the list (typed by hand in the past) is added, so the select
- * shows it and saving does not quietly change it.
+ * shows it and saving keeps that type. Saving does write it in the list's spelling (normaliseBusinessType): an older
+ * "food_truck" is saved back as "food-truck".
  */
 export function businessTypeOptions(current?: string): Array<{ value: string; label: string }> {
   const options: Array<{ value: string; label: string }> = BUSINESS_TYPES.map((t) => ({ ...t }));

@@ -186,8 +186,9 @@ function samples(): Takeaway[] {
 // A takeaway that is handed over and paid is finished: it leaves the list.
 const isFinished = (t: Takeaway) => takeawayStage(t) === "handed" && t.paid;
 
-export function useTakeaways() {
-  const [takeaways, setTakeaways] = useState<Takeaway[]>(samples);
+// `enabled` false (the prototype flag is off): no sample takeaways are loaded at all.
+export function useTakeaways(enabled = true) {
+  const [takeaways, setTakeaways] = useState<Takeaway[]>(enabled ? samples : []);
 
   const update = useCallback((id: string, change: (t: Takeaway) => Takeaway) => {
     setTakeaways((prev) => prev.map((t) => (t.id === id ? change(t) : t)).filter((t) => !isFinished(t)));

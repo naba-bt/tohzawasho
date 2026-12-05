@@ -40,10 +40,13 @@ import { cn } from "@/lib/utils";
 import { applyOrderChange, billName, billsOf, findBill, sortTables, withBills } from "@/lib/utils/table-bills";
 
 // A refresh can be served from a cache a few seconds old (a guest's later round does not clear it), older than what a
-// live update has already shown. Bill by bill the newer copy wins, and a bill that changed in the last half minute is
-// kept when the refresh does not have it yet. The next refresh settles anything else.
+// live update has already shown. Bill by bill the newer copy wins, and a bill this device heard about live in the last
+// half minute is kept when the refresh does not have it yet. "Heard" is this device's own clock at the moment the live
+// update arrived (`heardAt`), never the server's `updated_at`, so a device clock that is off cannot keep a bill longer.
+// A bill nobody updated live (one whose removal was missed) goes at once. The next refresh settles anything else.
 const RECENT_MS = 30_000;
-function keepNewer(current: TableWithOrder[], fetched: TableWithOrder[]): TableWithOrder[] {
+function keepNewer(current: TableWithOrder[], fetched: TableWithOrder[], heardAt: Map<string, number>): TableWithOrder[] {
+  const now = Date.now();
   const known = new Map(current.flatMap((t) => billsOf(t).map((b) => [b.id, b] as const)));
   const fetchedIds = new Set(fetched.flatMap((t) => billsOf(t).map((b) => b.id)));
   return fetched.map((t) => {
@@ -53,7 +56,7 @@ function keepNewer(current: TableWithOrder[], fetched: TableWithOrder[]): TableW
     });
     const before = current.find((c) => c.id === t.id);
     const recent = before
-      ? billsOf(before).filter((b) => !fetchedIds.has(b.id) && Date.now() - Date.parse(b.updated_at) < RECENT_MS)
+      ? billsOf(before).filter((b) => !fetchedIds.has(b.id) && now - (heardAt.get(b.id) ?? -Infinity) < RECENT_MS)
       : [];
     return recent.length === 0 && bills.length === billsOf(t).length && bills.every((b, i) => b === billsOf(t)[i])
       ? t
@@ -143,7 +146,7 @@ export default function OrderClient({
     [filter],
   );
   // PROTOTYPE: takeaway orders on fake data (components/order/takeaway/model.ts) until the backend has them.
-  const takeaways = useTakeaways();
+  const takeaways = useTakeaways(TAKEAWAY_ENABLED);
   // What is worth a red dot on a tab: a dish that became ready, a takeaway (or one that became ready), a table that is
   // ready to pay. The dot shows until that tab is opened (components/order/useUnseenTabs.ts).
   const unseenItems = useMemo(
@@ -165,11 +168,11 @@ export default function OrderClient({
   useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
-  const [requests, setRequests] = useState<RequestsState>({ count: 0, visible: false });
-  // Customer ordering switched off while the Requests tab is open: there is no tab left, so go back to the tables.
+  const [requests, setRequests] = useState<RequestsState>({ count: 0, visible: false, reachable: false });
+  // Nothing left for the Guest ordering view (ordering off, no group at a table, no blocked phone): go back to the tables.
   useEffect(() => {
-    if (!requests.visible && view === "requests") setView("tables");
-  }, [requests.visible, view]);
+    if (!requests.reachable && view === "requests") setView("tables");
+  }, [requests.reachable, view]);
   // The bell, a toast or a push notification opened a request: show the Requests tab once it is there. From another
   // page (or a new window) it comes as ?view=requests (read through Next, which knows the new address during a
   // navigation); on this page as an event, from components/staff/StaffAlerts.tsx or the service worker.
@@ -189,7 +192,7 @@ export default function OrderClient({
       worker?.removeEventListener("message", onWorker);
     };
   }, []);
-  if (wantRequests && requests.visible) {
+  if (wantRequests && requests.reachable) {
     setWantRequests(false);
     setView("requests");
   }
@@ -248,6 +251,8 @@ export default function OrderClient({
   // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
   const showAside = role === "restaurant-owner" && requests.visible;
 
+  // When this device last heard each bill change live (its own clock), for keepNewer.
+  const heardAt = useRef(new Map<string, number>());
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
 
@@ -267,7 +272,9 @@ export default function OrderClient({
     const result = called.value;
     if (result.success) {
       setRefresh((state) => nextRefreshState(state, { ok: true }));
-      setTables((prev) => sortTables(keepNewer(prev, result.tables || [])));
+      const now = Date.now();
+      for (const [id, at] of heardAt.current) if (now - at >= RECENT_MS) heardAt.current.delete(id);
+      setTables((prev) => sortTables(keepNewer(prev, result.tables || [], heardAt.current)));
     } else {
       setRefresh((state) => nextRefreshState(state, { ok: false, message: result.error ?? "Failed to fetch order page data" }));
     }
@@ -340,6 +347,7 @@ export default function OrderClient({
         });
       }
 
+      heardAt.current.set(newOrder.id, Date.now());
       setTables((prev) => sortTables(applyOrderChange(prev, newOrder)));
     },
     [pushNotification],
@@ -603,6 +611,7 @@ export default function OrderClient({
 
       // A paid or written-off bill leaves the screen, a moved bill goes to its new table, any other change updates the
       // bill in place. Other bills at the same table are left as they are.
+      heardAt.current.set(updatedOrder.id, Date.now());
       setTables((prev) => sortTables(applyOrderChange(prev, updatedOrder)));
     },
     [role, pushNotification],
@@ -724,7 +733,7 @@ export default function OrderClient({
             <>
               {/* Find table sits first in the header's actions: on a phone it is a full-width field above the buttons. */}
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
-              {role === "restaurant-owner" && requests.visible && guestOrderingButton}
+              {role === "restaurant-owner" && requests.reachable && guestOrderingButton}
               {canTakeaway && view === "tables" && (
                 <Button type="button" size="header" onClick={() => setActivePanel({ mode: "takeaway" })}>
                   <ShoppingBag className="mr-1.5 size-4" aria-hidden="true" />
