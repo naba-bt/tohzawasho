@@ -276,7 +276,9 @@ suite("invitations (real database)", () => {
       expect(await invites.createInvite(owner, { email, role: "restaurant-admin" })).toMatchObject({ ok: false, error: expect.stringContaining("Too many") });
       expect(await invites.createInvite(ownerB, { email, role: "restaurant-admin" })).toMatchObject({ ok: false, error: expect.stringContaining("Too many") }); // the address, not the sender
       await db.query(`TRUNCATE public.auth_attempts`);
-      for (let i = 0; i < 20; i++) await invites.createInvite(owner, { email: `person${i}@gmail.test`, role: "restaurant-admin" });
+      for (let i = 0; i < 60; i++) {
+        expect((await invites.createInvite(owner, { email: `person${i}@gmail.test`, role: "restaurant-admin" })).ok, `invitation ${i + 1} of 60`).toBe(true);
+      }
       expect(await invites.createInvite(owner, { email: "one.more@gmail.test", role: "restaurant-admin" })).toMatchObject({ ok: false, error: expect.stringContaining("Too many") });
       expect((await invites.createInvite(ownerB, { email: "one.more@gmail.test", role: "restaurant-admin" })).ok).toBe(true); // another sender is not affected
     });
