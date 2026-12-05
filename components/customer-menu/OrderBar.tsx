@@ -63,7 +63,9 @@ export function OrderBar({
     : nothingToOrder
       ? "Unavailable, please review"
       : order.shared
-        ? itemsThisRound(order.count)
+        ? order.shared.status === "awaiting_staff"
+          ? `Waiting for staff · ${itemsThisRound(order.count)}`
+          : itemsThisRound(order.count)
         : order.count === 1
           ? "1 item"
           : `${order.count} items`;
@@ -150,10 +152,11 @@ export function OrderSheet({
           ? "1 item"
           : `${order.count} items`;
   const shared = order.shared;
-  // While the owner confirms the table the list is locked and the screen to show staff takes its place.
+  // While the owner confirms the table, the screen to show staff sits above the list, which stays open: dishes can be
+  // added meanwhile, they just cannot be sent until the owner answers.
   const awaiting = shared?.status === "awaiting_staff";
   // The unsent list: always on a phone's own list; on the table's list only while there are dishes on it.
-  const showList = !shared || (order.lines.length > 0 && !awaiting);
+  const showList = !shared || order.lines.length > 0;
   const captain = shared?.members.find((m) => m.isCaptain);
   const dragRef = useDragToClose(() => onOpenChange(false));
   // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
@@ -649,6 +652,11 @@ export function OrderSheet({
               >
                 {shared.sending ? "Checking..." : "Check my last order"}
               </button>
+            )}
+            {shared && showList && awaiting && (
+              <p className="mt-3 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">
+                You can keep adding dishes. They can be sent once staff confirm your table.
+              </p>
             )}
             {shared && showList && !shared.canSend && !awaiting && (
               <p className="mt-3 rounded-xl bg-copper-50 px-3.5 py-2.5 text-[0.8125rem] leading-relaxed text-copper-900">

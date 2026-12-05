@@ -192,10 +192,6 @@ export function useSharedOrder(
       tell("settling");
       return true;
     }
-    if (now.basket?.locked) {
-      tell("list_locked");
-      return true;
-    }
     return false;
   };
 
@@ -250,7 +246,6 @@ export function useSharedOrder(
       if (handOff) clearPending(browserDishStore(), tableId);
       tell(reason);
     };
-    if (now.basket?.locked) return refuse("list_locked");
     const item = itemsById.get(p.itemId);
     const sizeName = p.size ?? item?.sizes[0];
     const sizeId = item && sizeName ? item.sizeIds?.[sizeName.toLowerCase()] : undefined;

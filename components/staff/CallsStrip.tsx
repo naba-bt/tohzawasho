@@ -2,8 +2,8 @@
 
 // The tables calling a waiter, at the top of the Orders page (plan "staff notifications", 5.4). Above the Tables and
 // Requests tabs, so the owner and a waiter (who has no Requests tab) both see it whatever the tab. Shown only while a
-// call is waiting: one small card per table, "Table 5 · Calling a waiter · 2 min", with one button, Done, pressed once
-// the table has been seen to. One tap, because staff are busy. Read from the alert centre, so it needs no polling of
+// call is waiting: one small card per table, "Table 5 · Calling a waiter · 2 min", with one button: On my way when
+// someone goes, then Done once the table has been seen to. One tap each, because staff are busy. Read from the alert centre, so it needs no polling of
 // its own and its calls ring on every page.
 
 import { useEffect, useState } from "react";
@@ -27,12 +27,12 @@ export function CallsStrip() {
 
   if (calls.length === 0) return null;
 
-  const done = async (id: string) => {
+  const respond = async (id: string, answer: "on_my_way" | "done") => {
     primeAudioContext();
     alerts.acknowledge(id); // stop its repeating ring at once
     setBusy(id);
     try {
-      const result = await answerWaiterCall({ callId: id, answer: "done" });
+      const result = await answerWaiterCall({ callId: id, answer });
       if (!result.success) toast.error(result.error);
     } catch {
       toast.error("Something went wrong. Try again.");
@@ -63,11 +63,11 @@ export function CallsStrip() {
           <button
             type="button"
             disabled={busy === call.id}
-            onClick={() => done(call.id)}
-            aria-label={`Done: Table ${call.table} has been seen to`}
+            onClick={() => respond(call.id, call.state === "on_the_way" ? "done" : "on_my_way")}
+            aria-label={call.state === "on_the_way" ? `Done: Table ${call.table} has been seen to` : `On my way to Table ${call.table}`}
             className="h-10 shrink-0 rounded-lg bg-primary-strong px-4 text-sm font-semibold text-white active:bg-copper-800 disabled:opacity-40"
           >
-            Done
+            {call.state === "on_the_way" ? "Done" : "On my way"}
           </button>
         </article>
       ))}

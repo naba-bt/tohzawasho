@@ -237,6 +237,8 @@ export default function OrderClient({
   const canTakeaway = showServeList && TAKEAWAY_ENABLED;
   // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
   const showAside = canAnswerRequests && requests.visible;
+  // With something waiting the requests take the full width above the tables; otherwise they are a slim column beside them.
+  const wide = showAside && requests.count > 0;
 
   // When this device last heard each bill change live (its own clock), for mergeRefresh.
   const heardAt = useRef(new Map<string, number>());
@@ -739,14 +741,14 @@ export default function OrderClient({
       <div
         className={
           !activePanel && view === "tables" && showAside
-            ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]"
+            ? cn("grid gap-4", !wide && "xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]")
             : undefined
         }
       >
         <aside
           className={
             !activePanel && view === "tables" && showAside
-              ? "space-y-4 xl:order-2"
+              ? cn("space-y-4", !wide && "xl:order-2")
               : undefined
           }
         >
@@ -755,6 +757,7 @@ export default function OrderClient({
               businessId={businessId}
               active={!activePanel}
               column={view === "tables"}
+              wide={wide}
               focus={requestsFocus}
               onState={setRequests}
             />
@@ -917,7 +920,7 @@ export default function OrderClient({
                   // the groups (TableFilters), so on a single tab it is one heading whose count matches the tab's.
                   grouped
                   serveList={showServeList}
-                  hasAside={!activePanel && view === "tables" && showAside}
+                  hasAside={!activePanel && view === "tables" && showAside && !wide}
                   onOpenTableChange={setOpenTableId}
                   onAddOrder={(tableId, tableNumber, newBill) =>
                     setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })

@@ -78,8 +78,9 @@ export async function addToBasket(input: {
       );
       if (known.rows[0]) return { ok: true, rowId: known.rows[0].row_id, replayed: true } as const;
     }
-    // While the first order waits for the owner, nothing is added: the owner is deciding on this content.
-    if (member.session.status === "awaiting_staff") return { ok: false, reason: "list_locked" } as const;
+    // While the first order waits for the owner the list stays open: the first order is already held apart (its rows
+    // were consumed by the held submission), so what is added now is the NEXT round, and the table cannot send it
+    // until the owner has answered (send-rules.ts).
     if (!(await dishIsOrderable(db, member.session.businessId, input.menuItemId, input.sizeId))) {
       return { ok: false, reason: "dish_unavailable" } as const;
     }
@@ -111,7 +112,6 @@ export async function addToBasket(input: {
 async function ownRowOrCaptain(db: Db, cookieToken: string | undefined, rowId: string) {
   const member = await resolveMember(db, cookieToken);
   if (!member) return { ok: false as const, reason: "not_a_member" as const };
-  if (member.session.status === "awaiting_staff") return { ok: false as const, reason: "list_locked" as const };
   const { rows } = await db.query<{ id: string; device_id: string; version: number; quantity: number }>(
     `SELECT id, device_id, version, quantity FROM public.basket_items
       WHERE id = $1 AND session_id = $2 AND consumed_by_submission_id IS NULL FOR UPDATE`,
@@ -192,8 +192,8 @@ export type BasketRow = {
   // who added it: the number for everyone, the name only because the reader is at the table
   addedBy: { guestNumber: number; nickname: string | null };
   mine: boolean;
-  // whether this phone may change or remove the row: its own, or any as the captain, and not while the list is locked
-  // (audit F13). The server checks the same rule when the change arrives.
+  // whether this phone may change or remove the row: its own, or any as the captain (audit F13). The server checks the
+  // same rule when the change arrives.
   canEdit: boolean;
   available: boolean;
 };
@@ -256,7 +256,7 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       // left: that phone is no longer at the table (removed), so the screen says "Sonam (left the table)"
       addedBy: { guestNumber: r.guest_number, nickname: r.nickname, left: r.role !== "captain" && r.role !== "member" },
       mine: r.device_id === member.device.id,
-      canEdit: !locked && (r.device_id === member.device.id || member.device.role === "captain"),
+      canEdit: r.device_id === member.device.id || member.device.role === "captain",
       available: r.available,
     })),
     subtotal,

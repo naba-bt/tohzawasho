@@ -236,7 +236,8 @@ suite("shared list and first order (real database)", () => {
 
       const view = (await basket.readBasket(captain.token))!;
       expect(view).toMatchObject({ locked: true, rows: [] });
-      expect(await basket.addToBasket({ cookieToken: captain.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 })).toEqual({ ok: false, reason: "list_locked" });
+      // the list stays open (the held order is apart from it): a dish added now waits for the owner's answer to be sent
+      expect((await basket.addToBasket({ cookieToken: captain.token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 })).ok).toBe(true);
       // a friend can still ask to join while the order waits
       expect((await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Karma" })).ok).toBe(true);
     });
