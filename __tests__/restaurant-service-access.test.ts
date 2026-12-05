@@ -47,6 +47,7 @@ import { GET as readAttentionRoute } from "@/app/api/staff/attention/route";
 import { can, ROLES, type Permission } from "@/lib/auth/permissions";
 
 const ID = "44444444-4444-4444-8444-444444444444";
+const ID2 = "55555555-5555-4555-8555-555555555555";
 const asRole = (role: string | null) => {
   state.context = role ? { userId: "u1", role, businessId: ["super-admin", "platform-admin"].includes(role) ? null : "biz-1" } : null;
 };
@@ -79,6 +80,11 @@ const actions: Array<{ name: string; permission: Permission; call: Call }> = [
   { name: "abandonCheckout", permission: "payment:record", call: () => payments.abandonCheckout(ID) },
   { name: "updatePayment", permission: "payment:correct", call: () => payments.updatePayment(ID, {}) },
   { name: "updatePaymentParticipant", permission: "payment:correct", call: () => payments.updatePaymentParticipant(ID, "p1", {}) },
+  { name: "updateCombinedPayer", permission: "payment:correct", call: () => payments.updateCombinedPayer(ID, { phone_number: "1" }) },
+  { name: "canCombineTables", permission: "payment:combine", call: () => payments.canCombineTables(ID) },
+  { name: "getCombineOptions", permission: "payment:combine", call: () => payments.getCombineOptions(ID) },
+  { name: "getCombinedReview", permission: "payment:combine", call: () => payments.getCombinedReview([ID, ID2]) },
+  { name: "recordCombined", permission: "payment:combine", call: () => payments.recordCombined({ order_ids: [ID, ID2], request_id: ID, quote_fingerprint: "fingerprint", participants: [{ phone_number: "17000000", bank_name: "Cash", amount: 1 }] } as never) },
   { name: "getPaymentHistory", permission: "payment:history", call: () => payments.getPaymentHistory({}) },
   { name: "getReceiptData", permission: "receipt:view", call: () => payments.getReceiptData(ID) },
   // the station screens and serving
@@ -94,6 +100,7 @@ const actions: Array<{ name: string; permission: Permission; call: Call }> = [
 const errorOf = (r: Awaited<ReturnType<Call>>) => (r && typeof r === "object" ? r.error : undefined);
 
 beforeEach(() => {
+  vi.stubEnv("COMBINED_BILLING_ENABLED", "true"); // with the switch off the combined actions answer before they reach the data
   state.context = null;
   state.reached = 0;
 });

@@ -17,8 +17,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { abandonCheckout, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
-import { useAuthProfile } from "@/components/AuthProvider";
+import { abandonCheckout, canCombineTables, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
+import CombinedPaymentDialog from "@/components/order/CombinedPaymentDialog";
+import { useAuthProfile, useCan } from "@/components/AuthProvider";
 import { attempt } from "@/lib/client/stale-build";
 import { clearStoredCheckout, newRequestId, readStoredCheckout, writeStoredCheckout } from "@/lib/client/checkout-request";
 import {
@@ -105,6 +106,11 @@ export default function PaymentDialog({
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [unresolved, setUnresolved] = useState<{ requestId: string; note: string } | null>(null);
   const [checking, setChecking] = useState(false);
+
+  // Combined billing (#158): the "Combine tables" action exists only when the server switch is on and there is another
+  // open table. Choosing it swaps this dialog for the combined one; the normal flow below stays as it was.
+  const [canCombine, setCanCombine] = useState(false);
+  const [combining, setCombining] = useState(false);
 
   const effectiveParticipantCount =
     paymentMode === "pay_all"
@@ -218,6 +224,21 @@ export default function PaymentDialog({
   useEffect(() => {
     getPaymentQr().then((r) => setPaymentQr(r.data?.payload ?? null));
   }, []);
+
+  // Combining is for the owner and restaurant admin (payment:combine, never delegable): anyone else is not even asked.
+  const mayCombine = useCan("payment:combine");
+  useEffect(() => {
+    if (!mayCombine) return;
+    let cancelled = false;
+    // One cheap check; the full list of tables is only read when the owner opens the picker.
+    attempt(() => canCombineTables(orderId)).then((called) => {
+      // Any failure just leaves the action hidden: the normal payment never depends on it.
+      if (!cancelled && called.ok && called.value.success) setCanCombine(called.value.available === true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId, mayCombine]);
 
   const loadQuote = async () => {
     setQuote(null);
@@ -578,6 +599,17 @@ export default function PaymentDialog({
   // The bill on screen must be the bill the server quotes (one shared rounding rule, so they agree to the chhertum).
   const billMismatch = quote !== null && Math.abs(quote.total - round2(totalAmount)) > 0.005;
 
+  if (combining) {
+    return (
+      <CombinedPaymentDialog
+        startOrderId={orderId}
+        onBack={() => setCombining(false)}
+        onClose={onClose}
+        onSuccess={onSuccess}
+      />
+    );
+  }
+
   return (
     <Dialog open onOpenChange={(open) => !open && !isPending && onClose()}>
       <DialogContent
@@ -619,6 +651,20 @@ export default function PaymentDialog({
                 Split Bill
               </Button>
             </div>
+            {canCombine && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCombining(true)}
+                  disabled={isPending || checking || !!unresolved}
+                >
+                  Combine tables
+                </Button>
+                <span className="text-xs text-muted-foreground">Pay several tables in one payment, with one payer.</span>
+              </div>
+            )}
           </div>
 
           {paymentMode === "split_bill" && (

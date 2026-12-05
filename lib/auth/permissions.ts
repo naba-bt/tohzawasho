@@ -92,6 +92,7 @@ export const PERMISSION_ROLES = {
   "waiter-call:answer": FRONT_OF_HOUSE,
   "payment:record": OWNER_ADMIN,
   "payment:correct": OWNER_ADMIN, // change the bank, journal number or phone of a payment already recorded. Never delegable
+  "payment:combine": OWNER_ADMIN, // take one payment for several tables together (billing 4/5). Never delegable
   "payment:history": OWNER_ADMIN,
   "receipt:view": FRONT_OF_HOUSE, // kitchen and bar never see bills
   "push:receive": ALL_BUSINESS,
