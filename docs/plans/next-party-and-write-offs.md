@@ -1,6 +1,6 @@
 # Plan: seat the next group without waiting for the last one to pay, record write-offs, confirm declines, show who is at the table
 
-Status: **proposal for review, revision 3. This document contains no code.**
+Status: **built, revision 3. Every PR in section 7 is merged (PR 5 as 5a, #181, and 5b, #182); the S42 check of section 5 is recorded there. This document contains no code.**
 Base: `development` at `81e988b` (all line references are to that commit).
 Written 2026-12-01 from the owner's walk-through of a real restaurant evening and a local simulation of it (Appendix A).
 Reviewer: dnamgyal00 (revisions 1 and 2, changes requested; Appendices C and D show how each point was handled).
@@ -527,6 +527,18 @@ So there is no on/off switch. R3 must not be released until R2 has been deployed
 - a settling session whose phones never ask again is closed by R2's sweep after `session_idle_minutes`, its names cleared, its bill still unpaid;
 - R2's dish, payment, move and reset actions on one bill leave the other bill and its group untouched.
 
+### Result of the S42 check (2026-12-05)
+
+R2's code was run against a database with migration 044 applied. The four checks above pass: nothing the R2 code does can lose or overwrite a bill or its group, so rolling the **code** back to R2 is safe. (The schema is not rolled back: R2 then runs on a 044 database, which is what was tested.) Three differences remain. None of them loses data:
+
+| Difference on R2 + 044 | Why it is acceptable |
+|---|---|
+| The old **Reset** closes the group with reason `unpaid_walkout` instead of `owner_reset`, and returns `closed: false` | R2's screens do not call it. Only the recorded reason and the returned flag differ. |
+| A draft waiting at a move's target table is no longer closed by the move | The draft is left as it was. Nothing is lost. |
+| The database no longer refuses a second bill at one table (the one-bill index is gone), so R2's own "one bill per table" tests fail on 044 | They test a rule 044 removes on purpose. Run them against a database without 044. |
+
+**What was deployed.** The deploy of 2026-12-04 (`5ce8a94`, the merge of #181) carried PR 3, PR 4 and PR 5a (migration 044) together. R2 and R3 therefore did not go out as separate deploys, so no deploy of R2 alone ever ran live. If a rollback is needed, the code target is the deploy before it (`1dfc932`, 2026-12-01), which has none of PR 3 and PR 4, and which has **not** been through the S42 check against a 044 database. Check it before relying on it, or restore from the pre-deploy dump instead.
+
 ---
 
 ## 6. Code changes
@@ -738,7 +750,7 @@ None are open. Revision 1's questions became D8 to D11, D13 and D14; revision 2'
   - only dishes that were **being made** call for "Stop making"; a dish nobody started simply leaves the New column, with at most a quiet line;
   - one compact "Cancelled" panel listing the tables, one **Got it** for all, rather than one banner each;
   - a dismissal that survives a reload.
-  - **Done** (`feat/kitchen-cancelled-banner`): `components/station/CancelledPanel.tsx` is one compact panel with one **Got it**. Only a dish that was being made (or ready) is listed under **Stop making** (red, with the alarm sound); a dish nobody started is a quiet line ("Also taken off the screen (not started)"), and a panel with nothing to stop is grey and silent. A dismissal is kept in the browser's local storage per restaurant and station (`lib/client/station-notices.ts`) and forgotten after 30 minutes, so a reload does not bring the notices back. **Also** (found while testing): the owner's **Write off this bill** cancels no line (it keeps the dishes and only ends the bill, which hides it from the stations), so the cook lost the card with no notice, even with a dish on the stove. `readStationCancellations` now also lists the unfinished dishes (waiting, being made, ready) of a bill written off as `owner` or `new_party` in the last 15 minutes, by their status (`started` for being made or ready); an empty bill and a paid bill have nothing to tell.
+  - **Done** (`feat/kitchen-cancelled-banner`, PR #186, merged 2026-12-05): `components/station/CancelledPanel.tsx` is one compact panel with one **Got it**. Only a dish that was being made (or ready) is listed under **Stop making** (red, with the alarm sound); a dish nobody started is a quiet line ("Also taken off the screen (not started)"), and a panel with nothing to stop is grey and silent. A dismissal is kept in the browser's local storage per restaurant and station (`lib/client/station-notices.ts`) and forgotten after 30 minutes, so a reload does not bring the notices back. **Also** (found while testing): the owner's **Write off this bill** cancels no line (it keeps the dishes and only ends the bill, which hides it from the stations), so the cook lost the card with no notice, even with a dish on the stove. `readStationCancellations` now also lists the unfinished dishes (waiting, being made, ready) of a bill written off as `owner` or `new_party` in the last 15 minutes, by their status (`started` for being made or ready); an empty bill and a paid bill have nothing to tell.
 
 ---
 
