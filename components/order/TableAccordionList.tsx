@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { ArrowLeftRight, Circle, Plus, X } from "lucide-react";
+import { ArrowLeftRight, Circle, Plus } from "lucide-react";
 import {
   Accordion,
   AccordionContent,
@@ -13,43 +13,45 @@ import { useCan } from "@/components/AuthProvider";
 import OrderSummary from "./OrderSummary";
 import TableStatusPills from "./TableStatusPills";
 import SwitchTableDialog from "./SwitchTableDialog";
-import { OrderNotification } from "./OrderNotificationBanner";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
-import UnreadBadge from "./UnreadBadge";
 import { statusCounts } from "@/lib/utils/table-status";
 import { billsOf, tableCards } from "@/lib/utils/table-bills";
+import { waited } from "@/lib/utils/waited";
 
 interface TableAccordionListProps {
   tables: TableWithOrder[];
+  /** Every table, for the empty ones an order can move to when a filter hides some. Defaults to `tables`. */
+  allTables?: TableWithOrder[];
   role: OrderRole;
-  // The three below are kept per card: a bill's id (an empty table has none).
-  unreadCounts?: Record<string, number>;
-  tableNotifications?: Record<string, OrderNotification[]>;
-  onTableOpen?: (key: string) => void;
-  onDismissTableNotification?: (key: string, notifId: string) => void;
-  onClearTableNotifications?: (key: string) => void;
+  /** A table to open and scroll to (from the Ready to serve list or Find table); `at` makes the same table work twice. */
+  reveal?: { id: string; at: number } | null;
+  /** `newBill`: seat the next group at a table that already has one (a bill of its own). */
   onAddOrder: (tableId: string, tableNumber: string, newBill?: boolean) => void;
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
 }
 
+// A dish that has waited this long to be carried out is going cold (the same as the Ready to serve list).
+const WARN_MIN = 5;
+const LATE_MIN = 10;
+
+// When the first of a table's ready dishes became ready, or null when none is.
+function readySince(order: Order): number | null {
+  const times = order.items
+    .filter((i) => i.status === "ready")
+    .map((i) => Date.parse(i.ready_at ?? order.updated_at))
+    .filter(Number.isFinite);
+  return times.length > 0 ? Math.min(...times) : null;
+}
+
 export default function TableAccordionList({
   tables,
+  allTables = tables,
   role,
-  unreadCounts = {},
-  tableNotifications = {},
-  onTableOpen,
-  onDismissTableNotification,
-  onClearTableNotifications,
+  reveal,
   onAddOrder,
   onEditOrder,
   onTablePaid,
@@ -62,6 +64,12 @@ export default function TableAccordionList({
     currentTableNumber: string;
     availableTables: Array<{ id: string; table_number: string; hasBill?: boolean }>;
   } | null>(null);
+  // The clock for how long ready dishes have waited.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const clock = setInterval(() => setNow(Date.now()), 20_000);
+    return () => clearInterval(clock);
+  }, []);
 
   // One card per bill (plan next-party 3.4); a table with no bill is one card of its own.
   const cards = tableCards(tables);
@@ -71,6 +79,39 @@ export default function TableAccordionList({
     if (!openTable) return;
     if (!tableCards(tables).some((c) => c.key === openTable)) setOpenTable(undefined);
   }, [tables, openTable]);
+
+  // Open the table asked for (as the request arrives, not a render later) and bring it into view.
+  // A table asked for opens its oldest bill's card (or the table's own card when it has none).
+  // `reveal.id` is a bill's id (from a Ready to serve row) or a table's (Find table): the bill's own card first.
+  const revealKey = reveal
+    ? (cards.find((c) => c.key === reveal.id)?.key ?? cards.find((c) => c.table.id === reveal.id)?.key ?? reveal.id)
+    : null;
+  const [revealed, setRevealed] = useState(reveal);
+  if (reveal !== revealed) {
+    setRevealed(reveal);
+    if (revealKey) setOpenTable(revealKey);
+  }
+  useEffect(() => {
+    if (!reveal || !revealKey) return;
+    const frame = requestAnimationFrame(() => {
+      const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      document.getElementById(`table-row-${revealKey}`)?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [reveal, revealKey]);
+
+  const askSwitch = (
+    bill: Order,
+    table: TableWithOrder,
+    availableTables: Array<{ id: string; table_number: string; hasBill?: boolean }>,
+  ) => {
+    if (availableTables.length === 0) return;
+    setSwitchDialog({
+      orderId: bill.id,
+      currentTableNumber: table.table_number,
+      availableTables,
+    });
+  };
 
   if (tables.length === 0) {
     return (
@@ -92,7 +133,7 @@ export default function TableAccordionList({
   }
 
   return (
-    <TooltipProvider delayDuration={120}>
+    <>
       <Accordion
       type="single"
       collapsible
@@ -100,7 +141,6 @@ export default function TableAccordionList({
       onValueChange={(value) => {
         setOpenTable(value);
         // value is the new open item id, or "" when collapsed
-        if (value) onTableOpen?.(value);
       }}
       className="space-y-3"
     >
@@ -108,27 +148,29 @@ export default function TableAccordionList({
         const hasOrder = !!bill;
         // something ready to serve: the card is outlined in green so it is seen at a glance
         const hasReady = hasOrder && statusCounts(bill!.items).ready > 0;
-        // an empty table cannot be opened to read its updates, so it never shows a count
-        const unread = hasOrder ? (unreadCounts[key] ?? 0) : 0;
-        const availableTargetTables = tables
+        const availableTargetTables = allTables
           .filter((t) => t.id !== table.id)
           .map((t) => ({ id: t.id, table_number: t.table_number, hasBill: billsOf(t).length > 0 }))
           .sort((a, b) => Number(a.hasBill) - Number(b.hasBill));
+        const since = hasReady ? readySince(bill!) : null;
+        const minutes = since === null ? 0 : Math.max(0, Math.floor((now - since) / 60_000));
 
         return (
           <AccordionItem
             key={key}
+            id={`table-row-${key}`}
             value={key}
             className={cn(
-              "border rounded-xl overflow-hidden transition-shadow",
+              "scroll-mt-20 border rounded-xl overflow-hidden transition-shadow",
               hasOrder && "border-primary/40 shadow-sm",
               hasReady && "border-copper-900 ring-1 ring-copper-900",
             )}
           >
             <AccordionTrigger className="px-4 py-3 hover:no-underline hover:bg-muted/30">
-              <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+              <span className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
                 {/* Occupancy indicator */}
                 <Circle
+                  aria-hidden="true"
                   className={cn(
                     "h-2.5 w-2.5 shrink-0",
                     hasOrder
@@ -139,58 +181,25 @@ export default function TableAccordionList({
                 <span className="font-semibold text-sm">
                   Table {table.table_number}
                 </span>
-                {hasOrder && !isStationRole(role) && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        className={cn(
-                          "inline-flex h-11 w-11 md:h-8 md:w-8 items-center justify-center rounded-md transition-colors",
-                          availableTargetTables.length > 0
-                            ? "text-muted-foreground hover:text-foreground hover:bg-muted/50"
-                            : "text-muted-foreground/40 cursor-not-allowed",
-                        )}
-                        onPointerDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                        }}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (availableTargetTables.length === 0) return;
-                          setSwitchDialog({
-                            orderId: bill!.id,
-                            currentTableNumber: table.table_number,
-                            availableTables: availableTargetTables,
-                          });
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key !== "Enter" && e.key !== " ") return;
-                          e.preventDefault();
-                          e.stopPropagation();
-                          if (availableTargetTables.length === 0) return;
-                          setSwitchDialog({
-                            orderId: bill!.id,
-                            currentTableNumber: table.table_number,
-                            availableTables: availableTargetTables,
-                          });
-                        }}
-                        aria-label="Switch table"
-                      >
-                        <ArrowLeftRight className="h-4 w-4" />
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent className="bg-primary-strong text-white">
-                      {availableTargetTables.length > 0
-                        ? "Switch table"
-                        : "No empty table available"}
-                    </TooltipContent>
-                  </Tooltip>
+                {/* How long the first ready dish has waited at the pass: grey, then amber, then red as it goes cold. */}
+                {since !== null && (
+                  <span
+                    // The server and the browser read the clock a moment apart, so the minute can differ by one.
+                    suppressHydrationWarning
+                    className={cn(
+                      "whitespace-nowrap text-xs font-semibold tabular-nums",
+                      minutes >= LATE_MIN
+                        ? "text-destructive"
+                        : minutes >= WARN_MIN
+                          ? "text-status-pay-ink"
+                          : "text-muted-foreground",
+                    )}
+                  >
+                    {minutes < 1 ? "ready just now" : `ready ${waited(since, now)}`}
+                  </span>
                 )}
-                <div className="ml-auto flex items-center gap-2">
+                <span className="ml-auto flex items-center gap-2">
                   {/* Unread badge */}
-                <UnreadBadge count={unread} />
                   {hasOrder ? (
                     !isStationRole(role) && (
                       <span className="text-sm font-semibold tabular-nums">
@@ -200,69 +209,48 @@ export default function TableAccordionList({
                   ) : (
                     <span className="text-xs text-muted-foreground">Empty</span>
                   )}
-                </div>
+                </span>
                 {/* What needs doing at this table */}
                 {hasOrder && (
                   <TableStatusPills items={bill!.items} since={bill!.since} className="basis-full pl-[22px]" />
                 )}
-              </div>
+              </span>
             </AccordionTrigger>
 
             <AccordionContent>
-              {/* Missed notification history — visible until manually dismissed */}
-              {(tableNotifications[key] ?? []).length > 0 && (
-                <div className="space-y-1.5 mb-3">
-                  {(tableNotifications[key] ?? []).map((n) => (
-                    <div
-                      key={n.id}
-                      className={cn(
-                        "flex items-center justify-between gap-2 rounded-md px-3 py-2 text-xs font-medium border",
-                        n.variant === "info"
-                          ? "bg-blue-50 border-blue-200 text-blue-800 dark:bg-blue-900/20 dark:border-blue-800 dark:text-blue-300"
-                          : n.variant === "success"
-                            ? "bg-copper-50 border-copper-200 text-copper-900 dark:bg-green-900/20 dark:border-green-800 dark:text-green-300"
-                            : "bg-amber-50 border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300",
-                      )}
-                    >
-                      <span>{n.message}</span>
-                      <button
-                        onClick={() =>
-                          onDismissTableNotification?.(key, n.id)
-                        }
-                        className="shrink-0 opacity-60 hover:opacity-100 transition-opacity"
-                        aria-label="Dismiss"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                  {(tableNotifications[key] ?? []).length > 1 && (
-                    <button
-                      className="text-xs text-muted-foreground hover:text-foreground transition-colors ml-auto block"
-                      onClick={() => onClearTableNotifications?.(key)}
-                    >
-                      Clear all
-                    </button>
-                  )}
-                </div>
-              )}
 
               {hasOrder ? (
                 /* ── Order summary view ── */
-                <OrderSummary
-                  order={bill!}
-                  role={role}
-                  tableNumber={table.table_number}
-                  onEdit={() =>
-                    onEditOrder(
-                      table.id,
-                      table.table_number,
-                      bill!,
-                    )
-                  }
-                  onNewGroup={() => onAddOrder(table.id, table.table_number, true)}
-                  onPaid={onTablePaid}
-                />
+                <>
+                  <OrderSummary
+                    order={bill!}
+                    role={role}
+                    tableNumber={table.table_number}
+                    onEdit={() => onEditOrder(table.id, table.table_number, bill!)}
+                    onNewGroup={() => onAddOrder(table.id, table.table_number, true)}
+                    onPaid={onTablePaid}
+                  />
+                  {/* Moving the bill to another table is a real button in the open card, not one hidden inside the
+                      card's header (a button inside a button, which screen readers skip). When it cannot be done the
+                      reason is written beside it, since a phone never shows a tooltip. */}
+                  {!isStationRole(role) && (
+                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="h-11 md:h-9"
+                        disabled={availableTargetTables.length === 0}
+                        onClick={() => askSwitch(bill!, table, availableTargetTables)}
+                      >
+                        <ArrowLeftRight className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                        Switch table
+                      </Button>
+                      {availableTargetTables.length === 0 && (
+                        <span className="text-xs text-muted-foreground">No other table to move to.</span>
+                      )}
+                    </div>
+                  )}
+                </>
               ) : (
                 /* ── Empty table: show Add Order only for non-kitchen ── */
                 <div className="flex gap-3 pt-1">
@@ -300,6 +288,6 @@ export default function TableAccordionList({
           onSwitched={onTableSwitched}
         />
       )}
-    </TooltipProvider>
+    </>
   );
 }

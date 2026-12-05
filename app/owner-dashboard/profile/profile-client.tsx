@@ -168,38 +168,31 @@ export default function ProfileClient({
         description="Your restaurant's logo, photos, opening hours and contact details. Guests see these on your menu."
       />
 
-      {/* One layout for every width: stacked on a phone, side by side on a wide screen */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-2">
-        <div className="lg:sticky lg:top-8 lg:h-fit">
-          {/* Extra bottom padding leaves room for the business name under the logo */}
-          <div className="pb-24">
-            {loading ? (
-              <div aria-busy="true" className="space-y-4">
-                <span className="sr-only">Loading photos</span>
-                <Skeleton className="h-48 w-full rounded-xl" />
-                <Skeleton className="-mt-12 ml-6 h-24 w-24 rounded-full border-4 border-background" />
-              </div>
-            ) : (
-              <ImageUploader
-                coverPhoto={formData.coverPhoto}
-                logo={formData.logo}
-                existingCoverUrl={existingImages.coverPhotoUrl}
-                existingLogoUrl={existingImages.logoUrl}
-                onCoverPhotoChange={handleCoverPhotoChange}
-                onLogoChange={handleLogoChange}
-                uploading={uploadingImages}
-                businessName={businessName}
-              />
-            )}
-          </div>
-        </div>
-
-        <div>
-          <AccountInfo initialData={initialProfile} />
-          <div className="mt-8">
-            <GoogleSignInCard />
-          </div>
-        </div>
+      <AccountInfo
+        initialData={initialProfile}
+        businessName={businessName}
+        photos={
+          loading ? (
+            <div aria-busy="true">
+              <span className="sr-only">Loading photos</span>
+              <Skeleton className="aspect-[16/9] w-full rounded-xl" />
+            </div>
+          ) : (
+            <ImageUploader
+              compact
+              coverPhoto={formData.coverPhoto}
+              logo={formData.logo}
+              existingCoverUrl={existingImages.coverPhotoUrl}
+              existingLogoUrl={existingImages.logoUrl}
+              onCoverPhotoChange={handleCoverPhotoChange}
+              onLogoChange={handleLogoChange}
+              uploading={uploadingImages}
+            />
+          )
+        }
+      />
+      <div className="mt-8">
+        <GoogleSignInCard />
       </div>
     </PageShell>
   );

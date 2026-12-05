@@ -4,6 +4,7 @@ import type {
   ReceiptPaymentLine,
 } from "@/lib/types/order";
 import { round2 } from "@/lib/utils/split-bill";
+import { chargesFor } from "@/lib/billing/money";
 
 type NumericInput = number | string | null | undefined;
 
@@ -15,6 +16,8 @@ export interface ReceiptTotals {
   service_charge_amount: number;
   // Difference between the amount actually paid and the lines above (normally 0).
   adjustment: number;
+  // Taken off the bill by a discount; 0 for a payment without one.
+  discount_amount: number;
   total: number;
 }
 
@@ -63,9 +66,12 @@ export function computeReceiptTotals(
   const subtotal = round2(Number(subtotalInput || 0));
   const gstRate = round2(Number(gstRateInput || 0));
   const serviceChargeRate = round2(Number(serviceChargeRateInput || 0));
-  const gstAmount = round2(subtotal * (gstRate / 100));
-  const serviceChargeAmount = round2(subtotal * (serviceChargeRate / 100));
-  const linesTotal = round2(subtotal + gstAmount + serviceChargeAmount);
+  // The shared helper: exact whole-chhertum sums, each charge rounded half-up (not Math.round on floats).
+  const { gst: gstAmount, service_charge: serviceChargeAmount, total: linesTotal } = chargesFor(
+    subtotal,
+    gstRate,
+    serviceChargeRate,
+  );
 
   const hasPaidTotal =
     paidTotalInput !== null &&
@@ -81,6 +87,38 @@ export function computeReceiptTotals(
     service_charge_rate: serviceChargeRate,
     service_charge_amount: serviceChargeAmount,
     adjustment: round2(total - linesTotal),
+    discount_amount: 0,
+    total,
+  };
+}
+
+// A payment that carries a snapshot (billing 2/5): the bill as it was worked out when it was paid. The discount, the
+// charges and the net due are the saved ones, so a discount shows as its own line and never as an adjustment. The
+// database holds net due equal to subtotal - discount + GST + service charge, so the adjustment is 0. The rates stay the
+// order's stored ones (they label the lines).
+export function snapshotReceiptTotals(
+  order: { gst_rate: NumericInput; service_charge_rate: NumericInput },
+  payment: {
+    subtotal_before_discount: NumericInput;
+    discount_amount: NumericInput;
+    gst_amount: NumericInput;
+    service_charge_amount: NumericInput;
+    net_due: NumericInput;
+  },
+): ReceiptTotals {
+  const subtotal = round2(Number(payment.subtotal_before_discount || 0));
+  const discount = round2(Number(payment.discount_amount || 0));
+  const gstAmount = round2(Number(payment.gst_amount || 0));
+  const serviceChargeAmount = round2(Number(payment.service_charge_amount || 0));
+  const total = round2(Number(payment.net_due || 0));
+  return {
+    subtotal,
+    gst_rate: round2(Number(order.gst_rate || 0)),
+    gst_amount: gstAmount,
+    service_charge_rate: round2(Number(order.service_charge_rate || 0)),
+    service_charge_amount: serviceChargeAmount,
+    adjustment: round2(total - (subtotal - discount + gstAmount + serviceChargeAmount)),
+    discount_amount: discount,
     total,
   };
 }

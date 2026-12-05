@@ -1,35 +1,66 @@
-// Taking payment for an order (audit F07, issue #102).
+// Taking payment for an order (audit F07, issue #102; checkout requests, billing 3/5, issue #157).
 //
 // Everything happens in ONE transaction under the order's row lock, so it all commits or none of it does, and
 // nothing can change the order between the checks and the write:
-//   1. lock the order (and bring it up to date with anything the previous app version wrote),
-//   2. refuse if it is not open, if a dish is still waiting, being made or ready, or if the bill is not the amount
-//      the owner's dialog was worked out for,
-//   3. insert the payment, mark the order completed (the existing trigger then closes the table's session).
-// A second attempt for a payment that is already recorded gets that payment back instead of an error, so a
-// double click or a retry after a lost answer ends on the same receipt. An attempt that is not the same payment
-// is refused. A payment row left beside an unpaid order by the earlier, step-by-step code is finished by the
-// same attempt instead of blocking every retry.
+//   1. lock the order,
+//   2. look up the request id FIRST: a request that already completed is answered from its recorded payment (a double
+//      click, a retry after a lost answer or a reload ends on the same receipt, never "already paid"); the same id with
+//      different contents, or an abandoned id, is refused,
+//   3. bring the order up to date with anything the previous app version wrote, refuse if it is not open, if a large
+//      order is waiting for the owner's answer, if a dish is still waiting, being made or ready, or if the bill is not the
+//      quote the owner's dialog was shown (any material change needs a new review, even at the same total),
+//   4. insert the payment WITH its snapshot, mark the order completed (the existing trigger then closes the table's
+//      session) and write the completed request row, all in this transaction.
+// A refused attempt writes no request row (no claim row is inserted early), so it leaves nothing behind. If the request
+// row cannot be inserted because the id already has one (Abandon or another attempt won), the whole payment rolls back
+// and the answer comes from the row that is there.
+//
+// An order that is already paid and gets a NEW request id (another device, cleared storage) never gets a second payment:
+// an identical attempt returns the existing payment (no new row: a payment is the result of at most one request), any
+// other is refused. A payment row left beside an unpaid order by the earlier, step-by-step code is finished by the same
+// attempt instead of blocking every retry; it gets a completed request row and keeps no snapshot (it is not a new
+// payment, and payments are never rewritten).
 
-import { withTransaction } from "@/lib/db";
+import { pool, withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import type { AuditContext } from "@/lib/audit/envelope";
 import { recordAudit } from "@/lib/audit/record";
-import { reconcileOrderForChange } from "@/lib/orders/service";
+import { lockOrderRow, reconcileOrderForChange } from "@/lib/orders/service";
 import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
+import {
+  buildQuote,
+  findCheckoutRequest,
+  insertCompletedRequest,
+  isValidRequestId,
+  payerFingerprint,
+  readPayment,
+  requestFingerprint,
+  type CheckoutRequestRow,
+} from "@/lib/orders/checkout";
+import { largeOrderBlock } from "@/lib/sessions/checkout-block";
 import type { Payment, PaymentMode, PaymentParticipant, SplitStrategy } from "@/lib/types/order";
 
 const MONEY_TOLERANCE = 0.01;
 const round2 = (value: number) => Math.round(value * 100) / 100;
 const money = (value: number) => `Nu. ${round2(value).toFixed(2)}`;
 
-export type PaymentFailure = { ok: false; error: string; code?: "not_found" | "not_pending" | "unserved" | "changed" | "busy" | "different" | "invalid" };
+export type PaymentFailure = {
+  ok: false;
+  error: string;
+  code?: "not_found" | "not_pending" | "unserved" | "changed" | "busy" | "different" | "invalid" | "reload" | "cancelled" | "large_order";
+};
 
 export type RecordedPayment = { ok: true; payment: Payment; alreadyRecorded: boolean };
 
 type PaymentInput = {
   businessId: string;
+  /** The owner who confirmed it (recorded on the request row). */
+  actorUserId: string;
   orderId: string;
+  /** One per checkout attempt, made by the browser. Missing or malformed: the tab is stale and is asked to reload. */
+  requestId: string | null | undefined;
+  /** The fingerprint of the quote the owner reviewed (CheckoutQuote.fingerprint). */
+  quoteFingerprint: string | null | undefined;
   paymentMode: PaymentMode;
   splitStrategy: SplitStrategy;
   participants: PaymentParticipant[];
@@ -41,26 +72,64 @@ type PaymentInput = {
   audit: AuditContext;
 };
 
-// Who paid what and how, ignoring the ids the dialog makes up: two attempts are "the same payment" when this matches.
-const fingerprint = (participants: PaymentParticipant[] | null | undefined) =>
-  JSON.stringify(
-    (participants ?? [])
-      .map((p) => [p.phone_number?.trim() ?? "", p.bank_name, p.bank_name === "Cash" ? null : (p.journal_number?.trim() ?? null), round2(Number(p.amount || 0))])
-      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-  );
-
 const samePayment = (existing: Payment, input: PaymentInput, orderTotal: number) =>
   Math.abs(round2(Number(existing.total_amount)) - round2(orderTotal)) <= MONEY_TOLERANCE &&
   existing.payment_mode === input.paymentMode &&
-  fingerprint(existing.participants_json) === fingerprint(input.participants);
+  payerFingerprint(existing.participants_json) === payerFingerprint(input.participants);
+
+// Thrown inside the transaction when the request row could not be inserted: the whole payment rolls back.
+class RequestRace extends Error {}
+
+const RELOAD: PaymentFailure = {
+  ok: false,
+  code: "reload",
+  error: "This page is out of date. Reload it and start the payment again.",
+};
+
+// The answer for a request id that already has a recorded outcome.
+async function answerFromRecorded(
+  db: Parameters<typeof readPayment>[0],
+  businessId: string,
+  row: CheckoutRequestRow,
+  fingerprint: string,
+): Promise<RecordedPayment | PaymentFailure> {
+  if (row.state === "cancelled") {
+    return { ok: false, code: "cancelled", error: "This payment was abandoned. Start a new checkout." };
+  }
+  if (row.request_fingerprint !== fingerprint || !row.payment_id) {
+    return { ok: false, code: "different", error: "This request was already used for a different payment. Reload the page and start again." };
+  }
+  const payment = await readPayment(db, businessId, row.payment_id);
+  if (!payment) return { ok: false, code: "not_found", error: "The recorded payment could not be found" };
+  return { ok: true, payment, alreadyRecorded: true };
+}
 
 export async function recordOrderPayment(input: PaymentInput): Promise<RecordedPayment | PaymentFailure> {
   // What can be checked from the request alone, before the order is touched.
+  if (!isValidRequestId(input.requestId) || !input.quoteFingerprint) return RELOAD;
+  const requestId = input.requestId;
+  const quoteFingerprint = input.quoteFingerprint;
   const badPayers = payerProblem(input.paymentMode, input.splitStrategy, input.participants);
   if (badPayers) return { ok: false, code: "invalid", error: badPayers };
+  const fingerprint = requestFingerprint({
+    orderIds: [input.orderId],
+    quoteFingerprint,
+    paymentMode: input.paymentMode,
+    splitStrategy: input.splitStrategy,
+    participants: input.participants,
+  });
   try {
     return await withTransaction(async (client): Promise<RecordedPayment | PaymentFailure> => {
+      // The grant (if this person acts on one) is checked again where the money moves, before anything is locked.
       await assertEntitled(client, input.entitlement);
+      // Lock first, then look the request up, then prepare the order: the legacy sync inside the preparation can refuse
+      // an order, and that must never turn a retry of a completed payment into an error.
+      if (!(await lockOrderRow(client, input.businessId, input.orderId))) {
+        return { ok: false, code: "not_found", error: "Order not found" };
+      }
+      const recorded = await findCheckoutRequest(client, input.businessId, requestId);
+      if (recorded) return answerFromRecorded(client, input.businessId, recorded, fingerprint);
+
       const refused = await reconcileOrderForChange(client, input.businessId, input.orderId);
       if (refused) {
         return refused.code === "not_found"
@@ -68,21 +137,31 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
           : { ok: false, code: "changed", error: refused.error };
       }
 
-      const { rows: orders } = await client.query<{ payment_status: string; total: number; table_number: string | null }>(
-        `SELECT o.payment_status, o.total, t.table_number
+      // The bill as it is now, from the live lines and the stored rates: never from orders.total or the browser.
+      const quote = await buildQuote(client, input.businessId, input.orderId);
+      if (!quote) return { ok: false, code: "not_found", error: "Order not found" };
+      const orderTotal = quote.total;
+      // The table's name, for the record of the payment.
+      const { rows: tableRows } = await client.query<{ table_number: string | null }>(
+        `SELECT t.table_number
            FROM public.orders o LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
           WHERE o.id = $1 AND o.business_id = $2`,
         [input.orderId, input.businessId],
       );
-      const order = orders[0];
-      const orderTotal = round2(Number(order.total || 0));
+      const tableNumber = tableRows[0]?.table_number ?? null;
       const { rows: existing } = await client.query<Payment>(
         `SELECT * FROM public.payments WHERE order_id = $1 AND business_id = $2`,
         [input.orderId, input.businessId],
       );
+      // A row of a combined payment is never "this order's earlier single payment": a single-table attempt (a retry, or
+      // a cash payer paying again) must not match it, or money could be collected twice.
+      if (existing[0]?.payment_group_id) {
+        return { ok: false, code: "not_pending", error: "This order was paid together with other tables" };
+      }
       const already = existing[0] ?? null;
 
-      if (order.payment_status === "completed") {
+      if (quote.payment_status === "completed") {
+        // A new request id for an order that is already paid (another device, cleared storage): never a second payment.
         if (already && samePayment(already, input, orderTotal)) return { ok: true, payment: already, alreadyRecorded: true };
         return {
           ok: false,
@@ -92,8 +171,19 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       }
       // Only an open (pending) order can be paid. Any other state, such as a written-off tab, is refused rather
       // than quietly turned into "completed".
-      if (order.payment_status !== "pending") {
+      if (quote.payment_status !== "pending") {
         return { ok: false, code: "not_pending", error: "This order is not open for payment" };
+      }
+
+      // A large order waiting for the owner's answer: paying would close the session and throw its dishes away. Checked
+      // after the order lock (guest sends take the order lock first, then the session), and only what Requests shows.
+      const block = await largeOrderBlock(client, input.businessId, input.orderId);
+      if (block.blocked) {
+        return {
+          ok: false,
+          code: "large_order",
+          error: `A large order at table ${block.tableNumber} is waiting for your answer. Answer it in Requests first, then take the payment.`,
+        };
       }
 
       // A dish that has not been served is still the kitchen's or the bar's work, and a completed order drops out
@@ -109,6 +199,16 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
           ok: false,
           code: "unserved",
           error: `${unserved} item${unserved === 1 ? "" : "s"} not served yet. Serve ${unserved === 1 ? "it" : "them"} first, then take the payment.`,
+        };
+      }
+
+      // The owner confirmed one exact bill. Any material change since (a table move, a swapped dish, a price, a status)
+      // needs a new review, even when the total is the same.
+      if (quote.fingerprint !== quoteFingerprint) {
+        return {
+          ok: false,
+          code: "changed",
+          error: "The bill changed since you reviewed it. Close this window and check the bill again.",
         };
       }
 
@@ -144,11 +244,16 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
         }
         payment = already;
       } else {
+        // The snapshot: how this amount was worked out, saved with the payment (the database holds net due equal to the
+        // money received, and the charges plus the subtotal equal to the net due).
         const inserted = await client.query<Payment>(
           `INSERT INTO public.payments
              (order_id, business_id, payment_mode, split_strategy, total_amount, participant_count,
-              participants_json, phone_number, journal_number, bank_name)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)
+              participants_json, phone_number, journal_number, bank_name,
+              calc_policy_version, subtotal_before_discount, discount_amount, gst_base, service_charge_base,
+              gst_amount, service_charge_amount, net_due)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
+                   $11, $12, $13, $14, $15, $16, $17, $18)
            RETURNING *`,
           [
             input.orderId,
@@ -161,6 +266,14 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
             input.header.phone_number,
             input.header.journal_number,
             input.header.bank_name,
+            quote.calc_policy_version,
+            quote.subtotal,
+            quote.discount,
+            quote.subtotal,
+            quote.subtotal,
+            quote.gst,
+            quote.service_charge,
+            orderTotal,
           ],
         );
         payment = inserted.rows[0];
@@ -178,19 +291,35 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       const methods = new Set(input.participants.map((p) => p.bank_name));
       await recordAudit(client, input.audit, {
         action: "payment.record",
-        target: { type: "payment", id: payment.id, label: order.table_number ? `Table ${order.table_number}` : "a bill" },
+        target: { type: "payment", id: payment.id, label: tableNumber ? `Table ${tableNumber}` : "a bill" },
         changes: {
           amount: { from: null, to: orderTotal },
           method: { from: null, to: methods.size === 1 ? [...methods][0] : "mixed" },
           payment_mode: { from: null, to: input.paymentMode },
           split_strategy: { from: null, to: input.splitStrategy },
         },
-        detail: { table: order.table_number ?? "", order_id: input.orderId },
+        detail: { table: tableNumber ?? "", order_id: input.orderId },
       });
+
+      // The request row is written LAST, in this same transaction. If the id already has a row (Abandon or another
+      // attempt won), the whole payment rolls back, the record of it with it, and the answer comes from the row that is there.
+      const wrote = await insertCompletedRequest(client, {
+        businessId: input.businessId,
+        requestId,
+        actorUserId: input.actorUserId,
+        fingerprint,
+        paymentId: payment.id,
+      });
+      if (!wrote) throw new RequestRace();
 
       return { ok: true, payment, alreadyRecorded: already !== null };
     });
   } catch (error) {
+    if (error instanceof RequestRace) {
+      const row = await findCheckoutRequest(pool, input.businessId, requestId);
+      if (row) return answerFromRecorded(pool, input.businessId, row, fingerprint);
+      return { ok: false, code: "busy", error: "This payment is being recorded. Please try again." };
+    }
     if ((error as { code?: string } | null)?.code === "55P03") {
       return { ok: false, code: "busy", error: "This order is being changed by someone else. Please try again." };
     }

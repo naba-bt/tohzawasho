@@ -4,13 +4,14 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { startDraft } from "@/lib/sessions/service";
-import { failed, issuedTokens, nameNoticeOf, nickname, notFound, readJson, seatedReply, tableCookie, tableFor } from "@/lib/sessions/http";
+import { failed, issuedTokens, nameNoticeOf, nickname, readJson, seatedReply, tableCookie, tableOrReply } from "@/lib/sessions/http";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
-  const table = await tableFor((await params).token);
-  if (!table) return notFound();
+  const found = await tableOrReply((await params).token);
+  if ("response" in found) return found.response;
+  const { table } = found;
   // `newGroup`: the phone answered Yes to "New at Table 1?" (plan next-party 3.2); the server decides again
   const body = await readJson(request, z.object({ nickname, newGroup: z.boolean().optional() }).strict());
   if (!body.ok) return body.response;

@@ -1,3 +1,4 @@
+import { businessTypeLabel } from "@/lib/business-types";
 import { UtensilsCrossed } from "lucide-react";
 
 import {
@@ -13,6 +14,7 @@ import { isAuditUiEnabled } from "@/lib/audit/flag";
 import { adminNavGroups, ownerNavGroups, staffNavGroups } from "@/lib/owner/pages";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
+import { SidebarBrand } from "./sidebar-brand";
 import { StaffLogoutButton } from "./staff-logout-button";
 
 export async function AppSidebar({
@@ -47,41 +49,32 @@ export async function AppSidebar({
     sidebarData.role === "restaurant-admin" ? adminNavGroups((await getEffectivePermissions().catch(() => null))?.permissions, activityEnabled) : [];
   const navGroups = isStaff ? staffGroups : sidebarData.role === "restaurant-admin" ? adminGroups : ownerNavGroups(activityEnabled);
 
-  const formatBusinessType = (type: string): string =>
-    type
-      .split(/[-_]/)
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ");
+  const formatBusinessType = businessTypeLabel;
 
   return (
-    <Sidebar className="bg-background" collapsible="icon" {...props}>
+    <Sidebar collapsible="icon" {...props}>
       {/* Header Section - Business Info */}
-      <SidebarHeader>
-        <div className="flex items-center gap-3 px-2 py-2 group-data-[collapsible=icon]:justify-center">
-          {/* Business Logo */}
-          <div className="flex h-12 w-12 items-center justify-center rounded-lg overflow-hidden shrink-0 bg-primary/10">
-            {sidebarData.logoUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={sidebarData.logoUrl}
-                alt={sidebarData.businessName}
-                className="h-full w-full object-cover"
-              />
-            ) : (
-              <UtensilsCrossed className="h-6 w-6 text-primary-ink" />
-            )}
-          </div>
-
-          {/* Business Name and Type */}
-          <div className="flex flex-col group-data-[collapsible=icon]:hidden">
-            <span className="text-lg font-bold leading-none">
-              {sidebarData.businessName}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {formatBusinessType(sidebarData.businessType)}
-            </span>
-          </div>
-        </div>
+      {/* The same height open or folded, so the icons below never move when the sidebar folds. */}
+      <SidebarHeader className="h-[4.5rem] justify-center">
+        {/* The logo, the name, and the button that folds the sidebar (it used to sit in the page's top bar). */}
+        <SidebarBrand
+          name={sidebarData.businessName}
+          detail={formatBusinessType(sidebarData.businessType)}
+          logo={
+            <div className="flex h-10 w-10 items-center justify-center rounded-lg overflow-hidden shrink-0 bg-primary/10">
+              {sidebarData.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={sidebarData.logoUrl}
+                  alt={sidebarData.businessName}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <UtensilsCrossed className="h-6 w-6 text-primary-ink" aria-hidden="true" />
+              )}
+            </div>
+          }
+        />
       </SidebarHeader>
 
       {/* Navigation Content */}
@@ -90,7 +83,8 @@ export async function AppSidebar({
       </SidebarContent>
 
       {/* Footer Section */}
-      <SidebarFooter>
+      {/* Also one height: folded, the account button shrinks to its avatar, which stays centred where it was. */}
+      <SidebarFooter className="min-h-16 justify-center">
         {isStaff ? (
           <StaffLogoutButton
             username={sidebarData.username}

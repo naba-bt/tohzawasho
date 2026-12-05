@@ -50,7 +50,9 @@ export function NavMain({ groups }: { groups: NavGroup[] }) {
     <>
       {groups.map((group) => (
         <SidebarGroup key={group.label} className="px-2 py-1">
-          <SidebarGroupLabel className="h-7">{group.label}</SidebarGroupLabel>
+          {/* Folded to icons, the label fades out but keeps its space, so no icon moves when the sidebar folds or
+              opens; the gap still separates the groups. */}
+          <SidebarGroupLabel className="h-7 group-data-[collapsible=icon]:mt-0">{group.label}</SidebarGroupLabel>
           <SidebarMenu>
             {group.items.map((key) => {
               const page = OWNER_PAGES[key];

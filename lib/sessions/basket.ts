@@ -4,6 +4,7 @@
 
 import { pool, withTransaction } from "@/lib/db";
 import { ratesFor, type Rates } from "@/lib/sessions/rates";
+import { totalWithCharges as chargesTotal } from "@/lib/billing/money";
 import { resolveMember, audit, groupBill, type Db } from "@/lib/sessions/service";
 
 export const MAX_ROWS_IN_LIST = 30;
@@ -206,8 +207,9 @@ export type BasketView = {
   rates: Rates;
 };
 
+// Each charge rounded half-up to 2 decimals, then added (billing 3/5, #157): the one helper every total uses.
 export const totalWithCharges = (subtotal: number, gstRate: number, serviceRate: number) =>
-  subtotal + (subtotal * gstRate) / 100 + (subtotal * serviceRate) / 100;
+  chargesTotal(subtotal, gstRate, serviceRate);
 
 // Our order as a member sees it (unsent rows only). Prices come from the menu now, so a price change
 // shows before sending. Nothing for a browser that is not admitted.

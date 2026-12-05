@@ -688,5 +688,52 @@ suite("stations (real database)", () => {
       await placed([line(MOMO, MOMO_R, "Pork Momo", 1)], TABLES[0]);
       expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
     });
+
+    // The owner's "Write off this bill" (Orders -> Tables) cancels no line: the dishes stay as they were and the bill ends,
+    // which hides it from the stations. The cook must still be told, or the card just vanishes while the dish is on the stove.
+    describe("a bill written off with Write off this bill", () => {
+      const writeOffBill = async (orderId: string) => {
+        const { writeOffTab } = await import("@/lib/sessions/tab");
+        const r = await writeOffTab({ audit: ownerAudit(), businessId: BIZ_A, userId: USER_A, orderId, note: "walked out" });
+        if (!r.ok) throw new Error(r.reason);
+      };
+
+      it("tells the station which dishes to stop (being made) and which just left the queue (not started)", async () => {
+        const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 2), line(MOMO, MOMO_R, "Pork Momo", 1)], TABLES[0]);
+        const first = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND quantity = 2`, [order.id])).rows[0].id as string;
+        await setStatus(order.id, MOMO, MOMO_R, "preparing", first);
+        await writeOffBill(order.id);
+        // nothing was cancelled by the write-off: the lines are as they were
+        expect(await reasons(order.id)).toEqual([null, null]);
+        const notice = await service.readStationCancellations(BIZ_A, "kitchen");
+        expect(notice).toHaveLength(1);
+        expect(notice[0]).toMatchObject({ order_id: order.id, table_number: "T1" });
+        expect(notice[0].lines.map((l) => [l.quantity, l.started]).sort()).toEqual([[1, false], [2, true]]);
+      });
+
+      it("leaves out a served dish, a bill the guests paid, an empty bill, an old write-off and another restaurant", async () => {
+        const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 1), line(MOMO, MOMO_R, "Pork Momo", 3)], TABLES[0]);
+        const served = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND quantity = 1`, [order.id])).rows[0].id as string;
+        await setStatus(order.id, MOMO, MOMO_R, "served", served);
+        await writeOffBill(order.id);
+        expect((await service.readStationCancellations(BIZ_A, "kitchen"))[0].lines.map((l) => l.quantity)).toEqual([3]);
+        expect(await service.readStationCancellations(BIZ_B, "kitchen")).toEqual([]);
+        // only for the notice window
+        await db.query(`UPDATE public.orders SET written_off_at = now() - make_interval(mins => $1) WHERE id = $2`, [service.CANCELLATION_NOTICE_MINUTES + 1, order.id]);
+        expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+        // a bill that was paid (not written off) tells the kitchen nothing
+        await db.query(`UPDATE public.orders SET payment_status = 'completed', written_off_at = NULL, write_off_reason = NULL WHERE id = $1`, [order.id]);
+        expect(await service.readStationCancellations(BIZ_A, "kitchen")).toEqual([]);
+      });
+
+      it("does not list a table twice when its dishes were cancelled and the then-empty bill was cleared", async () => {
+        const order = await placed([line(MOMO, MOMO_R, "Pork Momo", 1), line(MOMO, MOMO_R, "Pork Momo", 2)], TABLES[0]);
+        await writeOff(); // Reset / Cancel order: the lines are cancelled
+        await writeOffBill(order.id); // nothing live is left: cleared as 'empty', which tells the kitchen nothing more
+        const notice = await service.readStationCancellations(BIZ_A, "kitchen");
+        expect(notice).toHaveLength(1);
+        expect(notice[0].lines.map((l) => l.quantity).sort()).toEqual([1, 2]);
+      });
+    });
   });
 });

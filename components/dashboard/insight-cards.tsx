@@ -1,9 +1,13 @@
+"use client";
+
+import { motion } from "framer-motion";
 import { Clock, Package2 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ItemCombinationAnalytics, PeakHoursAnalytics } from "@/lib/types/order";
 import { COMBINATION_SIZES, type CombinationSize } from "@/lib/analytics/combinations";
 import { formatHour12 } from "./format";
 import { SegmentedControl } from "./segmented-control";
+import { EASE_OUT, MotionCard, rowIn } from "./motion";
 
 export function BusiestHoursCard({ hours, isToday }: { hours: PeakHoursAnalytics[]; isToday: boolean }) {
   // Sort a copy: the data belongs to state and must not be reordered in place.
@@ -14,7 +18,7 @@ export function BusiestHoursCard({ hours, isToday }: { hours: PeakHoursAnalytics
   const maxOrders = top[0]?.order_count ?? 1;
 
   return (
-    <Card>
+    <MotionCard className="rounded-2xl">
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
           <Clock className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
@@ -31,8 +35,8 @@ export function BusiestHoursCard({ hours, isToday }: { hours: PeakHoursAnalytics
           </p>
         ) : (
           <ul className="space-y-3">
-            {top.map((hour) => (
-              <li key={hour.hour} className="space-y-1.5">
+            {top.map((hour, i) => (
+              <motion.li key={hour.hour} custom={i} variants={rowIn} className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-sm">
                   <span className="font-medium">
                     {formatHour12(hour.hour)} to {formatHour12(hour.hour + 1)}
@@ -42,17 +46,21 @@ export function BusiestHoursCard({ hours, isToday }: { hours: PeakHoursAnalytics
                   </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <div
-                    className="h-full rounded-full bg-primary transition-all"
+                  {/* Fills from the left as its row arrives; a new count slides to its new length. */}
+                  <motion.div
+                    className="h-full origin-left rounded-full bg-primary transition-[width] duration-500"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: 0.9, ease: EASE_OUT, delay: 0.6 + i * 0.06 }}
                     style={{ width: `${(hour.order_count / maxOrders) * 100}%` }}
                   />
                 </div>
-              </li>
+              </motion.li>
             ))}
           </ul>
         )}
       </CardContent>
-    </Card>
+    </MotionCard>
   );
 }
 
@@ -73,7 +81,7 @@ export function CombinationsCard({
 }) {
   const waiting = loadedSize !== size;
   return (
-    <Card>
+    <MotionCard className="rounded-2xl">
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
@@ -101,8 +109,8 @@ export function CombinationsCard({
           </p>
         ) : (
           <ul className="divide-y">
-            {combinations.map((combo) => (
-              <li key={combo.key} className="space-y-1 py-3 first:pt-0 last:pb-0">
+            {combinations.map((combo, i) => (
+              <motion.li key={combo.key} custom={i} variants={rowIn} className="space-y-1 py-3 first:pt-0 last:pb-0">
                 <p className="break-words text-sm font-medium">{combo.items.map((item) => item.name).join(" + ")}</p>
                 <p className="flex flex-wrap gap-x-4 text-sm text-muted-foreground">
                   <span>
@@ -110,11 +118,11 @@ export function CombinationsCard({
                   </span>
                   <span>{combo.percentage.toFixed(1)}% of orders</span>
                 </p>
-              </li>
+              </motion.li>
             ))}
           </ul>
         )}
       </CardContent>
-    </Card>
+    </MotionCard>
   );
 }

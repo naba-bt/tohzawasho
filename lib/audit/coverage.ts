@@ -40,6 +40,7 @@ const FIRST = "flips the signed-in user's own first-login flag; no security or b
 const START = "starts the Google redirect and changes nothing; the callback is the audited event";
 const SETUP = "first business setup, before the restaurant has staff or history; the signup approval is the audited event";
 const PROXY = "a thin proxy that posts to the matching /api/auth route; that route writes the security event, so writing one here too would count it twice";
+const CHECKOUT_REQUEST = "marks one checkout attempt as cancelled so it cannot be recorded later; no money moves and no bill changes. The payment it would have been is the audited event (payment.record)";
 const IMAGE = "stores an uploaded image only; the menu item event records that the image changed";
 
 const H = "lib/auth/google/handlers.ts";
@@ -101,6 +102,9 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/permissions/actions.ts#setRoleGrant`]: audited("legacy", "lib/auth/grants.ts#setGrant", "permission.grant", "permission.revoke"),
   [`${A}/permissions/actions.ts#getPlatformGrants`]: readOnly(),
   [`${A}/permissions/actions.ts#setPlatformGrant`]: audited("legacy", "lib/auth/grants.ts#setGrant", "permission.grant", "permission.revoke"),
+  [`${A}/payment/actions.ts#getCheckoutQuote`]: readOnly(),
+  [`${A}/payment/actions.ts#lookupCheckout`]: readOnly(),
+  [`${A}/payment/actions.ts#abandonCheckout`]: exempt(CHECKOUT_REQUEST),
   [`${A}/payment/actions.ts#recordPayment`]: audited("service", "lib/orders/payment.ts#recordOrderPayment", "payment.record"),
   [`${A}/payment/actions.ts#updatePayment`]: audited("direct", "lib/actions/payment/actions.ts#updatePayment", "payment.update"),
   [`${A}/payment/actions.ts#updatePaymentParticipant`]: audited("direct", "lib/actions/payment/actions.ts#updatePaymentParticipant", "payment.participant.update"),

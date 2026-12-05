@@ -75,8 +75,8 @@ function order(items: { id: string; name: string; qty: number; subtotal: number;
       subtotal: i.subtotal,
       ...(i.kind ? { kind_at_order: i.kind } : {}),
     })),
-    // The join comes back as an object or a one-element array.
-    payments: { created_at: new Date().toISOString() },
+    // The join comes back as an object or a one-element array. What was received is on the payment row.
+    payments: { created_at: new Date().toISOString(), total_amount: items.reduce((sum, i) => sum + i.subtotal, 0) },
   };
 }
 
@@ -89,7 +89,7 @@ beforeEach(() => {
       { id: "tea", name: "Tea", qty: 2, subtotal: 100 },
       { id: "momo", name: "Momo", qty: 1, subtotal: 150 },
     ]),
-    { ...order([{ id: "tea", name: "Tea", qty: 1, subtotal: 50 }]), payments: [{ created_at: new Date().toISOString() }] },
+    { ...order([{ id: "tea", name: "Tea", qty: 1, subtotal: 50 }]), payments: [{ created_at: new Date().toISOString(), total_amount: 50 }] },
   ];
 });
 
@@ -152,6 +152,41 @@ describe("analytics order reads", () => {
     expect((await getMenuItemAnalytics({ period: "weekly" })).kind_record).toEqual({ since: null, covers_period: false });
   });
 
+  it("adds money received, GST and service charge from the payment rows: a snapshot's saved amounts, and the order's own calculation for a payment without one", async () => {
+    const withRates = (subtotal: number, payment: Record<string, unknown>) => ({
+      ...order([{ id: "tea", name: "Tea", qty: 1, subtotal }]),
+      gst_rate: 5,
+      service_charge_rate: 10,
+      payments: { created_at: new Date().toISOString(), ...payment },
+    });
+    state.orders = [
+      // an old payment: no snapshot; GST 5 and service charge 10 are worked out from the order
+      withRates(100, { total_amount: 115 }),
+      // a snapshot: 1,000 less 100 off; GST 45 (not 50) and service charge 90 (not 100) on the discounted subtotal
+      withRates(1000, {
+        total_amount: 1035,
+        calc_policy_version: 1,
+        subtotal_before_discount: 1000,
+        discount_amount: 100,
+        gst_amount: 45,
+        service_charge_amount: 90,
+        net_due: 1035,
+      }),
+      // two tables paid together: each has its own payment row, and each is counted once
+      withRates(200, { total_amount: 230, payment_group_id: "g1", calc_policy_version: 1, subtotal_before_discount: 200, discount_amount: 0, gst_amount: 10, service_charge_amount: 20, net_due: 230 }),
+      withRates(100, { total_amount: 115, payment_group_id: "g1", calc_policy_version: 1, subtotal_before_discount: 100, discount_amount: 0, gst_amount: 5, service_charge_amount: 10, net_due: 115 }),
+    ];
+
+    const { analytics } = await getRevenueAnalytics(range);
+
+    expect(analytics?.total_orders).toBe(4);
+    expect(analytics?.total_revenue).toBe(115 + 1035 + 230 + 115);
+    expect(analytics?.total_tax_collected).toBe(5 + 45 + 10 + 5);
+    expect(analytics?.total_service_charge_collected).toBe(10 + 90 + 20 + 10);
+    expect(analytics?.revenue_breakdown.subtotal).toBe(100 + 1000 + 200 + 100); // item sales before any discount
+    expect(analytics?.current_period_revenue).toBe(115 + 1035 + 230 + 115);
+  });
+
   it("lists a dish that sold nothing as a low performer, and not as a best seller", async () => {
     const menu = await getMenuItemAnalytics(range);
 
@@ -165,7 +200,7 @@ describe("analytics order reads", () => {
     await getRevenueAnalytics(range);
     const [columns] = state.orderSelects;
     expect(columns).not.toContain("*");
-    expect(columns).toContain("payments!inner(created_at)");
+    expect(columns).toContain("payments!inner(created_at, total_amount, calc_policy_version");
     expect(columns).not.toContain("special_note");
   });
 

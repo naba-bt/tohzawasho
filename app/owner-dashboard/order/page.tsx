@@ -20,6 +20,7 @@ export default async function OrderPage() {
   const result = await getOrderPageBootstrap().catch(() => null);
   return (
     <OrderClient
+      initialRole={context?.role ?? null}
       initialData={
         result?.success
           ? { tables: result.tables ?? [] }

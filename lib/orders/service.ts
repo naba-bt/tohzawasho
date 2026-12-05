@@ -337,7 +337,29 @@ export async function reconcileOrderForChange(
   if (!(await lockOrder(client as PoolClient, businessId, orderId))) {
     return { ok: false, code: "not_found", error: "Order not found" };
   }
-  return syncFromLegacyWriter(client as PoolClient, orderId);
+  const refused = await syncFromLegacyWriter(client as PoolClient, orderId);
+  if (refused) return refused;
+  // The previous app version (a deploy overlap, a rollback) writes totals the old way, without rounding each charge.
+  // A pending order is brought to the current rule here, under the lock, before anything compares or charges its total.
+  // Paid and written-off orders are never rewritten (billing 3/5, #157).
+  await client.query(
+    `UPDATE public.orders o
+        SET total = o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2)
+      WHERE o.id = $1 AND o.business_id = $2 AND o.payment_status = 'pending'
+        AND o.total IS DISTINCT FROM (o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2))`,
+    [orderId, businessId],
+  );
+  return null;
+}
+
+// Lock the order row only (no legacy sync, no recalculation): for a caller that must read something else first, such as
+// a checkout request's recorded outcome, before the order is prepared for changes.
+export async function lockOrderRow(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string,
+): Promise<{ payment_status: string } | null> {
+  return lockOrder(client as PoolClient, businessId, orderId);
 }
 
 // The previous app version (a deploy window, a rollback) writes only the JSON. The new app writes the
@@ -378,9 +400,11 @@ async function refreshOrder(
     `UPDATE public.orders o
         SET items = coalesce(l.items, '[]'::jsonb),
             subtotal = coalesce(l.subtotal, 0),
+            -- GST and service charge each rounded half-up to 2 decimals on the subtotal, then added (billing 3/5,
+            -- #157). Must stay the same sum as lib/billing/money.ts.
             total = coalesce(l.subtotal, 0)
-                    + coalesce(l.subtotal, 0) * o.gst_rate / 100
-                    + coalesce(l.subtotal, 0) * o.service_charge_rate / 100,
+                    + round(coalesce(l.subtotal, 0) * o.gst_rate / 100, 2)
+                    + round(coalesce(l.subtotal, 0) * o.service_charge_rate / 100, 2),
             updated_at = now()
        FROM (
          SELECT jsonb_agg(
@@ -1207,10 +1231,15 @@ export type StationCancellation = {
   lines: Array<{ id: string; item_name: string; size_name: string; quantity: number; started: boolean }>;
 };
 
-// The dishes of this station cancelled by a write-off in the last CANCELLATION_NOTICE_MINUTES, newest table
-// first. What each dish was doing when it was cancelled comes from its cancel reason (see cancelBillLines), not
-// from the status columns, which keep old values: a dish that was not started or was being made or ready is listed
-// (`started` for the last two); one already served, or held back for approval, is left out: nobody is cooking it.
+// The dishes of this station the owner took away in the last CANCELLATION_NOTICE_MINUTES, newest table first. Two ways
+// leave the same notice:
+//  - a Reset or Cancel order CANCELS the lines. What each was doing comes from its cancel reason (see cancelBillLines),
+//    not from the status columns, which keep old values: a dish that was not started or was being made or ready is
+//    listed (`started` for the last two); one already served, or held back for approval, is left out.
+//  - Write off this bill keeps the lines as they were (migration 039) and only ends the bill, which hides it from the
+//    stations; so a dish of a written-off bill that was still waiting, being made or ready is listed too, by its status
+//    (`started` for being made or ready), timed from when the bill was written off. Without this the cook loses the card
+//    and cannot tell that the dish is no longer wanted. An empty bill, and a bill the guests paid, have nothing to tell.
 export async function readStationCancellations(businessId: string, station: Station): Promise<StationCancellation[]> {
   const { rows } = await pool.query<{
     id: string;
@@ -1223,18 +1252,30 @@ export async function readStationCancellations(businessId: string, station: Stat
     table_number: string;
     bill_since: string | Date | null;
   }>(
-    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.cancelled_at,
-            (i.cancel_reason = 'table_reset_started') AS started,
+    `SELECT n.id, n.order_id, n.item_name, n.size_name, n.quantity, n.cancelled_at, n.started,
             coalesce(t.table_number, '?') AS table_number,
             (SELECT min(x.placed_at) FROM public.order_items x
               WHERE x.order_id = o.id AND x.business_id = o.business_id) AS bill_since
-       FROM public.order_items i
-       JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
+       FROM (
+         SELECT i.id, i.order_id, i.business_id, i.item_name, i.size_name, i.quantity, i.seq, i.cancelled_at,
+                (i.cancel_reason = 'table_reset_started') AS started
+           FROM public.order_items i
+          WHERE i.business_id = $1 AND i.station = $2
+            AND i.status = 'cancelled' AND i.cancel_reason IN ('table_reset', 'table_reset_started')
+            AND i.cancelled_at > now() - make_interval(mins => $3)
+         UNION ALL
+         SELECT i.id, i.order_id, i.business_id, i.item_name, i.size_name, i.quantity, i.seq, w.written_off_at,
+                (i.status IN ('preparing', 'ready')) AS started
+           FROM public.order_items i
+           JOIN public.orders w ON w.id = i.order_id AND w.business_id = i.business_id
+          WHERE i.business_id = $1 AND i.station = $2
+            AND w.payment_status = 'written_off' AND w.write_off_reason IN ('owner', 'new_party')
+            AND w.written_off_at > now() - make_interval(mins => $3)
+            AND i.status IN ('pending', 'preparing', 'ready')
+       ) n
+       JOIN public.orders o ON o.id = n.order_id AND o.business_id = n.business_id
        LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
-      WHERE i.business_id = $1 AND i.station = $2
-        AND i.status = 'cancelled' AND i.cancel_reason IN ('table_reset', 'table_reset_started')
-        AND i.cancelled_at > now() - make_interval(mins => $3)
-      ORDER BY i.cancelled_at DESC, i.seq`,
+      ORDER BY n.cancelled_at DESC, n.seq`,
     [businessId, station, CANCELLATION_NOTICE_MINUTES],
   );
   const byOrder = new Map<string, StationCancellation>();

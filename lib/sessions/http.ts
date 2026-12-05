@@ -273,10 +273,25 @@ export async function readJson<S extends z.ZodTypeAny>(
   return parsed.success ? { ok: true, data: parsed.data } : bad();
 }
 
-// The table a QR link names, or nothing when the token cannot exist or the table is not active.
+// The table a QR link names, or nothing when the token cannot exist or the table is not active. Throws when the
+// database cannot answer: that is not "no such table".
 export async function tableFor(token: string): Promise<{ businessId: string; tableId: string } | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
   return resolveTableToken(token);
+}
+
+// What every guest route starts with: the table, or the answer to send instead. A table that does not exist is a 404;
+// a lookup the database could not answer is the same 503 as any other failure, so the screen keeps what it shows and
+// tries again, and a guest is never told a table is gone because of a timeout.
+export async function tableOrReply(
+  token: string,
+): Promise<{ table: { businessId: string; tableId: string } } | { response: NextResponse }> {
+  try {
+    const table = await tableFor(token);
+    return table ? { table } : { response: notFound() };
+  } catch (error) {
+    return { response: failed(error) };
+  }
 }
 
 // The admitted member behind a cookie (also the place an expired session is closed, as everywhere).

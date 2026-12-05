@@ -73,7 +73,10 @@ const actions: Array<{ name: string; permission: Permission; call: Call }> = [
   { name: "switchOrderTable", permission: "order:edit", call: () => orders.switchOrderTable(ID, ID) },
   { name: "updateItemStatus", permission: "order:item-status", call: () => orders.updateItemStatus({ order_id: ID, menu_item_id: ID, size_id: ID, status: "served" } as never) },
   // payment and bills
-  { name: "recordPayment", permission: "payment:record", call: () => payments.recordPayment({ order_id: ID, payment_mode: "pay_all", split_strategy: "none", participants: [{ participant_id: "p1", person_index: 1, bank_name: "Cash", amount: 10 }] } as never) },
+  { name: "recordPayment", permission: "payment:record", call: () => payments.recordPayment({ order_id: ID, request_id: ID, quote_fingerprint: "fingerprint", payment_mode: "pay_all", split_strategy: "none", participants: [{ participant_id: "p1", person_index: 1, bank_name: "Cash", amount: 10 }] } as never) },
+  { name: "getCheckoutQuote", permission: "payment:record", call: () => payments.getCheckoutQuote(ID) },
+  { name: "lookupCheckout", permission: "payment:record", call: () => payments.lookupCheckout(ID) },
+  { name: "abandonCheckout", permission: "payment:record", call: () => payments.abandonCheckout(ID) },
   { name: "updatePayment", permission: "payment:record", call: () => payments.updatePayment(ID, {}) },
   { name: "updatePaymentParticipant", permission: "payment:record", call: () => payments.updatePaymentParticipant(ID, "p1", {}) },
   { name: "getPaymentHistory", permission: "payment:history", call: () => payments.getPaymentHistory({}) },

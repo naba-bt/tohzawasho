@@ -349,9 +349,16 @@ suite("resume after the idle lock, and giving a name again (real database)", () 
 
     it("Accept is bound to the tab total on the card: a changed tab is shown again, not accepted", async () => {
       const { request, card } = await asked();
-      await db.query(`UPDATE public.orders SET total = total + 10 WHERE payment_status = 'pending'`);
+      // The tab really changes (its subtotal moves). A total edited by hand would not do: a pending order's total is
+      // brought back to subtotal + the two rounded charges under the lock (billing 3/5, #157).
+      await db.query(`UPDATE public.orders SET subtotal = subtotal + 10 WHERE payment_status = 'pending'`);
+      const changed = (await db.query(
+        `SELECT (subtotal + round(subtotal * gst_rate / 100, 2) + round(subtotal * service_charge_rate / 100, 2))::float8 AS total
+           FROM public.orders WHERE payment_status = 'pending'`,
+      )).rows[0].total as number;
+      expect(changed).toBeGreaterThan(card.tab_total);
       expect(await resume.decideResume({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total }))
-        .toEqual({ ok: false, reason: "price_changed", newTotal: card.tab_total + 10 });
+        .toEqual({ ok: false, reason: "price_changed", newTotal: changed });
       expect(await resume.decideResume({ audit: ownerAudit(), requestId: request.requestId, ...owner, decision: "accept" })).toMatchObject({ ok: false, reason: "price_changed" });
       expect(await requestRow(request.requestId)).toMatchObject({ status: "pending" });
       expect((await sessionRows())).toHaveLength(1);

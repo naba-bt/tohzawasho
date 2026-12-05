@@ -2,13 +2,13 @@
 import React from "react";
 import type { Metadata, Viewport } from "next";
 import { AppSidebar } from "@/components/owner-nav/app-sidebar";
-import { Breadcrumbs } from "@/components/breadcrumbs";
 import UpdateNotice from "@/components/staff/UpdateNotice";
 import { AlertsBell } from "@/components/staff/AlertsBell";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
+import { PinnedBell } from "@/components/owner-nav/pinned-bell";
 import { SoundBar } from "@/components/staff/SoundBar";
+import { TabletSidebarDefault } from "@/components/owner-nav/tablet-sidebar";
 import { StaffAlertsProvider } from "@/components/staff/StaffAlerts";
-import { Separator } from "@/components/ui/separator";
 import {
   SidebarInset,
   SidebarProvider,
@@ -44,23 +44,37 @@ export const dynamic = "force-dynamic";
 export default function Layout({ children }: { children: React.ReactNode }) {
   return (
     <SidebarProvider>
+      {/* The first thing Tab reaches: straight past the sidebar's links to the page itself. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-md focus:bg-background focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        Skip to content
+      </a>
+      <TabletSidebarDefault />
       <StaffAlertsProvider>
         <UpdateNotice />
-        <AppSidebar className="bg-background" />
+        <AppSidebar />
         <SidebarInset>
-          <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12">
-            <div className="flex min-w-0 flex-1 items-center gap-2 px-4">
-              <SidebarTrigger className="-ml-2 h-11 w-11" />
-              <Separator orientation="vertical" className="mr-2 h-4" />
-              <Breadcrumbs />
-            </div>
-            <div className="shrink-0 pr-3">
+          {/* Only on a phone: the way to open the hidden sidebar, and the bell. From 768px there is no top bar (it only
+              repeated the page's own title); the sidebar folds from its own button (SidebarBrand). */}
+          <header className="flex h-14 shrink-0 items-center gap-2 px-4 md:hidden">
+            <SidebarTrigger className="-ml-2 h-11 w-11" aria-label="Open menu" />
+            <div className="ml-auto shrink-0">
               <AlertsBell />
             </div>
           </header>
-          <SoundBar />
-          <GoogleLinkBanner />
-          {children}
+          {/* From 768px the bell is shown in the page's header, after its buttons (PinnedBell, PageHeader). It is made
+              here, not in each page, so it keeps its count while moving between pages instead of loading again. */}
+          <PinnedBell>
+            <AlertsBell />
+          </PinnedBell>
+          {/* The "Sound is off" line is the page's first row. */}
+          <div id="main-content" tabIndex={-1} className="flex min-w-0 flex-1 flex-col pt-2 outline-none md:pt-3">
+            <SoundBar />
+            <GoogleLinkBanner />
+            {children}
+          </div>
         </SidebarInset>
       </StaffAlertsProvider>
     </SidebarProvider>

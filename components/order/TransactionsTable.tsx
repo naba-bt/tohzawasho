@@ -21,6 +21,7 @@ import { updatePaymentParticipant } from "@/lib/actions/payment/actions";
 import {
   BANK_OPTIONS,
   BankName,
+  type CombinedPaymentRecord,
   Payment,
   PaymentParticipant,
   type TransactionEntry,
@@ -109,7 +110,7 @@ function titleCase(value: string) {
 }
 
 interface Props {
-  /** The rows of the page being viewed: payments and write-offs. */
+  /** The rows of the page being viewed: payments (a combined payment is one row), and write-offs. */
   entries: TransactionEntry[];
   /** Rows matching the filters, across all pages. */
   total: number;
@@ -603,6 +604,182 @@ export default function TransactionsTable({
     );
   };
 
+  // ---- Several tables paid together: one entry, with each table's share inside. Not edited row by row (the payer
+  // details belong to the whole payment).
+  const combinedMethod = (g: CombinedPaymentRecord) => {
+    const methods = new Set(g.participants.map((p) => p.bank_name));
+    if (methods.size === 1) return g.participants[0].bank_name;
+    if (methods.size > 1) return "Mixed";
+    return g.bank_name || "Unknown";
+  };
+
+  const combinedTablesLabel = (g: CombinedPaymentRecord) =>
+    `Tables ${g.tables.map((t) => t.table_number ?? "?").join(", ")}`;
+
+  const combinedBadge = (g: CombinedPaymentRecord) => (
+    <span className="inline-flex items-center whitespace-nowrap rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700">
+      Combined: {g.tables.length} tables
+    </span>
+  );
+
+  const renderCombinedDetails = (g: CombinedPaymentRecord) => (
+    <div className="space-y-3 py-2">
+      <div className="rounded-lg bg-background px-4 py-3">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h4 className="text-sm font-semibold text-foreground">Several tables paid together</h4>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              One payment, {combinedMethod(g)} &middot; {formatDate(g.created_at)}
+            </p>
+          </div>
+          <span className="inline-flex items-center self-start rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary-ink sm:self-auto">
+            Received: {formatNu(g.total_amount)}
+          </span>
+        </div>
+      </div>
+      <ul className="divide-y rounded-lg border bg-background text-sm">
+        {g.tables.map((t) => (
+          <li key={t.payment_id} className="flex items-center justify-between gap-3 px-4 py-2">
+            <span className="font-medium">Table {t.table_number ?? "?"}</span>
+            <span className="text-right tabular-nums">
+              {t.discount > 0 && (
+                <span className="mr-2 text-xs text-muted-foreground">
+                  {formatNu(t.subtotal)} less {formatNu(t.discount)}
+                </span>
+              )}
+              {formatNu(t.total)}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 px-1 text-sm">
+        <dt className="text-muted-foreground">Item sales</dt>
+        <dd className="tabular-nums">{formatNu(g.subtotal)}</dd>
+        {g.discount > 0 && (
+          <>
+            <dt className="text-muted-foreground">Discount</dt>
+            <dd className="tabular-nums">-{formatNu(g.discount)}</dd>
+          </>
+        )}
+        <dt className="text-muted-foreground">GST and service charge</dt>
+        <dd className="tabular-nums">{formatNu(g.gst + g.service_charge)}</dd>
+        <dt className="text-muted-foreground">Received</dt>
+        <dd className="font-semibold tabular-nums">{formatNu(g.total_amount)}</dd>
+        {g.participants.map((participant) => (
+          <Fragment key={participant.participant_id ?? participant.person_index}>
+            <dt className="text-muted-foreground">Paid with</dt>
+            <dd>
+              {participant.bank_name}
+              {participant.bank_name !== "Cash" && participant.journal_number ? ` · Ref ${participant.journal_number}` : ""}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+    </div>
+  );
+
+  const renderCombinedCard = (g: CombinedPaymentRecord) => {
+    const isExpanded = expandedId === g.id;
+    return (
+      <li
+        key={g.id}
+        className={`rounded-xl border bg-background p-4 shadow-sm ${isExpanded ? "border-l-4 border-l-primary/50" : ""}`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">{formatDate(g.created_at)}</p>
+            <p className="mt-1 text-lg font-semibold tabular-nums">{formatNu(g.total_amount)}</p>
+            {g.discount > 0 && <p className="text-xs text-muted-foreground">after {formatNu(g.discount)} discount</p>}
+          </div>
+          <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary-ink">
+            {combinedMethod(g)}
+          </span>
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {combinedBadge(g)} &middot; {combinedTablesLabel(g)}
+        </p>
+        <div className="mt-3 flex gap-2">
+          <Button variant="outline" className="h-11 flex-1" onClick={() => openReceipt(g.receipt_payment_id)}>
+            <Printer className="h-4 w-4" />
+            View bill
+          </Button>
+          <Button
+            variant="ghost"
+            className="h-11 flex-1 text-muted-foreground hover:text-foreground"
+            onClick={() => toggleExpanded(g.id)}
+            aria-expanded={isExpanded}
+            aria-controls={`payment-details-card-${g.id}`}
+          >
+            {isExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+            {isExpanded ? "Hide details" : "Details"}
+          </Button>
+        </div>
+        {isExpanded && (
+          <div id={`payment-details-card-${g.id}`} className="mt-3 border-t pt-3">
+            {renderCombinedDetails(g)}
+          </div>
+        )}
+      </li>
+    );
+  };
+
+  const renderCombinedRows = (g: CombinedPaymentRecord) => {
+    const isExpanded = expandedId === g.id;
+    return (
+      <Fragment key={g.id}>
+        <TableRow className={isExpanded ? "border-l-4 border-l-primary/50" : undefined}>
+          <TableCell className="text-muted-foreground whitespace-nowrap text-xs">{formatDate(g.created_at)}</TableCell>
+          <TableCell className="whitespace-nowrap">{combinedBadge(g)}</TableCell>
+          <TableCell>
+            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary-ink">
+              {combinedMethod(g)}
+            </span>
+          </TableCell>
+          <TableCell className="truncate text-sm text-muted-foreground" title={combinedTablesLabel(g)}>
+            {combinedTablesLabel(g)}
+          </TableCell>
+          <TableCell className="text-right whitespace-nowrap">
+            <span className="font-semibold tabular-nums">{formatNu(g.total_amount)}</span>
+            {g.discount > 0 && <span className="block text-xs text-muted-foreground">after {formatNu(g.discount)} discount</span>}
+          </TableCell>
+          <TableCell className="whitespace-nowrap text-right">
+            <div className="flex items-center justify-end gap-1">
+              <Button size="sm" variant="outline" onClick={() => openReceipt(g.receipt_payment_id)} className="h-8 px-2">
+                <Printer className="mr-1 h-3.5 w-3.5" />
+                View bill
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => toggleExpanded(g.id)}
+                aria-expanded={isExpanded}
+                aria-controls={`payment-details-${g.id}`}
+                className="h-8 justify-end px-2 text-muted-foreground hover:text-foreground"
+              >
+                {isExpanded ? (
+                  <>
+                    <ChevronUp className="mr-1 h-3.5 w-3.5" /> Hide
+                  </>
+                ) : (
+                  <>
+                    <ChevronDown className="mr-1 h-3.5 w-3.5" /> Details
+                  </>
+                )}
+              </Button>
+            </div>
+          </TableCell>
+        </TableRow>
+        {isExpanded && (
+          <TableRow id={`payment-details-${g.id}`}>
+            <TableCell colSpan={6} className="border-l-4 border-l-primary/50">
+              {renderCombinedDetails(g)}
+            </TableCell>
+          </TableRow>
+        )}
+      </Fragment>
+    );
+  };
+
   return (
     <div
       className={`space-y-4 transition-opacity ${isPending ? "opacity-60" : ""}`}
@@ -624,7 +801,7 @@ export default function TransactionsTable({
               placeholder="Journal no., phone, table or reason"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="pl-9 pr-11 h-11 md:h-10"
+              className="pl-9 pr-11 h-11 md:h-9"
             />
             {searchInput && (
               <button
@@ -658,14 +835,14 @@ export default function TransactionsTable({
                 type="date"
                 value={query.date}
                 onChange={(e) => navigate({ date: e.target.value })}
-                className="pl-9 w-full sm:w-44 h-11 md:h-10"
+                className="pl-9 w-full sm:w-44 h-11 md:h-9"
               />
             </div>
             {query.date && (
               <button
                 type="button"
                 onClick={() => navigate({ date: "" })}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:h-10 md:w-10"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground md:h-9 md:w-9"
                 aria-label="Clear date"
               >
                 <X className="h-4 w-4" />
@@ -686,7 +863,7 @@ export default function TransactionsTable({
             value={query.bank}
             onValueChange={(v) => navigate({ bank: v })}
           >
-            <SelectTrigger id={methodId} className="w-full h-11 md:h-10">
+            <SelectTrigger id={methodId} className="w-full h-11 md:h-9">
               <SelectValue placeholder="All methods" />
             </SelectTrigger>
             <SelectContent className="bg-white">
@@ -764,6 +941,7 @@ export default function TransactionsTable({
           <ul className="space-y-3 sm:hidden">
             {paginated.map((entry) => {
               if (entry.kind === "written_off") return renderWriteOffCard(entry.writeOff);
+              if (entry.kind === "combined") return renderCombinedCard(entry.group);
               const p = entry.payment;
               const isExpanded = expandedId === p.id;
               const participants = getParticipants(p);
@@ -789,6 +967,9 @@ export default function TransactionsTable({
                           </span>
                         )}
                       </p>
+                      {Number(p.discount_amount) > 0 && (
+                        <p className="text-xs text-muted-foreground">after {formatNu(Number(p.discount_amount))} discount</p>
+                      )}
                     </div>
                     <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary-ink">
                       {getMethodSummary(p)}
@@ -884,6 +1065,7 @@ export default function TransactionsTable({
                 <TableBody>
                   {paginated.map((entry) => {
                     if (entry.kind === "written_off") return renderWriteOffRows(entry.writeOff);
+                    if (entry.kind === "combined") return renderCombinedRows(entry.group);
                     const p = entry.payment;
                     const isExpanded = expandedId === p.id;
                     const participants = getParticipants(p);
@@ -923,6 +1105,11 @@ export default function TransactionsTable({
                             ) : (
                               <span className="text-muted-foreground/50">
                                 —
+                              </span>
+                            )}
+                            {Number(p.discount_amount) > 0 && (
+                              <span className="block text-xs font-normal text-muted-foreground">
+                                after {formatNu(Number(p.discount_amount))} discount
                               </span>
                             )}
                           </TableCell>

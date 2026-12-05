@@ -361,6 +361,6 @@ describe("recordPayment", () => {
 
   it("says why the transaction refused, in its own words", async () => {
     vi.mocked(recordOrderPayment).mockResolvedValueOnce({ ok: false, code: "unserved", error: "2 items not served yet. Serve them first, then take the payment." });
-    expect(await payOnce()).toEqual({ success: false, error: "2 items not served yet. Serve them first, then take the payment." });
+    expect(await payOnce()).toEqual({ success: false, code: "unserved", error: "2 items not served yet. Serve them first, then take the payment." });
   });
 });
