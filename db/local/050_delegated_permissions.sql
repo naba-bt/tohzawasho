@@ -1,4 +1,4 @@
--- 047_delegated_permissions.sql
+-- 050_delegated_permissions.sql
 -- Owner-configurable permissions (plan phase 1b). New tables only; no existing row or column changes, so the
 -- previous app version runs unchanged (it never reads them).
 --

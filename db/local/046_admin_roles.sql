@@ -1,4 +1,4 @@
--- 043_admin_roles.sql
+-- 046_admin_roles.sql
 -- Adds the two sub-admin roles: `platform-admin` (platform sub admin) and `restaurant-admin`
 -- (restaurant sub admin). The existing roles keep their names: `super-admin` is the platform owner,
 -- `restaurant-owner` the restaurant owner. The role -> permission map is in lib/auth/permissions.ts.
@@ -11,7 +11,7 @@
 --
 -- Deliberately NOT here: a CHECK tying each role to a restaurant (staff and restaurant admins have an
 -- employer, platform roles have none). Even as NOT VALID it rejects later updates to old rows that break
--- it, so it is its own migration with its own preflight: 053_profile_scope_check.sql. Until that is applied
+-- it, so it is its own migration with its own preflight: 056_profile_scope_check.sql. Until that is applied
 -- the app enforces the same rule when it creates an account (lib/auth/accounts.ts).
 --
 -- Safe to run again.

@@ -1,4 +1,4 @@
--- 049_user_invites.sql
+-- 052_user_invites.sql
 -- Phase 3b of docs/plans/rbac-google-oauth-and-roles.md: inviting a restaurant admin (by the owner) or a platform
 -- admin (by the super admin) to sign in with Google. EXPAND step: new tables and wider CHECKs only; no existing row
 -- changes meaning and the previous app version never reads the new tables. Nothing uses them until

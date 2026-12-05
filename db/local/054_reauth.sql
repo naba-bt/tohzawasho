@@ -1,4 +1,4 @@
--- 051_reauth.sql
+-- 054_reauth.sql
 -- Phase 4: "confirm with Google" for an account that has no password (the owner or admin who has moved to Google
 -- cannot type a password when the app asks for one before a sensitive change). EXPAND step: one nullable column and a
 -- wider purpose list; nothing existing changes meaning.

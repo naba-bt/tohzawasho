@@ -1,6 +1,6 @@
 // lib/auth/invites.ts
 // Inviting a restaurant admin (the owner does it) or a platform admin (the super admin does it) to sign in with
-// Google. docs/plans/rbac-google-oauth-and-roles.md, phase 3. Tables: db/local/049_user_invites.sql.
+// Google. docs/plans/rbac-google-oauth-and-roles.md, phase 3. Tables: db/local/052_user_invites.sql.
 //
 // The rules, in one place:
 //   - the invite is for ONE e-mail, normalised; only a Google account whose VERIFIED e-mail is exactly that one

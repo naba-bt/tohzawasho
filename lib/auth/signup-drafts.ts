@@ -1,6 +1,6 @@
 // lib/auth/signup-drafts.ts
 // Signing up a new restaurant with Google (plan decision D7). The form comes first and is saved as a DRAFT
-// (signup_requests.status = 'draft', db/local/050); then "Continue with Google" confirms the e-mail and turns the draft
+// (signup_requests.status = 'draft', db/local/053_signup_drafts.sql); then "Continue with Google" confirms the e-mail and turns the draft
 // into the real, pending request together with the owner account, in one transaction.
 //
 //   - a draft can only be finished by the browser that filled the form: the secret is in an httpOnly cookie and only its

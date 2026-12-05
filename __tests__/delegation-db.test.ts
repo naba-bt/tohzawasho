@@ -248,7 +248,7 @@ suite("delegated permissions (real database)", () => {
     });
 
     it("can be applied again without harm", async () => {
-      const file = readFileSync(path.join(process.cwd(), "db", "local", "047_delegated_permissions.sql"), "utf8");
+      const file = readFileSync(path.join(process.cwd(), "db", "local", "050_delegated_permissions.sql"), "utf8");
       await grants.setGrant(ownerA, on("waiter", "session:manage"));
       await db.query(file);
       await db.query(file);

@@ -1,4 +1,4 @@
--- 050_signup_drafts.sql
+-- 053_signup_drafts.sql
 -- Phase 3b, Google sign-up for a new restaurant (decision D7: the form first, then "Continue with Google"). EXPAND
 -- step: a wider status CHECK and two nullable columns on signup_requests; nothing existing changes meaning.
 --

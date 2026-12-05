@@ -8,7 +8,7 @@ step can be undone by changing a setting and restarting. The accounts and tables
 1. In Google Cloud Console create an OAuth client (type *Web application*). Authorised redirect URI, exactly:
    `<NEXT_PUBLIC_APP_URL>/api/auth/google/callback`.
 2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OAUTH_FLOW_SECRET` (32+ random characters: `openssl rand -hex 32`).
-3. Deploy the release that has migrations 043 to 052 and the Google routes **before** turning anything on, and note it as the
+3. Deploy the release that has migrations 046 to 055 and the Google routes **before** turning anything on, and note it as the
    release a rollback goes back to. Phase 3 support must be live before any Google-only account is created.
 4. SMTP must work (invitations are e-mailed): send yourself a password-reset code to check.
 
