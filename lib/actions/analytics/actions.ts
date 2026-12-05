@@ -2,8 +2,8 @@
 // lib/actions/analytics/actions.ts
 
 import { unstable_cache } from "next/cache";
-import { cache } from "react";
-import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
+import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
+import { supabaseAdmin } from "@/lib/supabase/server";
 import {
   AnalyticsTimeRange,
   ItemCombinationAnalytics,
@@ -36,45 +36,15 @@ import { salesByKind } from "@/lib/analytics/dish-sales";
 // ---------------------------------------------------------------------------
 
 /**
- * Returns the business_id for the current user (owner OR waiter).
- * Memoized per request: the dashboard runs all four analytics functions at once,
- * so the session lookup happens once instead of four times.
+ * The restaurant whose figures this request may read: the signed-in owner's, and nobody else's. Revenue, best sellers and
+ * the rest are for the owner; a waiter, kitchen or bar login, a super admin and an unknown role are refused. The role and
+ * the business are read fresh on every call (once per request), never from a cache, and this runs before any cached
+ * figures are read: the caches below are keyed by business, so a person who may not see the numbers never reaches them.
  */
-const getCurrentUserBusinessId = cache(async (): Promise<string | null> => {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  const userId = user.id;
-
-  const getCachedBusinessId = unstable_cache(
-    async () => {
-      const adminClient = supabaseAdmin;
-
-      // Try owner first
-      const { data: businessInfo } = await adminClient
-        .from("business_information")
-        .select("id")
-        .eq("user_id", userId)
-        .single();
-      if (businessInfo?.id) return businessInfo.id;
-
-      // Fallback: waiter
-      const { data: profile } = await adminClient
-        .from("user_profiles")
-        .select("employer_business_id")
-        .eq("id", userId)
-        .single();
-      return profile?.employer_business_id || null;
-    },
-    [`user-business-id-${userId}`],
-    { revalidate: 3600, tags: ["business_info"] },
-  );
-
-  return getCachedBusinessId();
-});
+async function ownerBusinessId(): Promise<{ ok: true; businessId: string } | { ok: false; error: string }> {
+  const access = await requireRole(OWNER_ONLY);
+  return access.ok ? { ok: true, businessId: access.businessId } : { ok: false, error: access.error };
+}
 
 /** Parse time range to get current period dates (for menu items analytics) */
 function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
@@ -172,8 +142,9 @@ export async function getRevenueAnalytics(
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await ownerBusinessId();
+    if (!access.ok) return { success: false, error: access.error };
+    const { businessId } = access;
 
     const getCachedStats = unstable_cache(
       async () => {
@@ -357,8 +328,9 @@ export async function getMenuItemAnalytics(
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await ownerBusinessId();
+    if (!access.ok) return { success: false, error: access.error };
+    const { businessId } = access;
 
     const getCachedStats = unstable_cache(
       async () => {
@@ -419,8 +391,9 @@ export async function getPeakHoursAnalytics(
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await ownerBusinessId();
+    if (!access.ok) return { success: false, error: access.error };
+    const { businessId } = access;
 
     const getCachedStats = unstable_cache(
       async () => {
@@ -479,8 +452,9 @@ export async function getItemCombinations(
   error?: string;
 }> {
   try {
-    const businessId = await getCurrentUserBusinessId();
-    if (!businessId) return { success: false, error: "Business not found" };
+    const access = await ownerBusinessId();
+    if (!access.ok) return { success: false, error: access.error };
+    const { businessId } = access;
 
     const limitValue = limit || 10;
     const getCachedStats = unstable_cache(

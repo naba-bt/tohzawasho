@@ -54,16 +54,15 @@ vi.mock("@/lib/supabase/server", () => {
   };
   return {
     supabaseAdmin: admin,
-    createSupabaseServerClient: async () => ({
-      auth: {
-        getUser: async () => {
-          state.getUserCalls += 1;
-          return { data: { user: { id: "u1" } } };
-        },
-      },
-    }),
   };
 });
+// The signed-in owner (the analytics are for the owner only; see analytics-owner-only.test.ts for everyone else).
+vi.mock("@/lib/auth/business", () => ({
+  getCurrentUserContext: async () => {
+    state.getUserCalls += 1;
+    return { userId: "u1", role: "restaurant-owner", businessId: "biz-1" };
+  },
+}));
 
 import {
   getItemCombinations,
