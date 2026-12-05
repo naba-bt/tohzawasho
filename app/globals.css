@@ -162,11 +162,13 @@ html body[data-scroll-locked] {
   /* Headings are set in the heading face (Plus Jakarta Sans); everything else in the text face (Inter). The customer menu keeps
      its own face (the same Plus Jakarta Sans), so its headings follow it (app/t/layout.tsx puts it on .font-menu). */
   h1,
-  h2 {
+  h2,
+  h3 {
     font-family: var(--font-heading), ui-sans-serif, system-ui, sans-serif;
   }
   .font-menu h1,
-  .font-menu h2 {
+  .font-menu h2,
+  .font-menu h3 {
     font-family: inherit;
   }
 }
