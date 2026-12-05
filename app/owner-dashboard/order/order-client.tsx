@@ -173,7 +173,9 @@ export default function OrderClient({
   useEffect(() => {
     if (!requests.reachable && view === "requests") setView("tables");
   }, [requests.reachable, view]);
-  // The bell, a toast or a push notification opened a request: show the Requests tab once it is there. From another
+  // The bell, a toast or a push notification opened a request: go to it in the request column beside the tables (where
+  // requests are answered), once the column is there. The full Guest ordering view is only for when there is no column
+  // (ordering off, a group still at a table). From another
   // page (or a new window) it comes as ?view=requests (read through Next, which knows the new address during a
   // navigation); on this page as an event, from components/staff/StaffAlerts.tsx or the service worker.
   const searchParams = useSearchParams();
@@ -192,9 +194,14 @@ export default function OrderClient({
       worker?.removeEventListener("message", onWorker);
     };
   }, []);
+  // Counts up each time a request is opened, so the column scrolls to it and opens (components/requests/TableRequests.tsx).
+  const [requestsFocus, setRequestsFocus] = useState(0);
   if (wantRequests && requests.reachable) {
     setWantRequests(false);
-    setView("requests");
+    if (requests.visible) {
+      setView("tables");
+      setRequestsFocus((n) => n + 1);
+    } else setView("requests");
   }
   // Ref to suppress self-notifications: when THIS device edits an order, the
   // realtime UPDATE fires back to us too. We skip add/cancel detection for that
@@ -774,6 +781,7 @@ export default function OrderClient({
               businessId={businessId}
               active={!activePanel}
               column={view === "tables"}
+              focus={requestsFocus}
               onState={setRequests}
             />
           )}

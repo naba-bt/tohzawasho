@@ -59,6 +59,7 @@ export default function TableRequests({
   businessId,
   active,
   column = false,
+  focus = 0,
   onState,
 }: {
   businessId: string | null;
@@ -69,6 +70,8 @@ export default function TableRequests({
    * (the pause switch, the tables ordering, the blocked phones) stay in the full view.
    */
   column?: boolean;
+  /** Goes up by one each time a request is opened from the bell or a notification: the column scrolls to the cards. */
+  focus?: number;
   onState?: (state: RequestsState) => void;
 }) {
   const [board, setBoard] = useState<SessionBoard | null>(null);
@@ -189,13 +192,20 @@ export default function TableRequests({
     return () => watch.disconnect();
   }, [column, visible]);
   const showPill = column && arrived && !inView && count > 0;
-  const goToRequests = () => {
+  const goToRequests = useCallback(() => {
     setArrived(false);
     setExpanded(true);
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     sectionRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
     sectionRef.current?.querySelector<HTMLElement>("article button:not(:disabled)")?.focus({ preventScroll: true });
-  };
+  }, []);
+  // A request opened from the bell or a notification: once the column is on screen, go to it (once per opening).
+  const focusedFor = useRef(0);
+  useEffect(() => {
+    if (focus === 0 || focus === focusedFor.current || !column || !active) return;
+    focusedFor.current = focus;
+    goToRequests();
+  }, [focus, column, active, goToRequests]);
 
   // One answer: lock the card's buttons, ask the server, say what happened, and load the board again either way.
   // `done` is the message for a success, or a function that says it its own way (from what the server returned).
