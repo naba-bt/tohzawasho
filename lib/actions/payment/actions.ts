@@ -3,6 +3,16 @@
 import { getCurrentUserBusinessId } from "@/lib/auth/business";
 import { OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 import { recordOrderPayment } from "@/lib/orders/payment";
+import {
+  abandonCheckoutRequest,
+  buildQuote,
+  isValidRequestId,
+  lookupCheckoutRequest,
+  type AbandonResult,
+  type CheckoutLookup,
+  type CheckoutQuote,
+} from "@/lib/orders/checkout";
+import { pool } from "@/lib/db";
 import { payerProblem } from "@/lib/orders/split-validation";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
@@ -107,6 +117,8 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
   payment?: Payment;
   error?: string;
+  /** Why it was refused, so the screen can react: "changed" or "cancelled" end this request id for good. */
+  code?: string;
 }> {
   try {
     // Taking payment is the owner's job. Allowlist: kitchen, waiter and any unknown or future
@@ -127,13 +139,16 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
 
     const recorded = await recordOrderPayment({
       businessId,
+      actorUserId: access.userId,
       orderId: dto.order_id,
+      requestId: dto.request_id,
+      quoteFingerprint: dto.quote_fingerprint,
       paymentMode: dto.payment_mode,
       splitStrategy: dto.split_strategy,
       participants: participantsJson,
       header: inferHeaderFromParticipants(participantsJson),
     });
-    if (!recorded.ok) return { success: false, error: recorded.error };
+    if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
     revalidatePath("/owner-dashboard/order");
     revalidatePath("/owner-dashboard/transactions");
@@ -149,6 +164,52 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
       error:
         error instanceof Error ? error.message : "Failed to record payment",
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The checkout contract (billing 3/5, #157). All owner-only, filtered by the owner's business.
+//   getCheckoutQuote       the bill as the server works it out now, with the fingerprint the confirm is checked against
+//   lookupCheckout         what the server recorded for a request id: nothing, completed (with its payment), cancelled
+//   abandonCheckout        records "cancelled" for a request id (or returns the row already there). Returns no money.
+// ---------------------------------------------------------------------------
+export async function getCheckoutQuote(orderId: string): Promise<{ success: boolean; quote?: CheckoutQuote; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const quote = await buildQuote(pool, access.businessId, orderId);
+    if (!quote) return { success: false, error: "Order not found" };
+    const { payment_status, ...rest } = quote;
+    void payment_status;
+    return { success: true, quote: rest };
+  } catch (error) {
+    console.error("Error reading the checkout quote:", error);
+    return { success: false, error: "Could not read the bill" };
+  }
+}
+
+export async function lookupCheckout(requestId: string): Promise<{ success: boolean; lookup?: CheckoutLookup; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    if (!isValidRequestId(requestId)) return { success: false, error: "This checkout request is not valid. Reload the page." };
+    return { success: true, lookup: await lookupCheckoutRequest(access.businessId, requestId) };
+  } catch (error) {
+    console.error("Error looking up the checkout request:", error);
+    return { success: false, error: "Could not reach the server. Try again." };
+  }
+}
+
+export async function abandonCheckout(requestId: string): Promise<{ success: boolean; result?: AbandonResult; error?: string }> {
+  try {
+    const access = await requireRole(OWNER_ONLY);
+    if (!access.ok) return { success: false, error: access.error };
+    const result = await abandonCheckoutRequest({ businessId: access.businessId, requestId, actorUserId: access.userId });
+    if (!result.ok) return { success: false, error: result.error };
+    return { success: true, result };
+  } catch (error) {
+    console.error("Error abandoning the checkout request:", error);
+    return { success: false, error: "Could not reach the server. It is still unresolved: try again." };
   }
 }
 

@@ -1,0 +1,203 @@
+// The checkout contract shared by single-table payment (#157) and, later, combined billing and discounts (#158, #159).
+//
+//   QUOTE        The server works out what a bill costs from the LIVE lines and the order's stored rates, never from
+//                orders.total or a figure the browser sends, and gives it a fingerprint covering the order, the order's
+//                CURRENT table, every billable dish (item, size, price, quantity, status), the charges and the discount
+//                (none yet). The owner confirms a payment against that fingerprint.
+//   CONFIRM      The server rebuilds the quote under the order's lock and refuses any material change, even if the total
+//                is the same (a table move or a swapped dish forces a new review).
+//   REQUEST ROW  checkout_requests holds the outcome of one browser request id: 'completed' (it links to its payment) or
+//                'cancelled' (Abandon). A row is written once, final, in the same transaction as the payment, so a refused
+//                attempt leaves no row and a retry of a completed one is answered from it.
+//
+// Everything here is filtered by business: there is no row-level security.
+
+import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
+import { pool } from "@/lib/db";
+import { chargesFor, toCents, CALC_POLICY_VERSION } from "@/lib/billing/money";
+import type { Payment, PaymentMode, PaymentParticipant, SplitStrategy } from "@/lib/types/order";
+
+type Db = Pick<PoolClient, "query">;
+
+const round2 = (value: number) => Math.round(value * 100) / 100;
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** A request id is made by the browser: one per checkout attempt. The table accepts 8 to 64 characters. */
+export const isValidRequestId = (value: unknown): value is string =>
+  typeof value === "string" && value.length >= 8 && value.length <= 64 && /^[A-Za-z0-9_-]+$/.test(value);
+
+export type CheckoutQuote = {
+  order_id: string;
+  table_id: string | null;
+  /** The bill before any discount. */
+  subtotal: number;
+  discount: number;
+  gst_rate: number;
+  service_charge_rate: number;
+  gst: number;
+  service_charge: number;
+  /** What is due: the figure the payers must add up to. */
+  total: number;
+  calc_policy_version: number;
+  /** Covers the order, its current table, the dishes with their prices, quantities and statuses, the charges and the discount. */
+  fingerprint: string;
+};
+
+/**
+ * The quote for one order, from its live billable lines (held and cancelled lines are not on the bill) and its stored
+ * rates. Read under the order's lock when it matters (confirm); the screens call it without one to show the bill.
+ * Returns null for an order that is not found in this business.
+ */
+export async function buildQuote(db: Db, businessId: string, orderId: string): Promise<(CheckoutQuote & { payment_status: string }) | null> {
+  const { rows: orders } = await db.query<{ table_id: string | null; payment_status: string; gst_rate: number; service_charge_rate: number }>(
+    `SELECT table_id::text, payment_status, gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate
+       FROM public.orders WHERE id = $1 AND business_id = $2`,
+    [orderId, businessId],
+  );
+  const order = orders[0];
+  if (!order) return null;
+  const { rows: lines } = await db.query<{ menu_item_id: string | null; size_id: string | null; unit_price: number; quantity: number; status: string }>(
+    `SELECT menu_item_id::text, size_id::text, unit_price::float8 AS unit_price, quantity, status
+       FROM public.order_items
+      WHERE order_id = $1 AND business_id = $2 AND status NOT IN ('held','cancelled')`,
+    [orderId, businessId],
+  );
+  const canonicalLines = lines
+    .map((l) => [l.menu_item_id ?? "", l.size_id ?? "", toCents(l.unit_price), Number(l.quantity), l.status] as const)
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const subtotalCents = canonicalLines.reduce((sum, l) => sum + l[2] * l[3], 0);
+  const charges = chargesFor(subtotalCents / 100, order.gst_rate, order.service_charge_rate);
+  const discount = 0; // checkout discounts arrive with #159
+  const fingerprint = sha256(
+    JSON.stringify({
+      v: 1,
+      order: orderId,
+      table: order.table_id,
+      lines: canonicalLines,
+      subtotal: toCents(charges.subtotal),
+      gst: toCents(charges.gst),
+      service: toCents(charges.service_charge),
+      gst_rate: order.gst_rate,
+      service_rate: order.service_charge_rate,
+      discount,
+    }),
+  );
+  return {
+    order_id: orderId,
+    table_id: order.table_id,
+    payment_status: order.payment_status,
+    subtotal: charges.subtotal,
+    discount,
+    gst_rate: order.gst_rate,
+    service_charge_rate: order.service_charge_rate,
+    gst: charges.gst,
+    service_charge: charges.service_charge,
+    total: charges.total - discount,
+    calc_policy_version: CALC_POLICY_VERSION,
+    fingerprint,
+  };
+}
+
+/** Who paid what and how, ignoring the ids the dialog makes up: two attempts are "the same payment" when this matches. */
+export const payerFingerprint = (participants: PaymentParticipant[] | null | undefined) =>
+  JSON.stringify(
+    (participants ?? [])
+      .map((p) => [p.phone_number?.trim() ?? "", p.bank_name, p.bank_name === "Cash" ? null : (p.journal_number?.trim() ?? null), round2(Number(p.amount || 0))])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+  );
+
+/** What a checkout request IS: its type, the orders, the quote the owner saw and the payer inputs. */
+export const requestFingerprint = (input: {
+  orderIds: string[];
+  quoteFingerprint: string;
+  paymentMode: PaymentMode;
+  splitStrategy: SplitStrategy;
+  participants: PaymentParticipant[];
+}) =>
+  sha256(
+    JSON.stringify({
+      v: 1,
+      type: "single",
+      orders: [...input.orderIds].sort(),
+      quote: input.quoteFingerprint,
+      mode: input.paymentMode,
+      strategy: input.splitStrategy,
+      payers: payerFingerprint(input.participants),
+    }),
+  );
+
+export type CheckoutRequestRow = {
+  state: "completed" | "cancelled";
+  checkout_type: string | null;
+  request_fingerprint: string | null;
+  payment_id: string | null;
+  payment_group_id: string | null;
+};
+
+/** The recorded outcome of a request id in this business, or null when the server never recorded one. */
+export async function findCheckoutRequest(db: Db, businessId: string, requestId: string): Promise<CheckoutRequestRow | null> {
+  const { rows } = await db.query<CheckoutRequestRow>(
+    `SELECT state, checkout_type, request_fingerprint, payment_id::text AS payment_id, payment_group_id::text AS payment_group_id
+       FROM public.checkout_requests WHERE business_id = $1 AND request_id = $2`,
+    [businessId, requestId],
+  );
+  return rows[0] ?? null;
+}
+
+/** Record that a request completed, in the payment's own transaction. False when the id already has a row (lost a race). */
+export async function insertCompletedRequest(
+  db: Db,
+  input: { businessId: string; requestId: string; actorUserId: string; fingerprint: string; paymentId: string },
+): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `INSERT INTO public.checkout_requests (business_id, request_id, state, actor_user_id, checkout_type, request_fingerprint, payment_id)
+     VALUES ($1, $2, 'completed', $3, 'single', $4, $5)
+     ON CONFLICT (business_id, request_id) DO NOTHING`,
+    [input.businessId, input.requestId, input.actorUserId, input.fingerprint, input.paymentId],
+  );
+  return rowCount === 1;
+}
+
+export type AbandonResult =
+  | { ok: true; state: "cancelled" }
+  | { ok: true; state: "completed"; paymentId: string | null; paymentGroupId: string | null }
+  | { ok: false; error: string };
+
+/**
+ * Abandon a request id (owner only, own business): insert a 'cancelled' row for it, or return the row that is already
+ * there unchanged. The unique key lets the payment or the cancellation win, never both. Abandon returns NO money: it only
+ * makes the server refuse that id from now on, so a late original request charges nothing.
+ */
+export async function abandonCheckoutRequest(input: { businessId: string; requestId: string; actorUserId: string }): Promise<AbandonResult> {
+  if (!isValidRequestId(input.requestId)) return { ok: false, error: "This checkout request is not valid. Reload the page." };
+  await pool.query(
+    `INSERT INTO public.checkout_requests (business_id, request_id, state, actor_user_id)
+     VALUES ($1, $2, 'cancelled', $3)
+     ON CONFLICT (business_id, request_id) DO NOTHING`,
+    [input.businessId, input.requestId, input.actorUserId],
+  );
+  const row = await findCheckoutRequest(pool, input.businessId, input.requestId);
+  if (!row) return { ok: false, error: "Could not record the answer. Try again." };
+  if (row.state === "cancelled") return { ok: true, state: "cancelled" };
+  return { ok: true, state: "completed", paymentId: row.payment_id, paymentGroupId: row.payment_group_id };
+}
+
+export type CheckoutLookup =
+  | { state: "none" }
+  | { state: "cancelled" }
+  | { state: "completed"; paymentId: string | null; paymentGroupId: string | null };
+
+/** What the server recorded for a request id: nothing yet, completed (with its payment) or cancelled. */
+export async function lookupCheckoutRequest(businessId: string, requestId: string): Promise<CheckoutLookup> {
+  const row = await findCheckoutRequest(pool, businessId, requestId);
+  if (!row) return { state: "none" };
+  if (row.state === "cancelled") return { state: "cancelled" };
+  return { state: "completed", paymentId: row.payment_id, paymentGroupId: row.payment_group_id };
+}
+
+/** A payment row of this business by id (the recorded result of a completed request). */
+export async function readPayment(db: Db, businessId: string, paymentId: string): Promise<Payment | null> {
+  const { rows } = await db.query<Payment>(`SELECT * FROM public.payments WHERE id = $1 AND business_id = $2`, [paymentId, businessId]);
+  return rows[0] ?? null;
+}

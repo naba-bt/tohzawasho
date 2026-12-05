@@ -15,6 +15,7 @@ import { attempt } from "@/lib/client/stale-build";
 import { UNDO_MS } from "@/lib/utils/undo-window";
 import toast from "react-hot-toast";
 import WriteOffDialog from "@/components/requests/WriteOffDialog";
+import { chargesFor } from "@/lib/billing/money";
 import { writeOffUnpaidTab } from "@/lib/actions/session/actions";
 
 interface OrderSummaryProps {
@@ -51,9 +52,8 @@ export default function OrderSummary({
   const gstRate = order.gst_rate ?? 0;
   const serviceChargeRate = order.service_charge_rate ?? 0;
   const subtotal = order.subtotal;
-  const gstAmount = subtotal * (gstRate / 100);
-  const serviceChargeAmount = subtotal * (serviceChargeRate / 100);
-  const total = subtotal + gstAmount + serviceChargeAmount;
+  // Each charge rounded half-up to 2 decimals, then added: the same figure as the stored total and the receipt.
+  const { gst: gstAmount, service_charge: serviceChargeAmount, total } = chargesFor(subtotal, gstRate, serviceChargeRate);
 
   const isOwner = role === "restaurant-owner";
   const allServed = order.items.every((i) => i.status === "served");

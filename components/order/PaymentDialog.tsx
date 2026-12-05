@@ -17,8 +17,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { recordPayment } from "@/lib/actions/payment/actions";
+import { abandonCheckout, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
+import { useAuthProfile } from "@/components/AuthProvider";
 import { attempt } from "@/lib/client/stale-build";
+import { clearStoredCheckout, newRequestId, readStoredCheckout, writeStoredCheckout } from "@/lib/client/checkout-request";
 import {
   BANK_OPTIONS,
   BankName,
@@ -93,6 +95,16 @@ export default function PaymentDialog({
     Record<number, Record<string, number>>
   >({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // The checkout contract (billing 3/5, #157): the server's quote with its fingerprint, and the id of this attempt.
+  // "unresolved" = an earlier attempt of this order has no known outcome (a lost answer, or a reload): the owner must
+  // check or abandon it before another confirm.
+  const { profile } = useAuthProfile();
+  const userId = profile?.id ?? null;
+  const [quote, setQuote] = useState<{ fingerprint: string; total: number } | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [unresolved, setUnresolved] = useState<{ requestId: string; note: string } | null>(null);
+  const [checking, setChecking] = useState(false);
 
   const effectiveParticipantCount =
     paymentMode === "pay_all"
@@ -206,6 +218,103 @@ export default function PaymentDialog({
   useEffect(() => {
     getPaymentQr().then((r) => setPaymentQr(r.data?.payload ?? null));
   }, []);
+
+  const loadQuote = async () => {
+    setQuote(null);
+    setQuoteError(null);
+    const called = await attempt(() => getCheckoutQuote(orderId));
+    if (!called.ok) {
+      setQuoteError("Could not read the bill from the server. Close this window and try again.");
+      return;
+    }
+    const result = called.value;
+    if (result.success && result.quote) setQuote({ fingerprint: result.quote.fingerprint, total: result.quote.total });
+    else setQuoteError(result.error ?? "Could not read the bill.");
+  };
+
+  // Ask the server what became of an earlier attempt of this order (a lost answer, or the page was reloaded).
+  const resolveStored = async (id: string): Promise<"done" | "none" | "unknown"> => {
+    if (!userId) return "unknown";
+    const called = await attempt(() => lookupCheckout(id));
+    if (!called.ok || !called.value.success || !called.value.lookup) return "unknown";
+    const lookup = called.value.lookup;
+    if (lookup.state === "completed") {
+      clearStoredCheckout(userId, orderId);
+      toast.success("That payment was already recorded.");
+      onSuccess(lookup.paymentId ?? "");
+      return "done";
+    }
+    if (lookup.state === "cancelled") {
+      clearStoredCheckout(userId, orderId);
+      setUnresolved(null);
+      return "done";
+    }
+    return "none";
+  };
+
+  useEffect(() => {
+    void loadQuote();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderId]);
+
+  useEffect(() => {
+    if (!userId) return;
+    const stored = readStoredCheckout(userId, orderId);
+    if (!stored) return;
+    let cancelled = false;
+    (async () => {
+      const outcome = await resolveStored(stored.requestId);
+      if (cancelled || outcome === "done") return;
+      setUnresolved({
+        requestId: stored.requestId,
+        note:
+          outcome === "none"
+            ? "An earlier payment attempt for this bill was never confirmed, and the server has no record of it."
+            : "An earlier payment attempt for this bill was never confirmed, and the server could not be reached to check it.",
+      });
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, orderId]);
+
+  const checkAgain = async () => {
+    if (!unresolved) return;
+    setChecking(true);
+    const outcome = await resolveStored(unresolved.requestId);
+    setChecking(false);
+    if (outcome === "none") {
+      // Nothing recorded for that id. Confirming again with it is safe (the same payment can only be taken once), so it
+      // is released for another confirm.
+      setUnresolved(null);
+      toast("The server has no record of that attempt. You can confirm again.");
+    } else if (outcome === "unknown") {
+      toast.error("Could not reach the server. It is still unresolved.");
+    }
+  };
+
+  // Abandon returns NO money. It only makes the server refuse that attempt from now on, so a late original charges nothing.
+  const abandonUnresolved = async () => {
+    if (!unresolved || !userId) return;
+    setChecking(true);
+    const called = await attempt(() => abandonCheckout(unresolved.requestId));
+    setChecking(false);
+    if (!called.ok || !called.value.success || !called.value.result) {
+      toast.error("Could not reach the server. The attempt is still unresolved.");
+      return;
+    }
+    const result = called.value.result;
+    if (result.ok && result.state === "completed") {
+      clearStoredCheckout(userId, orderId);
+      toast.success("That payment had gone through. Opening it.");
+      onSuccess(result.paymentId ?? "");
+      return;
+    }
+    clearStoredCheckout(userId, orderId);
+    setUnresolved(null);
+    toast.success("Abandoned. If money was already collected, record that same money here; do not collect it again.");
+  };
 
   useEffect(() => {
     const target = effectiveParticipantCount;
@@ -422,23 +531,52 @@ export default function PaymentDialog({
         })),
       };
 
-      const called = await attempt(() => recordPayment(dto));
+      // One id per attempt, kept in this browser (no payer details) until the outcome is known.
+      const stored = readStoredCheckout(userId ?? "", orderId);
+      const requestId = stored?.requestId ?? newRequestId();
+      writeStoredCheckout(userId ?? "", { requestId, orderId, quoteFingerprint: quote?.fingerprint ?? "", startedAt: Date.now() });
+
+      const called = await attempt(() => recordPayment({ ...dto, request_id: requestId, quote_fingerprint: quote?.fingerprint }));
       if (!called.ok) {
-        // The dialog stays open with everything typed in. An old build is told by the update banner (nothing was recorded);
-        // otherwise the answer was lost, and confirming again is safe: the same payment is returned, not taken twice.
-        if (!called.stale) toast.error("We could not confirm the payment. Press Confirm Payment again: it will not be taken twice.");
+        if (called.stale) {
+          // An old build: the server never heard of this action, so nothing was recorded and nothing is unresolved.
+          clearStoredCheckout(userId ?? "", orderId);
+          return;
+        }
+        // The answer was lost. The attempt may or may not have been recorded: ask the server before another confirm.
+        setUnresolved({ requestId, note: "We did not get an answer for the payment you just confirmed. It may or may not have been recorded." });
+        toast.error("We could not confirm the payment. Check what happened below before confirming again.");
         return;
       }
       const result = called.value;
       if (result.success) {
+        clearStoredCheckout(userId ?? "", orderId);
         const paymentId = result.payment?.id ?? "";
         toast.success("Payment recorded!");
         onSuccess(paymentId);
       } else {
         toast.error(result.error ?? "Failed to record payment");
+        // A definite refusal (a changed bill, an unserved dish, a waiting large order ...) ends this attempt: abandon its
+        // id now, so a late copy of it can never charge, and the next confirm gets a new one. If Abandon cannot reach the
+        // server the id stays, and the owner is asked to resolve it.
+        if (result.code === "cancelled") {
+          clearStoredCheckout(userId ?? "", orderId);
+        } else {
+          const gone = await attempt(() => abandonCheckout(requestId));
+          if (gone.ok && gone.value.success && gone.value.result?.ok) {
+            clearStoredCheckout(userId ?? "", orderId);
+            if (gone.value.result.state === "completed") onSuccess(gone.value.result.paymentId ?? "");
+          } else {
+            setUnresolved({ requestId, note: "The payment was refused, but the server could not be reached to close that attempt." });
+          }
+        }
+        if (result.code === "changed" || result.code === "different") await loadQuote();
       }
     });
   };
+
+  // The bill on screen must be the bill the server quotes (one shared rounding rule, so they agree to the chhertum).
+  const billMismatch = quote !== null && Math.abs(quote.total - round2(totalAmount)) > 0.005;
 
   return (
     <Dialog open onOpenChange={(open) => !open && !isPending && onClose()}>
@@ -797,6 +935,29 @@ export default function PaymentDialog({
           {errors.total && (
             <p className="text-xs text-red-500">{errors.total}</p>
           )}
+          {quoteError && <p className="text-xs text-red-500">{quoteError}</p>}
+          {billMismatch && (
+            <p className="text-xs text-red-500">
+              The bill changed (it is now Nu. {quote?.total.toFixed(2)}). Close this window and open the bill again.
+            </p>
+          )}
+          {unresolved && (
+            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 space-y-2" role="alert">
+              <p>{unresolved.note}</p>
+              <p className="text-xs">
+                Check what happened first. Abandoning returns no money: if money was already collected, record that same
+                money in the new payment. Do not collect it again.
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={checkAgain} disabled={checking || isPending}>
+                  {checking ? "Checking..." : "Check what happened"}
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={abandonUnresolved} disabled={checking || isPending}>
+                  Abandon that attempt
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="px-6 pb-6 flex gap-3">
@@ -811,7 +972,7 @@ export default function PaymentDialog({
           <Button
             className="flex-1"
             onClick={handleConfirm}
-            disabled={isPending}
+            disabled={isPending || !quote || !userId || !!unresolved || checking || billMismatch}
           >
             {isPending ? "Processing..." : "Confirm Payment"}
           </Button>

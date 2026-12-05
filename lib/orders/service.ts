@@ -326,7 +326,29 @@ export async function reconcileOrderForChange(
   if (!(await lockOrder(client as PoolClient, businessId, orderId))) {
     return { ok: false, code: "not_found", error: "Order not found" };
   }
-  return syncFromLegacyWriter(client as PoolClient, orderId);
+  const refused = await syncFromLegacyWriter(client as PoolClient, orderId);
+  if (refused) return refused;
+  // The previous app version (a deploy overlap, a rollback) writes totals the old way, without rounding each charge.
+  // A pending order is brought to the current rule here, under the lock, before anything compares or charges its total.
+  // Paid and written-off orders are never rewritten (billing 3/5, #157).
+  await client.query(
+    `UPDATE public.orders o
+        SET total = o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2)
+      WHERE o.id = $1 AND o.business_id = $2 AND o.payment_status = 'pending'
+        AND o.total IS DISTINCT FROM (o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2))`,
+    [orderId, businessId],
+  );
+  return null;
+}
+
+// Lock the order row only (no legacy sync, no recalculation): for a caller that must read something else first, such as
+// a checkout request's recorded outcome, before the order is prepared for changes.
+export async function lockOrderRow(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string,
+): Promise<{ payment_status: string } | null> {
+  return lockOrder(client as PoolClient, businessId, orderId);
 }
 
 // The previous app version (a deploy window, a rollback) writes only the JSON. The new app writes the
@@ -367,9 +389,11 @@ async function refreshOrder(
     `UPDATE public.orders o
         SET items = coalesce(l.items, '[]'::jsonb),
             subtotal = coalesce(l.subtotal, 0),
+            -- GST and service charge each rounded half-up to 2 decimals on the subtotal, then added (billing 3/5,
+            -- #157). Must stay the same sum as lib/billing/money.ts.
             total = coalesce(l.subtotal, 0)
-                    + coalesce(l.subtotal, 0) * o.gst_rate / 100
-                    + coalesce(l.subtotal, 0) * o.service_charge_rate / 100,
+                    + round(coalesce(l.subtotal, 0) * o.gst_rate / 100, 2)
+                    + round(coalesce(l.subtotal, 0) * o.service_charge_rate / 100, 2),
             updated_at = now()
        FROM (
          SELECT jsonb_agg(
