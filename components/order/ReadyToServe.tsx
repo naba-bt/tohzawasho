@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Circle, Clock, Loader2 } from "lucide-react";
+import { ChevronRight, Loader2 } from "lucide-react";
 import SectionHeading, { SectionEmpty } from "./SectionHeading";
 import { Button } from "@/components/ui/shadcn-button";
 import { TableWithOrder } from "@/lib/types/order";
@@ -191,7 +191,7 @@ export default function ReadyToServe({
                 // The wait in the label (and in the row's colour and time below) is read from the clock, which the server
                 // and the browser read a moment apart: the minute can differ by one.
                 suppressHydrationWarning
-                className="flex min-w-0 flex-1 flex-col gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-5"
+                className="relative flex min-w-0 flex-1 flex-col gap-2 rounded-md py-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-row sm:items-center sm:gap-5"
               >
                 {/* The table and how long it has waited, together: that is what the waiter needs to place the row. On a phone
                     they share one line, so the dishes below get the row's whole width. */}
@@ -220,22 +220,19 @@ export default function ReadyToServe({
                     )}
                   </span>
                   {(notStarted > 0 || preparing > 0) && (
-                    <span className="flex flex-wrap gap-1 text-xs font-medium">
-                      {notStarted > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-status-idle-soft px-2 py-0.5 text-status-idle-ink">
-                          <Circle className="h-3 w-3" aria-hidden />
-                          {notStarted} not started
-                        </span>
-                      )}
-                      {preparing > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-copper-100 px-2 py-0.5 text-copper-900">
-                          <Clock className="h-3 w-3" aria-hidden />
-                          {preparing} preparing
-                        </span>
-                      )}
+                    // Quiet text, not pills: the Serve button already says how many are ready.
+                    <span className="text-xs text-muted-foreground">
+                      {[
+                        notStarted > 0 ? `${notStarted} ${notStarted === 1 ? "item" : "items"} not yet started` : null,
+                        preparing > 0 ? `${preparing} ${preparing === 1 ? "item" : "items"} still preparing` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </span>
                   )}
                 </span>
+                {/* The row opens the table: the arrow says so. */}
+                <ChevronRight className="absolute right-0 top-1 size-5 shrink-0 text-muted-foreground sm:static sm:top-auto" aria-hidden />
               </button>
               <Button
                 className="w-[9.5rem] shrink-0 whitespace-nowrap"
