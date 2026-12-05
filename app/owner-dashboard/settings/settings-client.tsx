@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { Percent } from "lucide-react";
+import { SettingsSkeleton, settingsShell } from "./settings-skeleton";
 import { Button } from "@/components/ui/shadcn-button";
 import { Input } from "@/components/ui/input";
 import {
@@ -19,6 +20,7 @@ import WaiterCallCard from "./waiter-call-card";
 import { SaveState, SectionError, SettingsGroup, SettingsSection } from "./settings-ui";
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
+import { PageHeader } from "@/components/owner-nav/page-header";
 
 const schema = z.object({
   gst_rate: z
@@ -154,25 +156,11 @@ export default function SettingsClient({
     });
   };
 
-  // Wide enough that a laptop or a monitor is filled: the page grows to 1440px (it was 896px), and the title column
-  // beside the controls grows with the screen (see SettingsSection).
-  const shell = "mx-auto w-full max-w-[90rem] px-5 py-6 sm:px-8 md:py-10 lg:px-12";
+  // The same edges as the other owner pages (see settingsShell); the title column beside the controls grows with the
+  // screen (see SettingsSection).
+  const shell = settingsShell;
 
-  if (isLoading) {
-    return (
-      <div className={shell} aria-busy="true" aria-label="Loading settings">
-        <div className="h-9 w-40 animate-pulse rounded-lg bg-muted" />
-        <div className="mt-2 h-4 w-72 max-w-full animate-pulse rounded bg-muted" />
-        <div className="mt-10 grid gap-6 md:grid-cols-[14rem_minmax(0,1fr)] md:gap-10 lg:grid-cols-[16rem_minmax(0,1fr)] xl:grid-cols-[18rem_minmax(0,1fr)] xl:gap-14 2xl:grid-cols-[20rem_minmax(0,1fr)]">
-          <div className="space-y-3">
-            <div className="h-9 w-44 animate-pulse rounded-lg bg-muted" />
-            <div className="h-16 animate-pulse rounded-lg bg-muted" />
-          </div>
-          <div className="h-64 animate-pulse rounded-2xl bg-muted" />
-        </div>
-      </div>
-    );
-  }
+  if (isLoading) return <SettingsSkeleton />;
 
   if (error) {
     return (
@@ -184,14 +172,10 @@ export default function SettingsClient({
 
   return (
     <div className={shell}>
-      <header className="animate-in fade-in-0 slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
-        <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground sm:text-base">
-          How your restaurant charges, serves and takes orders.
-        </p>
-      </header>
+      {/* The shared header: the title rises in letter by letter, and the alerts bell sits on its right. */}
+      <PageHeader title="Settings" description="How your restaurant charges, serves and takes orders." />
 
-      <div className="mt-8 space-y-10">
+      <div className="mt-6 space-y-10">
         <SettingsGroup label="Billing" index={1}>
           <SettingsSection
             icon={Percent}

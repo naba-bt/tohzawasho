@@ -1,14 +1,12 @@
 ﻿"use client";
 
-import { ChevronsUpDown, LogOut, Settings, User } from "lucide-react";
+import { ChevronsUpDown, LogOut } from "lucide-react";
 import toast from "react-hot-toast";
-import { useRouter } from "next/navigation";
 
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -43,11 +41,7 @@ export function NavUser({
 }) {
   const { isMobile } = useSidebar();
   const { signOut } = useAuth();
-  const router = useRouter();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-
-  const handleProfileClick = () => router.push("/owner-dashboard/profile");
-  const handleSettingsClick = () => router.push("/owner-dashboard/settings");
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
@@ -145,23 +139,6 @@ export function NavUser({
                   </div>
                 </div>
               </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuItem
-                  onClick={handleProfileClick}
-                  className="cursor-pointer"
-                >
-                  <User />
-                  Profile
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={handleSettingsClick}
-                  className="cursor-pointer"
-                >
-                  <Settings />
-                  Settings
-                </DropdownMenuItem>
-              </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 onSelect={(e) => e.preventDefault()}

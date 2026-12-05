@@ -42,6 +42,48 @@ export function applyOrderChange(tables: TableWithOrder[], order: Order): TableW
   });
 }
 
+// A refresh can be served from a cache a few seconds old (a guest's later round does not clear it), older than what a
+// live update has already shown. Bill by bill the newer copy wins (by `updated_at`), and a bill this device heard about
+// live in the last half minute is kept when the refresh does not have it yet. "Heard" is this device's own clock at the
+// moment the live update arrived (`heardAt`), never the server's `updated_at`, so a device clock that is off cannot keep
+// a bill longer, and a bill nobody updated live (one whose removal was missed) goes at once.
+// Each bill then goes to the table its own `table_id` names, not the table the refresh listed it under: a bill moved
+// live to another table, which a stale refresh still lists at the old one, stays at the new one. The next refresh
+// settles anything else.
+export const REFRESH_KEEP_MS = 30_000;
+export function mergeRefresh(
+  current: TableWithOrder[],
+  fetched: TableWithOrder[],
+  heardAt: Map<string, number>,
+  now: number,
+): TableWithOrder[] {
+  const known = new Map(current.flatMap((t) => billsOf(t).map((b) => [b.id, b] as const)));
+  const fetchedIds = new Set(fetched.flatMap((t) => billsOf(t).map((b) => b.id)));
+  const tableIds = new Set(fetched.map((t) => t.id));
+  const placed = new Map<string, Order[]>();
+  // `listedAt`: the table the bill came under, used only when its own table is not in the refresh.
+  const place = (listedAt: string, b: Order) => {
+    const at = tableIds.has(b.table_id) ? b.table_id : listedAt;
+    placed.set(at, [...(placed.get(at) ?? []), b]);
+  };
+  for (const t of fetched) {
+    for (const b of billsOf(t)) {
+      const mine = known.get(b.id);
+      place(t.id, mine && Date.parse(mine.updated_at) > Date.parse(b.updated_at) ? { ...mine, since: mine.since ?? b.since } : b);
+    }
+  }
+  for (const t of current) {
+    for (const b of billsOf(t)) {
+      if (!fetchedIds.has(b.id) && now - (heardAt.get(b.id) ?? -Infinity) < REFRESH_KEEP_MS) place(t.id, b);
+    }
+  }
+  return fetched.map((t) => {
+    const bills = placed.get(t.id) ?? [];
+    const listed = billsOf(t);
+    return bills.length === listed.length && bills.every((b, i) => b === listed[i]) ? t : withBills(t, bills);
+  });
+}
+
 /** The bill with this id, and the table it is at now. */
 export function findBill(tables: TableWithOrder[], orderId: string): { table: TableWithOrder; bill: Order } | null {
   for (const table of tables) {

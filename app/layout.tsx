@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { Poppins } from "next/font/google";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { Toaster } from "react-hot-toast";
 import { AuthProvider } from "@/components/AuthProvider";
+import { QuietScrollbars } from "@/components/ui/quiet-scrollbars";
 
 const appUrl =
   process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
@@ -36,10 +37,17 @@ export const metadata: Metadata = {
   },
 };
 
-const poppins = Poppins({
-  weight: ["400", "500", "600", "700"],
+// The app's two typefaces. Inter sets the text (made for small screen type, compact, and its digits line up in columns
+// when `tabular-nums` is on: prices, table numbers, waits). Plus Jakarta Sans sets the headings (h1 and h2, see
+// globals.css); the customer menu uses the same face for everything (app/t/layout.tsx). Both are variable fonts.
+const uiText = Inter({
   subsets: ["latin"],
-  variable: "--font-poppins",
+  variable: "--font-ui",
+});
+
+const heading = Plus_Jakarta_Sans({
+  subsets: ["latin"],
+  variable: "--font-heading",
 });
 
 export default function RootLayout({
@@ -49,9 +57,10 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className={`${poppins.variable} bg-screen font-sans antialiased`}>
+      <body className={`${uiText.variable} ${heading.variable} bg-screen font-sans antialiased`}>
         <AuthProvider>
           {children} <Toaster position="top-right" containerClassName="print:hidden" />
+          <QuietScrollbars />
         </AuthProvider>
       </body>
     </html>
