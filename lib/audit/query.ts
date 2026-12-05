@@ -69,10 +69,17 @@ export interface ActivityRow {
 }
 
 export type ActivityResult =
-  | { ok: true; rows: ActivityRow[]; nextCursor: string | null }
+  | { ok: true; rows: ActivityRow[]; nextCursor: string | null; windowDays: number | null }
   | { ok: false; error: "forbidden" | "bad_cursor" };
 
 export const DEFAULT_PAGE_SIZE = 50;
+
+/**
+ * A platform viewer who gives no start date reads the last 90 days. The feed is ordered by time across every restaurant, so
+ * with no lower bound each page would sort the whole table; a restaurant's own reads are bounded by its index. Older rows
+ * are one "From" date away (and `windowDays` tells the screen to say so).
+ */
+export const PLATFORM_DEFAULT_WINDOW_DAYS = 90;
 export const MAX_PAGE_SIZE = 100;
 
 /** `maxPageSize` is raised only by the CSV export, which pages in bigger steps. */
@@ -132,7 +139,7 @@ export async function listAuditEvents(
     kinds.push(`(f.category = '${category}' AND f.action = ANY(${bind(actions)}::text[]))`);
     visible.push(category);
   }
-  if (kinds.length === 0) return { ok: true, rows: [], nextCursor: null };
+  if (kinds.length === 0) return { ok: true, rows: [], nextCursor: null, windowDays: null };
 
   const where: string[] = [`(${kinds.join(" OR ")})`];
 
@@ -158,7 +165,9 @@ export async function listAuditEvents(
   if (filters.outcome && ["success", "denied", "failed"].includes(filters.outcome)) where.push(`f.outcome = ${bind(filters.outcome)}`);
   const from = validDay(filters.from);
   // A day is a calendar day in the app's time zone, the one the screens show times in.
+  const windowDays = platform && !from ? PLATFORM_DEFAULT_WINDOW_DAYS : null;
   if (from) where.push(`f.at >= ${bind(parseZonedDate(from).toISOString())}::timestamptz`);
+  else if (windowDays) where.push(`f.at >= now() - make_interval(days => ${bind(windowDays)}::int)`);
   const to = validDay(filters.to);
   if (to) where.push(`f.at < ${bind(addZonedDays(parseZonedDate(to), 1).toISOString())}::timestamptz`);
 
@@ -226,5 +235,5 @@ export async function listAuditEvents(
   });
   const last = page[page.length - 1];
   const nextCursor = rows.length > pageSize && last ? encodeCursor({ t: last.at_exact, f: last.feed_id }) : null;
-  return { ok: true, rows: out, nextCursor };
+  return { ok: true, rows: out, nextCursor, windowDays };
 }

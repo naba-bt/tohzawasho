@@ -7,7 +7,7 @@
 // What they must never carry: the password or anything typed into the sign-in box. A failed sign-in names the account only
 // when the identifier matches one; otherwise the identifier is reduced to 8 hex characters of its SHA-256 and the row is
 // flagged `unknown`, because people paste passwords into the username box (plan 6, rule 2).
-import { createHash } from "node:crypto";
+import { keyedHash } from "@/lib/audit/hash";
 import { headers } from "next/headers";
 import { query } from "@/lib/db";
 import type { AuditContext } from "@/lib/audit/envelope";
@@ -25,9 +25,12 @@ export interface Subject {
   businessId: string | null;
 }
 
-/** The first 8 hex characters of the SHA-256 of what was typed (trimmed, lower-cased). Never reversible to the text. */
-export const identifierHash = (identifier: string): string =>
-  createHash("sha256").update(identifier.trim().toLowerCase()).digest("hex").slice(0, 8);
+/**
+ * The first 8 hex characters of a KEYED hash (lib/audit/hash.ts) of what was typed (trimmed, lower-cased). People paste
+ * passwords into the username box, so this must not be checkable against a wordlist: without the server's key it groups
+ * repeats and says nothing else.
+ */
+export const identifierHash = (identifier: string): string => keyedHash("identifier", identifier.trim().toLowerCase()).slice(0, 8);
 
 const ipOf = (h: Headers): string | null => {
   const ip = clientIp(h);
@@ -93,8 +96,11 @@ export async function recordReauth(h: Headers, userId: string, input: { method: 
 export async function recordPasswordResetRequest(h: Headers, email: string): Promise<void> {
   const rows = await query<{ id: string }>(`SELECT id FROM public.users WHERE lower(email) = $1`, [email.trim().toLowerCase()]).catch(() => []);
   const subject = rows[0] ? await subjectOf(rows[0].id).catch(() => null) : null;
-  recordAuditAfter(securityContext(h, subject), {
+  const ctx = securityContext(h, subject);
+  recordAuditAfter(ctx, {
     action: "auth.password.reset-request",
+    // Anyone can ask for a code for any address: one row per address, name and minute, whether or not it is an account.
+    eventId: derivedEventId("auth.password.reset-request", [ctx.ip ?? "", identifierHash(email), minuteBucket()]),
     target: subject ? { type: "user", id: subject.id, label: subject.label } : { type: "user", label: identifierHash(email) },
     detail: subject ? {} : { unknown: true },
   });
@@ -116,9 +122,13 @@ export function recordLoginFailure(
   input: { identifier: string; subject: Subject | null; reason: string; method: SignInMethod },
 ): void {
   const { subject } = input;
-  recordAuditAfter(securityContext(h, subject), {
+  const ctx = securityContext(h, subject);
+  recordAuditAfter(ctx, {
     action: "auth.login.failure",
     outcome: "failed",
+    // A name that matches no account costs nothing to invent, so it must not cost a row each time: one per address, name
+    // and minute. (An account's own failures stay one row each: they are bounded by its lockout.)
+    ...(subject ? {} : { eventId: derivedEventId("auth.login.failure", [ctx.ip ?? "", identifierHash(input.identifier), minuteBucket()]) }),
     target: subject ? { type: "user", id: subject.id, label: subject.label } : { type: "user", label: identifierHash(input.identifier) },
     detail: { method: input.method, reason: input.reason, ...(subject ? {} : { unknown: true }) },
   });

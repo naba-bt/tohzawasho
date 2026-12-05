@@ -33,7 +33,6 @@ const WAITER = "11111111-0000-0000-0000-0000000000a4";
 const BIZ = "22222222-0000-0000-0000-00000000000a";
 const BIZ_B = "22222222-0000-0000-0000-00000000000b";
 const PASSWORD = "Password123!";
-const sha8 = (text: string) => createHash("sha256").update(text.trim().toLowerCase()).digest("hex").slice(0, 8);
 
 suite("security events (real database)", () => {
   let dbName = "";
@@ -49,6 +48,9 @@ suite("security events (real database)", () => {
   let roles: typeof import("@/lib/auth/roles");
   let security: typeof import("@/lib/audit/security");
   let reauth: typeof import("@/lib/auth/reauth");
+  // The server's own (keyed) prefix: tests compare against the function, and a separate test shows it is not a plain hash.
+  const sha8 = (text: string) => security.identifierHash(text);
+  const plainSha8 = (text: string) => createHash("sha256").update(text.trim().toLowerCase()).digest("hex").slice(0, 8);
 
   beforeAll(async () => {
     dbName = `tzs_test_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -183,16 +185,47 @@ suite("security events (real database)", () => {
       expect(row.detail.unknown).toBe(true);
     });
 
-    it("a role that has moved to Google, with the right password, is refused as before and recorded as such", async () => {
+    it("a role that has moved to Google, with the right password, is answered like a wrong password, and recorded as what it was", async () => {
       process.env.PASSWORD_LOGIN_ROLES = "super-admin";
       const response = await postLogin("owner@example.test");
-      expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject({ passwordOff: true });
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ success: false, error: "Invalid username / email or password" });
       const [row] = await eventsAfter("auth.login.failure", 1);
       expect(row).toMatchObject({ actor_id: OWNER, business_id: BIZ });
       expect(row.detail).toEqual({ method: "password", reason: "password_off" });
-      // not a guess: no attempt is counted
-      expect(Number((await db.query(`SELECT count(*) FROM public.auth_attempts`)).rows[0].count)).toBe(0);
+      // counted as a failed guess, like any other
+      expect(Number((await db.query(`SELECT count(*) FROM public.auth_attempts`)).rows[0].count)).toBe(2);
+    });
+
+    it("the hash prefix is keyed: it is not the plain SHA-256 of the text, and a different key gives a different prefix", () => {
+      expect(security.identifierHash("nobody@example.test")).not.toBe(plainSha8("nobody@example.test"));
+      expect(security.identifierHash(" Nobody@Example.test ")).toBe(security.identifierHash("nobody@example.test")); // same grouping rule as before
+      const was = process.env.AUDIT_HASH_KEY;
+      const before = security.identifierHash("nobody@example.test");
+      try {
+        process.env.AUDIT_HASH_KEY = "a-completely-different-server-key";
+        expect(security.identifierHash("nobody@example.test")).not.toBe(before);
+      } finally {
+        if (was === undefined) delete process.env.AUDIT_HASH_KEY;
+        else process.env.AUDIT_HASH_KEY = was;
+      }
+    });
+
+    it("one made-up name from one address is one row a minute, however often it is tried; another name or address is another row", async () => {
+      for (let i = 0; i < 4; i++) await postLogin("made.up@example.test", "x-pw-1234", "203.0.113.50");
+      await postLogin("made.up@example.test", "x-pw-1234", "203.0.113.51");
+      await postLogin("other.name@example.test", "x-pw-1234", "203.0.113.50");
+      await settle();
+      const rows = await events("auth.login.failure");
+      expect(rows.filter((r) => r.target_label === sha8("made.up@example.test") && r.ip === "203.0.113.50")).toHaveLength(1);
+      expect(rows).toHaveLength(3);
+    });
+
+    it("asking for a code for the same address again and again is one row a minute", async () => {
+      for (let i = 0; i < 2; i++) await forgot.POST(post("/api/auth/forgot-password", { email: "nobody@example.test" }, "203.0.113.60")); // the route allows three a quarter-hour per address
+      await forgot.POST(post("/api/auth/forgot-password", { email: "owner@example.test" }, "203.0.113.60"));
+      await settle();
+      expect(await events("auth.password.reset-request")).toHaveLength(2);
     });
 
     it("an account that is not approved yet is refused as before and recorded", async () => {

@@ -40,6 +40,7 @@ import {
 import { mergeReceiptLines } from "@/lib/utils/group-lines";
 import type { TransactionsType } from "@/lib/utils/transactions-query";
 import { revalidatePath, revalidateTag } from "next/cache";
+import { userError } from "@/lib/audit/user-error";
 
 
 function round2(value: number) {
@@ -175,7 +176,7 @@ export async function recordPayment(dto: RecordPaymentDTO): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to record payment",
+        await userError(error, "Failed to record payment"),
     };
   }
 }
@@ -296,7 +297,7 @@ export async function updatePayment(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to update payment",
+        await userError(error, "Failed to update payment"),
     };
   }
 }
@@ -397,9 +398,7 @@ export async function updatePaymentParticipant(
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to update payment participant",
+        await userError(error, "Failed to update payment participant"),
     };
   }
 }
@@ -476,9 +475,7 @@ export async function getPaymentHistory(
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to fetch payment history",
+        await userError(error, "Failed to fetch payment history"),
     };
   }
 }
@@ -666,7 +663,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     console.error("Error fetching receipt data:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch receipt",
+      error: await userError(error, "Failed to fetch receipt"),
     };
   }
 }

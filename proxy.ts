@@ -9,7 +9,7 @@ import {
 } from "@/lib/auth/routing";
 import { isDelegationEnabled } from "@/lib/auth/permissions";
 import { GRANTABLE_PAGE_PATHS } from "@/lib/owner/pages";
-import { REQUEST_ID_HEADER, requestIdFrom } from "@/lib/audit/request-id";
+import { REQUEST_ID_HEADER, newRequestId } from "@/lib/audit/request-id";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
@@ -56,9 +56,9 @@ export async function proxy(request: NextRequest) {
 
   // One id per request, so the audit rows and log lines of a request can be tied together (docs/plans/audit-logging.md,
   // section 7). It is forwarded to the page, action or route on the request, and sent back on the response. An id that
-  // arrives from outside is reused only when it has a safe shape. The response header is set on the response object, not
+  // arrives from outside is ignored and replaced: the id is always made here. The response header is set on the response object, not
   // through NextResponse.next({ headers }), which the Next.js docs advise against.
-  const requestId = requestIdFrom(request.headers.get(REQUEST_ID_HEADER));
+  const requestId = newRequestId();
   const forwardedHeaders = new Headers(request.headers);
   forwardedHeaders.set(REQUEST_ID_HEADER, requestId);
   const response = NextResponse.next({ request: { headers: forwardedHeaders } });

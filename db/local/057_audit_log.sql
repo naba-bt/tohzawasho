@@ -39,10 +39,10 @@ CREATE TABLE IF NOT EXISTS public.audit_log (
 
 CREATE INDEX IF NOT EXISTS audit_log_business_idx ON public.audit_log (business_id, at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS audit_log_actor_idx    ON public.audit_log (actor_id, at DESC);
-CREATE INDEX IF NOT EXISTS audit_log_target_idx   ON public.audit_log (target_type, target_id, at DESC);
 CREATE INDEX IF NOT EXISTS audit_log_platform_idx ON public.audit_log (at DESC, id DESC) WHERE business_id IS NULL;
 CREATE INDEX IF NOT EXISTS audit_log_security_idx ON public.audit_log (category, at DESC) WHERE category = 'security';
-CREATE INDEX IF NOT EXISTS audit_log_at_idx       ON public.audit_log (at);                -- retention pruning
+-- Retention pruning walks one category in time order and stops at its cutoff, so it never reads rows that are still live.
+CREATE INDEX IF NOT EXISTS audit_log_category_at_idx ON public.audit_log (category, at);
 
 -- Append-only. A bug or a careless statement cannot rewrite or remove history; only prune_audit_log (below) may delete,
 -- and only by setting a transaction-local flag. This does not stop someone with full database access, who can set the
@@ -74,25 +74,41 @@ RETURNS integer LANGUAGE plpgsql AS $$
 DECLARE
   previous text := current_setting('app.audit_prune', true);
   deleted integer;
+  more_deleted integer;
 BEGIN
   IF p_audit_months IS NULL OR p_audit_months < 1 OR p_security_days IS NULL OR p_security_days < 1
      OR p_limit IS NULL OR p_limit < 1 THEN
     RAISE EXCEPTION 'prune_audit_log: retention and limit must be positive';
   END IF;
   PERFORM set_config('app.audit_prune', 'on', true);
+  -- One bounded delete per category, each an index range scan on (category, at) that ends at its own cutoff.
   WITH doomed AS (
     SELECT id FROM public.audit_log
-     WHERE (category = 'audit' AND at < now() - make_interval(months => p_audit_months))
-        OR (category = 'security' AND at < now() - make_interval(days => p_security_days))
+     WHERE category = 'audit' AND at < now() - make_interval(months => p_audit_months)
      ORDER BY at
      LIMIT p_limit
   )
   DELETE FROM public.audit_log a USING doomed d WHERE a.id = d.id;
   GET DIAGNOSTICS deleted = ROW_COUNT;
+  IF deleted < p_limit THEN
+    WITH doomed AS (
+      SELECT id FROM public.audit_log
+       WHERE category = 'security' AND at < now() - make_interval(days => p_security_days)
+       ORDER BY at
+       LIMIT p_limit - deleted
+    )
+    DELETE FROM public.audit_log a USING doomed d WHERE a.id = d.id;
+    GET DIAGNOSTICS more_deleted = ROW_COUNT;
+    deleted := deleted + more_deleted;
+  END IF;
   PERFORM set_config('app.audit_prune', COALESCE(previous, ''), true);
   RETURN deleted;
 END;
 $$;
+
+-- Not callable by an arbitrary database role. (The application's own role owns it and can; the append-only guard stops
+-- mistakes and other roles, not the application's role: see docs/audit-log-runbook.md.)
+REVOKE ALL ON FUNCTION public.prune_audit_log(integer, integer, integer) FROM PUBLIC;
 
 -- One feed over all three sources. Canonical action names come from an explicit mapping, never from prefixing the stored
 -- string (plan 4.1); a stored action this mapping does not know becomes 'legacy.unmapped', which no viewer is allowed to

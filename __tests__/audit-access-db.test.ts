@@ -184,6 +184,22 @@ suite("reading the audit log (real database)", () => {
       expect((await actionsOf(platformAdmin(["platform:audit.view"]))).sort()).toEqual(["restaurant.features.update", "signup.approve"]);
     });
 
+    it("reads only the last 90 days when no start date is given, and says so; a start date reaches further back; a restaurant is not windowed", async () => {
+      await put({ action: "menu.item.update", at: "2020-01-02T00:00:00Z", label: "long ago" });
+      await put({ action: "menu.item.create", label: "today" });
+      const labels = (r: Awaited<ReturnType<typeof query.listAuditEvents>>) => (r.ok ? r.rows.map((x) => x.actorLabel) : []);
+      const plain = await query.listAuditEvents(superAdmin, {});
+      expect(labels(plain)).toContain("today");
+      expect(labels(plain)).not.toContain("long ago");
+      expect(plain.ok && plain.windowDays).toBe(90);
+      const wide = await query.listAuditEvents(superAdmin, { from: "2019-12-01" });
+      expect(labels(wide)).toContain("long ago");
+      expect(wide.ok && wide.windowDays).toBeNull();
+      const own = await query.listAuditEvents(owner(BIZ_A), {});
+      expect(labels(own)).toContain("long ago");
+      expect(own.ok && own.windowDays).toBeNull();
+    });
+
     it("gives the super admin everything, with the restaurant's name", async () => {
       const r = await query.listAuditEvents(superAdmin, { category: "audit" });
       expect(r.ok && r.rows).toHaveLength(4);

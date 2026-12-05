@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AuditError, buildEnvelope, envelopeFromUnknown, systemAuditContext, type AuditContext } from "@/lib/audit/envelope";
 import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { derivedEventId, minuteBucket } from "@/lib/audit/record";
-import { requestIdFrom } from "@/lib/audit/request-id";
+import { newRequestId } from "@/lib/audit/request-id";
 
 // What an audit event may carry on its way to the table or to stdout (docs/plans/audit-logging.md, test 2).
 const BIZ = "22222222-0000-0000-0000-00000000000a";
@@ -68,6 +68,13 @@ describe("buildEnvelope", () => {
 
   it("drops an ip that is not shaped like one", () => {
     expect(buildEnvelope({ ...ctx, ip: "1.2.3.4; DROP TABLE" }, { action: "auth.login.failure" }, NOW).ip).toBeNull();
+    // letters, digits, dots and colons are not enough: it has to BE an address (a spoofed forwarded-for header is only text)
+    for (const fake of ["abc.def", "999.1.1.1", "1.2.3", "not-an-ip", "::::", "1.2.3.4.5", "a".repeat(40)]) {
+      expect(buildEnvelope({ ...ctx, ip: fake }, { action: "auth.login.failure" }, NOW).ip, fake).toBeNull();
+    }
+    for (const real of ["203.0.113.9", "2001:db8::1", "::1"]) {
+      expect(buildEnvelope({ ...ctx, ip: real }, { action: "auth.login.failure" }, NOW).ip, real).toBe(real);
+    }
   });
 
   it("uses the event's restaurant over the actor's, and refuses a malformed id", () => {
@@ -129,6 +136,21 @@ describe("diffChanges", () => {
 });
 
 describe("derivedEventId", () => {
+  it("is keyed: the same inputs give a different id under another server key, so an address and a time cannot be tested against it", () => {
+    const was = process.env.AUDIT_HASH_KEY;
+    try {
+      process.env.AUDIT_HASH_KEY = "key-one-for-this-test-only";
+      const one = derivedEventId("auth.login.blocked", ["login_account", "owner@example.test", 1_700_000_000_000]);
+      process.env.AUDIT_HASH_KEY = "key-two-for-this-test-only";
+      const two = derivedEventId("auth.login.blocked", ["login_account", "owner@example.test", 1_700_000_000_000]);
+      expect(one).not.toBe(two);
+      expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      if (was === undefined) delete process.env.AUDIT_HASH_KEY;
+      else process.env.AUDIT_HASH_KEY = was;
+    }
+  });
+
   it("is stable, a valid UUID, and different for different inputs", () => {
     const a = derivedEventId("access.denied", ["u1", "perm", 5]);
     expect(a).toBe(derivedEventId("access.denied", ["u1", "perm", 5]));
@@ -142,13 +164,19 @@ describe("derivedEventId", () => {
   });
 });
 
-describe("requestIdFrom", () => {
-  it("reuses a safe incoming id and replaces an unsafe or missing one", () => {
-    expect(requestIdFrom("abc-12345678")).toBe("abc-12345678");
-    for (const bad of [null, undefined, "", "short", "has space in it!", "x".repeat(65), "a\nb-1234567"]) {
-      const id = requestIdFrom(bad);
-      expect(id).not.toBe(bad);
-      expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    }
+describe("newRequestId", () => {
+  it("is always made on the server: a UUID, different every time, and never taken from the request", () => {
+    const a = newRequestId();
+    const b = newRequestId();
+    expect(a).toMatch(/^[0-9a-f-]{36}$/);
+    expect(a).not.toBe(b);
+  });
+});
+
+describe("proxy.ts and the request id", () => {
+  it("does not read an id from the incoming request", async () => {
+    const source = (await import("node:fs")).readFileSync("proxy.ts", "utf8");
+    expect(source).toContain("newRequestId()");
+    expect(source).not.toMatch(/requestIdFrom|get\(REQUEST_ID_HEADER\)/);
   });
 });

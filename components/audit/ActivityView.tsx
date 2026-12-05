@@ -173,6 +173,9 @@ export function ActivityView({ activity, mode, basePath }: { activity: ActivityP
         </ul>
       )}
 
+      {activity.windowDays ? (
+        <p className="text-xs text-muted-foreground">Showing the last {activity.windowDays} days. Choose a From date to see older entries.</p>
+      ) : null}
       <nav className="flex justify-between text-sm" aria-label="Pages">
         {query.cursor ? (
           <Link href={href(activityQueryString({ ...query, cursor: "" }))} className="underline">

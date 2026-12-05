@@ -25,6 +25,7 @@ import { isKnownRestaurant } from "@/lib/menu/availability";
 import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
 import { isUuid } from "@/lib/utils/uuid";
 import { sanitizeQrCardStyle, type QrCardStyle } from "@/lib/qr-card/style";
+import { userError } from "@/lib/audit/user-error";
 
 // The customer menu page for a table is cached. Switching a table off/on, renumbering
 // or deleting it must show up on the QR link straight away, including a cached 404
@@ -91,7 +92,7 @@ export async function getTables(): Promise<TableResponse> {
     console.error("Error fetching tables:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch tables",
+      error: await userError(error, "Failed to fetch tables"),
     };
   }
 }
@@ -144,7 +145,7 @@ export async function createTable(
     console.error("Error creating table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to create table",
+      error: await userError(error, "Failed to create table"),
     };
   }
 }
@@ -210,7 +211,7 @@ export async function updateTable(
     console.error("Error updating table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to update table",
+      error: await userError(error, "Failed to update table"),
     };
   }
 }
@@ -270,7 +271,7 @@ export async function deleteTable(tableId: string): Promise<{
     console.error("Error archiving table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to delete table",
+      error: await userError(error, "Failed to delete table"),
     };
   }
 }
@@ -319,7 +320,7 @@ export async function replaceTableQR(tableId: string): Promise<{
     console.error("Error replacing table QR:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to replace QR",
+      error: await userError(error, "Failed to replace QR"),
     };
   }
 }
@@ -370,7 +371,7 @@ export async function generateTableQRCode(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to generate QR code",
+        await userError(error, "Failed to generate QR code"),
     };
   }
 }
@@ -451,7 +452,7 @@ export async function generateTableQRCodeWithTemplate(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to generate QR code",
+        await userError(error, "Failed to generate QR code"),
     };
   }
 }
@@ -804,7 +805,7 @@ export async function getPublicMenuData(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to fetch menu data",
+        await userError(error, "Failed to fetch menu data"),
     };
   }
 }
@@ -825,7 +826,7 @@ export async function getPublicRestaurantMenu(
     if (!(await isKnownRestaurant(businessId))) return { success: false, error: RESTAURANT_NOT_FOUND };
     return { success: true, data: await getCachedData() };
   } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : "Failed to fetch menu data" };
+    return { success: false, error: await userError(error, "Failed to fetch menu data") };
   }
 }
 

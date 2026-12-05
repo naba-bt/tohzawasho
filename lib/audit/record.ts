@@ -11,7 +11,7 @@
 //                                        envelope to stdout so it can be replayed (replayAuditEnvelope).
 //
 // Both build the same sanitized envelope first (lib/audit/envelope.ts); nothing else reaches the table or stdout.
-import { createHash } from "node:crypto";
+import { keyedHash } from "@/lib/audit/hash";
 import { after } from "next/server";
 import { pool } from "@/lib/db";
 import {
@@ -100,12 +100,14 @@ export function recordAuditAfter(ctx: AuditContext, event: AuditEventInput, sche
 }
 
 /**
- * A repeatable event id for an event that must appear once per key (plan section 7): the first 128 bits of SHA-256 over
- * `action|part1|part2|...`, formatted as a UUID (version and variant bits set so it is a valid one). The same inputs give
- * the same id, so inserting with ON CONFLICT (event_id) DO NOTHING keeps one row. The inputs are hashed, never stored.
+ * A repeatable event id for an event that must appear once per key (plan section 7): the first 128 bits of a KEYED hash
+ * (lib/audit/hash.ts) over `action|part1|part2|...`, formatted as a UUID (version and variant bits set so it is a valid
+ * one). The same inputs give the same id, so inserting with ON CONFLICT (event_id) DO NOTHING keeps one row. The inputs
+ * are hashed, never stored, and cannot be tested against the stored id without the server's key (an e-mail address and a
+ * lockout time would otherwise be guessable).
  */
 export function derivedEventId(action: string, parts: ReadonlyArray<string | number>): string {
-  const hex = createHash("sha256").update([action, ...parts].join("|")).digest("hex").slice(0, 32).split("");
+  const hex = keyedHash("event-id", [action, ...parts].join("|")).slice(0, 32).split("");
   hex[12] = "5"; // version
   hex[16] = "89ab"[parseInt(hex[16], 16) % 4]; // variant
   const h = hex.join("");

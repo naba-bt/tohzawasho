@@ -10,6 +10,7 @@
 //   - IP and user agent are kept for security events only; for audit events they are forced to null (the database has a
 //     CHECK for the same rule).
 //   - Errors say which rule failed, never what the payload was.
+import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
 import { eventDef, type AuditCategory, type EventDef } from "@/lib/audit/events";
 
@@ -207,8 +208,9 @@ export function buildEnvelope(ctx: AuditContext, event: AuditEventInput, now: Da
 
 function ip(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const text = value.trim().slice(0, 64);
-  return /^[A-Za-z0-9:.%_-]+$/.test(text) ? text : null;
+  // It must BE an address: a forwarded-for header is only text that a client can fill with anything.
+  const text = value.trim();
+  return text.length <= 64 && isIP(text) !== 0 ? text : null;
 }
 
 /**

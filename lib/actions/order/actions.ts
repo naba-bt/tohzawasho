@@ -33,6 +33,7 @@ import { auditContextFrom } from "@/lib/audit/context";
 import { recordAudit } from "@/lib/audit/record";
 import { billMoveBlocked } from "@/lib/sessions/next-group";
 import { byBillAge } from "@/lib/utils/table-bills";
+import { userError } from "@/lib/audit/user-error";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -194,7 +195,7 @@ export async function searchMenuItems(query: string): Promise<{
     console.error("Error searching menu items:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Search failed",
+      error: await userError(error, "Search failed"),
     };
   }
 }
@@ -277,7 +278,7 @@ export async function getTablesWithOrderStatus(): Promise<{
     console.error("Error fetching tables with order status:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch tables",
+      error: await userError(error, "Failed to fetch tables"),
     };
   }
 }
@@ -315,9 +316,7 @@ export async function getOrderPageBootstrap(): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to fetch order bootstrap data",
+        await userError(error, "Failed to fetch order bootstrap data"),
     };
   }
 }
@@ -350,7 +349,7 @@ export async function getOrder(orderId: string): Promise<{
     console.error("Error fetching order:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to fetch order",
+      error: await userError(error, "Failed to fetch order"),
     };
   }
 }
@@ -471,7 +470,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     console.error("Error creating order:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to create order",
+      error: await userError(error, "Failed to create order"),
     };
   }
 }
@@ -599,7 +598,7 @@ export async function updateOrder(
     console.error("Error updating order:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to update order",
+      error: await userError(error, "Failed to update order"),
     };
   }
 }
@@ -691,7 +690,7 @@ export async function switchOrderTable(
     console.error("Error switching order table:", error);
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Failed to switch table",
+      error: await userError(error, "Failed to switch table"),
     };
   }
 }
@@ -750,7 +749,7 @@ export async function updateItemStatus(
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to update item status",
+        await userError(error, "Failed to update item status"),
     };
   }
 }

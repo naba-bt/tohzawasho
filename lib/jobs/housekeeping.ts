@@ -74,12 +74,15 @@ export async function pruneAuditLog(options: { batch?: number; budgetMs?: number
   }
   // "Overdue": something has been past its retention for more than a day, so the daily job is not keeping up.
   const { rows } = await pool.query<{ oldest: string | null; overdue: boolean }>(
-    `SELECT min(at) AS oldest,
-            coalesce(bool_or((category = 'audit' AND at < now() - make_interval(months => $1) - interval '1 day')
-                          OR (category = 'security' AND at < now() - make_interval(days => $2) - interval '1 day')), false) AS overdue
-       FROM public.audit_log
-      WHERE (category = 'audit' AND at < now() - make_interval(months => $1))
-         OR (category = 'security' AND at < now() - make_interval(days => $2))`,
+    // The oldest row of each category, read through (category, at): never a scan of the live rows.
+    `WITH oldest AS (
+       SELECT (SELECT min(at) FROM public.audit_log WHERE category = 'audit' AND at < now() - make_interval(months => $1)) AS audit_at,
+              (SELECT min(at) FROM public.audit_log WHERE category = 'security' AND at < now() - make_interval(days => $2)) AS security_at
+     )
+     SELECT least(audit_at, security_at) AS oldest,
+            coalesce(audit_at < now() - make_interval(months => $1) - interval '1 day', false)
+              OR coalesce(security_at < now() - make_interval(days => $2) - interval '1 day', false) AS overdue
+       FROM oldest`,
     [AUDIT_RETENTION.auditMonths, AUDIT_RETENTION.securityDays],
   );
   const oldestExpiredAt = rows[0].oldest ? new Date(rows[0].oldest).toISOString() : null;

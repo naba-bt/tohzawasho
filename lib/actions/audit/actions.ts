@@ -33,6 +33,8 @@ export type ActivityPage = {
   query: ActivityQuery;
   rows: ActivityRow[];
   nextCursor: string | null;
+  /** Set when no start date was given and only the most recent days are shown (platform page). */
+  windowDays: number | null;
   /** What this viewer may open, so the page shows only what the server would allow. */
   can: { security: boolean; export: boolean };
   groups: AuditGroup[];
@@ -66,6 +68,7 @@ async function readActivity(
         query,
         rows: result.rows,
         nextCursor: result.nextCursor,
+        windowDays: result.windowDays,
         can: { security: categories.includes("security"), export: guard.role === "super-admin" },
         groups: visibleGroups(viewer),
         options: await options(),

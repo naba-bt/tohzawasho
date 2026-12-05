@@ -10,6 +10,7 @@ import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { recordAudit } from "@/lib/audit/record";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
+import { userError } from "@/lib/audit/user-error";
 
 export interface TaxSettings {
   gst_rate: number;
@@ -58,7 +59,7 @@ export async function getTaxSettings(): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to fetch tax settings",
+        await userError(error, "Failed to fetch tax settings"),
     };
   }
 }
@@ -121,9 +122,7 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : "Failed to update tax settings",
+        await userError(error, "Failed to update tax settings"),
     };
   }
 }
@@ -205,7 +204,7 @@ export async function updatePaymentQr(payload: string | null): Promise<{
     return {
       success: false,
       error:
-        error instanceof Error ? error.message : "Failed to save payment QR",
+        await userError(error, "Failed to save payment QR"),
     };
   }
 }

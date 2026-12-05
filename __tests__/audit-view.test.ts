@@ -17,12 +17,18 @@ const row = (over: Partial<ActivityRow> = {}): ActivityRow => ({
 });
 const page = (over: Partial<ActivityPage> = {}, params: Record<string, string> = {}): ActivityPage => ({
   query: parseActivityQuery(params, SUPER, new Date("2026-12-05T10:00:00Z")),
-  rows: [row()], nextCursor: null, can: { security: true, export: true }, groups: ["money", "menu"], options: [{ id: "22222222-0000-0000-0000-00000000000a", name: "Momo House" }], ...over,
+  rows: [row()], nextCursor: null, windowDays: null, can: { security: true, export: true }, groups: ["money", "menu"], options: [{ id: "22222222-0000-0000-0000-00000000000a", name: "Momo House" }], ...over,
 });
 const html = (activity: ActivityPage, mode: "platform" | "restaurant" = "platform") =>
   renderToStaticMarkup(createElement(ActivityView, { activity, mode, basePath: "/x/activity" }));
 
 describe("ActivityView", () => {
+  it("tells a platform viewer who gave no start date that only the last 90 days are shown", () => {
+    const out = html(page({ windowDays: 90 }, {}));
+    expect(out).toContain("Showing the last 90 days");
+    expect(html(page({}, {}))).not.toContain("Showing the last");
+  });
+
   it("shows a row as a sentence with its restaurant, group and time, and expands to before and after", () => {
     const out = html(page());
     expect(out).toContain("Kinley");

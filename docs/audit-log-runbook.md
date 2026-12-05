@@ -13,7 +13,11 @@ For whoever runs the server. The design is in `docs/plans/audit-logging.md`; thi
 
 The numbers are `AUDIT_RETENTION` in `lib/audit/record.ts` and the arguments of `pruneAuditLog` in `lib/jobs/housekeeping.ts`. Changing one means changing both, and the 24 months should be confirmed with whoever handles tax and record-keeping duties. The `payments` table itself is never pruned.
 
-Rows leave only through `public.prune_audit_log(audit_months, security_days, limit)`. Nothing else can update, delete or truncate the table (triggers refuse it).
+Rows leave only through `public.prune_audit_log(audit_months, security_days, limit)`. Nothing else can update, delete or truncate the table (triggers refuse it). Be clear about what that protects: it stops a mistake, a bug or another database role. It does **not** stop the application's own database role, which owns the table and the function and can lift the same guard; whoever holds that role (or the server) can change history. The function is not executable by `PUBLIC`.
+
+## What is written together with the change, and what is not
+
+Money, platform decisions, accounts, sign-ins, password resets and the restaurant operations that are already database transactions write their audit row **in the same transaction** as the change: if the row cannot be written, the change does not happen, and the person sees "Could not save this change, so nothing was changed. Please try again." Menu edits, table and QR-card edits and similar writes that go through the Supabase-shaped client cannot join a transaction, so their row is written **after the response** (`after()`). If the server stops between the change and that second write, **the change stays and its audit row is lost**; when the write fails without a crash, the fallback line (see Container logs) is the only trace. Say this plainly to owners: Activity is a faithful record of money and accounts, and a best-effort record of menu and table edits.
 
 ## The daily prune
 
@@ -41,6 +45,12 @@ SELECT category, count(*) AS expired, min(at) AS oldest
 SELECT public.prune_audit_log(24, 90, 5000);
 ```
 
+Measured on a seeded table of 2.5 million rows (2.1 million `audit`, 0.4 million `security`, a fifth of each past retention): a batch of 5,000 takes 55 to 70 ms and reads only the rows it deletes, through the `(category, at)` index. The first version (one statement with an OR over both categories) scanned the whole table, took about 150 ms at that size and grew with the table, which is why prune now deletes per category. The overdue check above reads one row per category.
+
+## Reading the log
+
+The platform page shows the **last 90 days** when no "From" date is chosen, and says so under the list; choosing a start date reaches further back. The feed is ordered by time across every restaurant, so without a lower bound each page would have to sort the whole table. A restaurant's own page is bounded by its index and is not windowed. The CSV export already requires a start and end date.
+
 ## Backups and restores
 
 Backups contain `audit_log`, including security rows with addresses. Pruning the live table does not delete rows from existing backups, so **do not claim a 90-day erasure guarantee** unless backup expiry matches (keep security-bearing backups no longer than 90 days, or accept that backups hold older rows and say so).
@@ -55,7 +65,11 @@ After restoring a database, **run the overdue prune before anyone can open Activ
 
 `deploy/app/docker-compose.yml` uses the `json-file` driver with `max-size: 10m`, `max-file: 3` for each container. That rotates by **size, not by age**. On a busy server the log turns over in hours; on a quiet one it can hold lines for much longer than 90 days.
 
-Why it matters: when an audit insert fails after the response, the sanitized envelope is written to stderr as `{"audit_write_failed": {...}}` so it can be replayed. That line **never carries the client address or user agent** (`fallbackLine` in `lib/audit/record.ts` blanks them), so rotation by size cannot keep an address longer than the 90 days of the table. It still holds the event's actor, restaurant, action and time, which are the same kind of data the `audit` rows keep for 24 months. A security event replayed from such a line is restored without an address.
+Why it matters: when an audit insert fails after the response, the sanitized envelope is written to stderr as `{"audit_write_failed": {...}}` so it can be replayed. That line goes out through plain `console.error`, **not** through `lib/log.ts`. It carries what the audit row carries except network data: the actor, the restaurant, the action, the time, the changed fields, and `actor_label` and `target_label`, which can be a sign-in e-mail address, a username, or a name typed into a form. It never carries the client address or the user agent (`fallbackLine` in `lib/audit/record.ts` blanks them), so a security event replayed from such a line comes back without an address.
+
+Because rotation is by size, those labels can outlive the 90 days. Docker removes a container's log with the container, so a deploy that recreates the app container restarts its log; for the proxy container, which is rarely recreated, run this from cron on the server about monthly so no line outlives 90 days: `docker compose -f /path/to/docker-compose.yml up -d --force-recreate caddy` (a second of downtime).
+
+The proxy's own access log is a separate matter: Caddy records the address and user agent of every request with the same size-based rotation. `deploy/app/Caddyfile` removes cookies, authorization headers, redirect targets and the secrets in a query string (`token`, `invite`, `recover`, `signup`, `code`, `state`), but not the address, so the same monthly recreate applies.
 
 Lines written by `lib/log.ts` are one JSON object each (`level`, `msg`, and `requestId`, `actorId`, `businessId` when known). They never contain an address, a user agent, an e-mail address, a password, a code or a token. `requestId` is the same id stored on the audit rows of that request, so a line can be matched to its rows (`x-request-id` is also on the response).
 
@@ -73,8 +87,11 @@ If a `{"audit_write_failed": ...}` line is found in time, `replayAuditEnvelope` 
 |---|---|
 | `AUDIT_LOG_UI_ENABLED=true` | Shows Activity (owner, restaurant admins, platform) and redirects the old account history to it. Off: nothing changes for admins. |
 | `AUDIT_DENIED_ENABLED=true` | Records `access.denied` when a signed-in person is refused at the permission guard (one row per person and permission per minute). Leave it off for the first release that has the writers: an older page can call a guarded action on load, and that would fill the log with refusals. Turn it on after a release has run cleanly. |
+| `AUDIT_HASH_KEY` | A long random string (`openssl rand -hex 32`) that keys the hash behind the 8-character prefix kept for failed sign-ins and the repeatable ids of lockouts and refusals. Optional: when empty, a key is derived from `DATABASE_URL`, which is on the server and not in the data. The point is that nobody holding the table, a backup or an export can test a guessed address or password against those values. Changing it affects only rows written afterwards; a lockout that spans the change may show twice. |
 
 Writers for everything else are always on; they cannot be switched off.
+
+Failed sign-ins for a name that matches no account, and requests for a reset code, are written as one row per address, name and minute, so one source cannot fill the 90-day table by trying many names quickly.
 
 ## Coverage
 
