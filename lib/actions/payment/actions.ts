@@ -1,7 +1,7 @@
 "use server";
 
 import { requirePermission } from "@/lib/auth/roles";
-import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import { assertEntitled, EntitlementLost, type Entitlement } from "@/lib/auth/entitlement";
 import { withTransaction } from "@/lib/db";
 import { recordOrderPayment } from "@/lib/orders/payment";
 import {
@@ -128,7 +128,7 @@ function invalidateOrderTablesCache(businessId: string) {
 // amount this payment was worked out for; a repeat of the same payment returns the one already recorded.
 // ---------------------------------------------------------------------------
 // What an action was let through on, handed to the service so it can check it again inside its transaction.
-const entitlementOf = (access: { role: string; businessId: string }, permission: "payment:record" | "payment:correct" = "payment:record"): Entitlement => ({
+const entitlementOf = (access: { role: string; businessId: string }, permission: "payment:record" | "payment:correct" | "payment:combine" = "payment:record"): Entitlement => ({
   role: access.role,
   businessId: access.businessId,
   permission,
@@ -238,8 +238,9 @@ export async function abandonCheckout(requestId: string): Promise<{ success: boo
 
 // ---------------------------------------------------------------------------
 // Combined billing (billing 4/5, #158): several tables in ONE payment, one payer. Owner and restaurant admin only, never
-// delegable (payment:combine; the group edit is payment:correct), filtered by the signed-in person's business. `enabled` is the server switch COMBINED_BILLING_ENABLED: the screens hide the action when it is off, and the
-// server refuses a new combined quote or confirm anyway (a recorded result is still answered).
+// delegable (payment:combine; the group edit is payment:correct), filtered by the signed-in person's business. Both
+// transactions check the permission again inside (assertEntitled). `enabled` is the server switch
+// COMBINED_BILLING_ENABLED: the screens hide the action when it is off, and the server refuses a new combined quote or confirm anyway (a recorded result is still answered).
 //   getCombineOptions   the other open tables that could be added, each with its dishes, charges, amount and why not
 //   getCombinedReview   the selected tables' review and the combined total with its fingerprint
 //   recordCombined      confirm the payment (one transaction, all tables or none)
@@ -339,6 +340,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
       requestId: dto.request_id,
       quoteFingerprint: dto.quote_fingerprint,
       participants,
+      entitlement: entitlementOf(access, "payment:combine"),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
@@ -351,6 +353,8 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
     return { success: true, paymentId: recorded.payments[0]?.id, groupId: recorded.group.id };
   } catch (error) {
     // An unexpected failure: log the detail here, show the owner a fixed message (never the raw error text).
+    // The permission was taken away while the request was running: nothing was paid, and the person is told why.
+    if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error recording the combined payment:", error);
     return { success: false, error: "Could not record the payment. Please check the payments list before trying again." };
   }
@@ -366,11 +370,12 @@ export async function updateCombinedPayer(
     if (typeof groupId !== "string" || !updates || typeof updates !== "object") {
       return { success: false, error: "The payer details are not valid" };
     }
-    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates });
+    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates, entitlement: entitlementOf(access, "payment:correct") });
     if (!result.ok) return { success: false, error: result.error };
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: result.participant };
   } catch (error) {
+    if (error instanceof EntitlementLost) return { success: false, error: error.message };
     console.error("Error updating the combined payment:", error);
     return { success: false, error: "Could not update the payment" };
   }

@@ -23,6 +23,7 @@
 //
 // Everything here is filtered by business: there is no row-level security.
 
+import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { pool, withTransaction } from "@/lib/db";
 import { fromCents, toCents, CALC_POLICY_VERSION } from "@/lib/billing/money";
 import { combinedBillingEnabled } from "@/lib/billing/switches";
@@ -328,6 +329,8 @@ type CombinedInput = {
   quoteFingerprint: string | null | undefined;
   /** Exactly one payer, for the combined total. */
   participants: PaymentParticipant[];
+  /** What the caller was let through on, checked again inside the transaction (lib/auth/entitlement.ts). */
+  entitlement?: Entitlement;
 };
 
 const RELOAD: CombinedFailure = {
@@ -400,6 +403,8 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
 
   try {
     return await withTransaction(async (client): Promise<RecordedCombined | CombinedFailure> => {
+      // 0. The permission (if this person acts on one) is checked again where the money moves, before anything is locked.
+      await assertEntitled(client, input.entitlement);
       // 1. Lock EVERY order first, in id order, before reconciling or reading any of them.
       for (const id of orderIds) {
         if (!(await lockOrderRow(client, input.businessId, id))) {
@@ -592,7 +597,7 @@ export type GroupEditResult = { ok: true; participant: PaymentParticipant } | { 
  * split mode, the tables or the snapshot. The group and its rows are locked in id order, so two edits cannot interleave,
  * and the whole change is one transaction: it applies to every row or to none.
  */
-export async function updateGroupPayer(input: { businessId: string; groupId: string; updates: GroupPayerUpdate }): Promise<GroupEditResult> {
+export async function updateGroupPayer(input: { businessId: string; groupId: string; updates: GroupPayerUpdate; entitlement?: Entitlement }): Promise<GroupEditResult> {
   const groupId = typeof input.groupId === "string" ? input.groupId.trim().toLowerCase() : "";
   if (!UUID.test(groupId)) return { ok: false, error: "Payment not found" };
   const { updates } = input;
@@ -608,6 +613,8 @@ export async function updateGroupPayer(input: { businessId: string; groupId: str
   }
 
   return withTransaction(async (client): Promise<GroupEditResult> => {
+    // The permission (if this person acts on one) is checked again where the payment is changed, before it is locked.
+    await assertEntitled(client, input.entitlement);
     const { rows: groups } = await client.query<{ participants_json: PaymentParticipant[] | null }>(
       `SELECT participants_json FROM public.payment_groups WHERE id = $1 AND business_id = $2 FOR UPDATE`,
       [groupId, input.businessId],
