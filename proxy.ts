@@ -11,13 +11,17 @@ import {
 import { isDelegationEnabled } from "@/lib/auth/permissions";
 import { GRANTABLE_PAGE_PATHS } from "@/lib/owner/pages";
 import { REQUEST_ID_HEADER, newRequestId } from "@/lib/audit/request-id";
-import { PLATFORM_AREAS, RESTAURANT_AREAS, isProtectedPath, isPublicPath } from "@/lib/auth/route-areas";
+import { PLATFORM_AREAS, RESTAURANT_AREAS, isDashboardPage, isProtectedPath, isPublicPath } from "@/lib/auth/route-areas";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 
 // Which addresses are public, which are guarded and which match nothing: lib/auth/route-areas.ts.
 const superAdminRoutes: readonly string[] = PLATFORM_AREAS;
 const restaurantOwnerRoutes: readonly string[] = RESTAURANT_AREAS;
+
+// Where a person goes when they opened a page they may not use. The "no access" notice goes with it only when that page
+// exists: an address that matches no page is nothing they were refused (lib/auth/route-areas.ts).
+const sentAway = (path: string, home: string): string => (isDashboardPage(path) ? withNoAccessNotice(home) : home);
 
 export async function proxy(request: NextRequest) {
   // --- SEO: Redirect www to non-www to prevent duplicate content ---
@@ -138,7 +142,7 @@ export async function proxy(request: NextRequest) {
     !path.startsWith("/api/")
   ) {
     const home = homeFor(profile?.role);
-    return NextResponse.redirect(new URL(home ? withNoAccessNotice(home) : "/login", request.url));
+    return NextResponse.redirect(new URL(home ? sentAway(path, home) : "/login", request.url));
   }
 
   // Restaurant pages are for the restaurant roles. A platform user goes to the platform area; an unknown role to /login.
@@ -149,7 +153,7 @@ export async function proxy(request: NextRequest) {
     !path.startsWith("/api/")
   ) {
     return NextResponse.redirect(
-      new URL(isPlatformRole(profile?.role) ? withNoAccessNotice(homeFor(profile?.role) as string) : "/login", request.url),
+      new URL(isPlatformRole(profile?.role) ? sentAway(path, homeFor(profile?.role) as string) : "/login", request.url),
     );
   }
 
@@ -165,9 +169,7 @@ export async function proxy(request: NextRequest) {
   ) {
     // The bare /owner-dashboard (a bookmark) is staff's home, not a page they may not use: no notice for that one.
     const bareHome = path === "/owner-dashboard" || path === "/owner-dashboard/";
-    return NextResponse.redirect(
-      new URL(bareHome ? "/owner-dashboard/order" : withNoAccessNotice("/owner-dashboard/order"), request.url),
-    );
+    return NextResponse.redirect(new URL(bareHome ? "/owner-dashboard/order" : sentAway(path, "/owner-dashboard/order"), request.url));
   }
 
   // Bills (/receipt/*) are for owners and waiters. Kitchen and bar staff only handle

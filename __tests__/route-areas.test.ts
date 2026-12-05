@@ -16,7 +16,7 @@ vi.mock("@/lib/auth/session", () => ({
 }));
 
 import { proxy } from "@/proxy";
-import { isProtectedPath, isPublicPath } from "@/lib/auth/route-areas";
+import { OWNER_DASHBOARD_PAGES, PLATFORM_DASHBOARD_PAGES, isDashboardPage, isProtectedPath, isPublicPath } from "@/lib/auth/route-areas";
 import { withNoAccessNotice } from "@/lib/auth/routing";
 
 const signedOut = (path: string) => proxy(new NextRequest(`http://localhost:3000${path}`));
@@ -96,6 +96,24 @@ describe("a person sent away from a page they may not use", () => {
     }
   });
 
+  it("is not told they have no access for an address that matches no page", async () => {
+    signedInAs("waiter");
+    expect(await location("/owner-dashboard/nope")).toBe("http://localhost:3000/owner-dashboard/order");
+    expect(await location("/owner-dashboard/order/nope/deeper")).toBe(null); // order pages are theirs: not sent anywhere
+    expect(await location("/super-admin-dashboard/nope")).toBe("http://localhost:3000/owner-dashboard/order");
+    signedInAs("restaurant-owner");
+    expect(await location("/super-admin-dashboard/nope")).toBe("http://localhost:3000/owner-dashboard");
+    signedInAs("super-admin");
+    expect(await location("/owner-dashboard/nope")).toBe("http://localhost:3000/super-admin-dashboard/dashboard");
+  });
+
+  it("is still told for a page that exists, in either dashboard", async () => {
+    signedInAs("waiter");
+    expect(await location("/owner-dashboard/settings/")).toBe("http://localhost:3000/owner-dashboard/order?notice=no_access");
+    signedInAs("restaurant-owner");
+    expect(await location("/super-admin-dashboard/restaurants")).toBe("http://localhost:3000/owner-dashboard?notice=no_access");
+  });
+
   it("adds the mark to an address with or without a query", () => {
     expect(withNoAccessNotice("/owner-dashboard/order")).toBe("/owner-dashboard/order?notice=no_access");
     expect(withNoAccessNotice("/owner-dashboard/order?a=1")).toBe("/owner-dashboard/order?a=1&notice=no_access");
@@ -124,6 +142,22 @@ function pagePaths(dir: string): string[] {
   }
   return found;
 }
+
+describe("the list of dashboard pages", () => {
+  it("is exactly the pages under app/owner-dashboard and app/super-admin-dashboard", () => {
+    const pages = pagePaths(APP_DIR);
+    const real = (area: string) => pages.filter((path) => path === area || path.startsWith(`${area}/`)).sort();
+    expect([...OWNER_DASHBOARD_PAGES].sort(), "update OWNER_DASHBOARD_PAGES in lib/auth/route-areas.ts").toEqual(real("/owner-dashboard"));
+    expect([...PLATFORM_DASHBOARD_PAGES].sort(), "update PLATFORM_DASHBOARD_PAGES in lib/auth/route-areas.ts").toEqual(real("/super-admin-dashboard"));
+  });
+
+  it("ignores a trailing slash and anything that is not a page", () => {
+    expect(isDashboardPage("/owner-dashboard/tables/")).toBe(true);
+    expect(isDashboardPage("/owner-dashboard")).toBe(true);
+    expect(isDashboardPage("/owner-dashboard/nope")).toBe(false);
+    expect(isDashboardPage("/super-admin-dashboard")).toBe(false); // that address has no page
+  });
+});
 
 describe("the pages under app/", () => {
   it("is each in the public list or under a guarded area", () => {

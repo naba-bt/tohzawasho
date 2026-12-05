@@ -40,6 +40,44 @@ export const RESTAURANT_AREAS = ["/owner-dashboard", "/restaurant-dashboard", "/
 /** Pages that need a signed-in person but belong to no one area. */
 export const SIGNED_IN_PAGES = ["/receipt", "/menu-preview", "/information-setup"] as const;
 
+/**
+ * The pages that really exist in the two dashboards. The proxy sends a person away from a page they may not use, and says
+ * so ("no access") only when the page is real: an address that matches no page would be a 404 for anyone, and telling a
+ * waiter who mistyped one that they have no access would be wrong. __tests__/route-areas.test.ts fails when this list and
+ * the pages under app/ differ, so it cannot go stale.
+ */
+export const OWNER_DASHBOARD_PAGES = [
+  "/owner-dashboard",
+  "/owner-dashboard/activity",
+  "/owner-dashboard/dashboard",
+  "/owner-dashboard/employee",
+  "/owner-dashboard/guide",
+  "/owner-dashboard/menu-setup",
+  "/owner-dashboard/order",
+  "/owner-dashboard/profile",
+  "/owner-dashboard/settings",
+  "/owner-dashboard/setup",
+  "/owner-dashboard/tables",
+  "/owner-dashboard/transactions",
+] as const;
+
+export const PLATFORM_DASHBOARD_PAGES = [
+  "/super-admin-dashboard/account",
+  "/super-admin-dashboard/account-history",
+  "/super-admin-dashboard/activity",
+  "/super-admin-dashboard/dashboard",
+  "/super-admin-dashboard/pending-registrations",
+  "/super-admin-dashboard/permissions",
+  "/super-admin-dashboard/platform-admins",
+  "/super-admin-dashboard/restaurants",
+  "/super-admin-dashboard/sign-in-methods",
+] as const;
+
+const DASHBOARD_PAGES: ReadonlySet<string> = new Set([...OWNER_DASHBOARD_PAGES, ...PLATFORM_DASHBOARD_PAGES]);
+
+/** Is this the address of a dashboard page that exists (a trailing slash does not matter)? */
+export const isDashboardPage = (path: string): boolean => DASHBOARD_PAGES.has(path.length > 1 ? path.replace(/\/$/, "") : path);
+
 const within = (path: string, prefix: string): boolean => path === prefix || path.startsWith(`${prefix}/`);
 
 export const isPublicPath = (path: string): boolean => PUBLIC_ROUTES.some((route) => within(path, route));
