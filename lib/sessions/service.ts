@@ -113,7 +113,7 @@ export async function closeSession(
 
 // What happens to a session that is waiting for the owner when the owner is slow or has said No
 // (plan 7.2). Both are decided where the session is read, like expiry, so nothing depends on a timer:
-//   - the request was not answered within its expiry: the first order is withdrawn, the list is
+//   - the request was not answered within its expiry (or the sweep already marked it expired): the first order is withdrawn, the list is
 //     unlocked with every row back as it was (version bumped, so a stale send is refused) and the
 //     session is a draft again, so the group can send it again;
 //   - a session the PREVIOUS build declined (it stayed awaiting_staff with a declined request until the
@@ -146,8 +146,13 @@ export async function settleSession(db: Db, sessionId: string): Promise<void> {
     await closeSession(db, sessionId, "declined");
     return;
   }
-  if (row.req_status === "pending" && row.req_expired) {
-    await db.query(`UPDATE public.table_access_requests SET status = 'expired' WHERE id = $1`, [row.req_id]);
+  // `expired` already: the housekeeping sweep marks every request past its time, and it can get there before any read
+  // does. The request is then finished but the group is still waiting for an owner who has nothing to answer
+  // (guests see "the owner is confirming your table", the owner sees no request), so it goes back to a draft too.
+  if ((row.req_status === "pending" && row.req_expired) || row.req_status === "expired") {
+    if (row.req_status === "pending") {
+      await db.query(`UPDATE public.table_access_requests SET status = 'expired' WHERE id = $1`, [row.req_id]);
+    }
     await returnFirstOrderToDraft(db, sessionId, row.submission_id);
   }
 }
