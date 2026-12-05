@@ -42,7 +42,7 @@ export function RevenueChart({ points, period }: { points: Point[]; period: Time
   const areaRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
-  // The bars' height: it follows the card from 1280px (it fills the height Best sellers gives the row), so the label
+  // The bars' height: it follows the card from 1280px (it fills the height Best sellers gives the row, up to a cap), so the label
   // is placed again when it changes.
   const [areaHeight, setAreaHeight] = useState(0);
   // The bar the pointer or keyboard is on; with none, the label rests on the best bar.

@@ -698,7 +698,7 @@ export default function OrderClient({
       {refresh.warning && (
         <div role="status" className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           <span>{refresh.warning}</span>
-          <button type="button" onClick={fetchData} className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9">
+          <button type="button" onClick={fetchData} className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9 coarse:min-h-11">
             Try again
           </button>
         </div>

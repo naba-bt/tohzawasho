@@ -27,7 +27,7 @@ const DIET_OPTIONS: Array<{ value: Diet; label: string }> = [
 
 const fieldLabel = "text-xs font-semibold uppercase tracking-wide text-muted-foreground";
 const control =
-  "h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 md:text-sm";
+  "h-11 w-full rounded-md border border-input bg-background px-3 text-base shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-9 coarse:h-11 md:text-sm";
 
 // The quick way to add a dish from anywhere on the Menu page: a modal with the basics, a live picture of
 // "Save and add another" for adding several in a row. It is a modal on a
@@ -331,7 +331,7 @@ export function QuickAddDish({
                         type="button"
                         onClick={() => setSizes(sizes.filter((_, j) => j !== i))}
                         aria-label={`Remove option ${i + 1}`}
-                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-red-600 md:h-9 md:w-9"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-red-600 md:h-9 md:w-9 coarse:h-11 coarse:w-11"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -399,7 +399,7 @@ export function QuickAddDish({
                       aria-pressed={active}
                       onClick={() => setDiet(o.value)}
                       className={cn(
-                        "h-11 rounded-md border px-3.5 text-sm font-medium transition-colors md:h-9",
+                        "h-11 rounded-md border px-3.5 text-sm font-medium transition-colors md:h-9 coarse:h-11",
                         active ? "border-primary bg-primary/10 text-primary-ink" : "bg-background hover:bg-muted",
                       )}
                     >

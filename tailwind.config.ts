@@ -83,6 +83,11 @@ export default {
     animate,
     // `coarse:` is a touch screen (a phone or tablet), whatever its width: tap targets stay 44px there. `:root &` makes
     // it beat a width rule such as `md:h-9` on the same element, wherever Tailwind puts the two in the CSS.
+    // Two consequences of `:root &` (specificity 0,2,0):
+    //  - a plain utility on the same element cannot override it on a touch screen (`h-9` loses to `coarse:h-11`), so
+    //    a control that must be shorter there needs its own `coarse:` class;
+    //  - do not stack it with `group-*` / `peer-*` variants: they compile to a selector that needs `:root` inside the
+    //    group, which never matches. Use `coarse:` alone or with `hover:` / `focus-visible:`.
     plugin(({ addVariant }) => addVariant("coarse", "@media (pointer: coarse) { :root & }")),
   ],
 } satisfies Config;
