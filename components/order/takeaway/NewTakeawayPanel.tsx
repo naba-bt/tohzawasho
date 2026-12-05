@@ -131,6 +131,8 @@ export default function NewTakeawayPanel({
   const [saving, setSaving] = useState(false);
   // One id for one attempt to place it: pressing the button again after a lost answer never places a second order.
   const requestIdRef = useRef<string | null>(null);
+  // What that id was used for: after a lost answer the id is kept for a retry of the same order, but a changed order gets a new one.
+  const requestContentRef = useRef<string>("");
   const [journal, setJournal] = useState("");
   const [name, setName] = useState(existing?.name ?? "");
   const [phone, setPhone] = useState(existing?.phone ?? "");
@@ -268,11 +270,14 @@ export default function NewTakeawayPanel({
   };
 
   const placeNew = async (who: Who) => {
-    requestIdRef.current ??= crypto.randomUUID();
     const dishes = [...countByDish(cart)].map(([key, quantity]) => {
       const [menu_item_id, size_id] = key.split("::");
       return { menu_item_id, size_id, quantity };
     });
+    const content = JSON.stringify([who, dishes, note.trim()]);
+    if (content !== requestContentRef.current) requestIdRef.current = null;
+    requestContentRef.current = content;
+    requestIdRef.current ??= crypto.randomUUID();
     const placed = await attempt(() => createTakeaway({ ...who, items: dishes, special_note: note.trim() || null, client_request_id: requestIdRef.current! }));
     if (!placed.ok) return unreachable(placed);
     if (!placed.value.success || !placed.value.order) {

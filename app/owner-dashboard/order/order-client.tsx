@@ -752,7 +752,8 @@ export default function OrderClient({
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
               {canAnswerRequests && requests.reachable && guestOrderingButton}
               {canTakeaway && view === "tables" && (
-                <Button type="button" onClick={() => setActivePanel({ mode: "takeaway" })}>
+                // Not until the list has been read once: the new takeaway's bill needs the restaurant's rates from that read.
+                <Button type="button" disabled={!takeaways.loaded} onClick={() => setActivePanel({ mode: "takeaway" })}>
                   <ShoppingBag className="mr-1.5 size-4" aria-hidden="true" />
                   New takeaway
                 </Button>
