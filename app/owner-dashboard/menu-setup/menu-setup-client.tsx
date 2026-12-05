@@ -25,7 +25,7 @@ import type {
   MenuCategoryKind,
   MenuSetupData,
 } from "@/lib/types/menu-management";
-import { MenuSetupLoading } from "@/components/ui/dashboard-loading";
+import { MenuSkeleton } from "./menu-skeleton";
 import { MenuSetupError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PageHeader } from "@/components/owner-nav/page-header";
@@ -657,7 +657,7 @@ export default function MenuSetupClient({
 
   // Loading state
   if (isLoading) {
-    return <MenuSetupLoading />;
+    return <MenuSkeleton />;
   }
 
   // Error state
