@@ -206,10 +206,11 @@ export default function TableGridView({
       </button>
     );
 
-  const orderCard = ({ key, table, bill }: TableCard) => {
+  // In the Preparing group a card shows only what is still being made: what is ready is in Ready to serve, and what is
+  // served is done. Every other group shows the whole table.
+  const PREPARING_ONLY = ["pending", "preparing"] as const;
+  const orderCard = ({ key, table, bill }: TableCard, group?: Group) => {
     const order = bill!;
-    const counts = statusCounts(order.items);
-    const hasReady = counts.ready > 0;
     const selected = open?.key === key;
     // Two groups at one table: each card says when its bill began.
     const shared = billsOf(table).length > 1;
@@ -221,9 +222,8 @@ export default function TableGridView({
         onClick={() => onOpenTableChange(key)}
         aria-haspopup="dialog"
         className={cn(
-          "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border bg-background px-4 py-3 text-left shadow-sm transition-[box-shadow,border-color] hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          // A table with something to carry out gets a faint copper tint; the rest stay plain. The chips say what.
-          hasReady ? "border-primary/30 bg-primary/[0.04]" : "border-border/60",
+          // Every card is plain white: the chips say what each table needs, and Ready to serve lists the ready ones.
+          "flex min-h-[5.5rem] flex-col justify-between gap-3 rounded-xl border border-border/60 bg-background px-4 py-3 text-left shadow-sm transition-[box-shadow,border-color] hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           selected && "border-primary/50 ring-1 ring-primary/30",
         )}
       >
@@ -241,7 +241,11 @@ export default function TableGridView({
           )}
         </span>
         <span className="flex w-full flex-wrap items-end justify-between gap-x-2 gap-y-1.5">
-          <TableStatusPills items={order.items} since={shared ? order.since : undefined} />
+          <TableStatusPills
+            items={order.items}
+            since={shared ? order.since : undefined}
+            only={group === "kitchen" ? PREPARING_ONLY : undefined}
+          />
           {/* The server and the browser read the clock a moment apart, so the minute can differ by one. */}
           <span suppressHydrationWarning className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
             <Elapsed since={order.created_at} />
@@ -251,7 +255,7 @@ export default function TableGridView({
     );
   };
 
-  const card = (c: TableCard) => (c.bill ? orderCard(c) : emptyCard(c));
+  const card = (c: TableCard, group?: Group) => (c.bill ? orderCard(c, group) : emptyCard(c));
   const onlyEmpty = cards.every((c) => !c.bill);
   const gridClass = hasAside
     ? "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-2 min-[1500px]:grid-cols-3 min-[1900px]:grid-cols-4"
@@ -292,14 +296,14 @@ export default function TableGridView({
                     )}
                   </div>
                 ) : (
-                  <div className={gridClass}>{members.map(card)}</div>
+                  <div className={gridClass}>{members.map((c) => card(c, key))}</div>
                 )}
               </section>
             );
           })}
         </div>
       ) : (
-        <div className={gridClass}>{cards.map(card)}</div>
+        <div className={gridClass}>{cards.map((c) => card(c))}</div>
       )}
 
       <Dialog open={!!open} onOpenChange={(next) => !next && onOpenTableChange(null)}>
