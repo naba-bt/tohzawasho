@@ -152,9 +152,27 @@ vi.mock("@/lib/orders/payment", () => ({
   recordOrderPayment: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
 }));
 
+// Combined billing (#158) is one database transaction too (tested in combined-payment-db.test.ts): stubbed here.
+vi.mock("@/lib/orders/combined-payment", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/orders/combined-payment")>();
+  return {
+    ...real,
+    listCombineOptions: vi.fn(async () => []),
+    hasCombineCandidate: vi.fn(async () => false),
+    readCombinedReview: vi.fn(async () => null),
+    recordCombinedPayment: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+    updateGroupPayer: vi.fn(async () => ({ ok: false, error: "stubbed: no database in this test" })),
+  };
+});
+
 import { createOrder, switchOrderTable, updateOrder } from "@/lib/actions/order/actions";
 import {
+  canCombineTables,
+  getCombineOptions,
+  getCombinedReview,
+  recordCombined,
   recordPayment,
+  updateCombinedPayer,
   updatePayment,
   updatePaymentParticipant,
 } from "@/lib/actions/payment/actions";
@@ -240,6 +258,19 @@ const cases: Case[] = [
   },
   { name: "switchOrderTable", allowed: OWNER_WAITER, call: () => switchOrderTable("o1", "t2") },
   { name: "recordPayment", allowed: OWNER, call: payOnce },
+  { name: "canCombineTables", allowed: OWNER, call: () => canCombineTables("o1") },
+  { name: "getCombineOptions", allowed: OWNER, call: () => getCombineOptions("o1") },
+  { name: "getCombinedReview", allowed: OWNER, call: () => getCombinedReview(["o1", "o2"]) },
+  {
+    name: "recordCombined",
+    allowed: OWNER,
+    call: () =>
+      recordCombined({
+        order_ids: ["o1", "o2"],
+        participants: [{ phone_number: "17000000", bank_name: "Cash", amount: 100 }],
+      } as unknown as Parameters<typeof recordCombined>[0]),
+  },
+  { name: "updateCombinedPayer", allowed: OWNER, call: () => updateCombinedPayer("g1", { phone_number: "1" }) },
   {
     name: "updatePayment",
     allowed: OWNER,

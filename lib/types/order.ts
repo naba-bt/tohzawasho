@@ -170,6 +170,16 @@ export interface RecordPaymentDTO {
   participants: RecordPaymentParticipantDTO[];
 }
 
+/** Paying several tables in one payment (billing 4/5, #158): one payer for the combined total. */
+export interface RecordCombinedPaymentDTO {
+  /** Every table of the payment, including the one the owner started from. */
+  order_ids: string[];
+  request_id?: string;
+  /** The fingerprint of the GROUP quote the owner reviewed (getCombinedReview). */
+  quote_fingerprint?: string;
+  participants: RecordPaymentParticipantDTO[];
+}
+
 export interface PaymentParticipant {
   participant_id: string;
   person_index: number;
