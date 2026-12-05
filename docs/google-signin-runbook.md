@@ -33,12 +33,14 @@ they use.** The app cannot enforce this without Google Workspace, so ask each pe
 2. Watch *Sign-in methods* (super admin menu). It lists, per role, who has linked and who has not.
 3. Switch passwords off for a role **only when everyone in it shows as linked on the *Sign-in methods* page** (and each has signed in
    with Google at least once). Then set `PASSWORD_LOGIN_ROLES` to the roles
-   that keep a password, e.g. `super-admin`. Leave out the roles you are moving. Waiter, kitchen and bar always keep theirs.
+   that keep a password, e.g. `platform-admin`. Leave out the roles you are moving. The super admin, waiter, kitchen and bar always keep
+   theirs. A name that is not a role (a typo such as `super_admin`) makes the whole setting ignored and logs a warning, so check the
+   app log after changing it.
    Do one role at a time and wait a few days between roles.
    - Password sign-in, password reset and setting a password stop for the roles left out, at every entry point.
    - Anyone in such a role who has **not** linked can no longer sign in. *Sign-in methods* shows a red count for this; if it is
      not zero, put the role back in the list, or recover those accounts (section 4).
-4. Keep the **super admin on a password** for the whole migration. It is the way back in if Google itself is the problem.
+4. The **super admin always keeps a password**, whatever the setting says. It is the way back in if Google itself is the problem.
 5. Setting `PASSWORD_LOGIN_ROLES` back to empty restores password sign-in only for accounts that still have a password.
    It cannot give a Google-only account one: those need the recovery below.
 
@@ -66,8 +68,10 @@ For a person who cannot sign in: lost or compromised Google account, changed add
 4. They open it, choose the Google account they want to use from now on, and are signed in. That account **replaces** the one linked
    before; the old Google account can no longer sign in.
 5. Changed your mind or sent it to the wrong place: `node scripts/operator-recover.mjs --email owner@example.com --revoke`.
-6. The super admin's own Google access is recovered the same way. If the super admin is locked out of everything, run the script
-   from the server: that is the operator route, and it needs no Google or password.
+6. The super admin's own Google access is recovered the same way. The recovery link needs a Google account to open it. The super
+   admin always keeps a password (`PASSWORD_LOGIN_ROLES` cannot turn it off), so if Google itself is the problem the way back in is
+   that password, or *Forgot password* by e-mail. If Google, the password and the e-mail are all gone, no screen or script here
+   can help: that is a database repair by whoever runs the server.
 
 Staff (waiter, kitchen, bar) are not recovered here: the owner resets their username or password on *Employees*.
 
@@ -78,13 +82,34 @@ Staff (waiter, kitchen, bar) are not recovered here: the owner resets their user
 - **Do not switch Google off while Google-only accounts exist.** They have no password, so they have no way in until Google is back, and recovery needs Google too.
 - The tables and columns stay; the previous release ignores them.
 
-## 6. Deleting a restaurant
+## 6. Deploy checklist for migration 056
+
+`056_profile_scope_check` checks the existing rows first. If any would break the rule it adds nothing, prints a `WARNING` and
+**finishes without an error**, so `deploy/app/migrate.sh` records it as applied and does not run it again. Read the deploy log for
+that warning after every deploy that carries it. If it is there, repair the rows it names (the query is in the file) and run the
+`DO` block by hand; until then the database does not enforce the rule, only the app does.
+
+## 7. Deleting a restaurant
 
 Migration `056_profile_scope_check` makes the database refuse a staff or restaurant-admin account without a restaurant. So **deleting
 a restaurant that still has staff or restaurant admins fails** until those accounts are removed (or moved) first. Nothing in the
 app deletes a restaurant, so this only matters for an operator doing it by hand in SQL.
 
-## 7. Who holds what by default
+## 8. Removing an account that has history
+
+Removing a waiter, kitchen, bar or admin account that has taken a payment, written off a bill or reviewed a signup cannot delete
+the row without breaking those records. The account is **disabled** instead: its sessions, password and Google link are removed,
+its status becomes `rejected` (every sign-in check refuses that), its sign-in name is freed and it no longer appears in the lists.
+The account history says `remove` with `kept: true`.
+
+## 9. What is checked again inside the transaction
+
+Taking or correcting a payment and every session action (answering a guest, closing a table, writing off a bill) re-check the
+person's permission **inside the database transaction**, so a grant that is revoked mid-request stops it. Menu, table and
+analytics permissions are checked once, at the start of the request: a revoke applies from the next request, and one already past
+the check finishes (a few milliseconds of work). Those writes go through the compatibility layer, which cannot join a transaction.
+
+## 10. Who holds what by default
 
 Restaurant admins start with `analytics:view`, `payment:record` and `session:answer` / `session:write-off`, the same as the owner for those. Whether
 that is the right default is a decision for the owners, not the code: narrowing it means changing the permission table in

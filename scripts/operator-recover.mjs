@@ -1,6 +1,6 @@
 // Account recovery for an owner, restaurant admin, platform admin or the super admin who can no longer sign in (the
 // Google account was lost, changed or compromised, and the password is off). Run by a person with access to the
-// server, AFTER checking who is asking (see docs/runbooks/google-signin-rollout.md, "Recovering an account").
+// server, AFTER checking who is asking (see docs/google-signin-runbook.md, section 4, "Recovering an account").
 //
 //   node scripts/operator-recover.mjs --email owner@example.com --reason "lost phone" --verified-by "video call, saw licence"
 //   node scripts/operator-recover.mjs --email owner@example.com --revoke        withdraw a link that was issued

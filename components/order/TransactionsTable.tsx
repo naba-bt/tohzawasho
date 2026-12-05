@@ -17,6 +17,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useCan } from "@/components/AuthProvider";
 import { updatePaymentParticipant } from "@/lib/actions/payment/actions";
 import {
   BANK_OPTIONS,
@@ -134,6 +135,8 @@ export default function TransactionsTable({
 }: Props) {
   const router = useRouter();
   const pathname = usePathname();
+  // Correcting a payment already taken is for the owner and restaurant admins; a waiter who may see this page may not edit it.
+  const canCorrect = useCan("payment:correct");
   const [isPending, startTransition] = useTransition();
   const [searchInput, setSearchInput] = useState(query.search);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -436,7 +439,7 @@ export default function TransactionsTable({
                               <XIcon className="h-4 w-4" />
                             </Button>
                           </>
-                        ) : (
+                        ) : canCorrect ? (
                           <Button
                             size="sm"
                             variant="ghost"
@@ -446,7 +449,7 @@ export default function TransactionsTable({
                           >
                             <Pencil className="h-3.5 w-3.5" />
                           </Button>
-                        )}
+                        ) : null}
                       </div>
                     </div>
 

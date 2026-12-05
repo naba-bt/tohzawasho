@@ -90,6 +90,14 @@ const callsRequirePermission = (code: string, permission?: string) =>
     ? new RegExp(`requirePermission(?:ForRoute)?\\(\\s*["']${permission.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`).test(code)
     : /requirePermission(?:ForRoute)?\(/.test(code);
 
+/** The source without import statements and comments, so only code that runs is looked at. */
+const codeOnly = (source: string): string =>
+  source
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*import[\s\S]*?from\s+["'][^"']+["'];?/gm, "")
+    .replace(/^\s*import\s+["'][^"']+["'];?/gm, "")
+    .replace(/\/\/.*$/gm, "");
+
 const { entries: discovered, unscannable } = discover();
 const discoveredIds = discovered.map((e) => e.id).sort();
 const listedIds = Object.keys(ENTRY_POLICIES).sort();
@@ -220,8 +228,9 @@ describe("entry point manifest: delegating entries", () => {
 
       const found = byId.get(id);
       if (!found) continue;
-      const code = found.isRoute ? read(found.file) : entrySpan(found);
-      if (!policy.calls.some((name) => new RegExp(`\\b${name}\\b`).test(code))) {
+      // A route is the whole file, but a name on an import line or in a comment is not a call: only `name(` counts.
+      const code = codeOnly(found.isRoute ? read(found.file) : entrySpan(found));
+      if (!policy.calls.some((name) => new RegExp(`\\b${name}\\s*\\(`).test(code))) {
         problems.push(`${id}: does not call any of ${policy.calls.join(", ")}`);
       }
     }
@@ -230,10 +239,12 @@ describe("entry point manifest: delegating entries", () => {
 });
 
 // The ratchet. Lower these numbers as entries are converted; raising one needs a reason in the PR.
-const MAX_LEGACY = 18;
-const MAX_GAP = 2;
+// Set to what the manifest holds now, so a new entry cannot be added without a guard in the headroom of a number that was
+// set when there was more to convert.
+const MAX_LEGACY = 5;
+const MAX_GAP = 0;
 // legacy + gap together: promoting a gap to legacy (a fix) moves one between the two, never adds to the total.
-const MAX_UNCONVERTED = 20;
+const MAX_UNCONVERTED = 5;
 
 describe("entry point manifest: progress", () => {
   it("never has more legacy or gap entries than the recorded ceiling", () => {

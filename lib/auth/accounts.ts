@@ -48,7 +48,6 @@ async function run<T extends object>(work: (client: PoolClient) => Promise<T>): 
     if (error instanceof Refusal) return { ok: false, error: error.message };
     const code = (error as { code?: string }).code;
     if (code === "23505") return { ok: false, error: "This username is already taken. Please choose another." };
-    if (code === "23503") return { ok: false, error: "This account has order history and cannot be removed." };
     if (code === "55P03") return { ok: false, error: "That account is being changed right now. Please try again." };
     console.error("[accounts] failed:", (error as Error).message);
     return { ok: false, error: "Something went wrong. Please try again." };
@@ -65,12 +64,16 @@ interface Target {
   employer_business_id: string | null;
 }
 
-/** The actor as the database has it right now. A role or restaurant that has moved on since the guard ran is refused. */
+/**
+ * The actor as the database has it right now, under a shared row lock held to the end of the transaction: a role or
+ * restaurant that has moved on since the guard ran is refused, and one that changes while this runs waits for it.
+ */
 export async function recheckActor(client: PoolClient, actor: Actor): Promise<void> {
   const { rows } = await client.query<{ role: string; status: string; employer: string | null; owned: string | null }>(
     `SELECT p.role, p.status, p.employer_business_id AS employer,
             (SELECT b.id FROM business_information b WHERE b.user_id = p.id) AS owned
-       FROM user_profiles p WHERE p.id = $1`,
+       FROM user_profiles p WHERE p.id = $1
+        FOR SHARE OF p`,
     [actor.userId],
   );
   const now = rows[0];
@@ -169,16 +172,20 @@ export async function createStaffAccount(
 
 // --- change -----------------------------------------------------------------------------------------------
 
-/** Moves an account between roles of the same kind, e.g. waiter to kitchen. Ends that account's sessions. */
+const STAFF_ROLES: readonly string[] = ["waiter", "kitchen", "bar"];
+
+/**
+ * Moves a staff account between the staff roles (waiter, kitchen, bar). Ends that account's sessions. It does NOT make or
+ * unmake an admin: those accounts come only from an invitation (and Google), so promoting staff here would skip both.
+ */
 export async function changeAccountRole(actor: Actor, targetId: string, newRole: string): Promise<AccountOutcome<{ role: string }>> {
   return run(async (client) => {
     await recheckActor(client, actor);
     const target = await lockTarget(client, actor, targetId);
     if (!isRole(newRole)) return refuse("Choose a valid role for this account");
     if (newRole === target.role) return refuse("That is already this account's role");
-    if (ROLE_SCOPE[newRole] !== ROLE_SCOPE[target.role as Role]) return refuse("That role does not belong at this level");
+    if (!STAFF_ROLES.includes(target.role) || !STAFF_ROLES.includes(newRole)) return refuse("Only staff can move between staff roles here");
     if (!canManageRole(actor.role, newRole)) return refuse(NOT_ALLOWED);
-    if (!(creatableRolesFor(actor.role) as string[]).includes(newRole)) return refuse("That role is not available yet");
 
     await client.query("UPDATE user_profiles SET role = $2, updated_at = now() WHERE id = $1", [target.id, newRole]);
     await audit(client, actor, { action: "role_change", target: { id: target.id, label: label(target) }, fromRole: target.role, toRole: newRole });
@@ -187,17 +194,44 @@ export async function changeAccountRole(actor: Actor, targetId: string, newRole:
 }
 
 /** Removes an account and everything that signs it in. The audit row is kept. */
-export async function removeAccount(actor: Actor, targetId: string, expectRole?: Role): Promise<AccountOutcome> {
+/**
+ * Removes an account. One that has history (it took a payment, wrote off a bill, reviewed a signup) cannot be deleted
+ * without breaking those records, so it is DISABLED instead: it can no longer sign in by any route (its sessions, its
+ * password and its Google link are gone, and its status is `rejected`, which every sign-in check already refuses),
+ * its sign-in name is freed, and the records keep pointing at it. `kept: true` says which of the two happened.
+ */
+export async function removeAccount(actor: Actor, targetId: string, expectRole?: Role): Promise<AccountOutcome<{ kept: boolean }>> {
   return run(async (client) => {
     await recheckActor(client, actor);
     const target = await lockTarget(client, actor, targetId);
     // A screen for one kind of account (the admins) must not remove another kind through it.
     if (expectRole && target.role !== expectRole) return refuse(NOT_FOUND);
-    await audit(client, actor, { action: "remove", target: { id: target.id, label: label(target) }, fromRole: target.role });
     await client.query("DELETE FROM sessions WHERE user_id = $1", [target.id]);
-    await client.query("DELETE FROM user_profiles WHERE id = $1", [target.id]);
-    await client.query("DELETE FROM users WHERE id = $1", [target.id]);
-    return {};
+    let kept = false;
+    await client.query("SAVEPOINT remove_account");
+    try {
+      await client.query("DELETE FROM user_profiles WHERE id = $1", [target.id]);
+      await client.query("DELETE FROM users WHERE id = $1", [target.id]);
+    } catch (error) {
+      if ((error as { code?: string }).code !== "23503") throw error;
+      await client.query("ROLLBACK TO SAVEPOINT remove_account");
+      kept = true;
+      const tag = target.id.replace(/-/g, "").slice(0, 12);
+      await client.query("DELETE FROM user_identities WHERE user_id = $1", [target.id]);
+      await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1", [target.id]);
+      await client.query("UPDATE users SET password_hash = NULL, email = $2 WHERE id = $1", [target.id, `removed_${tag}@tzs.internal`]);
+      await client.query(
+        "UPDATE user_profiles SET status = 'rejected', username = CASE WHEN username IS NULL THEN NULL ELSE $2 END, business_name = $2, updated_at = now() WHERE id = $1",
+        [target.id, `removed_${tag}`],
+      );
+    }
+    await audit(client, actor, {
+      action: "remove",
+      target: { id: target.id, label: label(target) },
+      fromRole: target.role,
+      ...(kept ? { detail: { kept: true } } : {}),
+    });
+    return { kept };
   });
 }
 
@@ -260,7 +294,7 @@ export async function listStaff(businessId: string): Promise<StaffRow[]> {
   return query<StaffRow>(
     `SELECT id, username, role, status, employer_business_id, first_login, created_at, updated_at
        FROM user_profiles
-      WHERE employer_business_id = $1 AND role IN ('waiter','kitchen','bar')
+      WHERE employer_business_id = $1 AND role IN ('waiter','kitchen','bar') AND status <> 'rejected'
       ORDER BY created_at DESC`,
     [businessId],
   );
@@ -344,12 +378,12 @@ export async function listAdmins(actor: Actor, role: "restaurant-admin" | "platf
     if (!actor.businessId) return [];
     return query<AdminRow>(
       `SELECT p.id, u.email, p.status, p.created_at FROM user_profiles p JOIN users u ON u.id = p.id
-        WHERE p.role = 'restaurant-admin' AND p.employer_business_id = $1 ORDER BY p.created_at DESC`,
+        WHERE p.role = 'restaurant-admin' AND p.employer_business_id = $1 AND p.status <> 'rejected' ORDER BY p.created_at DESC`,
       [actor.businessId],
     );
   }
   return query<AdminRow>(
     `SELECT p.id, u.email, p.status, p.created_at FROM user_profiles p JOIN users u ON u.id = p.id
-      WHERE p.role = 'platform-admin' AND p.employer_business_id IS NULL ORDER BY p.created_at DESC`,
+      WHERE p.role = 'platform-admin' AND p.employer_business_id IS NULL AND p.status <> 'rejected' ORDER BY p.created_at DESC`,
   );
 }

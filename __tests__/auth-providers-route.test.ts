@@ -21,10 +21,10 @@ describe("GET /api/auth/providers", () => {
     expect(await (await GET()).json()).toEqual({ google: true, googleSignup: true, passwordSignup: false, passwordForOthers: true });
   });
 
-  it("everyone but staff on Google: nothing to reset", async () => {
+  it("everyone but staff on Google: the super admin still has a password, so a reset still means something", async () => {
     google();
     process.env.PASSWORD_LOGIN_ROLES = "waiter,kitchen,bar";
-    expect(await (await GET()).json()).toMatchObject({ google: true, passwordSignup: false, passwordForOthers: false });
+    expect(await (await GET()).json()).toMatchObject({ google: true, passwordSignup: false, passwordForOthers: true });
   });
 
   it("says nothing about which roles or what the settings are", async () => {

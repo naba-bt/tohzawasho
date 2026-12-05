@@ -1,6 +1,5 @@
 // app/api/auth/login/route.ts
 import { checkPassword, createSession } from "@/lib/auth/session";
-import { PASSWORD_OFF_MESSAGE } from "@/lib/auth/password-policy";
 import type { Role } from "@/lib/auth/permissions";
 import {
   clearAttempts,
@@ -59,12 +58,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // A role that has moved to Google is answered exactly like a wrong password, and counted like one: a different
+    // answer for "right password, wrong way in" would tell a list of stolen passwords which of them are correct.
+    // (The login page offers Continue with Google next to the form, which is where those people go.)
     const checked = await checkPassword(email, password);
-    // The right password for a role that has moved to Google: not a failed guess, so it is not counted against the
-    // account, and it says what to do instead. Only someone who knew the password gets to see this.
-    if (!checked.ok && checked.reason === "password_off") {
-      return NextResponse.json({ success: false, error: PASSWORD_OFF_MESSAGE, passwordOff: true }, { status: 403 });
-    }
     const user = checked.ok ? checked.user : null;
     if (!user) {
       await recordAttempt("login_ip", ip);

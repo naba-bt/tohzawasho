@@ -3,7 +3,9 @@
 
 	# One JSON line per request on stdout, read with: docker logs tohzawasho-app-caddy-1
 	# Anyone who can read the logs must not get a session or a reset link out of them, so cookies and
-	# auth headers are removed and the password-reset token in the query string is redacted.
+	# auth headers are removed and every secret that travels in a query string is redacted: the password-reset,
+	# invite and recovery tokens (token, invite, recover, signup) and the Google sign-in answer (code, state). Redirect targets (Location) are not
+	# logged either: the one to Google carries the sign-in state.
 	# Static files and photos are skipped: they are most of the traffic and say nothing useful.
 	@quiet path /_next/static/* /_next/image /storage/*
 	log_skip @quiet
@@ -14,8 +16,14 @@
 			request>headers>Cookie delete
 			request>headers>Authorization delete
 			resp_headers>Set-Cookie delete
+			resp_headers>Location delete
 			request>uri query {
 				replace token REDACTED
+				replace invite REDACTED
+				replace recover REDACTED
+				replace code REDACTED
+				replace state REDACTED
+				replace signup REDACTED
 			}
 		}
 	}

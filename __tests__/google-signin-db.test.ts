@@ -229,6 +229,19 @@ suite("Google sign-in (real database)", () => {
       expect(await count("oauth_flows")).toBe(0);
     });
 
+    it("is not something another site can send visitors to: a cross-site request is refused and uses none of their quota", async () => {
+      for (let i = 0; i < 40; i++) {
+        const response = await handlers.startGoogleSignIn(new NextRequest(`${APP}/api/auth/google/start`, { headers: { "sec-fetch-site": "cross-site" } }));
+        expect(where(response)).toBe("/login?error=google_failed");
+      }
+      expect(await count("oauth_flows")).toBe(0);
+      expect(await count("auth_attempts")).toBe(0);
+      for (const site of ["same-origin", "same-site", "none"]) {
+        const response = await handlers.startGoogleSignIn(new NextRequest(`${APP}/api/auth/google/start`, { headers: { "sec-fetch-site": site } }));
+        expect(response.headers.get("location") ?? "", site).toContain("accounts.google.com");
+      }
+    });
+
     it("is rate limited", async () => {
       for (let i = 0; i < 30; i++) await startSignIn();
       const response = await handlers.startGoogleSignIn(new NextRequest(`${APP}/api/auth/google/start`));

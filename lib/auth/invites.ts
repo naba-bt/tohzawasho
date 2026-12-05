@@ -29,6 +29,7 @@ import {
 } from "@/lib/auth/permissions";
 import { isGoogleConfigured, mayUseGoogle, platformDomainAllows } from "@/lib/auth/google/config";
 import { encryptSecret, randomToken, sha256Hex } from "@/lib/auth/google/crypto";
+import { recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
 
 export const INVITE_DAYS = 7;
 export const INVITABLE_ROLES = ["restaurant-admin", "platform-admin"] as const;
@@ -111,6 +112,18 @@ async function queueDelivery(client: PoolClient, inviteId: string, token: string
   await client.query("INSERT INTO invite_deliveries (invite_id, token_enc) VALUES ($1, $2)", [inviteId, encryptSecret(token, flowSecret())]);
 }
 
+/**
+ * Every create and resend counts against the person sending and the address receiving, whatever happens next, so the
+ * routes cannot be used to mail one address over and over or to try many addresses quickly. Null: go ahead.
+ */
+async function throttleInvites(actor: Actor, email: string | undefined): Promise<{ ok: false; error: string } | null> {
+  const wait = Math.max(await retryAfterSeconds("invite_actor", actor.userId), email ? await retryAfterSeconds("invite_address", email) : 0);
+  if (wait > 0) return { ok: false, error: `Too many invitations just now. Try again in ${Math.ceil(wait / 60)} minute${wait > 60 ? "s" : ""}.` };
+  await recordAttempt("invite_actor", actor.userId);
+  if (email) await recordAttempt("invite_address", email);
+  return null;
+}
+
 const expiryFromNow = () => new Date(Date.now() + INVITE_DAYS * 24 * 60 * 60 * 1000);
 
 export async function createInvite(actor: Actor, input: { email: unknown; role: unknown }): Promise<AccountOutcome<{ id: string; email: string }>> {
@@ -123,15 +136,24 @@ export async function createInvite(actor: Actor, input: { email: unknown; role: 
   const businessId = role === "restaurant-admin" ? actor.businessId : null;
   if (role === "restaurant-admin" && !businessId) return { ok: false, error: NOT_ALLOWED };
 
+  const tooMany = await throttleInvites(actor, email);
+  if (tooMany) return tooMany;
+
   const token = randomToken();
   return run(async (client) => {
     await recheckActor(client, actor);
+    // Whether this address already has an account is nobody's business here: an owner must not be able to probe the
+    // platform for who is registered. The answer is the same as for a new address ("sent"), and nothing is sent.
     const taken = await client.query("SELECT 1 FROM users WHERE lower(email) = $1", [email]);
-    if (taken.rowCount) refuse("That email already has an account. Invitations are only for new accounts.");
+    if (taken.rowCount) return { id: "", email };
     // Time-expired invites are closed first, so the one-open-per-email rule only ever sees live ones.
     await client.query(`UPDATE user_invites SET status = 'expired', updated_at = now() WHERE email = $1 AND status = 'open' AND expires_at <= now()`, [email]);
-    const open = await client.query("SELECT 1 FROM user_invites WHERE email = $1 AND status = 'open'", [email]);
-    if (open.rowCount) refuse("This email already has an open invitation. Resend or revoke it instead.");
+    const open = await client.query<{ business_id: string | null }>("SELECT business_id FROM user_invites WHERE email = $1 AND status = 'open'", [email]);
+    if (open.rowCount) {
+      // The sender's own open invitation is theirs to see and resend. Someone else's (another restaurant's) is not.
+      if ((open.rows[0].business_id ?? null) !== (businessId ?? null)) return { id: "", email };
+      refuse("This email already has an open invitation. Resend or revoke it instead.");
+    }
     const { rows } = await client.query<{ id: string }>(
       `INSERT INTO user_invites (email, role, business_id, invited_by, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [email, role, businessId, actor.userId, sha256Hex(token), expiryFromNow()],
@@ -146,6 +168,9 @@ export async function createInvite(actor: Actor, input: { email: unknown; role: 
 /** Sends a fresh link: the old one stops working. An invite that has run out of time is opened again for another 7 days. */
 export async function resendInvite(actor: Actor, inviteId: string): Promise<AccountOutcome<{ id: string }>> {
   if (!isGoogleConfigured() || !isAdminRolesEnabled()) return { ok: false, error: "Invitations are not available yet" };
+  const tooMany = await throttleInvites(actor, (await queryOne<{ email: string }>("SELECT email FROM user_invites WHERE id = $1", [inviteId]))?.email);
+  if (tooMany) return tooMany;
+
   const token = randomToken();
   return run(async (client) => {
     await recheckActor(client, actor);
@@ -153,7 +178,7 @@ export async function resendInvite(actor: Actor, inviteId: string): Promise<Acco
     if (invite.status !== "open" && invite.status !== "expired") return refuse(NOT_OPEN);
     if (!invitableRolesFor(actor.role).includes(invite.role)) return refuse(NOT_ALLOWED);
     const taken = await client.query("SELECT 1 FROM users WHERE lower(email) = $1", [invite.email]);
-    if (taken.rowCount) refuse("That email already has an account. Invitations are only for new accounts.");
+    if (taken.rowCount) refuse("This invitation can no longer be sent. Revoke it.");
     await client.query(
       `UPDATE user_invites SET token_hash = $2, status = 'open', expires_at = $3, updated_at = now() WHERE id = $1`,
       [invite.id, sha256Hex(token), expiryFromNow()],

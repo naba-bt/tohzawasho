@@ -2,7 +2,7 @@
 import { getTables } from "@/lib/actions/table/actions";
 import { getCurrentUserContext } from "@/lib/auth/business";
 import { requirePagePermission } from "@/lib/auth/page-guard";
-import { OWNER_ONLY } from "@/lib/auth/roles";
+import { can } from "@/lib/auth/permissions";
 import TablesClient from "./tables-client";
 
 // Loads the tables on the server so they arrive with the page. If that fails the
@@ -13,8 +13,8 @@ export default async function TablesPage() {
     getTables().catch(() => null),
     getCurrentUserContext().catch(() => null),
   ]);
-  // Only the owner may change how the printed QR card looks; the server refuses anyone else too.
-  const canCustomizeQrCard = !!context?.role && (OWNER_ONLY as readonly string[]).includes(context.role);
+  // Whoever holds `qr-card:edit` (the owner and a restaurant admin) may change how the printed QR card looks; the server refuses anyone else too.
+  const canCustomizeQrCard = can(context?.role, "qr-card:edit");
   return (
     <TablesClient
       initialTables={result?.success && result.tables ? result.tables : null}

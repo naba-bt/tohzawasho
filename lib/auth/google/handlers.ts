@@ -37,6 +37,9 @@ import { completeRecovery, findOpenRecovery } from "@/lib/auth/recovery";
 import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 import { confirmSignupWithGoogle, DRAFT_COOKIE, DRAFT_COOKIE_PATH, findDraft, googleSignupAvailable, parseDraftCookie } from "@/lib/auth/signup-drafts";
 
+/** How old Google's own sign-in may be for a re-confirmation: the person has just signed in (the time to type a password). */
+const REAUTH_MAX_AGE_SECONDS = 120;
+
 interface Settings {
   clientId: string;
   clientSecret: string;
@@ -82,6 +85,10 @@ const json = (body: Record<string, unknown>, status = 200) => NextResponse.json(
 export async function startGoogleSignIn(request: NextRequest): Promise<NextResponse> {
   const config = settings();
   if (!config) return loginError(request, "google_disabled");
+  // This is a plain GET that counts against the visitor's address, so another site must not be able to send people here
+  // (an <img>, a redirect, a script) and use up a restaurant's shared address quota. Our own pages and a typed address
+  // are never "cross-site"; browsers that do not send the header are let through as before.
+  if (request.headers.get("sec-fetch-site") === "cross-site") return loginError(request, "google_failed");
 
   const ip = clientIp(request.headers);
   if ((await retryAfterSeconds("google_start_ip", ip)) > 0) return loginError(request, "google_busy");
@@ -210,7 +217,7 @@ export async function startGoogleReauth(request: NextRequest): Promise<NextRespo
   const flow = await createFlow({ purpose: "reauth", userId: user.id, secret: config.flowSecret });
   const response = json({
     success: true,
-    url: buildAuthUrl({ clientId: config.clientId, redirectUri: googleRedirectUri(), state: flow.state, nonce: flow.nonce, verifier: flow.verifier, prompt: "login" }),
+    url: buildAuthUrl({ clientId: config.clientId, redirectUri: googleRedirectUri(), state: flow.state, nonce: flow.nonce, verifier: flow.verifier, prompt: "login", maxAge: 0 }),
   });
   setFlowCookie(response, flow);
   return response;
@@ -254,7 +261,11 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
       clientSecret: config.clientSecret,
       redirectUri: googleRedirectUri(),
     });
-    claims = await verifyIdToken(idToken, { clientId: config.clientId, nonce: flow.nonce });
+    claims = await verifyIdToken(idToken, {
+      clientId: config.clientId,
+      nonce: flow.nonce,
+      ...(flow.purpose === "reauth" ? { maxAgeSeconds: REAUTH_MAX_AGE_SECONDS } : {}),
+    });
   } catch (error) {
     console.error("[google] sign-in refused:", (error as Error).message);
     return failed("google_failed");

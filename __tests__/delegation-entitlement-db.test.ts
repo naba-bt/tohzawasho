@@ -101,8 +101,6 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
   // "not found" or the like; when the grant is gone it must say the permission is missing, before anything is looked at.
   const money = [
     ["recordPayment", () => payments.recordPayment({ order_id: ID, request_id: ID, quote_fingerprint: "fingerprint", payment_mode: "pay_all", split_strategy: "none", participants: [{ participant_id: "p1", person_index: 1, bank_name: "Cash", amount: 10 }] } as never)],
-    ["updatePayment", () => payments.updatePayment(ID, { payment_mode: "pay_all" })],
-    ["updatePaymentParticipant", () => payments.updatePaymentParticipant(ID, "p1", { bank_name: "Cash" })],
   ] as const;
   const answering = [
     ["answerFirstOrder", () => sessions.answerFirstOrder({ requestId: ID, decision: "decline" })],
@@ -120,6 +118,9 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
     ["nobodyAtThisTable", () => sessions.nobodyAtThisTable({ tableId: T1 })],
     ["seatNextGroup", () => sessions.seatNextGroup({ sessionId: ID, expectedOrderId: null })],
     ["writeOffUnpaidTab", () => sessions.writeOffUnpaidTab({ orderId: ID, note: "walked out", expectedTotal: 10 })],
+    // Correcting a payment already taken: taking payment does not include it
+    ["updatePayment", () => payments.updatePayment(ID, { payment_mode: "pay_all" })],
+    ["updatePaymentParticipant", () => payments.updatePaymentParticipant(ID, "p1", { bank_name: "Cash" })],
   ] as const;
   const cases = [
     ...money.map(([name, call]) => [name, "payment:record", call] as const),
@@ -175,9 +176,9 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
     });
   });
 
-  describe.each(writeOff)("%s (owner and admin only)", (_name, call) => {
+  describe.each(writeOff)("%s (owner and admin only, never granted)", (_name, call) => {
     it("is refused for a waiter even with a stored grant for it", async () => {
-      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off')`, [BIZ]);
+      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off'), ($1, 'waiter', 'payment:correct')`, [BIZ]);
       await grant("session:answer");
       expect(errorOf(await call())).toBe(DENIED);
     });
@@ -190,8 +191,9 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
   });
 
   describe("a payment correction that is allowed", () => {
-    it("changes the participant under the grant, and only that participant", async () => {
-      await grant("payment:record");
+    it("changes the participant for the owner, and only that participant", async () => {
+      const asOwner = () => { caller.role = "restaurant-owner"; caller.userId = OWNER; };
+      asOwner();
       const done = await payments.updatePaymentParticipant(PAYMENT, "p1", { journal_number: "J-2" });
       expect(done).toMatchObject({ success: true, participant: { journal_number: "J-2" } });
       const row = (await db.query(`SELECT journal_number, participants_json FROM public.payments WHERE id = $1`, [PAYMENT])).rows[0];
@@ -200,19 +202,22 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
     });
 
     it("keeps refusing what was refused before: a missing participant, a non-cash payment without a journal number", async () => {
-      await grant("payment:record");
+      caller.role = "restaurant-owner";
+      caller.userId = OWNER;
       expect(await payments.updatePaymentParticipant(PAYMENT, "nope", { bank_name: "Cash" })).toEqual({ success: false, error: "Payment participant not found" });
       expect(await payments.updatePaymentParticipant(PAYMENT, "p1", { journal_number: "" })).toEqual({ success: false, error: "Journal number is required for non-cash payment methods" });
       expect((await db.query(`SELECT journal_number FROM public.payments WHERE id = $1`, [PAYMENT])).rows[0].journal_number).toBe("J-1");
     });
 
     it("updates the payment's mode, and reports another restaurant's payment as not found", async () => {
-      await grant("payment:record");
+      caller.role = "restaurant-owner";
+      caller.userId = OWNER;
       expect(await payments.updatePayment(PAYMENT, { payment_mode: "split_bill" })).toMatchObject({ success: true, payment: { payment_mode: "split_bill", split_strategy: "none" } });
       expect(await payments.updatePayment(ID, { payment_mode: "split_bill" })).toEqual({ success: false, error: "Payment not found" });
     });
 
-    it("leaves the payment untouched when the grant is gone", async () => {
+    it("leaves the payment untouched for a waiter, even one who may take payment", async () => {
+      await grant("payment:record");
       expect(errorOf(await payments.updatePaymentParticipant(PAYMENT, "p1", { journal_number: "J-9" }))).toBe(DENIED);
       expect((await db.query(`SELECT journal_number FROM public.payments WHERE id = $1`, [PAYMENT])).rows[0].journal_number).toBe("J-1");
     });

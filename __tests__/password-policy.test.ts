@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { mayUsePassword, passwordForNonStaff, passwordLoginRoles } from "@/lib/auth/password-policy";
 import { ROLES } from "@/lib/auth/permissions";
 
@@ -9,9 +9,26 @@ describe("password login roles", () => {
     expect(passwordLoginRoles({ PASSWORD_LOGIN_ROLES: "  " })).toEqual([...ROLES]);
   });
 
-  it("lists the named roles, and staff always stay", () => {
+  it("lists the named roles, and staff and the super admin always stay", () => {
     expect(passwordLoginRoles({ PASSWORD_LOGIN_ROLES: "super-admin" }).sort()).toEqual(["bar", "kitchen", "super-admin", "waiter"]);
-    expect(passwordLoginRoles({ PASSWORD_LOGIN_ROLES: "nonsense,," }).sort()).toEqual(["bar", "kitchen", "waiter"]);
+    expect(passwordLoginRoles({ PASSWORD_LOGIN_ROLES: "platform-admin" }).sort()).toEqual(["bar", "kitchen", "platform-admin", "super-admin", "waiter"]);
+    expect(passwordLoginRoles({ PASSWORD_LOGIN_ROLES: "waiter,kitchen,bar" }).sort()).toEqual(["bar", "kitchen", "super-admin", "waiter"]);
+  });
+
+  it("a name that is not a role (a typo) ignores the whole setting instead of switching passwords off", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    for (const value of ["super_admin", "nonsense,,", "restaurant-owner,platform_admin", ",", "Super-Admin"]) {
+      expect(passwordLoginRoles({ PASSWORD_LOGIN_ROLES: value }), value).toEqual([...ROLES]);
+    }
+    expect(error).toHaveBeenCalled();
+    expect(String(error.mock.calls[0][0])).toContain("PASSWORD_LOGIN_ROLES");
+    error.mockRestore();
+  });
+
+  it("the super admin keeps a password whatever the list says", () => {
+    for (const value of ["restaurant-owner", "platform-admin,restaurant-admin"]) {
+      expect(mayUsePassword("super-admin", { PASSWORD_LOGIN_ROLES: value }), value).toBe(true);
+    }
   });
 
   it("an owner is switched off by leaving them out", () => {
@@ -34,8 +51,7 @@ describe("is there still a password besides staff's?", () => {
     expect(passwordForNonStaff({ PASSWORD_LOGIN_ROLES: "restaurant-owner,waiter" })).toBe(true);
   });
 
-  it("no once only staff are left, however the list is spelled", () => {
-    expect(passwordForNonStaff({ PASSWORD_LOGIN_ROLES: "waiter,kitchen,bar" })).toBe(false);
-    expect(passwordForNonStaff({ PASSWORD_LOGIN_ROLES: "nonsense" })).toBe(false);
+  it("still yes with only staff listed: the super admin always keeps one", () => {
+    expect(passwordForNonStaff({ PASSWORD_LOGIN_ROLES: "waiter,kitchen,bar" })).toBe(true);
   });
 });

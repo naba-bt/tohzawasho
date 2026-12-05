@@ -220,28 +220,21 @@ suite("account management (real database)", () => {
   });
 
   describe("changing a role", () => {
-    it("stays inside the actor's reach, in both directions, and never crosses levels", async () => {
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "restaurant-admin")).ok).toBe(false); // promotion: invites, later, and flag off
-      process.env.ADMIN_ROLES_ENABLED = "true";
-      expect((await accounts.changeAccountRole(adminA, WAITER_A, "restaurant-admin")).ok).toBe(false); // an admin cannot make admins
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "restaurant-owner")).ok).toBe(false);
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "platform-admin")).ok).toBe(false); // wrong level
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "super-admin")).ok).toBe(false);
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "nonsense")).ok).toBe(false);
+    it("moves staff between staff roles only: never to or from an admin, an owner or the platform", async () => {
+      for (const flag of [undefined, "true"]) {
+        if (flag) process.env.ADMIN_ROLES_ENABLED = flag;
+        expect((await accounts.changeAccountRole(owner, WAITER_A, "restaurant-admin")).ok, "promotion").toBe(false); // admins come from invitations
+        expect((await accounts.changeAccountRole(adminA, WAITER_A, "restaurant-admin")).ok).toBe(false);
+        expect((await accounts.changeAccountRole(owner, WAITER_A, "restaurant-owner")).ok).toBe(false);
+        expect((await accounts.changeAccountRole(owner, WAITER_A, "platform-admin")).ok).toBe(false);
+        expect((await accounts.changeAccountRole(owner, WAITER_A, "super-admin")).ok).toBe(false);
+        expect((await accounts.changeAccountRole(owner, WAITER_A, "nonsense")).ok).toBe(false);
+        expect(await accounts.changeAccountRole(owner, ADMIN_A2, "waiter")).toMatchObject({ ok: false, error: "Only staff can move between staff roles here" }); // demotion too
+      }
       expect(await accounts.changeAccountRole(owner, WAITER_A, "waiter")).toMatchObject({ ok: false, error: "That is already this account's role" });
       expect(await roleOf(WAITER_A)).toBe("waiter");
-    });
-
-    it("lets an owner move an existing admin down to staff, even when admin roles are off", async () => {
-      expect(await accounts.changeAccountRole(owner, ADMIN_A2, "waiter")).toMatchObject({ ok: true, role: "waiter" });
-      expect(await roleOf(ADMIN_A2)).toBe("waiter");
-    });
-
-    it("lets the owner make an existing staff member an admin only when the admin flag is on", async () => {
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "restaurant-admin")).ok).toBe(false);
-      process.env.ADMIN_ROLES_ENABLED = "true";
-      expect((await accounts.changeAccountRole(owner, WAITER_A, "restaurant-admin")).ok).toBe(true);
-      expect(await roleOf(WAITER_A)).toBe("restaurant-admin");
+      expect(await roleOf(ADMIN_A2)).toBe("restaurant-admin");
+      expect(await accounts.changeAccountRole(owner, WAITER_A, "bar")).toMatchObject({ ok: true, role: "bar" });
     });
 
     it("ends the account's sessions and leaves other people's alone, and records who changed what", async () => {
@@ -279,19 +272,26 @@ suite("account management (real database)", () => {
       expect(await audits()).toMatchObject([{ action: "remove", target_id: WAITER_A, target_label: "waiter_a", from_role: "waiter" }]);
     });
 
-    it("reports an account that has order history instead of half-removing it", async () => {
+    it("disables an account that has order history instead of failing: it cannot sign in, its name is free, its history stays", async () => {
       await db.query(
         `INSERT INTO public.order_submissions (business_id, actor_user_id, source, status, client_request_id, payload_hash)
          VALUES ($1, $2, 'staff', 'accepted', 'request-0001', 'hash')`,
         [BIZ_A, WAITER_A],
       );
       await session(WAITER_A);
-      expect(await accounts.removeAccount(owner, WAITER_A)).toMatchObject({ ok: false, error: expect.stringContaining("order history") });
-      // all or nothing: the account, its sessions and the audit log are as they were
+      expect(await accounts.removeAccount(owner, WAITER_A)).toEqual({ ok: true, kept: true });
+      // still there for the history, but unable to come back
       expect(await exists(WAITER_A)).toBe(true);
-      expect(await roleOf(WAITER_A)).toBe("waiter");
-      expect(await sessionCount(WAITER_A)).toBe(1);
-      expect(await audits()).toEqual([]);
+      expect(await sessionCount(WAITER_A)).toBe(0);
+      const row = (await db.query(`SELECT u.password_hash, u.email, p.status, p.username FROM public.users u JOIN public.user_profiles p ON p.id = u.id WHERE u.id = $1`, [WAITER_A])).rows[0];
+      expect(row).toMatchObject({ password_hash: null, status: "rejected" });
+      expect(row.username).toMatch(/^removed_/);
+      expect(row.email).toMatch(/^removed_.*@tzs\.internal$/);
+      expect((await db.query(`SELECT 1 FROM public.order_submissions WHERE actor_user_id = $1`, [WAITER_A])).rowCount).toBe(1);
+      expect(await audits()).toMatchObject([{ action: "remove", target_id: WAITER_A, target_label: "waiter_a", from_role: "waiter", detail: { kept: true } }]);
+      // the name can be used again, and the list no longer shows the disabled account
+      expect((await accounts.listStaff(BIZ_A)).map((s) => s.id)).not.toContain(WAITER_A);
+      expect(await accounts.renameStaffAccount(owner, KITCHEN_A, "waiter_a")).toMatchObject({ ok: true });
     });
 
     it("resets a password, signs the account out everywhere and audits it without the password", async () => {

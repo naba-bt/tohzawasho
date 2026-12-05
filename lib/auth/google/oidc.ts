@@ -12,7 +12,7 @@ export const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
 export const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 
 /** Where the user is sent to approve. Only openid, email and profile are asked for. */
-export function buildAuthUrl(input: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string; prompt?: "select_account" | "login" }): string {
+export function buildAuthUrl(input: { clientId: string; redirectUri: string; state: string; nonce: string; verifier: string; prompt?: "select_account" | "login"; maxAge?: number }): string {
   const params = new URLSearchParams({
     response_type: "code",
     client_id: input.clientId,
@@ -25,6 +25,9 @@ export function buildAuthUrl(input: { clientId: string; redirectUri: string; sta
     // "login" makes Google ask for the person to sign in again, which is what a re-confirmation is for
     prompt: input.prompt ?? "select_account",
   });
+  // "max_age" is the part Google cannot be talked out of: it makes Google ask again when the sign-in it holds is older,
+  // and puts `auth_time` in the token, which the callback then checks (a person could drop `prompt=login` from the URL).
+  if (input.maxAge !== undefined) params.set("max_age", String(input.maxAge));
   return `${GOOGLE_AUTH_URL}?${params.toString()}`;
 }
 
@@ -69,7 +72,7 @@ export class IdTokenError extends Error {}
 
 export async function verifyIdToken(
   idToken: string,
-  expected: { clientId: string; nonce: string },
+  expected: { clientId: string; nonce: string; maxAgeSeconds?: number },
   keys: JWTVerifyGetKey = googleKeys(),
 ): Promise<GoogleClaims> {
   let payload;
@@ -91,6 +94,13 @@ export async function verifyIdToken(
   if (typeof payload.nonce !== "string" || payload.nonce !== expected.nonce) throw new IdTokenError("id token nonce does not match");
   if (typeof payload.sub !== "string" || !payload.sub) throw new IdTokenError("id token has no subject");
   if (typeof payload.email !== "string" || !payload.email) throw new IdTokenError("id token has no e-mail");
+  // A re-confirmation needs the person to have signed in to Google just now, not a session Google already held.
+  if (expected.maxAgeSeconds !== undefined) {
+    const now = Math.floor(Date.now() / 1000);
+    const authTime = payload.auth_time;
+    if (typeof authTime !== "number" || !Number.isFinite(authTime)) throw new IdTokenError("id token has no auth_time");
+    if (authTime > now + 30 || now - authTime > expected.maxAgeSeconds) throw new IdTokenError("sign-in at Google is not recent enough");
+  }
   // Google sends a boolean; some libraries stringify it. Anything else is not verified.
   if (payload.email_verified !== true && payload.email_verified !== "true") throw new IdTokenError("e-mail is not verified");
 

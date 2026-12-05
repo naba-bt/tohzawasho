@@ -41,7 +41,8 @@ export type EntryPolicy =
 
 const P = (permission: Permission, helper?: string): EntryPolicy => ({ guard: "permission", permission, helper });
 const L = (target: Target | readonly Target[], how: string): EntryPolicy => ({ guard: "legacy", target, how });
-const G = (target: Target | readonly Target[], issue: string): EntryPolicy => ({ guard: "gap", target, issue });
+/** A known hole, with its issue in words. None are left; a new one must be listed here and counted against MAX_GAP in the test. */
+export const G = (target: Target | readonly Target[], issue: string): EntryPolicy => ({ guard: "gap", target, issue });
 const D = (to: string, ...calls: string[]): EntryPolicy => ({ guard: "delegate", to, calls });
 const X = (kind: ExceptionKind, reason: string): EntryPolicy => ({ guard: "exception", kind, reason });
 
@@ -131,8 +132,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/payment/actions.ts#getCheckoutQuote`]: P("payment:record"),
   [`${A}/payment/actions.ts#lookupCheckout`]: P("payment:record"),
   [`${A}/payment/actions.ts#abandonCheckout`]: P("payment:record"),
-  [`${A}/payment/actions.ts#updatePayment`]: P("payment:record"),
-  [`${A}/payment/actions.ts#updatePaymentParticipant`]: P("payment:record"),
+  [`${A}/payment/actions.ts#updatePayment`]: P("payment:correct"),
+  [`${A}/payment/actions.ts#updatePaymentParticipant`]: P("payment:correct"),
   [`${A}/payment/actions.ts#getPaymentHistory`]: P("payment:history"),
   [`${A}/payment/actions.ts#getReceiptData`]: P("receipt:view"),
 
@@ -218,14 +219,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/analytics/peak-hours/route.ts#GET"]: D(`${A}/analytics/actions.ts#getPeakHoursAnalytics`, "getPeakHoursAnalytics"),
   ["app/api/analytics/item-combinations/route.ts#GET"]: D(`${A}/analytics/actions.ts#getItemCombinations`, "getItemCombinations"),
   ["app/api/analytics/dashboard/route.ts#GET"]: D(`${A}/analytics/actions.ts#getRevenueAnalytics`, "loadDashboardAnalytics"),
-  ["app/api/analytics/dashboard/stream/route.ts#GET"]: G(
-    "analytics:view",
-    "any signed-in profile with a business (kitchen and bar included) can subscribe to analytics-updated pings; the event carries no figures, only 'refetch'",
-  ),
-  ["app/api/analytics/dashboard/stream/route.ts#POST"]: G(
-    "analytics:view",
-    "any signed-in profile with a business can trigger an analytics-updated ping for the whole restaurant's open dashboards",
-  ),
+  ["app/api/analytics/dashboard/stream/route.ts#GET"]: P("analytics:view"),
+  ["app/api/analytics/dashboard/stream/route.ts#POST"]: P("analytics:view"),
 
   // --- auth ---
   ["app/api/auth/login/route.ts#POST"]: X("auth-flow", "sign-in; rate limited, runs before there is a session"),
