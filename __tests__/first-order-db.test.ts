@@ -307,6 +307,22 @@ suite("shared list and first order (real database)", () => {
       expect(await send(captain.token, oldVersions.map((r) => ({ id: r.id, version: r.version })), "stale-key-01")).toEqual({ ok: false, reason: "list_changed" });
       expect((await send(captain.token, await rowsOf(captain.token), "fresh-key-01")).ok).toBe(true);
     });
+
+    it("returns to a draft even when the sweep marked the request expired before anyone read the table", async () => {
+      const { captain } = await sentFirstOrder();
+      await db.query(`UPDATE public.table_access_requests SET expires_at = now() - interval '1 second'`);
+      // the housekeeping sweep gets there first: the request is expired, the group still awaiting_staff
+      await sessions.sweepExpiredSessions();
+      expect((await db.query(`SELECT status FROM public.table_access_requests`)).rows[0].status).toBe("expired");
+      expect((await db.query(`SELECT status FROM public.table_sessions`)).rows[0].status).toBe("awaiting_staff");
+
+      expect(await sessions.readMemberView(captain.token)).toMatchObject({ state: "member", status: "draft" });
+      const unlocked = (await basket.readBasket(captain.token))!;
+      expect(unlocked.locked).toBe(false);
+      expect(unlocked.rows).toHaveLength(2);
+      expect((await db.query(`SELECT status FROM public.order_submissions`)).rows[0].status).toBe("cancelled");
+      expect((await send(captain.token, await rowsOf(captain.token), "fresh-key-02")).ok).toBe(true);
+    });
   });
 
   describe("the owner's Accept", () => {
