@@ -77,6 +77,7 @@ export default function OrderClient({
   // waiter only what the owner has granted. The server checks every action again.
   const canAnswerRequests = useCan("session:answer");
   const canEditMenu = useCan("menu:edit");
+  const canSetStatus = useCan("order:add-with-status");
 
   // For waiter/kitchen the profile already carries employer_business_id, so we
   // can start the realtime subscription before the first table fetch resolves.
@@ -787,6 +788,7 @@ export default function OrderClient({
               existingOrder={activePanel.existingOrder}
               newBill={activePanel.newBill}
               canEditMenu={canEditMenu}
+              canSetStatus={canSetStatus}
               onBack={() => setActivePanel(null)}
               onOrderPlaced={handleOrderPlaced}
               onOrderSubmitting={handleOrderSubmitting}

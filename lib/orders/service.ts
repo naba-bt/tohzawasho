@@ -903,6 +903,8 @@ export async function editStaffOrder(input: {
   // Dishes added with a status of their own (owner only, checked by the caller): saved as given, outside the
   // quantity edit above.
   startedLines?: NewLine[];
+  /** The caller's request key for the started lines: a retry with the same key does not add them again. */
+  startedRequestId?: string;
 }): Promise<{ ok: true; order: Order } | ServiceError> {
   try {
     return await withTransaction(async (client) => {
@@ -982,12 +984,22 @@ export async function editStaffOrder(input: {
         }
       }
 
-      if (input.startedLines && input.startedLines.length > 0) {
+      // A retry of a press whose answer was lost: its started dishes are already on the order.
+      const startedKey = input.startedRequestId ? `edit-start-${input.startedRequestId}` : null;
+      const alreadyAdded = startedKey
+        ? (await client.query(
+            `SELECT 1 FROM public.order_submissions WHERE business_id = $1 AND order_id = $2 AND client_request_id = $3`,
+            [input.businessId, input.orderId, startedKey],
+          )).rowCount! > 0
+        : false;
+      if (input.startedLines && input.startedLines.length > 0 && !alreadyAdded) {
+        // An edit that only adds dishes with a status still has a "from" for its record.
+        linesBefore ??= await readLines(client, input.businessId, input.orderId);
         const submissionId = await insertSubmission(client, {
           businessId: input.businessId,
           orderId: input.orderId,
           userId: input.userId,
-          clientRequestId: `edit-${randomUUID()}`,
+          clientRequestId: startedKey ?? `edit-${randomUUID()}`,
           payloadHash: createHash("sha256").update(JSON.stringify(input.startedLines)).digest("hex"),
         });
         await insertLines(client, {
@@ -1033,7 +1045,16 @@ export async function editStaffOrder(input: {
               lines_added: delta.added.length,
               lines_removed: delta.removed.length,
             },
-            detail: { added: delta.added, removed: delta.removed, table },
+            // A dish added already preparing, ready or served is a correction (a wrong plate eaten elsewhere): the
+            // record says so, with the status each was added with.
+            detail: {
+              added: delta.added,
+              removed: delta.removed,
+              table,
+              ...(input.startedLines && input.startedLines.length > 0 && !alreadyAdded
+                ? { added_with_status: input.startedLines.map((l) => ({ item: l.item_name, quantity: l.quantity, status: l.status ?? "pending" })) }
+                : {}),
+            },
           });
         }
       }

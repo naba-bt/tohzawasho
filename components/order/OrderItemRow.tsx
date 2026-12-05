@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Minus, Plus, Trash2, Check, CheckCheck, Circle, Clock } from "lucide-react";
+import { Minus, Plus, Trash2, Check, CheckCheck, ChevronDown, Circle, Clock } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { ItemStatus } from "@/lib/types/order";
 import {
@@ -114,19 +114,29 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete, onStart
             <span className="tabular-nums">{formatNu(item.unit_price * item.quantity)}</span>
           </p>
           {onStartAs && isPendingItem && item.line_id.startsWith("new-") && (
-            <label className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-              Add as
+            // The status the dish is added with, as a pill like the ones on dishes already sent; tap it to change.
+            <span
+              className={cn(
+                "relative mt-1.5 inline-flex items-center rounded-full text-xs font-semibold focus-within:ring-2 focus-within:ring-ring",
+                getStatusClasses(item.startAs ?? "pending"),
+              )}
+            >
+              <span className="pointer-events-none absolute left-2">
+                <StatusIcon status={item.startAs ?? "pending"} />
+              </span>
               <select
+                aria-label={`Status of ${item.item_name}`}
                 value={item.startAs ?? "pending"}
                 onChange={(e) => onStartAs(item.line_id, e.target.value === "pending" ? undefined : (e.target.value as CartItem["startAs"]))}
-                className="h-8 rounded-md border border-input bg-background px-1.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:h-11"
+                className="h-7 cursor-pointer appearance-none rounded-full bg-transparent pl-6 pr-6 focus:outline-none coarse:h-9"
               >
                 <option value="pending">Not started</option>
                 <option value="preparing">Preparing</option>
                 <option value="ready">Ready</option>
                 <option value="served">Served</option>
               </select>
-            </label>
+              <ChevronDown className="pointer-events-none absolute right-2 h-3 w-3 opacity-70" aria-hidden />
+            </span>
           )}
         </div>
 

@@ -128,4 +128,40 @@ suite("dishes added with a status (real database)", () => {
     expect(rows[2].ready_at).toBeNull();
     expect((await db.query(`SELECT count(*)::int AS n FROM public.batches`)).rows[0].n).toBe(before);
   });
+
+  it("adds a ready dish without an alert or a batch, and records that it was added with a status", async () => {
+    const placed = await service.placeStaffOrder({
+      businessId: BIZ, userId: USER, tableId: T1, lines: [momo(1, "served")], specialNote: null,
+      gstRate: 5, serviceChargeRate: 10, clientRequestId: `req-${randomUUID()}`,
+    });
+    if (!placed.ok) throw new Error(placed.error);
+    await db.query(`TRUNCATE public.notification_outbox`);
+    // Only started dishes (no `requested`): the edit must still be recorded.
+    const edited = await service.editStaffOrder({
+      audit: ownerAudit(), businessId: BIZ, userId: USER, orderId: placed.order.id,
+      startedLines: [momo(1, "ready")], rates: { gstRate: 5, serviceChargeRate: 10 },
+    });
+    expect(edited.ok).toBe(true);
+    expect((await lines()).map((r) => r.status)).toEqual(["served", "ready"]);
+    expect((await db.query(`SELECT count(*)::int AS n FROM public.notification_outbox`)).rows[0].n).toBe(0);
+    const audit = await db.query(`SELECT detail FROM public.audit_log WHERE action = 'order.update' AND target_id = $1`, [placed.order.id]);
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0].detail.added_with_status).toEqual([{ item: "Pork Momo", quantity: 1, status: "ready" }]);
+  });
+
+  it("does not add the started dishes twice when the same press is retried", async () => {
+    const placed = await service.placeStaffOrder({
+      businessId: BIZ, userId: USER, tableId: T1, lines: [momo(1)], specialNote: null,
+      gstRate: 5, serviceChargeRate: 10, clientRequestId: `req-${randomUUID()}`,
+    });
+    if (!placed.ok) throw new Error(placed.error);
+    const key = randomUUID();
+    const edit = () => service.editStaffOrder({
+      audit: ownerAudit(), businessId: BIZ, userId: USER, orderId: placed.order.id,
+      startedLines: [momo(2, "served")], startedRequestId: key, rates: { gstRate: 5, serviceChargeRate: 10 },
+    });
+    expect((await edit()).ok).toBe(true);
+    expect((await edit()).ok).toBe(true);
+    expect((await lines()).map((r) => `${r.quantity}:${r.status}`)).toEqual(["1:pending", "2:served"]);
+  });
 });

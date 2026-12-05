@@ -33,6 +33,8 @@ interface AddOrderPanelProps {
   onOrderUpdated?: (tableId: string, orderId: string) => void;
   /** Owners can jump to the Menu page from the empty picker. */
   canEditMenu?: boolean;
+  /** May add a dish already preparing, ready or served (order:add-with-status). */
+  canSetStatus?: boolean;
 }
 
 function makeItemKey(menuItemId: string, sizeId: string): string {
@@ -136,6 +138,7 @@ export default function AddOrderPanel({
   onOrderSubmitting,
   onOrderFailed,
   canEditMenu = false,
+  canSetStatus = false,
 }: AddOrderPanelProps) {
   // A new order that was started and not sent (the page was reloaded, for instance by the "An update is ready"
   // banner) is given back. An edit always starts again from the order as the server has it.
@@ -345,7 +348,7 @@ export default function AddOrderPanel({
 
     startTransition(async () => {
       let items = buildRequestItems(cartItems);
-      const startedItems = canEditMenu ? buildStartedItems(cartItems) : [];
+      const startedItems = canSetStatus ? buildStartedItems(cartItems) : [];
       let othersChanged = false;
 
       // An edit is put on top of the order as it is now, so dishes others added while it was open are kept.
@@ -370,7 +373,7 @@ export default function AddOrderPanel({
       const requestId = requestIdRef.current;
       const called = await attempt(() =>
         existingOrder
-          ? updateOrder(existingOrder.id, { items, special_note: specialNote, ...(startedItems.length ? { started_items: startedItems } : {}) })
+          ? updateOrder(existingOrder.id, { items, special_note: specialNote, ...(startedItems.length ? { started_items: startedItems, client_request_id: requestId } : {}) })
           : createOrder({ table_id: tableId, items: [...items, ...startedItems], special_note: specialNote, client_request_id: requestId, ...(newBill ? { new_bill: true } : {}) }),
       );
       if (!called.ok) {
@@ -429,8 +432,10 @@ export default function AddOrderPanel({
       }
       const merged = mergeEdit(new Map(), countByDish(buildRequestItems(cartItems)), countByDish(order.items));
       const note = [...new Set([order.special_note, specialNote].map((n) => n?.trim()).filter(Boolean))].join(", ");
-      const startedItems = canEditMenu ? buildStartedItems(cartItems) : [];
-      const saved = await attempt(() => updateOrder(order.id, { items: merged.items, special_note: note, ...(startedItems.length ? { started_items: startedItems } : {}) }));
+      const startedItems = canSetStatus ? buildStartedItems(cartItems) : [];
+      requestIdRef.current ??= crypto.randomUUID();
+      const requestId = requestIdRef.current;
+      const saved = await attempt(() => updateOrder(order.id, { items: merged.items, special_note: note, ...(startedItems.length ? { started_items: startedItems, client_request_id: requestId } : {}) }));
       if (!saved.ok) {
         if (!saved.stale) toast.error("We could not confirm that. Look at the table before you try again.");
         return;
@@ -537,7 +542,7 @@ export default function AddOrderPanel({
                 <div className="divide-y">
                   {editableItems.map((item) => (
                     <div key={item.line_id} data-line-id={item.line_id}>
-                      <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} onStartAs={canEditMenu ? handleStartAs : undefined} />
+                      <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} onStartAs={canSetStatus ? handleStartAs : undefined} />
                     </div>
                   ))}
                 </div>

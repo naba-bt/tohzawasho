@@ -609,6 +609,7 @@ export async function updateOrder(
       specialNote: data.special_note,
       audit: await auditContextFrom(access),
       startedLines,
+      startedRequestId: usableRequestId(data.client_request_id) ?? undefined,
     });
     if (!edited.ok) return { success: false, error: edited.error };
     const updatedOrder = edited.order;
@@ -782,15 +783,15 @@ export async function updateItemStatus(
 // Internal: snapshot helper
 // ---------------------------------------------------------------------------
 
-// Only someone who may edit the menu (the owner, or an admin they allowed) can add a dish already preparing, ready or
-// served; nobody may send a status that does not exist.
+// Adding a dish already preparing, ready or served skips the kitchen and changes the bill, so it has its own permission
+// (owner and restaurant admin, never delegable). Nobody may send a status that does not exist.
 const START_STATUSES = ["pending", "preparing", "ready", "served"];
 async function checkStartStatuses(statuses: Array<string | undefined>): Promise<string | null> {
   for (const status of statuses) {
     if (status !== undefined && !START_STATUSES.includes(status)) return "Invalid dish status";
   }
   if (statuses.some((status) => status !== undefined && status !== "pending")) {
-    const allowed = await requirePermission("menu:edit");
+    const allowed = await requirePermission("order:add-with-status");
     if (!allowed.ok) return "You are not allowed to add a dish with a status";
   }
   return null;

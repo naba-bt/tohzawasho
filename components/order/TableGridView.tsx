@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, MoreHorizontal, Plus, Receipt, UserPlus } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, MoreHorizontal, Plus, Receipt, UserPlus, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -14,6 +14,7 @@ import toast from "react-hot-toast";
 import SectionHeading from "./SectionHeading";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogHeader,
@@ -306,6 +307,8 @@ export default function TableGridView({
           // Wide enough for each dish on one line (name, price, status). One column that may shrink (minmax 0): the
           // bill's own width must not push its pills, its buttons and the ⋯ past the pop-up's edge.
           className="max-w-md grid-cols-[minmax(0,1fr)] sm:max-w-2xl"
+          // The close button sits in the heading row beside the ⋯, at the same size and height (below).
+          hideClose
           // The pop-up has no trigger of its own (a card, a Ready to serve row or Find table opens it), so on close focus
           // goes back by hand to what opened it, else the table's card, instead of falling to the top of the page.
           onCloseAutoFocus={(event) => {
@@ -321,7 +324,7 @@ export default function TableGridView({
         >
           {open?.bill && (
             <>
-              <DialogHeader className="pr-9 text-left">
+              <DialogHeader className="text-left">
                 {writingOff ? (
                 <>
                   {/* Back sits above the question, top left, where a way back is looked for. */}
@@ -333,16 +336,26 @@ export default function TableGridView({
                     <ArrowLeft className="size-4" aria-hidden="true" />
                     Back to the bill
                   </button>
-                  <DialogTitle>{writeOffQuestion(open.table.table_number)}</DialogTitle>
+                  <DialogTitle className="pr-9">{writeOffQuestion(open.table.table_number)}</DialogTitle>
+                  <DialogClose
+                    aria-label="Close"
+                    className="absolute right-3 top-3 inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9"
+                  >
+                    <X className="size-5" aria-hidden="true" />
+                  </DialogClose>
                 </>
                 ) : (
                 // The table's name as the pop-up's heading, in the page's heading face. The less common actions (Switch
                 // table, New group, Write off) are in the ⋯ menu beside the close button, so the bottom keeps only Edit and
                 // Paid. Write off is last, set apart and in red.
                 <div className="flex items-center justify-between gap-3">
-                  <DialogTitle className="font-heading text-2xl font-semibold tracking-tight">
+                  <DialogTitle className="min-w-0 truncate font-heading text-2xl font-semibold tracking-tight">
                     Table {open.table.table_number}
+                    {open.bill.host_name && (
+                      <span className="font-sans text-lg font-normal text-muted-foreground"> · {open.bill.host_name}</span>
+                    )}
                   </DialogTitle>
+                  <span className="-my-1 -mr-2 flex shrink-0 items-center gap-1">
                   {!isStationRole(role) && (
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
@@ -350,7 +363,7 @@ export default function TableGridView({
                           ref={moreButton}
                           type="button"
                           aria-label={`More for Table ${open.table.table_number}`}
-                          className="-my-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9"
+                          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground md:size-9"
                         >
                           <MoreHorizontal className="size-5" aria-hidden="true" />
                         </button>
@@ -387,6 +400,13 @@ export default function TableGridView({
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
+                  <DialogClose
+                    aria-label="Close"
+                    className="inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:size-9"
+                  >
+                    <X className="size-5" aria-hidden="true" />
+                  </DialogClose>
+                  </span>
                 </div>
                 )}
                 <DialogDescription>

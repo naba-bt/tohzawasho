@@ -90,6 +90,8 @@ export interface UpdateOrderDTO {
   }>;
   // Dishes added with a status other than not started (owner only). They are separate from `items`, which says how
   // many of each dish are still to be made: these are saved as they are and are never part of that count.
+  // The panel's request key: a retry of the same press does not add the started dishes twice.
+  client_request_id?: string;
   started_items?: Array<{
     menu_item_id: string;
     size_id: string;
