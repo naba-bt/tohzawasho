@@ -65,13 +65,15 @@ describe("audit coverage: audited entries", () => {
     const problems: string[] = [];
     for (const [id, c] of entries) {
       if (c.status !== "audited") continue;
-      const [file, name] = c.writer.at.split("#");
-      if (!file || !name || !existsSync(path.join(ROOT, file))) {
-        problems.push(`${id}: writer file ${file} does not exist`);
-        continue;
+      for (const step of c.writer.at.split(">")) {
+        const [file, name] = step.split("#");
+        if (!file || !name || !existsSync(path.join(ROOT, file))) {
+          problems.push(`${id}: writer file ${file} does not exist`);
+          continue;
+        }
+        const src = read(file);
+        if (!new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=)`).test(src)) problems.push(`${id}: ${step} is not defined`);
       }
-      const src = read(file);
-      if (!new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=)`).test(src)) problems.push(`${id}: ${c.writer.at} is not defined`);
     }
     expect(problems).toEqual([]);
   });
@@ -85,14 +87,26 @@ describe("audit coverage: audited entries", () => {
     expect(problems).toEqual([]);
   });
 
+  // A service writer may be several steps: "a.ts#entryCalls>b.ts#writes". The entry point calls the first; each next one is
+  // called from the one before it; the last writes through recordAudit, recordAuditAfter or recordTableEvent.
+  const WRITES_AUDIT = /\b(?:recordAudit(?:After)?|recordTableEvent)\(/;
   it("service writers are called from the entry point and write through recordAudit", () => {
     const problems: string[] = [];
     for (const [id, c] of entries) {
       if (c.status !== "audited" || c.writer.kind !== "service") continue;
-      const [file, name] = c.writer.at.split("#");
-      if (!new RegExp(`\\b${name}\\(`).test(entrySpan(id))) problems.push(`${id}: does not call ${name}`);
-      const body = spanOf(read(file), new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=)`));
-      if (!body || !/recordAudit\(/.test(body)) problems.push(`${id}: ${c.writer.at} does not call recordAudit`);
+      const chain = c.writer.at.split(">");
+      let caller = entrySpan(id);
+      let last = "";
+      for (const step of chain) {
+        const [file, name] = step.split("#");
+        if (!new RegExp(`\\b${name}\\(`).test(caller)) {
+          problems.push(`${id}: does not call ${name}`);
+          break;
+        }
+        last = spanOf(read(file), new RegExp(`(?:function\\s+${name}\\b|const\\s+${name}\\s*=)`)) ?? "";
+        caller = last;
+      }
+      if (!WRITES_AUDIT.test(last)) problems.push(`${id}: ${chain[chain.length - 1]} does not write an audit record`);
     }
     expect(problems).toEqual([]);
   });

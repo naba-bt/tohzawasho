@@ -7,6 +7,7 @@
 // Kitchen and bar move their own station's lines only; the owner and a restaurant admin either.
 
 import { randomUUID } from "node:crypto";
+import type { AuditContext } from "@/lib/audit/envelope";
 import {
   advanceStationTicket,
   type ManagerRole,
@@ -72,6 +73,8 @@ export async function undoLineMoves(input: {
   station: Station;
   undoOf: "preparing" | "ready";
   moves: LineMove[];
+  /** Who is undoing it: each order's record is written in that order's own transaction. */
+  audit: AuditContext;
 }): Promise<{ ok: true; skipped: number } | ServiceError> {
   if (wrongStation(input.role, input.station)) return { ok: false, error: `These lines belong to the ${input.station}` };
   if (input.moves.length === 0) return { ok: false, error: "Nothing to undo" };
@@ -87,6 +90,7 @@ export async function undoLineMoves(input: {
       lineIds: move.lineIds,
       undoOf: input.undoOf,
       at: move.at,
+      audit: input.audit,
     });
     if (result.ok) undone += 1;
     else if (result.code === "not_pending") skipped += 1; // the table was paid meanwhile: nothing left to undo there

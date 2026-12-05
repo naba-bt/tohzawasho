@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Taking payment (audit F07, issue #102), against a REAL Postgres: one transaction under the order's lock that
 // refuses an order with dishes that are not served, a bill that is not the amount the dialog was worked out
@@ -178,7 +181,7 @@ suite("recording a payment (real database)", () => {
     it("does not count dishes that were cancelled or held back as unserved", async () => {
       const order = await place([momo(1), suja(1)]);
       const sujaLine = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND item_name = 'Suja'`, [order.id])).rows[0];
-      const cancelled = await service.cancelPendingLine({ businessId: BIZ_A, orderId: order.id, userId: USER_A, role: "restaurant-owner", lineId: sujaLine.id, reason: "Guest changed their mind" });
+      const cancelled = await service.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, userId: USER_A, role: "restaurant-owner", lineId: sujaLine.id, reason: "Guest changed their mind" });
       expect(cancelled.ok).toBe(true);
       const kept = (await db.query(`SELECT id, menu_item_id, size_id FROM public.order_items WHERE order_id = $1 AND status <> 'cancelled'`, [order.id])).rows[0];
       await service.setLineStatus({ businessId: BIZ_A, orderId: order.id, role: "restaurant-owner", lineId: kept.id, menuItemId: kept.menu_item_id, sizeId: kept.size_id, status: "served" });
@@ -231,6 +234,7 @@ suite("recording a payment (real database)", () => {
       const dialogTotal = Number(order.total);
       const added = await service.editStaffOrder({
         businessId: BIZ_A, userId: USER_A, orderId: order.id,
+        audit: { actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null },
         requested: [{ menu_item_id: MOMO, size_id: MOMO_R, quantity: 1 }, { menu_item_id: SUJA, size_id: SUJA_R, quantity: 1 }],
         snapshots: new Map([[service.lineKey(SUJA, SUJA_R), snap(SUJA, SUJA_R, "Suja")]]),
         verifiedDemandKeys: new Set([service.lineKey(SUJA, SUJA_R)]),
@@ -397,7 +401,7 @@ suite("recording a payment (real database)", () => {
       for (let round = 0; round < 6; round++) {
         await db.query(`TRUNCATE public.payments, public.order_items, public.order_submissions, public.orders CASCADE`);
         const order = await served([momo(1)]);
-        const edit = service.editStaffOrder({
+        const edit = service.editStaffOrder({ audit: ownerAudit(),
           businessId: BIZ_A, userId: USER_A, orderId: order.id,
           requested: [{ menu_item_id: MOMO, size_id: MOMO_R, quantity: 1 }, { menu_item_id: SUJA, size_id: SUJA_R, quantity: 1 }],
           snapshots: new Map([[service.lineKey(SUJA, SUJA_R), snap(SUJA, SUJA_R, "Suja")]]),

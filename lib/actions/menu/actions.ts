@@ -24,6 +24,9 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
+import { recordAuditAfter } from "@/lib/audit/record";
 import { sortMenuByName } from "@/lib/utils/menu-sort";
 import { isValidPrice, MAX_PRICE } from "@/lib/utils/price-input";
 
@@ -56,24 +59,53 @@ function extractFilePathFromUrl(url: string): string | null {
 
 // Tenancy is enforced here now that row-level security is gone: confirm the id belongs to
 // the signed-in user's business before reading or changing it.
-async function ownsCategory(categoryId: string, businessId: string): Promise<boolean> {
+// The same check, returning what the audit record needs to say what changed (the row as it was).
+async function loadCategory(
+  categoryId: string,
+  businessId: string,
+): Promise<{ id: string; name: string; display_order: number | null } | null> {
   const { data } = await supabaseAdmin
     .from("menu_categories")
-    .select("id")
+    .select("id, name, display_order")
     .eq("id", categoryId)
     .eq("business_id", businessId)
     .maybeSingle();
-  return !!data;
+  return data ?? null;
 }
 
-async function ownsItem(itemId: string, businessId: string): Promise<boolean> {
+async function ownsCategory(categoryId: string, businessId: string): Promise<boolean> {
+  return !!(await loadCategory(categoryId, businessId));
+}
+
+interface LoadedItem {
+  id: string;
+  name: string;
+  is_hidden: boolean | null;
+  is_available: boolean | null;
+  image_url: string | null;
+}
+
+async function loadItem(itemId: string, businessId: string): Promise<LoadedItem | null> {
   const { data } = await supabaseAdmin
     .from("menu_items")
-    .select("id, menu_categories!inner(business_id)")
+    .select("id, name, is_hidden, is_available, image_url, menu_categories!inner(business_id)")
     .eq("id", itemId)
     .eq("menu_categories.business_id", businessId)
     .maybeSingle();
-  return !!data;
+  return data ?? null;
+}
+
+// "Small 120, Large 180": how the sizes and prices read in the activity log.
+const sizeSummary = (sizes: Array<{ size_name: string; price: number }> | null | undefined): string | null =>
+  sizes && sizes.length > 0 ? sizes.map((s) => `${s.size_name} ${s.price}`).join(", ") : null;
+
+async function sizesOf(itemId: string): Promise<Array<{ size_name: string; price: number }>> {
+  const { data } = await supabaseAdmin
+    .from("menu_item_sizes")
+    .select("size_name, price, display_order")
+    .eq("item_id", itemId)
+    .order("display_order", { ascending: true });
+  return (data ?? []) as Array<{ size_name: string; price: number }>;
 }
 
 // Upload menu item image to Supabase Storage
@@ -225,6 +257,13 @@ export async function createMenuCategory(data: CreateMenuCategoryDTO): Promise<{
 
     if (error) throw error;
 
+    // Best effort and after the response (plan 5.2): the menu goes through the pgrest client, which cannot share a transaction.
+    recordAuditAfter(await auditContextFrom(access), {
+      action: "menu.category.create",
+      target: { id: category.id, label: category.name },
+      changes: { name: { from: null, to: category.name }, display_order: { from: null, to: category.display_order } },
+    });
+
     revalidatePath("/owner-dashboard/menu-setup");
     try {
       invalidateMenuCache(businessId);
@@ -301,7 +340,8 @@ export async function updateMenuCategory(
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    if (!(await ownsCategory(categoryId, businessId))) {
+    const before = await loadCategory(categoryId, businessId);
+    if (!before) {
       return { success: false, error: "Category not found" };
     }
 
@@ -316,6 +356,11 @@ export async function updateMenuCategory(
       .single();
 
     if (error) throw error;
+
+    const changes = diffChanges(before, category, ["name", "display_order"]);
+    if (hasChanges(changes)) {
+      recordAuditAfter(await auditContextFrom(access), { action: "menu.category.update", target: { id: categoryId, label: category.name }, changes });
+    }
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
@@ -347,7 +392,8 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    if (!(await ownsCategory(categoryId, businessId))) {
+    const before = await loadCategory(categoryId, businessId);
+    if (!before) {
       return { success: false, error: "Category not found" };
     }
 
@@ -364,6 +410,12 @@ export async function deleteMenuCategory(categoryId: string): Promise<{
       .eq("id", categoryId);
 
     if (error) throw error;
+
+    recordAuditAfter(await auditContextFrom(access), {
+      action: "menu.category.delete",
+      target: { id: categoryId, label: before.name },
+      detail: { items: items?.length ?? 0 },
+    });
 
     // Delete images from storage after successful DB deletion
     if (items && items.length > 0) {
@@ -417,7 +469,8 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    if (!(await ownsCategory(data.category_id, businessId))) {
+    const category = await loadCategory(data.category_id, businessId);
+    if (!category) {
       return { success: false, error: "Category not found" };
     }
 
@@ -483,6 +536,12 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
       ...item,
       sizes: sizes.sort((a, b) => a.display_order - b.display_order),
     };
+
+    recordAuditAfter(await auditContextFrom(access), {
+      action: "menu.item.create",
+      target: { id: item.id, label: item.name },
+      changes: { name: { from: null, to: item.name }, category: { from: null, to: category.name }, sizes: { from: null, to: sizeSummary(completeItem.sizes) } },
+    });
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {
@@ -554,12 +613,15 @@ export async function updateMenuItem(
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    if (!(await ownsItem(itemId, businessId))) {
+    const before = await loadItem(itemId, businessId);
+    if (!before) {
       return { success: false, error: "Item not found" };
     }
 
     const priceProblem = badSizePrice(data.sizes);
     if (priceProblem) return { success: false, error: priceProblem };
+
+    const sizesBefore = data.sizes ? await sizesOf(itemId) : null;
 
     // If updating with a new image, delete the old one first
     if (data.image_url) {
@@ -647,6 +709,22 @@ export async function updateMenuItem(
       sizes: sizes.sort((a, b) => a.display_order - b.display_order),
     };
 
+    const changes: Record<string, unknown> = diffChanges(
+      { name: before.name, hidden: !!before.is_hidden, available: before.is_available !== false },
+      { name: item.name, hidden: !!item.is_hidden, available: item.is_available !== false },
+      ["name", "hidden", "available"],
+    );
+    if (sizesBefore) {
+      const from = sizeSummary(sizesBefore);
+      const to = sizeSummary(completeItem.sizes);
+      if (from !== to) changes.sizes = { from, to };
+    }
+    // The picture itself is never recorded, only that it changed.
+    if ((before.image_url ?? null) !== (item.image_url ?? null)) changes.image = { changed: true };
+    if (hasChanges(changes)) {
+      recordAuditAfter(await auditContextFrom(access), { action: "menu.item.update", target: { id: itemId, label: item.name }, changes });
+    }
+
     revalidatePath("/owner-dashboard/menu-setup");
     try {
       invalidateMenuCache(businessId);
@@ -678,7 +756,8 @@ export async function deleteMenuItem(itemId: string): Promise<{
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    if (!(await ownsItem(itemId, businessId))) {
+    const existing = await loadItem(itemId, businessId);
+    if (!existing) {
       return { success: false, error: "Item not found" };
     }
 
@@ -696,6 +775,8 @@ export async function deleteMenuItem(itemId: string): Promise<{
       .eq("id", itemId);
 
     if (error) throw error;
+
+    recordAuditAfter(await auditContextFrom(access), { action: "menu.item.delete", target: { id: itemId, label: existing.name } });
 
     // Delete image from storage after successful DB deletion
     if (item?.image_url) {
@@ -816,6 +897,8 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
       });
 
     if (setupStatusError) throw setupStatusError;
+
+    recordAuditAfter(await auditContextFrom(access), { action: "menu.setup.complete", detail: { items: totalItems } });
 
     revalidatePath("/owner-dashboard/menu-setup");
     try {

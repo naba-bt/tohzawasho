@@ -3,6 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { NextRequest } from "next/server";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Part 7 of phase 5a against a REAL Postgres (migrations 013 to 022): the change signals (db/local/022),
 // the listener that fans them out, and the member's view of the table's order. A signal carries no
@@ -134,7 +137,7 @@ suite("session change signals and the member's order view (real database)", () =
     const sent = await first.sendFirstOrder({ cookieToken: captain.token, rows: await rowsOf(captain.token), clientRequestId: key() });
     if (!sent.ok) throw new Error(sent.reason);
     const card = (await first.listFirstOrderCards(BIZ_A))[0];
-    const accepted = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
     if (!accepted.ok) throw new Error(accepted.reason);
     await age();
     return { captain, orderId: accepted.orderId! };
@@ -185,7 +188,7 @@ suite("session change signals and the member's order view (real database)", () =
       await quiet();
 
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
+      await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: card.total });
       await settle();
       expect(kinds()).toEqual(expect.arrayContaining(["order_items", "table_access_requests", "table_sessions"]));
       expect(new Set(heard.map((h) => h.table_id))).toEqual(new Set([T1]));
@@ -213,7 +216,7 @@ suite("session change signals and the member's order view (real database)", () =
       await settle();
       expect(heard).toEqual([{ kind: "basket_items", business_id: BIZ_A, table_id: T1 }]);
       await quiet();
-      await sessions.closeTableSession({ businessId: BIZ_A, tableId: T1, reason: "owner_closed", userId: USER_A } as never);
+      await sessions.closeTableSession({ audit: ownerAudit(), businessId: BIZ_A, tableId: T1, reason: "owner_closed", userId: USER_A } as never);
       await settle();
       expect(kinds()).toContain("table_sessions");
       expect(heard.every((h) => h.table_id === T1)).toBe(true);
@@ -486,7 +489,7 @@ suite("session change signals and the member's order view (real database)", () =
       const asked = await resume.requestResume({ cookieToken: captain.token, nickname: "Pema" });
       if (!asked.ok) throw new Error(asked.reason);
       const card = (await resume.listResumeCards(BIZ_A))[0];
-      const accepted = await resume.decideResume({ requestId: asked.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total });
+      const accepted = await resume.decideResume({ audit: ownerAudit(), requestId: asked.requestId, ...owner, decision: "accept", expectedTotal: card.tab_total });
       expect(accepted).toMatchObject({ ok: true });
 
       const resumed = (await view.readTableOrder(captain.token))!;
@@ -503,7 +506,7 @@ suite("session change signals and the member's order view (real database)", () =
       const sent = await first.sendFirstOrder({ cookieToken: next.token, rows: await rowsOf(next.token), clientRequestId: key() });
       if (!sent.ok) throw new Error(sent.reason);
       const newCard = (await first.listFirstOrderCards(BIZ_A))[0];
-      const decided = await first.decideFirstOrder({ requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: newCard.total_if_continued ?? newCard.total, unpaidTab: "continue" });
+      const decided = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "accept", expectedTotal: newCard.total_if_continued ?? newCard.total, unpaidTab: "continue" });
       expect(decided).toMatchObject({ ok: true });
       const theirs = (await view.readTableOrder(next.token))!;
       expect(theirs.rounds).toHaveLength(1);

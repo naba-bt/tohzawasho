@@ -30,6 +30,13 @@ suite("order lines (real database)", () => {
   let admin: pg.Client;
   let db: pg.Client;
   let service: Service;
+  // Every edit is recorded in its own transaction (plan 5.2), so every edit needs to say who made it.
+  type EditInput = Omit<Parameters<Service["editStaffOrder"]>[0], "audit">;
+  const editOrder = (input: EditInput) =>
+    service.editStaffOrder({
+      ...input,
+      audit: { actorId: input.userId, actorRole: "restaurant-owner", actorLabel: "owner", businessId: input.businessId, requestId: null, ip: null, userAgent: null },
+    });
   let closePool: () => Promise<void>;
 
   const migrationFiles = () =>
@@ -276,7 +283,7 @@ suite("order lines (real database)", () => {
             sizeId: MOMO_R,
             status: "preparing",
           }),
-          service.editStaffOrder({
+          editOrder({
             businessId: BIZ_A,
             userId: USER_A,
             orderId: order.id,
@@ -355,7 +362,7 @@ suite("order lines (real database)", () => {
         status: "preparing",
       });
 
-      const result = await service.editStaffOrder({
+      const result = await editOrder({
         businessId: BIZ_A,
         userId: USER_A,
         orderId: order.id,
@@ -379,7 +386,7 @@ suite("order lines (real database)", () => {
     it("cancels removed pending lines (kept as history), drops them from the bill and the JSON", async () => {
       const order = await placed({ lines: [momo(2), tea(1)] });
 
-      const result = await service.editStaffOrder({
+      const result = await editOrder({
         businessId: BIZ_A,
         userId: USER_A,
         orderId: order.id,
@@ -399,12 +406,43 @@ suite("order lines (real database)", () => {
       expect(stored.items).toHaveLength(1);
       expect(Number(stored.subtotal)).toBe(100);
       expect(Number(stored.total)).toBeCloseTo(115, 5);
+      // the edit is in the activity log, written with it: what came off and the bill before and after
+      const logged = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'order.update' AND target_id = $1`, [order.id])).rows;
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, target_type: "order" });
+      // one momo off the two, and the tea gone
+      expect(logged[0].changes).toMatchObject({ lines_added: 0, lines_removed: 2 });
+      expect(logged[0].changes.total.to).toBeCloseTo(115, 5);
+      expect(logged[0].changes.total.from).toBeGreaterThan(logged[0].changes.total.to);
+      expect(logged[0].detail.removed).toEqual(["1 × Pork Momo (Regular)", "1 × Suja (Regular)"]);
+      expect(logged[0].detail.added).toEqual([]);
+    });
+
+    it("an edit that cannot be recorded is not made, and a note-only edit is not an event", async () => {
+      const order = await placed({ lines: [momo(2), tea(1)] });
+      const input = {
+        businessId: BIZ_A,
+        userId: USER_A,
+        orderId: order.id,
+        requested: [{ menu_item_id: MOMO, size_id: MOMO_R, quantity: 1 }],
+        snapshots: new Map([[service.lineKey(MOMO, MOMO_R), snap(MOMO, MOMO_R, 100, "Pork Momo")]]),
+        verifiedDemandKeys: new Set<string>(),
+        rates: { gstRate: 5, serviceChargeRate: 10 },
+      };
+      await expect(
+        service.editStaffOrder({ ...input, audit: { actorId: "not-a-uuid", actorRole: "restaurant-owner", actorLabel: null, businessId: BIZ_A, requestId: null, ip: null, userAgent: null } }),
+      ).rejects.toThrow(/refused/);
+      expect((await rows(order.id)).map((l) => [Number(l.quantity), l.status])).toEqual([[2, "pending"], [1, "pending"]]);
+
+      const mark = (await db.query(`SELECT coalesce(max(id), 0)::int AS id FROM public.audit_log`)).rows[0].id as number;
+      expect((await editOrder({ businessId: BIZ_A, userId: USER_A, orderId: order.id, specialNote: "no chilli" })).ok).toBe(true);
+      expect((await db.query(`SELECT 1 FROM public.audit_log WHERE action = 'order.update' AND id > $1`, [mark])).rowCount).toBe(0);
     });
 
     it("refuses extra demand the caller did not check, when the order changed after it looked", async () => {
       const order = await placed({ lines: [momo(1)] });
 
-      const result = await service.editStaffOrder({
+      const result = await editOrder({
         businessId: BIZ_A,
         userId: USER_A,
         orderId: order.id,
@@ -424,7 +462,7 @@ suite("order lines (real database)", () => {
     it("a note-only edit changes the note and keeps the rates the order already had", async () => {
       const order = await placed({ gstRate: 3, serviceChargeRate: 4 });
 
-      const result = await service.editStaffOrder({
+      const result = await editOrder({
         businessId: BIZ_A,
         userId: USER_A,
         orderId: order.id,
@@ -441,7 +479,7 @@ suite("order lines (real database)", () => {
     it("refuses to change a paid order and an order of another restaurant", async () => {
       const order = await placed();
 
-      const other = await service.editStaffOrder({
+      const other = await editOrder({
         businessId: BIZ_B,
         userId: USER_B,
         orderId: order.id,
@@ -450,7 +488,7 @@ suite("order lines (real database)", () => {
       expect(other).toMatchObject({ ok: false, code: "not_found" });
 
       await db.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [order.id]);
-      const paid = await service.editStaffOrder({
+      const paid = await editOrder({
         businessId: BIZ_A,
         userId: USER_A,
         orderId: order.id,
@@ -462,7 +500,7 @@ suite("order lines (real database)", () => {
     it("keeps two portions of one dish with different notes when an edit leaves the quantity alone", async () => {
       const order = await placed({ lines: [{ ...momo(1), note: "no onions" }, { ...momo(1), note: "no chilli" }] });
       const edit = (quantity: number) =>
-        service.editStaffOrder({
+        editOrder({
           businessId: BIZ_A,
           userId: USER_A,
           orderId: order.id,
@@ -716,7 +754,7 @@ suite("order lines (real database)", () => {
         // The old app raises the quantity to 3 and marks it ready, total 300.
         await legacyWrite(id, [{ ...line, quantity: 3, subtotal: 300, status: "ready" }], 300);
 
-        const result = await service.editStaffOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "later note" });
+        const result = await editOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "later note" });
 
         expect(result.ok).toBe(true);
         const after = await orderRow(id);
@@ -794,7 +832,7 @@ suite("order lines (real database)", () => {
         );
         expect((await rows(id)).length).toBe(0);
 
-        const result = await service.editStaffOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "later note" });
+        const result = await editOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "later note" });
 
         expect(result.ok).toBe(true);
         const after = await orderRow(id);
@@ -833,7 +871,7 @@ suite("order lines (real database)", () => {
         const id = await converted();
         const before = await rows(id);
 
-        await service.editStaffOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "x" });
+        await editOrder({ businessId: BIZ_A, userId: USER_A, orderId: id, specialNote: "x" });
 
         expect(await rows(id)).toEqual(before);
       });
@@ -859,7 +897,7 @@ suite("order lines (real database)", () => {
       await backfill();
       const before = await orderRow(id);
 
-      const touched = await service.editStaffOrder({
+      const touched = await editOrder({
         businessId: BIZ_A,
         userId: USER_A,
         orderId: id,

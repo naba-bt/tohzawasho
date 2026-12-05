@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Stations against a REAL Postgres: the settings row, its trigger, and effective_station() live in
 // SQL (migrations 015 and 016), and the service copies the station onto each line inside its insert
@@ -223,7 +226,7 @@ suite("stations (real database)", () => {
       const order = await placed([line(BEER, BEER_R, "Red Panda")]);
       await db.query(`UPDATE public.menu_categories SET station = 'kitchen' WHERE id = $1`, [CAT_DRINKS]);
 
-      const edited = await service.editStaffOrder({
+      const edited = await service.editStaffOrder({ audit: ownerAudit(),
         businessId: BIZ_A,
         userId: USER_A,
         orderId: order.id,
@@ -342,7 +345,7 @@ suite("stations (real database)", () => {
       });
       if (!moved.ok) throw new Error(moved.error);
 
-      const undone = await service.undoStationTicket({
+      const undone = await service.undoStationTicket({ audit: ownerAudit(),
         businessId: BIZ_A,
         orderId: order.id,
         role: "bar",
@@ -351,6 +354,12 @@ suite("stations (real database)", () => {
         undoOf: "preparing",
       });
       expect(undone.ok).toBe(true);
+      // the reversal is in the activity log with the dishes it moved, in the same transaction
+      const undoLogged = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'station.lines.undo' AND target_id = $1`, [order.id])).rows;
+      expect(undoLogged).toHaveLength(1);
+      expect(undoLogged[0]).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, target_type: "order" });
+      // only the line that was still where the press put it was undone, and only that one is in the record
+      expect(undoLogged[0].detail.lines).toEqual(["1 × Irish Coffee (Regular)"]);
 
       const after = (
         await db.query(`SELECT id, status, preparing_started_at FROM public.order_items WHERE order_id = $1`, [
@@ -368,7 +377,7 @@ suite("stations (real database)", () => {
 
       // The bar cannot cancel the kitchen's momo.
       const kitchenLineId = (await queue("kitchen"))[0].lines[0].id;
-      const wrong = await service.cancelPendingLine({
+      const wrong = await service.cancelPendingLine({ audit: ownerAudit(),
         businessId: BIZ_A,
         orderId: order.id,
         userId: USER_A,
@@ -378,7 +387,7 @@ suite("stations (real database)", () => {
       });
       expect(wrong).toMatchObject({ ok: false, error: "This item is made by the kitchen" });
 
-      const cancelled = await service.cancelPendingLine({
+      const cancelled = await service.cancelPendingLine({ audit: ownerAudit(),
         businessId: BIZ_A,
         orderId: order.id,
         userId: USER_A,
@@ -406,7 +415,7 @@ suite("stations (real database)", () => {
         status: "preparing",
       });
       if (!begun.ok) throw new Error(begun.error);
-      const started = await service.cancelPendingLine({
+      const started = await service.cancelPendingLine({ audit: ownerAudit(),
         businessId: BIZ_A,
         orderId: order.id,
         userId: USER_A,
@@ -505,13 +514,16 @@ suite("stations (real database)", () => {
       const again = await service.serveReadyLines({ businessId: BIZ_A, orderId: order.id, role: "waiter" });
       expect(again).toMatchObject({ ok: false, error: "Already done" });
 
-      const undone = await service.unserveLines({
+      const undone = await service.unserveLines({ audit: ownerAudit(),
         businessId: BIZ_A,
         orderId: order.id,
         role: "waiter",
         lineIds: served.movedLineIds,
       });
       expect(undone.ok).toBe(true);
+      const serveUndone = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'order.serve.undo' AND target_id = $1`, [order.id])).rows;
+      expect(serveUndone).toHaveLength(1);
+      expect(serveUndone[0]).toMatchObject({ actor_id: USER_A, business_id: BIZ_A });
       const back = await service.readReadyLines(BIZ_A);
       expect(back).toHaveLength(1);
       expect(back[0].lines).toHaveLength(2);

@@ -13,6 +13,8 @@
 //     admitted (it learns only that the table has an order).
 
 import type { PoolClient } from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import { canSend, type WhoCanSend } from "@/lib/sessions/send-rules";
 import { pool, withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
@@ -904,7 +906,8 @@ export async function requestJoin(input: {
 export type Answerer =
   | { kind: "guest"; cookieToken: string }
   // `entitlement`: what the owner screen was let through on; checked again inside the transaction (lib/auth/grants.ts).
-  | { kind: "owner"; userId: string; businessId: string; entitlement?: Entitlement };
+  // `audit`: who is answering, for the audit record written in the same transaction (a guest's answer is never recorded).
+  | { kind: "owner"; userId: string; businessId: string; entitlement?: Entitlement; audit: AuditContext };
 
 export type DecideResult =
   | { ok: true; decision: "allow" | "decline" | "give_table" | "seat_new"; /** with "seat_new": the new group the phone is captain of */ sessionId?: string }
@@ -1057,6 +1060,10 @@ export async function decideJoinRequest(input: {
       userId,
       kind: input.decision === "decline" ? "declined" : input.decision === "allow" ? "joined" : input.decision === "seat_new" ? "seated_as_new_group" : "table_given",
     });
+    if (input.by.kind === "owner") {
+      const words = { allow: "allowed", decline: "declined", give_table: "gave the table in reply to", seat_new: "seated as a new group, in reply to" } as const;
+      await recordTableEvent(db, input.by.audit, "session.join.decide", { sessionId: live.id }, { decision: words[input.decision] });
+    }
     return { ok: true, decision: input.decision, ...(seatedIn ? { sessionId: seatedIn } : {}) } as const;
   });
 }
@@ -1177,6 +1184,8 @@ export async function removeMember(input: {
       userId,
       kind: member.role === "member" ? "removed" : "turned_away",
     });
+    // Which table, never which guest: a guest's number and name stay out of the log.
+    if (input.by.kind === "owner") await recordTableEvent(db, input.by.audit, "session.guest.remove", { sessionId: input.sessionId });
     return { ok: true } as const;
   });
 }
@@ -1615,7 +1624,7 @@ export async function readBlockedTables(businessId: string): Promise<BlockedTabl
 
 // Lifts the day-long block on every phone at a table, and nothing else: unlike Reset it leaves a live session
 // and anyone's right to continue an old tab alone, so it is safe while other guests are ordering.
-export async function unblockTablePhones(input: { businessId: string; tableId: string; userId: string; entitlement?: Entitlement }): Promise<{ unblocked: number }> {
+export async function unblockTablePhones(input: { businessId: string; tableId: string; userId: string; entitlement?: Entitlement; audit: AuditContext }): Promise<{ unblocked: number }> {
   return withTransaction(async (db) => {
     await assertEntitled(db, input.entitlement);
     const { rowCount } = await db.query(
@@ -1626,6 +1635,7 @@ export async function unblockTablePhones(input: { businessId: string; tableId: s
     const unblocked = rowCount ?? 0;
     if (unblocked > 0) {
       await audit(db, { businessId: input.businessId, sessionId: null, userId: input.userId, kind: "phone_unblocked", detail: { tableId: input.tableId, phones: unblocked } });
+      await recordTableEvent(db, input.audit, "session.phones.unblock", { tableId: input.tableId });
     }
     return { unblocked };
   });
@@ -1665,6 +1675,8 @@ export async function closeTableSession(input: {
    * says so (the owner's screen then reads the table again).
    */
   sessionId?: string;
+  /** Who is closing it, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<{ closed: boolean; busy?: boolean; changed?: { total: number; replaced: boolean } }> {
   return withTransaction(async (db) => {
     await assertEntitled(db, input.entitlement);
@@ -1740,11 +1752,17 @@ export async function closeTableSession(input: {
         kind: "table_reset",
         detail: { tableId: input.tableId, orderId: tab.orderId, note: input.note ?? null, amount: tab.total, dishes: { waiting: tab.waiting, preparing: tab.preparing, ready: tab.ready, served: tab.served } },
       });
+      // A reset is "cancel and write off the unpaid bill" (the owner's reason is required): it is the write-off that is recorded.
+      await recordTableEvent(db, input.audit, "session.write-off", { tableId: input.tableId }, {
+        changes: { amount: { to: tab.total } },
+        detail: { note: input.note ?? null },
+      });
     }
     if (mine && !reset) {
       closed = await closeSession(db, mine.id, input.reason, { userId: input.userId });
       // a group that was ordering and has nothing live on its bill does not leave that bill behind
       if (closed && mine.status === "open") await writeOffEmptyBill(db, input.businessId, bill);
+      if (closed) await recordTableEvent(db, input.audit, "session.close", { tableId: input.tableId });
     }
     if (reset) {
       // the wipe left the group's bill empty, so it is written off (a bill with something on it was written off above)

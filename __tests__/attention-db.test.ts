@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // What is waiting for each staff member (lib/staff/attention.ts; plan "staff notifications", 5.1), against a REAL
 // Postgres: the owner's requests and new orders, a waiter's new orders, nothing for the stations, and the orders a
@@ -152,7 +155,7 @@ suite("what is waiting for staff (real database)", () => {
   it("once accepted, it is a new order for the waiter, and not for the owner who accepted it", async () => {
     const requestId = await guestSendsFirstOrder();
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId)!;
-    const accepted = await first.decideFirstOrder({ requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card.total });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card.total });
     expect(accepted.ok).toBe(true);
     expect(await read("restaurant-owner")).toEqual([]);
     expect(await read("waiter")).toEqual([{ id: expect.any(String), kind: "new_order", table: "T1", at: expect.any(String) }]);

@@ -14,6 +14,8 @@
 // waiting (a large order, someone asking to join) goes ahead.
 
 import { withTransaction } from "@/lib/db";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import { audit, billOfGroup, lockSessionOrderFirst, returnRowsToList, type Db } from "@/lib/sessions/service";
 
 type GroupRow = { id: string; business_id: string; table_id: string; status: string; order_id: string | null };
@@ -132,6 +134,8 @@ export async function seatNextGroup(input: {
   sessionId: string;
   /** The group's bill as the owner was shown it (null: none yet). */
   expectedOrderId: string | null;
+  /** Who is deciding, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<SeatNextGroupResult> {
   return withTransaction(async (db): Promise<SeatNextGroupResult> => {
     const locked = await lockSessionOrderFirst(db, input.sessionId);
@@ -142,6 +146,7 @@ export async function seatNextGroup(input: {
     if (bill !== input.expectedOrderId) return { ok: false, reason: "changed" };
     const notServed = await dishesNotServed(db, input.businessId, bill);
     if (!(await settleGroup(db, input.sessionId, { userId: input.userId }))) return { ok: false, reason: "not_ordering" };
+    await recordTableEvent(db, input.audit, "session.next-group.seat", { sessionId: input.sessionId });
     return { ok: true, notServed };
   });
 }

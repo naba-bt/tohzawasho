@@ -4,6 +4,8 @@
 
 import { withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import { cancelSessionLines, cancelUnstartedBillLines } from "@/lib/orders/service";
 import { audit, billOfGroup, BILL_DISHES_SQL, closeSession, lockBill, lockSessionOrderFirst, NOBODY_THERE_MINUTES, writeOffEmptyBill } from "@/lib/sessions/service";
 import { reconcileOrderForChange } from "@/lib/orders/service";
@@ -31,6 +33,8 @@ export async function writeOffTab(input: {
   note?: string | null;
   expectedTotal?: number;
   entitlement?: Entitlement;
+  /** Who is writing it off, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<WriteOffResult> {
   return withTransaction(async (db): Promise<WriteOffResult> => {
     await assertEntitled(db, input.entitlement);
@@ -87,6 +91,12 @@ export async function writeOffTab(input: {
         [input.orderId, input.businessId, input.userId, input.note ?? null],
       );
     }
+    // The amount is what the bill held before it was cleared (an empty bill is cleared at Nu. 0, so nothing was lost).
+    await recordTableEvent(db, input.audit, "session.write-off", { orderId: input.orderId }, {
+      changes: { amount: { to: order.live_lines === 0 ? 0 : Number(order.total) } },
+      detail: { note: input.note ?? null },
+      target: { type: "table", id: order.table_id },
+    });
     return { ok: true, tabTotal: Number(order.total), empty: order.live_lines === 0 };
   });
 }
@@ -112,6 +122,8 @@ export async function cancelGroupOrder(input: {
   /** The group's bill as the owner was shown it (null: none yet). */
   expectedOrderId: string | null;
   entitlement?: Entitlement;
+  /** Who is cancelling, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<CancelOrderResult> {
   return withTransaction(async (db): Promise<CancelOrderResult> => {
     await assertEntitled(db, input.entitlement);
@@ -159,6 +171,7 @@ export async function cancelGroupOrder(input: {
       if (bill && (await writeOffEmptyBill(db, input.businessId, bill, input.userId)) === 0) return { ok: false, reason: "busy" };
       closed = await closeSession(db, input.sessionId, "owner_reset", { userId: input.userId });
     }
+    await recordTableEvent(db, input.audit, "order.cancel", { sessionId: input.sessionId }, bill ? { target: { type: "order", id: bill } } : {});
     return { ok: true, cancelled, kept: { dishes: left?.dishes ?? 0, total: live === 0 ? 0 : Number(left?.total ?? 0) }, closed };
   });
 }
@@ -176,6 +189,8 @@ export async function nobodyAtTable(input: {
   userId: string;
   tableId: string;
   entitlement?: Entitlement;
+  /** Who is taking the order back, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<NobodyThereResult> {
   return withTransaction(async (db): Promise<NobodyThereResult> => {
     await assertEntitled(db, input.entitlement);
@@ -214,6 +229,7 @@ export async function nobodyAtTable(input: {
     await audit(db, { businessId: input.businessId, sessionId: session.id, userId: input.userId, kind: "nobody_there", detail: { cancelled: cancelled.cancelled } });
     await closeSession(db, session.id, "nobody_there", { userId: input.userId });
     await writeOffEmptyBill(db, input.businessId, bill);
+    await recordTableEvent(db, input.audit, "session.table.empty", { tableId: input.tableId });
     return { ok: true, cancelledLines: cancelled.cancelled };
   });
 }

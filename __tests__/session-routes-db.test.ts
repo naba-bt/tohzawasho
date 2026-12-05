@@ -3,6 +3,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
 import { NextRequest } from "next/server";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // The customer endpoints (plan 14.5) against a REAL Postgres: the routes are thin, so what is tested is
 // the seam: the cookie goes in and out only through the header, the body is validated and size-limited,
@@ -157,7 +160,7 @@ suite("customer endpoints (real database)", () => {
     const sent = await call("send", "POST", { cookie, body: { rows: await listOf(cookie), clientRequestId: key() } });
     expect(sent.status).toBe(200);
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.json.requestId);
-    const accepted = await first.decideFirstOrder({ requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card?.total ?? 0 });
+    const accepted = await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card?.total ?? 0 });
     expect(accepted.ok).toBe(true);
     await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
     return { cookie };
@@ -892,7 +895,7 @@ suite("customer endpoints (real database)", () => {
       expect(locked.json.reason).toBe("list_locked");
 
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
-      await first.decideFirstOrder({ requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card.total });
+      await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card.total });
       await db.query(`UPDATE public.order_submissions SET created_at = created_at - interval '1 minute'`);
 
       await call("basket", "POST", { cookie, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });

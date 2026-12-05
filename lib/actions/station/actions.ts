@@ -9,6 +9,7 @@
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { requirePermission, type RoleCheck } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
 import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import { PRESS_STAMP } from "@/lib/utils/undo-window";
@@ -123,8 +124,9 @@ export async function undoLines(data: {
   station?: Station;
 }): Promise<{ success: true; skipped: number } | { success: false; error: string }> {
   try {
-    const caller = stationCaller(await requirePermission("station:advance"), data.station);
-    if ("error" in caller) return { success: false, error: caller.error };
+    const access = await requirePermission("station:advance");
+    const caller = stationCaller(access, data.station);
+    if ("error" in caller || !access.ok) return { success: false, error: "error" in caller ? caller.error : "Not allowed" };
     const moves = cleanMoves(data.moves);
     if (!moves || (data.undo_of !== "preparing" && data.undo_of !== "ready")) return { success: false, error: "That is not a valid request" };
     const undone = await undoLineMoves({
@@ -133,6 +135,7 @@ export async function undoLines(data: {
       station: caller.station,
       undoOf: data.undo_of,
       moves,
+      audit: await auditContextFrom(access),
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(caller.businessId);
@@ -185,6 +188,7 @@ export async function undoServe(data: {
       role: check.role as ManagerRole | "waiter",
       lineIds: data.line_ids,
       at: data.at,
+      audit: await auditContextFrom(check),
     });
     if (!undone.ok) return { success: false, error: undone.error };
     invalidate(check.businessId);

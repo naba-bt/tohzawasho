@@ -267,7 +267,16 @@ export async function updateStationSettings(settings: {
   try {
     const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
+    const audit = await auditContextFrom(access);
     await withTransaction(async (client) => {
+      // What it was, read under the lock the upsert is about to take, so the record says from and to truthfully.
+      const barNames = async () =>
+        (await client.query<{ name: string }>(`SELECT name FROM public.menu_categories WHERE business_id = $1 AND station = 'bar' ORDER BY name`, [access.businessId])).rows.map((r) => r.name);
+      const { rows: current } = await client.query<{ separate_bar: boolean }>(
+        `SELECT separate_bar FROM public.business_settings WHERE business_id = $1 FOR UPDATE`,
+        [access.businessId],
+      );
+      const barBefore = await barNames();
       await client.query(
         `INSERT INTO public.business_settings (business_id, separate_bar)
          VALUES ($1, $2)
@@ -281,6 +290,12 @@ export async function updateStationSettings(settings: {
           WHERE business_id = $1`,
         [access.businessId, settings.bar_category_ids],
       );
+      const changes = diffChanges(
+        { separate_bar: current[0]?.separate_bar ?? false, bar_categories: barBefore },
+        { separate_bar: settings.separate_bar, bar_categories: await barNames() },
+        ["separate_bar", "bar_categories"],
+      );
+      if (hasChanges(changes)) await recordAudit(client, audit, { action: "settings.stations.update", changes });
     });
 
     revalidatePath("/owner-dashboard/settings");
@@ -331,13 +346,25 @@ export async function setOrderingPaused(
     const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof paused !== "boolean") return { success: false, error: "Choose pause or resume" };
-    const { rows } = await pool.query<{ enabled: boolean; paused: boolean }>(
-      `UPDATE public.business_settings
-          SET ordering_paused = $2, updated_at = now()
-        WHERE business_id = $1 AND customer_ordering_enabled
-       RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
-      [access.businessId, paused],
-    );
+    // One transaction (it was one statement): the switch and the record of it commit together, and a pause that cannot be recorded
+    // does not happen. A repeat of the state it is already in is not an event.
+    const audit = await auditContextFrom(access);
+    const rows = await withTransaction(async (client) => {
+      const { rows: current } = await client.query<{ paused: boolean }>(
+        `SELECT ordering_paused AS paused FROM public.business_settings WHERE business_id = $1 AND customer_ordering_enabled FOR UPDATE`,
+        [access.businessId],
+      );
+      if (!current[0]) return [];
+      const { rows: updated } = await client.query<{ enabled: boolean; paused: boolean }>(
+        `UPDATE public.business_settings
+            SET ordering_paused = $2, updated_at = now()
+          WHERE business_id = $1 AND customer_ordering_enabled
+         RETURNING customer_ordering_enabled AS enabled, ordering_paused AS paused`,
+        [access.businessId, paused],
+      );
+      if (current[0].paused !== paused) await recordAudit(client, audit, { action: paused ? "settings.ordering.pause" : "settings.ordering.resume" });
+      return updated;
+    });
     if (!rows[0]) return { success: false, error: "Ordering from phones is not switched on for your restaurant" };
     // The cached customer menu carries the setting it was built with, and open menus read it through the
     // availability cache: both are dropped so guests see the change within seconds, not 15 minutes.

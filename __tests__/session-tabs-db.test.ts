@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Write-off, "nobody at this table", the empty timeout and the payment and QR triggers against a REAL
 // Postgres (migrations 013 to 018): the triggers and the expiry function are SQL, so a fake would prove nothing. Runs only with TEST_DATABASE_ADMIN_URL (`npm run test:db`).
@@ -115,7 +118,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
   // What the owner's Accept sends back: the total on the card in front of them.
   const accept = async (requestId: string, extra: { unpaidTab?: "continue" | "write_off" } = {}) => {
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
-    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
+    return first.decideFirstOrder({ audit: ownerAudit(), requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
   };
 
   async function openTable(nickname = "Pema") {
@@ -132,7 +135,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
   const cancelAllLines = async (orderId: string, minutesAgo = 0) => {
     const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1 AND status = 'pending'`, [orderId])).rows;
     for (const line of lines) {
-      const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+      const r = await orders.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
       if (!r.ok) throw new Error(r.error);
     }
     if (minutesAgo) await db.query(`UPDATE public.order_items SET cancelled_at = now() - make_interval(mins => $1)`, [minutesAgo]);
@@ -170,14 +173,14 @@ suite("tabs, write-off and session cleanup (real database)", () => {
 
     it("the owner writes off an unpaid tab: it is a loss, not revenue, and an open session over it closes", async () => {
       const { orderId } = await openTable();
-      expect(await tabs.writeOffTab({ businessId: BIZ_B, userId: USER_B, orderId })).toEqual({ ok: false, reason: "not_found" });
-      const result = await tabs.writeOffTab({ ...owner, orderId });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), businessId: BIZ_B, userId: USER_B, orderId })).toEqual({ ok: false, reason: "not_found" });
+      const result = await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId });
       expect(result.ok).toBe(true);
       expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
       expect((await db.query(`SELECT written_off_by FROM public.orders WHERE id = $1`, [orderId])).rows[0].written_off_by).toBe(USER_A);
       expect(await sessionRow()).toEqual({ status: "closed", close_reason: "unpaid_walkout" });
       expect(await namesLeft()).toBe(0);
-      expect(await tabs.writeOffTab({ ...owner, orderId })).toEqual({ ok: false, reason: "not_open" });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId })).toEqual({ ok: false, reason: "not_open" });
       expect(await orders.readStationQueue(BIZ_A, "kitchen")).toEqual([]); // its lines leave the queue
       expect((await db.query(`SELECT 1 FROM public.orders WHERE payment_status = 'completed'`)).rowCount).toBe(0);
       // the table is free for the next party
@@ -187,7 +190,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
     it("a tab with no live lines is written off as empty", async () => {
       const { orderId } = await openTable();
       await cancelAllLines(orderId);
-      expect((await tabs.writeOffTab({ ...owner, orderId })).ok).toBe(true);
+      expect((await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId })).ok).toBe(true);
       expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
     });
 
@@ -306,7 +309,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
   describe("Nobody at this table?", () => {
     it("cancels the order's lines, closes the session, blocks the captain and clears the tab", async () => {
       const { captain, orderId } = await openTable();
-      const result = await tabs.nobodyAtTable({ ...owner, tableId: T1 });
+      const result = await tabs.nobodyAtTable({ audit: ownerAudit(), ...owner, tableId: T1 });
       expect(result).toEqual({ ok: true, cancelledLines: 1 });
 
       expect((await db.query(`SELECT status, cancel_reason FROM public.order_items`)).rows).toEqual([{ status: "cancelled", cancel_reason: "nobody_there" }]);
@@ -318,11 +321,11 @@ suite("tabs, write-off and session cleanup (real database)", () => {
     });
 
     it("works for two minutes only, and only on an open session", async () => {
-      expect(await tabs.nobodyAtTable({ ...owner, tableId: T1 })).toEqual({ ok: false, reason: "no_session" });
+      expect(await tabs.nobodyAtTable({ audit: ownerAudit(), ...owner, tableId: T1 })).toEqual({ ok: false, reason: "no_session" });
       await openTable();
       await db.query(`UPDATE public.table_sessions SET first_sent_at = now() - interval '3 minutes'`);
-      expect(await tabs.nobodyAtTable({ ...owner, tableId: T1 })).toEqual({ ok: false, reason: "too_late" });
-      expect(await tabs.nobodyAtTable({ businessId: BIZ_B, userId: USER_B, tableId: T1 })).toEqual({ ok: false, reason: "no_session" });
+      expect(await tabs.nobodyAtTable({ audit: ownerAudit(), ...owner, tableId: T1 })).toEqual({ ok: false, reason: "too_late" });
+      expect(await tabs.nobodyAtTable({ audit: ownerAudit(), businessId: BIZ_B, userId: USER_B, tableId: T1 })).toEqual({ ok: false, reason: "no_session" });
       expect((await sessionRow()).status).toBe("open");
     });
 
@@ -339,7 +342,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
       if (!sent.ok) throw new Error("send");
       expect((await accept(sent.requestId, { unpaidTab: "continue" })).ok).toBe(true);
 
-      expect(await tabs.nobodyAtTable({ ...owner, tableId: T1 })).toEqual({ ok: true, cancelledLines: 1 });
+      expect(await tabs.nobodyAtTable({ audit: ownerAudit(), ...owner, tableId: T1 })).toEqual({ ok: true, cancelledLines: 1 });
       expect(await order(staff.order.id)).toMatchObject({ payment_status: "pending" });
       expect((await db.query(`SELECT item_name, status FROM public.order_items ORDER BY seq`)).rows).toEqual([
         { item_name: "Suja", status: "pending" },
@@ -363,7 +366,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         [BIZ_A, T1, JSON.stringify(lines)],
       );
       const orderId = inserted.rows[0].id;
-      expect(await tabs.writeOffTab({ ...owner, orderId })).toEqual({ ok: true, tabTotal: 230, empty: false });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId })).toEqual({ ok: true, tabTotal: 230, empty: false });
       const row = (await db.query(`SELECT payment_status, write_off_reason, subtotal, total, items FROM public.orders WHERE id = $1`, [orderId])).rows[0];
       expect(row).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
       expect([Number(row.subtotal), Number(row.total)]).toEqual([200, 230]);
@@ -398,7 +401,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
       const { orderId } = await openTable();
       const legacy = [legacyLine(TEA, TEA_R, "Suja", "Cup", 40, 2)];
       await db.query(`UPDATE public.orders SET items = $2::jsonb, subtotal = 80, total = 92 WHERE id = $1`, [orderId, JSON.stringify(legacy)]);
-      expect((await tabs.writeOffTab({ ...owner, orderId })).ok).toBe(true);
+      expect((await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId })).ok).toBe(true);
       expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "owner" });
       expect(Number((await order(orderId)).total)).toBe(92);
     });
@@ -416,7 +419,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
     it("an owner's close of an empty open session clears the empty tab too", async () => {
       const { orderId } = await openTable();
       await cancelAllLines(orderId);
-      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+      await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
       expect(await order(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty" });
     });
 
@@ -428,7 +431,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const { orderId } = await openTable();
         await setDish(orderId, "preparing");
         expect((await orders.readStationQueue(BIZ_A, "kitchen")).length).toBe(1);
-        const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
+        const result = await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset" });
         expect(result).toEqual({ closed: true });
         expect(await lineStates(orderId)).toEqual([{ status: "cancelled", cancel_reason: "table_reset_started" }]); // it was being made
         // the bill itself ends at Nu. 0, and keeps what was thrown away (migration 039, plan next-party 3.6)
@@ -449,9 +452,9 @@ suite("tabs, write-off and session cleanup (real database)", () => {
       // offers Reset on a live group's card, so this is a server rule, not a screen change.
       it("leaves a bill with no live session over it alone (it is written off on its own card)", async () => {
         const { orderId } = await openTable();
-        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+        await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
         await setDish(orderId, "served");
-        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset" });
+        await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset" });
         expect((await lineStates(orderId)).map((l) => l.status)).toEqual(["served"]);
         expect(await order(orderId)).toMatchObject({ payment_status: "pending" });
       });
@@ -464,7 +467,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         it("keeps the owner's reason, the amount and the dishes in the audit trail, with who did it", async () => {
           const { orderId } = await openTable();
           await setDish(orderId, "preparing");
-          const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left without paying", expectedTotal: 230 });
+          const result = await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left without paying", expectedTotal: 230 });
           expect(result).toEqual({ closed: true });
           const rows = await events();
           expect(rows).toHaveLength(1);
@@ -486,13 +489,13 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         it("counts served and waiting dishes apart, in portions", async () => {
           const { orderId } = await openTable();
           await setDish(orderId, "served");
-          await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Owner's own meal" });
+          await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Owner's own meal" });
           expect((await events())[0].detail).toMatchObject({ amount: 230, dishes: { waiting: 0, preparing: 0, ready: 0, served: 2 } });
         });
 
         it("changes nothing when the bill is not the amount the owner saw", async () => {
           const { orderId } = await openTable();
-          const result = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 100 });
+          const result = await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 100 });
           expect(result).toEqual({ closed: false, changed: { total: 230, replaced: false } });
           expect((await db.query(`SELECT status FROM public.order_items WHERE order_id = $1`, [orderId])).rows).toEqual([{ status: "pending" }]);
           expect((await order(orderId)).payment_status).toBe("pending");
@@ -504,34 +507,34 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         it("changes nothing when another party's bill, at the same total, has taken the table", async () => {
           const first = await openTable();
           const firstSession = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id as string;
-          expect(await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: first.orderId, expectedSessionId: firstSession })).toEqual({ closed: true });
+          expect(await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: first.orderId, expectedSessionId: firstSession })).toEqual({ closed: true });
 
           const second = await openTable("Karma");
           expect(second.orderId).not.toBe(first.orderId);
           expect(Number((await db.query(`SELECT total FROM public.orders WHERE id = $1`, [second.orderId])).rows[0].total)).toBe(230); // same amount
           // the first confirmation arrives again: it names the old bill and the old session
-          const again = await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: first.orderId, expectedSessionId: firstSession });
+          const again = await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: first.orderId, expectedSessionId: firstSession });
           expect(again).toEqual({ closed: false, changed: { total: 230, replaced: true } });
           expect((await order(second.orderId)).payment_status).toBe("pending");
           expect((await db.query(`SELECT status FROM public.order_items WHERE order_id = $1`, [second.orderId])).rows).toEqual([{ status: "pending" }]);
           // either identity alone is enough to refuse
           const secondSession = (await db.query(`SELECT id FROM public.table_sessions WHERE status = 'open'`)).rows[0].id as string;
-          expect((await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedOrderId: first.orderId })).changed?.replaced).toBe(true);
-          expect((await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedSessionId: firstSession })).changed?.replaced).toBe(true);
+          expect((await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedOrderId: first.orderId })).changed?.replaced).toBe(true);
+          expect((await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedSessionId: firstSession })).changed?.replaced).toBe(true);
           expect((await order(second.orderId)).payment_status).toBe("pending");
           // its own confirmation works
-          expect(await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: second.orderId, expectedSessionId: secondSession })).toEqual({ closed: true });
+          expect(await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230, expectedOrderId: second.orderId, expectedSessionId: secondSession })).toEqual({ closed: true });
         });
 
         it("goes ahead when the bill is the amount the owner saw", async () => {
           const { orderId } = await openTable();
-          expect(await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230 })).toEqual({ closed: true });
+          expect(await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "Guests left", expectedTotal: 230 })).toEqual({ closed: true });
           expect((await order(orderId)).payment_status).toBe("written_off");
         });
 
         it("a plain close records no write-off", async () => {
           await openTable();
-          await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+          await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
           expect(await events()).toEqual([]);
         });
 
@@ -545,14 +548,14 @@ suite("tabs, write-off and session cleanup (real database)", () => {
 
       it("a plain close leaves the bill and the lines alone", async () => {
         const { orderId } = await openTable();
-        await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_closed" });
+        await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_closed" });
         expect((await lineStates(orderId))[0].status).toBe("pending");
         expect((await order(orderId)).payment_status).toBe("pending");
       });
 
       it("another restaurant's reset changes nothing", async () => {
         const { orderId } = await openTable();
-        await sessions.closeTableSession({ businessId: BIZ_B, userId: USER_B, tableId: T1, reason: "owner_reset" });
+        await sessions.closeTableSession({ audit: ownerAudit(), businessId: BIZ_B, userId: USER_B, tableId: T1, reason: "owner_reset" });
         expect((await lineStates(orderId))[0].status).toBe("pending");
         expect((await order(orderId)).payment_status).toBe("pending");
         expect(await sessionRow()).toMatchObject({ status: "open" });
@@ -635,7 +638,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const { orderId } = await openTable();
         const payer = await holdOrderForPayment(orderId);
         try {
-          const cleanup = tabs.nobodyAtTable({ ...owner, tableId: T1 });
+          const cleanup = tabs.nobodyAtTable({ audit: ownerAudit(), ...owner, tableId: T1 });
           await new Promise((r) => setTimeout(r, 400));
           expect(await sessionIsLockFree()).toBe(true); // it is waiting on the order and holds no session lock
           await payer.query(`UPDATE public.orders SET payment_status = 'completed' WHERE id = $1`, [orderId]); // trigger takes the session
@@ -666,12 +669,12 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const { orderId } = await openTable();
         const joined = await sessions.requestJoin({ businessId: BIZ_A, tableId: T1, nickname: "Dorji" });
         if (!joined.ok) throw new Error(joined.reason);
-        expect((await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "owner", ...owner } })).ok).toBe(true);
+        expect((await sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "owner", audit: ownerAudit(), ...owner } })).ok).toBe(true);
         const sessionId = (await db.query(`SELECT id FROM public.table_sessions`)).rows[0].id;
         const payer = await holdOrderForPayment(orderId);
         try {
           await payer.query(`SELECT 1 FROM public.table_sessions WHERE id = $1 FOR UPDATE`, [sessionId]); // payment's trigger, before it clears the devices
-          const removal = sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", ...owner } });
+          const removal = sessions.removeMember({ sessionId, guestNumber: 2, by: { kind: "owner", audit: ownerAudit(), ...owner } });
           await new Promise((r) => setTimeout(r, 400));
           // it waits on the order and has not touched the member's device
           expect(await probeNoWait(`SELECT 1 FROM public.table_session_devices WHERE guest_number = 2 FOR UPDATE NOWAIT`)).toBe(true);
@@ -823,7 +826,7 @@ suite("tabs, write-off and session cleanup (real database)", () => {
         const parked = await parkNextTransaction("FROM public.table_access_requests WHERE id = $1");
         let payer: pg.Client | undefined;
         try {
-          const deciding = sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "owner", ...owner } });
+          const deciding = sessions.decideJoinRequest({ requestId: joined.requestId, decision: "allow", by: { kind: "owner", audit: ownerAudit(), ...owner } });
           await parked.paused;
           payer = await moveThenHoldForPayment(orderId);
           parked.resume();

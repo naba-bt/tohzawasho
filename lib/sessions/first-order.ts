@@ -13,6 +13,8 @@
 import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import { placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { dishIsOrderable, totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { quoteChange, type PriceChange, type ReviewedRow } from "@/lib/sessions/quote";
@@ -304,6 +306,8 @@ export async function decideFirstOrder(
     businessId: string;
     userId: string;
     entitlement?: Entitlement;
+    /** Who is answering, for the audit record written in this transaction. */
+    audit: AuditContext;
   } & (
     | {
         decision: "accept";
@@ -391,6 +395,7 @@ export async function decideFirstOrder(
       await db.query(`UPDATE public.order_submissions SET status = 'rejected', decided_at = now(), decided_by = $2 WHERE id = $1`, [submissionId, input.userId]);
       await returnFirstOrderToDraft(db, sessionId, submissionId);
       await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "first_order_declined" });
+      await recordTableEvent(db, input.audit, "session.first-order.decide", { sessionId }, { decision: "declined" });
       return { ok: true, decision: "decline" };
     }
 
@@ -531,6 +536,7 @@ export async function decideFirstOrder(
       [sessionId, placed.order.id],
     );
     await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "accepted", detail: { appended: placed.appended } });
+    await recordTableEvent(db, input.audit, "session.first-order.decide", { sessionId }, { decision: "accepted" });
     return { ok: true, decision: "accept", orderId: placed.order.id };
   });
 }

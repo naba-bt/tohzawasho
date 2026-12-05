@@ -16,6 +16,8 @@
 
 import { pool, withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import { cancelCustomerLine, cancelSubmissionLines, placeAcceptedCustomerLines, type NewLine } from "@/lib/orders/service";
 import { totalWithCharges, MAX_ROWS_IN_LIST } from "@/lib/sessions/basket";
 import { payloadHash } from "@/lib/sessions/first-order";
@@ -557,6 +559,8 @@ export async function decideLargeOrder(input: {
   decision: "accept" | "decline";
   expectedTotal?: number;
   entitlement?: Entitlement;
+  /** Who is answering, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<DecideLargeOrderResult> {
   return withTransaction(async (db): Promise<DecideLargeOrderResult> => {
     await assertEntitled(db, input.entitlement);
@@ -607,6 +611,7 @@ export async function decideLargeOrder(input: {
       );
       await returnRowsToList(db, sessionId, submissionId);
       await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "large_order_declined" });
+      await recordTableEvent(db, input.audit, "session.large-order.decide", { sessionId }, { decision: "declined" });
       return { ok: true, decision: "decline" };
     }
 
@@ -645,6 +650,7 @@ export async function decideLargeOrder(input: {
     );
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [sessionId]);
     await audit(db, { businessId: input.businessId, sessionId, userId: input.userId, kind: "large_order_accepted" });
+    await recordTableEvent(db, input.audit, "session.large-order.decide", { sessionId }, { decision: "accepted" });
     return { ok: true, decision: "accept", orderId: placed.order.id };
   });
 }

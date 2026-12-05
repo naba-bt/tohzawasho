@@ -4,6 +4,8 @@
 import { revalidatePath } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { requirePermission } from "@/lib/auth/roles";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAuditAfter } from "@/lib/audit/record";
 import {
   isDefaultStyle,
   sanitizeQrCardStyle,
@@ -71,6 +73,7 @@ export async function saveQrCardStyle(input: unknown): Promise<{
 
     const style = sanitizeQrCardStyle(input);
     const supabase = await createSupabaseServerClient();
+    const { data: current } = await supabase.from("business_information").select("qr_card_style").eq("id", businessId).single();
     const { error } = await supabase
       .from("business_information")
       .update({
@@ -79,6 +82,11 @@ export async function saveQrCardStyle(input: unknown): Promise<{
       })
       .eq("id", businessId);
     if (error) throw error;
+
+    // Best effort, after the response (pgrest cannot join a transaction). Only that the look changed, not what it became.
+    if (JSON.stringify(sanitizeQrCardStyle(current?.qr_card_style)) !== JSON.stringify(style)) {
+      recordAuditAfter(await auditContextFrom(access), { action: "qr-card.style.update", changes: { changed: true } });
+    }
 
     revalidatePath("/owner-dashboard/tables");
     return { success: true, style };

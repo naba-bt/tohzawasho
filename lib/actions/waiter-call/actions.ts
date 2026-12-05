@@ -6,7 +6,9 @@
 // user's, never the request's.
 
 import { revalidatePath } from "next/cache";
-import { pool } from "@/lib/db";
+import { pool, withTransaction } from "@/lib/db";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
 import { requirePermission } from "@/lib/auth/roles";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { answerCall, waiterCallEnabled, type StaffAnswer } from "@/lib/sessions/waiter-call";
@@ -56,11 +58,17 @@ export async function setWaiterCallEnabled(enabled: boolean): Promise<Result<{ e
     const access = await requirePermission("settings:manage");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof enabled !== "boolean") return { success: false, error: "Choose on or off" };
-    await pool.query(
-      `INSERT INTO public.business_settings (business_id, waiter_call_enabled) VALUES ($1, $2)
-       ON CONFLICT (business_id) DO UPDATE SET waiter_call_enabled = $2, updated_at = now()`,
-      [access.businessId, enabled],
-    );
+    // One transaction (it was one statement): the switch and the record of it commit together.
+    const audit = await auditContextFrom(access);
+    await withTransaction(async (client) => {
+      const before = await waiterCallEnabled(client, access.businessId);
+      await client.query(
+        `INSERT INTO public.business_settings (business_id, waiter_call_enabled) VALUES ($1, $2)
+         ON CONFLICT (business_id) DO UPDATE SET waiter_call_enabled = $2, updated_at = now()`,
+        [access.businessId, enabled],
+      );
+      if (before !== enabled) await recordAudit(client, audit, { action: "settings.waiter-call.update", changes: { enabled: { from: before, to: enabled } } });
+    });
     invalidateAvailability(access.businessId);
     revalidatePath("/owner-dashboard/settings");
     return { success: true, enabled };

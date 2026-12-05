@@ -28,7 +28,9 @@ import {
 } from "@/lib/orders/service";
 import { randomUUID } from "node:crypto";
 import { readBillSince } from "@/lib/orders/bill-since";
-import { pool } from "@/lib/db";
+import { withTransaction } from "@/lib/db";
+import { auditContextFrom } from "@/lib/audit/context";
+import { recordAudit } from "@/lib/audit/record";
 import { billMoveBlocked } from "@/lib/sessions/next-group";
 import { byBillAge } from "@/lib/utils/table-bills";
 
@@ -583,6 +585,7 @@ export async function updateOrder(
       verifiedDemandKeys,
       rates,
       specialNote: data.special_note,
+      audit: await auditContextFrom(access),
     });
     if (!edited.ok) return { success: false, error: edited.error };
     const updatedOrder = edited.order;
@@ -619,68 +622,68 @@ export async function switchOrderTable(
     if (!access.ok) return { success: false, error: access.error };
     const businessId = access.businessId;
 
-    const supabase = await createSupabaseServerClient();
+    // One transaction (it was a read, two checks and an update through the pgrest client): the order is locked, so the bill that is
+    // checked is the bill that moves, and the move commits together with its record. It moves a bill between tables.
+    const audit = await auditContextFrom(access);
+    const moved = await withTransaction(
+      async (client): Promise<{ ok: true; order: Order } | { ok: false; error: string }> => {
+        const { rows: found } = await client.query<Order & { table_id: string | null }>(
+          `SELECT * FROM public.orders WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+          [orderId, businessId],
+        );
+        const existingOrder = found[0];
+        if (!existingOrder) return { ok: false, error: "Order not found" };
+        if (existingOrder.payment_status !== "pending") return { ok: false, error: "Only active orders can be moved" };
+        if (existingOrder.table_id === targetTableId) return { ok: false, error: "Order is already on that table" };
 
-    const { data: existingOrder, error: orderError } = await supabase
-      .from("orders")
-      .select("*")
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .single();
+        const { rows: targets } = await client.query<{ is_active: boolean; table_number: string }>(
+          `SELECT is_active, table_number FROM public.restaurant_tables WHERE id = $1 AND business_id = $2`,
+          [targetTableId, businessId],
+        );
+        const targetTable = targets[0];
+        if (!targetTable) return { ok: false, error: "Target table not found" };
+        if (!targetTable.is_active) return { ok: false, error: "Target table is inactive" };
 
-    if (orderError || !existingOrder) {
-      return { success: false, error: "Order not found" };
-    }
+        // A bill may move to a table that already has bills (plan next-party 3.4): the bill's own group moves with it, and
+        // nothing else at the target is touched. It is refused, in plain words, only when the bill's group is ORDERING by
+        // phone and the target already has a group ordering (migration 044 allows one ordering group per table; the update
+        // below would fail on that and is caught the same way).
+        const groupOrdering = `Table ${targetTable.table_number} has a group ordering from their phones. Move this bill after one of the groups has finished.`;
+        if (await billMoveBlocked(client, businessId, orderId, targetTableId)) return { ok: false, error: groupOrdering };
 
-    if (existingOrder.payment_status !== "pending") {
-      return { success: false, error: "Only active orders can be moved" };
-    }
+        const { rows: from } = existingOrder.table_id
+          ? await client.query<{ table_number: string }>(`SELECT table_number FROM public.restaurant_tables WHERE id = $1`, [existingOrder.table_id])
+          : { rows: [] as { table_number: string }[] };
 
-    if (existingOrder.table_id === targetTableId) {
-      return { success: false, error: "Order is already on that table" };
-    }
+        let updated: Order | undefined;
+        try {
+          // A savepoint, so a group ordering at the target at this very moment (the unique index of migration 044) can be
+          // answered in plain words without aborting the transaction it is in.
+          await client.query("SAVEPOINT move_bill");
+          ({ rows: [updated] } = await client.query<Order>(
+            `UPDATE public.orders SET table_id = $3, updated_at = now() WHERE id = $1 AND business_id = $2 AND payment_status = 'pending' RETURNING *`,
+            [orderId, businessId, targetTableId],
+          ));
+          await client.query("RELEASE SAVEPOINT move_bill");
+        } catch (error) {
+          if ((error as { code?: string } | null)?.code === "23505") {
+            await client.query("ROLLBACK TO SAVEPOINT move_bill");
+            return { ok: false, error: groupOrdering };
+          }
+          throw error;
+        }
+        if (!updated) return { ok: false, error: "Order not found" };
 
-    const { data: targetTable, error: tableError } = await supabase
-      .from("restaurant_tables")
-      .select("id, is_active, table_number")
-      .eq("id", targetTableId)
-      .eq("business_id", businessId)
-      .single();
-
-    if (tableError || !targetTable) {
-      return { success: false, error: "Target table not found" };
-    }
-
-    if (!targetTable.is_active) {
-      return { success: false, error: "Target table is inactive" };
-    }
-
-    // A bill may move to a table that already has bills (plan next-party 3.4): the bill's own group moves with it, and
-    // nothing else at the target is touched. It is refused, in plain words, only when the bill's group is ORDERING by
-    // phone and the target already has a group ordering (migration 044 allows one ordering group per table; the update
-    // below would fail on that and is caught the same way).
-    const groupOrdering = `Table ${targetTable.table_number} has a group ordering from their phones. Move this bill after one of the groups has finished.`;
-    if (await billMoveBlocked(pool, businessId, orderId, targetTableId)) return { success: false, error: groupOrdering };
-
-    const { data: updatedOrder, error: updateError } = await supabase
-      .from("orders")
-      .update({
-        table_id: targetTableId,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", orderId)
-      .eq("business_id", businessId)
-      .eq("payment_status", "pending")
-      .select()
-      .single();
-
-    if (updateError) {
-      // A group ordering at the target at this very moment (the unique index of migration 044) is the same answer.
-      if (updateError.code === "23505") {
-        return { success: false, error: groupOrdering };
-      }
-      throw updateError;
-    }
+        await recordAudit(client, audit, {
+          action: "order.table.switch",
+          target: { type: "order", id: orderId, label: `Table ${targetTable.table_number}` },
+          changes: { table: { from: from[0] ? `Table ${from[0].table_number}` : null, to: `Table ${targetTable.table_number}` } },
+        });
+        return { ok: true, order: updated };
+      },
+    );
+    if (!moved.ok) return { success: false, error: moved.error };
+    const updatedOrder = moved.order;
 
     revalidatePath("/owner-dashboard/order");
     return { success: true, order: updatedOrder as Order };

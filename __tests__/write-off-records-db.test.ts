@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
+import type { AuditContext } from "@/lib/audit/envelope";
+// Who made the change, as the real actions say it: the restaurant's owner, with the restaurant the record belongs to.
+const ownerAudit = (): AuditContext => ({ actorId: USER_A, actorRole: "restaurant-owner", actorLabel: "owner", businessId: BIZ_A, requestId: null, ip: null, userAgent: null });
 
 // Write-off records and the Transactions page against a REAL Postgres (docs/plans/next-party-and-write-offs.md, 3.6 and
 // 4.1; PR 2): migration 039's columns and backfill, every write-off path recording what it threw away, and the one SQL
@@ -113,7 +116,7 @@ suite("write-off records and Transactions (real database)", () => {
   const rowsOf = async (token: string) => (await basket.readBasket(token))!.rows.map((r) => ({ id: r.id, version: r.version }));
   const accept = async (requestId: string, extra: { unpaidTab?: "continue" | "write_off" } = {}) => {
     const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === requestId);
-    return first.decideFirstOrder({ requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
+    return first.decideFirstOrder({ audit: ownerAudit(), requestId, ...owner, decision: "accept", expectedTotal: card?.total ?? 0, ...extra });
   };
   // A table ordering from phones with 2 momos (Nu. 200 + 5% + 10% = Nu. 230).
   async function openTable() {
@@ -214,8 +217,9 @@ suite("write-off records and Transactions (real database)", () => {
   describe("every write-off a person does records what it threw away", () => {
     it("Cancel and write off (reset): the amount, the reason and the dishes from before the dishes were cancelled", async () => {
       const { orderId } = await openTable();
+      const logMark = (await db.query(`SELECT coalesce(max(id), 0)::int AS id FROM public.audit_log`)).rows[0].id as number;
       await serveAll(orderId);
-      const result = await sessions.closeTableSession({
+      const result = await sessions.closeTableSession({ audit: ownerAudit(),
         ...owner, tableId: T1, reason: "owner_reset", note: "guests left without paying", expectedTotal: 230, expectedOrderId: orderId,
       });
       expect(result).toEqual({ closed: true });
@@ -229,25 +233,31 @@ suite("write-off records and Transactions (real database)", () => {
         total: 0, // its dishes were cancelled, so the bill itself is at Nu. 0
       });
       expect((await db.query(`SELECT count(*)::int AS n FROM public.order_items WHERE order_id = $1 AND status <> 'cancelled'`, [orderId])).rows[0].n).toBe(0);
+      // the reset is "cancel and write off": the activity log says how much, why and where, never what the guests ordered
+      const logged = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'session.write-off' AND id > $1`, [logMark])).rows;
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, changes: { amount: { to: 230 } }, detail: { note: "guests left without paying" } });
     });
 
     it("a reset of a table with nothing on its bill is not a loss: cleared at Nu. 0 as empty", async () => {
       const { orderId } = await openTable();
       const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
       for (const line of lines) {
-        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        const r = await orders.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
         if (!r.ok) throw new Error(r.error);
       }
-      await sessions.closeTableSession({ ...owner, tableId: T1, reason: "owner_reset", note: "nothing here", expectedTotal: 0, expectedOrderId: orderId });
+      await sessions.closeTableSession({ audit: ownerAudit(), ...owner, tableId: T1, reason: "owner_reset", note: "nothing here", expectedTotal: 0, expectedOrderId: orderId });
       expect(await bill(orderId)).toMatchObject({ payment_status: "written_off", write_off_reason: "empty", written_off_amount: 0 });
     });
 
     it("Write off on Orders -> Tables: bound to the amount shown, keeps its dishes, records the reason", async () => {
       const { orderId } = await openTable();
-      expect(await tabs.writeOffTab({ ...owner, orderId, note: "walked out", expectedTotal: 100 })).toEqual({ ok: false, reason: "bill_changed", tabTotal: 230 });
+      const logMark = (await db.query(`SELECT coalesce(max(id), 0)::int AS id FROM public.audit_log`)).rows[0].id as number;
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId, note: "walked out", expectedTotal: 100 })).toEqual({ ok: false, reason: "bill_changed", tabTotal: 230 });
       expect((await bill(orderId)).payment_status).toBe("pending");
+      expect((await db.query(`SELECT 1 FROM public.audit_log WHERE action = 'session.write-off' AND id > $1`, [logMark])).rowCount).toBe(0); // refused: nothing recorded
 
-      expect(await tabs.writeOffTab({ ...owner, orderId, note: "walked out", expectedTotal: 230 })).toEqual({ ok: true, tabTotal: 230, empty: false });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId, note: "walked out", expectedTotal: 230 })).toEqual({ ok: true, tabTotal: 230, empty: false });
       expect(await bill(orderId)).toMatchObject({
         payment_status: "written_off",
         write_off_reason: "owner",
@@ -257,20 +267,25 @@ suite("write-off records and Transactions (real database)", () => {
         total: 230,
       });
       expect(await orders.readStationQueue(BIZ_A, "kitchen")).toEqual([]); // it leaves the kitchen's screen
+      const logged = (await db.query(`SELECT * FROM public.audit_log WHERE action = 'session.write-off' AND id > $1`, [logMark])).rows;
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).toMatchObject({ actor_id: USER_A, business_id: BIZ_A, changes: { amount: { to: 230 } }, detail: { note: "walked out" } });
     });
 
     it("Write off on a bill with nothing left: cleared at Nu. 0, says so, keeps the reason, and is not a transaction", async () => {
       const { orderId } = await openTable();
       const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
       for (const line of lines) {
-        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        const r = await orders.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
         if (!r.ok) throw new Error(r.error);
       }
-      expect(await tabs.writeOffTab({ ...owner, orderId, note: "everything was cancelled", expectedTotal: 0 })).toEqual({ ok: true, tabTotal: 0, empty: true });
+      expect(await tabs.writeOffTab({ audit: ownerAudit(), ...owner, orderId, note: "everything was cancelled", expectedTotal: 0 })).toEqual({ ok: true, tabTotal: 0, empty: true });
       expect(await bill(orderId)).toMatchObject({
         payment_status: "written_off", write_off_reason: "empty", written_off_amount: 0, write_off_note: "everything was cancelled", written_off_by: USER_A,
       });
       expect((await tx.readTransactionsPage(BIZ_A, { page: 1, pageSize: 10, sortDir: "desc" })).total).toBe(0);
+      // each cancelled dish was recorded as it was cancelled
+      expect((await db.query(`SELECT 1 FROM public.audit_log WHERE action = 'order.line.cancel' AND target_id = $1`, [orderId])).rowCount).toBe(lines.length);
     });
 
     // Hemanth on #167: say "closed" only when the bill was. writeOffEmptyBill reports how many bills it cleared.
@@ -281,7 +296,7 @@ suite("write-off records and Transactions (real database)", () => {
       expect(await sessions.writeOffEmptyBill(pool, BIZ_A, orderId)).toBe(0); // a bill with dishes is not empty
       const lines = (await db.query(`SELECT id FROM public.order_items WHERE order_id = $1`, [orderId])).rows;
       for (const line of lines) {
-        const r = await orders.cancelPendingLine({ businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
+        const r = await orders.cancelPendingLine({ audit: ownerAudit(), businessId: BIZ_A, orderId, userId: USER_A, role: "restaurant-owner", lineId: line.id, reason: "test" });
         if (!r.ok) throw new Error(r.error);
       }
       expect(await sessions.writeOffEmptyBill(pool, BIZ_A, orderId)).toBe(1);

@@ -35,6 +35,8 @@
 import { createHash } from "node:crypto";
 import { pool, withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import {
   audit,
   checkOrderingAvailable,
@@ -346,6 +348,8 @@ export async function decideResume(input: {
   decision: "accept" | "decline";
   expectedTotal?: number;
   entitlement?: Entitlement;
+  /** Who is answering, for the audit record written in this transaction. */
+  audit: AuditContext;
 }): Promise<DecideResumeResult> {
   return withTransaction(async (db): Promise<DecideResumeResult> => {
     await assertEntitled(db, input.entitlement);
@@ -388,6 +392,7 @@ export async function decideResume(input: {
       );
       if (!declined.rowCount) return { ok: false, reason: "already_answered" };
       await audit(db, { businessId: input.businessId, sessionId: request.session_id, userId: input.userId, kind: "resume_declined" });
+      await recordTableEvent(db, input.audit, "session.resume.decide", request.session_id ? { sessionId: request.session_id } : { tableId }, { decision: "declined" });
       return { ok: true, decision: "decline" };
     }
 
@@ -455,6 +460,7 @@ export async function decideResume(input: {
       kind: "resumed",
       detail: { from_session: old.id },
     });
+    await recordTableEvent(db, input.audit, "session.resume.decide", { sessionId }, { decision: "accepted" });
     return { ok: true, decision: "accept", sessionId };
   });
 }

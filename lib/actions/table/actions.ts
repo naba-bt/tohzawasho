@@ -19,7 +19,8 @@ import { compareTableNumbers } from "@/lib/utils/table-sort";
 import { requirePermission } from "@/lib/auth/roles";
 import { query, withTransaction } from "@/lib/db";
 import { auditContextFrom } from "@/lib/audit/context";
-import { recordAudit } from "@/lib/audit/record";
+import { diffChanges, hasChanges } from "@/lib/audit/diff";
+import { recordAudit, recordAuditAfter } from "@/lib/audit/record";
 import { isKnownRestaurant } from "@/lib/menu/availability";
 import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
 import { isUuid } from "@/lib/utils/uuid";
@@ -130,6 +131,13 @@ export async function createTable(
 
     if (error) throw error;
 
+    // Best effort, after the response: this path goes through the pgrest client and cannot share a transaction (plan 5.2).
+    recordAuditAfter(await auditContextFrom(access), {
+      action: "table.create",
+      target: { id: table.id, label: `Table ${table.table_number}` },
+      changes: { name: { from: null, to: `Table ${table.table_number}` }, active: { from: null, to: table.is_active !== false } },
+    });
+
     revalidatePath("/owner-dashboard/tables");
     return { success: true, table };
   } catch (error) {
@@ -168,6 +176,13 @@ export async function updateTable(
       }
     }
 
+    const { data: before } = await supabase
+      .from("restaurant_tables")
+      .select("table_number, is_active")
+      .eq("id", tableId)
+      .eq("business_id", businessId)
+      .maybeSingle();
+
     const { data: table, error } = await supabase
       .from("restaurant_tables")
       .update(updates)
@@ -177,6 +192,15 @@ export async function updateTable(
       .single();
 
     if (error) throw error;
+
+    const changes = diffChanges(
+      { name: before ? `Table ${before.table_number}` : null, active: before ? before.is_active !== false : null },
+      { name: `Table ${table.table_number}`, active: table.is_active !== false },
+      ["name", "active"],
+    );
+    if (before && hasChanges(changes)) {
+      recordAuditAfter(await auditContextFrom(access), { action: "table.update", target: { id: tableId, label: `Table ${table.table_number}` }, changes });
+    }
 
     revalidatePath("/owner-dashboard/tables");
     invalidateCustomerMenu(businessId, tableId);
@@ -229,11 +253,13 @@ export async function deleteTable(tableId: string): Promise<{
       .update({ archived_at: new Date().toISOString(), is_active: false })
       .eq("id", tableId)
       .eq("business_id", businessId)
-      .select("public_token")
+      .select("public_token, table_number")
       .maybeSingle();
 
     if (error) throw error;
     if (!table) return { success: false, error: "Table not found" };
+
+    recordAuditAfter(await auditContextFrom(access), { action: "table.delete", target: { id: tableId, label: `Table ${table.table_number}` } });
 
     revalidateTag(`order-tables-${businessId}`, { expire: 0 });
     revalidatePath("/owner-dashboard/tables");

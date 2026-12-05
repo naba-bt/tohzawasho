@@ -124,7 +124,7 @@ export const AUDIT_EVENTS = {
     changes: ["name", "display_order"], template: "changed the category {target}",
   }),
   "menu.category.delete": def({
-    category: "audit", group: "menu", target: "menu_category", adminSeeWith: "menu:view",
+    category: "audit", group: "menu", target: "menu_category", adminSeeWith: "menu:view", detail: ["items"],
     template: "deleted the category {target}",
   }),
   "menu.item.create": def({
@@ -149,11 +149,11 @@ export const AUDIT_EVENTS = {
   // ===== Tables and QR ========================================================================================
   "table.create": def({
     category: "audit", group: "tables", target: "table", adminSeeWith: "table:manage",
-    changes: ["name", "seats"], template: "added {target}",
+    changes: ["name", "active"], template: "added {target}",
   }),
   "table.update": def({
     category: "audit", group: "tables", target: "table", adminSeeWith: "table:manage",
-    changes: ["name", "seats"], template: "changed {target}",
+    changes: ["name", "active"], template: "changed {target}",
   }),
   "table.delete": def({
     category: "audit", group: "tables", target: "table", adminSeeWith: "table:manage",
