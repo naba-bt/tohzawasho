@@ -114,7 +114,7 @@ export function RevenueChart({ points, period }: { points: Point[]; period: Time
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSel(null);
       }}
     >
-      <div ref={areaRef} className="relative mt-16 h-48 border-b border-border xl:h-auto xl:min-h-48 xl:flex-1">
+      <div ref={areaRef} className="relative mt-16 h-48 border-b border-border xl:h-auto xl:min-h-48 xl:max-h-72 xl:flex-1">
         {/* Gridlines with their values */}
         <div className="pointer-events-none absolute inset-x-0 top-0 border-t border-dashed border-border" />
         <div className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-border" />
