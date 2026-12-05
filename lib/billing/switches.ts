@@ -4,7 +4,7 @@
 // Turn a flow on only after every running app instance understands its records (receipts, history and reports read
 // grouped payments and snapshots since #156). Off blocks only NEW checkouts of that kind: looking up or abandoning a
 // request, receipts, history, reports and group edits keep working. The checkout work (#157 to #159) enforces them in
-// the server's quote and confirm steps, not only in the screens; nothing reads them yet.
+// the server's quote and confirm steps, not only in the screens (lib/orders/payment.ts, combined-payment.ts).
 
 /** New combined payments (several tables paid at once). */
 export const combinedBillingEnabled = (): boolean => process.env.COMBINED_BILLING_ENABLED === "true";

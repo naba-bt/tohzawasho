@@ -19,12 +19,14 @@ import {
 } from "@/components/ui/select";
 import { abandonCheckout, canCombineTables, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
 import CombinedPaymentDialog from "@/components/order/CombinedPaymentDialog";
+import DiscountControl from "@/components/order/DiscountControl";
 import { useAuthProfile, useCan } from "@/components/AuthProvider";
 import { attempt } from "@/lib/client/stale-build";
 import { clearStoredCheckout, newRequestId, readStoredCheckout, writeStoredCheckout } from "@/lib/client/checkout-request";
 import {
   BANK_OPTIONS,
   BankName,
+  CheckoutDiscountDTO,
   OrderItemDetail,
   PaymentMode,
   RecordPaymentDTO,
@@ -102,8 +104,17 @@ export default function PaymentDialog({
   // check or abandon it before another confirm.
   const { profile } = useAuthProfile();
   const userId = profile?.id ?? null;
-  const [quote, setQuote] = useState<{ fingerprint: string; total: number } | null>(null);
+  const [quote, setQuote] = useState<{ fingerprint: string; total: number; discount: number } | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
+
+  // An occasional discount (billing 5/5, #159). The browser keeps only what was typed; the server works out the amount and
+  // the new total (the quote above), and every figure below follows that total.
+  const [discount, setDiscount] = useState<CheckoutDiscountDTO | null>(null);
+  const [discountsAllowed, setDiscountsAllowed] = useState(false);
+  const [discountBusy, setDiscountBusy] = useState(false);
+  const [discountError, setDiscountError] = useState<string | null>(null);
+  // What is to be paid: the bill as passed in, or the server's total once a discount is on it.
+  const payableTotal = discount && quote ? quote.total : totalAmount;
   const [unresolved, setUnresolved] = useState<{ requestId: string; note: string } | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -217,8 +228,8 @@ export default function PaymentDialog({
   }, [effectiveParticipantCount, itemAllocations, uniqueItems]);
 
   const splitByItemAmounts = useMemo(
-    () => distributeByItem(byItemBaseAmounts, orderSubtotal, totalAmount),
-    [byItemBaseAmounts, orderSubtotal, totalAmount],
+    () => distributeByItem(byItemBaseAmounts, orderSubtotal, payableTotal),
+    [byItemBaseAmounts, orderSubtotal, payableTotal],
   );
 
   useEffect(() => {
@@ -243,14 +254,46 @@ export default function PaymentDialog({
   const loadQuote = async () => {
     setQuote(null);
     setQuoteError(null);
-    const called = await attempt(() => getCheckoutQuote(orderId));
+    const called = await attempt(() => getCheckoutQuote(orderId, discount));
     if (!called.ok) {
       setQuoteError("Could not read the bill from the server. Close this window and try again.");
       return;
     }
     const result = called.value;
-    if (result.success && result.quote) setQuote({ fingerprint: result.quote.fingerprint, total: result.quote.total });
-    else setQuoteError(result.error ?? "Could not read the bill.");
+    if (typeof result.discounts === "boolean") setDiscountsAllowed(result.discounts);
+    if (result.success && result.quote) {
+      setQuote({ fingerprint: result.quote.fingerprint, total: result.quote.total, discount: result.quote.discount });
+    } else if (discount) {
+      // The bill changed so that the discount no longer fits (or the switch went off): drop it and say why.
+      setDiscount(null);
+      setDiscountError(`The discount was removed: ${result.error ?? "it no longer fits this bill"}.`);
+      const plain = await attempt(() => getCheckoutQuote(orderId));
+      if (plain.ok && plain.value.success && plain.value.quote) {
+        setQuote({ fingerprint: plain.value.quote.fingerprint, total: plain.value.quote.total, discount: plain.value.quote.discount });
+      } else setQuoteError("Could not read the bill.");
+    } else setQuoteError(result.error ?? "Could not read the bill.");
+  };
+
+  // Put a discount (or none) to the server and show its answer. The previous bill stays on screen until the answer
+  // arrives, and stays if the server refuses (more than the bill, a table left with nothing to pay ...).
+  const askDiscount = async (next: CheckoutDiscountDTO | null): Promise<boolean> => {
+    setDiscountBusy(true);
+    setDiscountError(null);
+    const called = await attempt(() => getCheckoutQuote(orderId, next));
+    setDiscountBusy(false);
+    if (!called.ok) {
+      setDiscountError("Could not reach the server. Try again.");
+      return false;
+    }
+    const result = called.value;
+    if (!result.success || !result.quote) {
+      setDiscountError(result.error ?? "That discount could not be applied.");
+      return false;
+    }
+    setDiscount(next);
+    setQuote({ fingerprint: result.quote.fingerprint, total: result.quote.total, discount: result.quote.discount });
+    setQuoteError(null);
+    return true;
   };
 
   // Ask the server what became of an earlier attempt of this order (a lost answer, or the page was reloaded).
@@ -393,15 +436,15 @@ export default function PaymentDialog({
     setParticipants((prev) => {
       const next = prev.map((participant) => ({ ...participant }));
       if (paymentMode === "pay_all") {
-        if (next[0]) next[0].amount = round2(totalAmount);
+        if (next[0]) next[0].amount = round2(payableTotal);
       } else if (splitStrategy === "equal") {
-        const amounts = distributeEqual(totalAmount, next.length);
+        const amounts = distributeEqual(payableTotal, next.length);
         next.forEach((participant, index) => {
           participant.amount = amounts[index] ?? 0;
         });
       } else if (splitStrategy === "percentage") {
         const amounts = amountsFromPercentages(
-          totalAmount,
+          payableTotal,
           next.map((participant) => Number(participant.percentage || 0)),
         );
         next.forEach((participant, index) => {
@@ -414,7 +457,7 @@ export default function PaymentDialog({
       }
       return next;
     });
-  }, [paymentMode, splitStrategy, splitByItemAmounts, totalAmount]);
+  }, [paymentMode, splitStrategy, splitByItemAmounts, payableTotal]);
 
   const setParticipantField = <K extends keyof ParticipantForm>(
     index: number,
@@ -494,7 +537,7 @@ export default function PaymentDialog({
         0,
       ),
     );
-    if (Math.abs(total - round2(totalAmount)) > 0.01) {
+    if (Math.abs(total - round2(payableTotal)) > 0.01) {
       e.total = "Split amounts must equal the order total";
     }
 
@@ -529,6 +572,8 @@ export default function PaymentDialog({
         order_id: orderId,
         payment_mode: paymentMode,
         split_strategy: paymentMode === "pay_all" ? "none" : splitStrategy,
+        // Only what was typed: the server works out the amount, and the fingerprint covers it.
+        ...(discount ? { discount } : {}),
         participants: participants.map((participant, index) => ({
           participant_id: participant.participant_id,
           person_index: index + 1,
@@ -597,7 +642,9 @@ export default function PaymentDialog({
   };
 
   // The bill on screen must be the bill the server quotes (one shared rounding rule, so they agree to the chhertum).
-  const billMismatch = quote !== null && Math.abs(quote.total - round2(totalAmount)) > 0.005;
+  // (With a discount on, the server's own total is what is paid; a changed bill is then caught at confirm, as the quote's
+  // fingerprint covers the lines.)
+  const billMismatch = quote !== null && !discount && Math.abs(quote.total - round2(totalAmount)) > 0.005;
 
   if (combining) {
     return (
@@ -622,8 +669,13 @@ export default function PaymentDialog({
           </DialogTitle>
           <DialogDescription className="mt-0.5">
             Total:{" "}
-            <span className="font-bold text-foreground">
-              Nu. {totalAmount.toFixed(2)}
+            {discount && (
+              <span className="mr-1.5 text-muted-foreground line-through" data-testid="total-before-discount">
+                Nu. {totalAmount.toFixed(2)}
+              </span>
+            )}
+            <span className="font-bold text-foreground" data-testid="payable-total">
+              Nu. {payableTotal.toFixed(2)}
             </span>
           </DialogDescription>
         </div>
@@ -653,6 +705,19 @@ export default function PaymentDialog({
                 Split Bill
               </Button>
             </div>
+            {discountsAllowed && (
+              <div className="pt-1">
+                <DiscountControl
+                  applied={discount}
+                  amountOff={quote?.discount ?? 0}
+                  error={discountError}
+                  busy={discountBusy}
+                  disabled={isPending || checking || !!unresolved || !quote}
+                  onApply={askDiscount}
+                  onRemove={async () => void (await askDiscount(null))}
+                />
+              </div>
+            )}
             {canCombine && (
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button

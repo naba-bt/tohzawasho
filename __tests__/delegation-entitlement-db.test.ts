@@ -182,7 +182,7 @@ suite("the grant is re-checked inside the transaction (real database)", () => {
 
   describe.each(writeOff)("%s (owner and admin only, never granted)", (_name, call) => {
     it("is refused for a waiter even with a stored grant for it", async () => {
-      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off'), ($1, 'waiter', 'payment:correct'), ($1, 'waiter', 'payment:combine')`, [BIZ]);
+      await db.query(`INSERT INTO public.business_role_permissions (business_id, role, permission) VALUES ($1, 'waiter', 'session:write-off'), ($1, 'waiter', 'payment:correct'), ($1, 'waiter', 'payment:combine'), ($1, 'waiter', 'payment:discount')`, [BIZ]);
       await grant("session:answer");
       expect(errorOf(await call())).toBe(DENIED);
     });

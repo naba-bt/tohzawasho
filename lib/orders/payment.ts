@@ -27,7 +27,10 @@ import type { AuditContext } from "@/lib/audit/envelope";
 import { recordAudit } from "@/lib/audit/record";
 import { lockOrderRow, reconcileOrderForChange } from "@/lib/orders/service";
 import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
+import { parseDiscountInput, type CheckedDiscount } from "@/lib/billing/discount";
+import { checkoutDiscountsEnabled } from "@/lib/billing/switches";
 import {
+  applyDiscount,
   buildQuote,
   findCheckoutRequest,
   insertCompletedRequest,
@@ -47,7 +50,7 @@ const money = (value: number) => `Nu. ${round2(value).toFixed(2)}`;
 export type PaymentFailure = {
   ok: false;
   error: string;
-  code?: "not_found" | "not_pending" | "unserved" | "changed" | "busy" | "different" | "invalid" | "reload" | "cancelled" | "large_order";
+  code?: "not_found" | "not_pending" | "unserved" | "changed" | "busy" | "different" | "invalid" | "reload" | "cancelled" | "large_order" | "disabled";
 };
 
 export type RecordedPayment = { ok: true; payment: Payment; alreadyRecorded: boolean };
@@ -68,6 +71,10 @@ type PaymentInput = {
   header: { phone_number: string | null; journal_number: string | null; bank_name: string | null };
   /** What the caller was let through on, checked again inside the transaction (lib/auth/entitlement.ts). */
   entitlement?: Entitlement;
+  /** A checkout discount as the browser sent it (billing 5/5, #159): checked here, never trusted. Absent or null = none. */
+  discount?: unknown;
+  /** The permission a discount needs (payment:discount), checked again inside the transaction when there is a discount. */
+  discountEntitlement?: Entitlement;
   /** Who is taking the payment. Required: the payment and its audit record commit together (docs/plans/audit-logging.md, section 7). */
   audit: AuditContext;
 };
@@ -111,17 +118,27 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
   const quoteFingerprint = input.quoteFingerprint;
   const badPayers = payerProblem(input.paymentMode, input.splitStrategy, input.participants);
   if (badPayers) return { ok: false, code: "invalid", error: badPayers };
+  // A discount, if any: checked strictly from the request alone (the amount of each table is worked out under the lock).
+  let discount: CheckedDiscount | null = null;
+  if (input.discount !== undefined && input.discount !== null) {
+    const parsed = parseDiscountInput(input.discount);
+    if (!parsed.ok) return { ok: false, code: "invalid", error: parsed.error };
+    discount = parsed.discount;
+  }
   const fingerprint = requestFingerprint({
     orderIds: [input.orderId],
     quoteFingerprint,
     paymentMode: input.paymentMode,
     splitStrategy: input.splitStrategy,
     participants: input.participants,
+    discount,
   });
   try {
     return await withTransaction(async (client): Promise<RecordedPayment | PaymentFailure> => {
-      // The grant (if this person acts on one) is checked again where the money moves, before anything is locked.
+      // The grant (if this person acts on one) is checked again where the money moves, before anything is locked. A discount
+      // needs its own permission (payment:discount), checked here too.
       await assertEntitled(client, input.entitlement);
+      if (discount) await assertEntitled(client, input.discountEntitlement);
       // Lock first, then look the request up, then prepare the order: the legacy sync inside the preparation can refuse
       // an order, and that must never turn a retry of a completed payment into an error.
       if (!(await lockOrderRow(client, input.businessId, input.orderId))) {
@@ -129,6 +146,11 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       }
       const recorded = await findCheckoutRequest(client, input.businessId, requestId);
       if (recorded) return answerFromRecorded(client, input.businessId, recorded, fingerprint);
+
+      // Only NEW discounted checkouts need the switch: a recorded one was answered above, and receipts and reports always work.
+      if (discount && !checkoutDiscountsEnabled()) {
+        return { ok: false, code: "disabled", error: "Discounts are switched off. Take the payment without a discount." };
+      }
 
       const refused = await reconcileOrderForChange(client, input.businessId, input.orderId);
       if (refused) {
@@ -138,8 +160,12 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       }
 
       // The bill as it is now, from the live lines and the stored rates: never from orders.total or the browser.
-      const quote = await buildQuote(client, input.businessId, input.orderId);
-      if (!quote) return { ok: false, code: "not_found", error: "Order not found" };
+      const undiscounted = await buildQuote(client, input.businessId, input.orderId);
+      if (!undiscounted) return { ok: false, code: "not_found", error: "Order not found" };
+      // With a discount: its share, GST and service charge on the discounted subtotal, and a fingerprint that covers it.
+      const applied = applyDiscount([undiscounted], discount, () => "This bill");
+      if (!applied.ok) return { ok: false, code: "invalid", error: applied.error };
+      const quote = applied.quotes[0];
       const orderTotal = quote.total;
       // The table's name, for the record of the payment.
       const { rows: tableRows } = await client.query<{ table_number: string | null }>(
@@ -238,7 +264,11 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
 
       let payment: Payment;
       if (already) {
-        // Left by the earlier code, which saved the payment first and the order second. Only the same payment finishes it.
+        // Left by the earlier code, which saved the payment first and the order second. Only the same payment finishes it,
+        // and it keeps no snapshot, so a discount cannot be put on it.
+        if (discount) {
+          return { ok: false, code: "invalid", error: "This order has a payment on record from an older version, so a discount cannot be added. Finish it without one." };
+        }
         if (!samePayment(already, input, orderTotal)) {
           return { ok: false, code: "different", error: "A different payment is already recorded for this order" };
         }
@@ -246,14 +276,19 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       } else {
         // The snapshot: how this amount was worked out, saved with the payment (the database holds net due equal to the
         // money received, and the charges plus the subtotal equal to the net due).
+        // GST and service charge were worked out on the subtotal AFTER the discount: that is their saved base. The discount's
+        // own columns (kind, what was typed, reason, who) are set together or not at all.
+        const chargeBase = round2(quote.subtotal - quote.discount);
         const inserted = await client.query<Payment>(
           `INSERT INTO public.payments
              (order_id, business_id, payment_mode, split_strategy, total_amount, participant_count,
               participants_json, phone_number, journal_number, bank_name,
               calc_policy_version, subtotal_before_discount, discount_amount, gst_base, service_charge_base,
-              gst_amount, service_charge_amount, net_due)
+              gst_amount, service_charge_amount, net_due,
+              discount_type, discount_entered_value, discount_reason, discount_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
-                   $11, $12, $13, $14, $15, $16, $17, $18)
+                   $11, $12, $13, $14, $15, $16, $17, $18,
+                   $19, $20, $21, $22)
            RETURNING *`,
           [
             input.orderId,
@@ -269,11 +304,15 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
             quote.calc_policy_version,
             quote.subtotal,
             quote.discount,
-            quote.subtotal,
-            quote.subtotal,
+            chargeBase,
+            chargeBase,
             quote.gst,
             quote.service_charge,
             orderTotal,
+            discount?.type ?? null,
+            discount?.value ?? null,
+            discount?.reason ?? null,
+            discount ? input.actorUserId : null,
           ],
         );
         payment = inserted.rows[0];
@@ -300,6 +339,15 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
         },
         detail: { table: tableNumber ?? "", order_id: input.orderId },
       });
+      // A discount is its own record, in the same transaction: who gave how much off, and why.
+      if (discount && !already) {
+        await recordAudit(client, input.audit, {
+          action: "payment.discount.apply",
+          target: { type: "payment", id: payment.id, label: tableNumber ? `Table ${tableNumber}` : "a bill" },
+          changes: { amount: { from: null, to: quote.discount } },
+          detail: { reason: discount.reason },
+        });
+      }
 
       // The request row is written LAST, in this same transaction. If the id already has a row (Abandon or another
       // attempt won), the whole payment rolls back, the record of it with it, and the answer comes from the row that is there.
