@@ -344,6 +344,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
       requestId: dto.request_id,
       quoteFingerprint: dto.quote_fingerprint,
       participants,
+      audit: await auditContextFrom(access),
     });
     if (!recorded.ok) return { success: false, error: recorded.error, code: recorded.code };
 
@@ -357,7 +358,7 @@ export async function recordCombined(dto: RecordCombinedPaymentDTO): Promise<{
   } catch (error) {
     // An unexpected failure: log the detail here, show the owner a fixed message (never the raw error text).
     console.error("Error recording the combined payment:", error);
-    return { success: false, error: "Could not record the payment. Please check the payments list before trying again." };
+    return { success: false, error: await userError(error, "Could not record the payment. Please check the payments list before trying again.") };
   }
 }
 
@@ -371,13 +372,13 @@ export async function updateCombinedPayer(
     if (typeof groupId !== "string" || !updates || typeof updates !== "object") {
       return { success: false, error: "The payer details are not valid" };
     }
-    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates });
+    const result = await updateGroupPayer({ businessId: access.businessId, groupId, updates, audit: await auditContextFrom(access) });
     if (!result.ok) return { success: false, error: result.error };
     revalidatePath("/owner-dashboard/transactions");
     return { success: true, participant: result.participant };
   } catch (error) {
     console.error("Error updating the combined payment:", error);
-    return { success: false, error: "Could not update the payment" };
+    return { success: false, error: await userError(error, "Could not update the payment") };
   }
 }
 

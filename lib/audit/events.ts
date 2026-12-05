@@ -92,6 +92,16 @@ export const AUDIT_EVENTS = {
     changes: ["amount", "method", "payment_mode", "split_strategy"], detail: ["table", "session_id", "order_id"],
     template: "recorded a payment of {changes.amount.to} ({changes.method.to}) for {target}",
   }),
+  "payment.combined.record": def({
+    category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
+    changes: ["amount", "method"], detail: ["tables", "table_count"],
+    template: "recorded one payment of {changes.amount.to} ({changes.method.to}) for {target}",
+  }),
+  "payment.combined.payer.update": def({
+    category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
+    changes: ["method"], detail: ["tables", "fields"],
+    template: "corrected the payer of a combined payment for {target}",
+  }),
   "payment.update": def({
     category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
     changes: ["amount", "method", "status", "payment_mode", "split_strategy"], detail: ["table", "order_id"],

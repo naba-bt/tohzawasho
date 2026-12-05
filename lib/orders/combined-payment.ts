@@ -23,6 +23,9 @@
 //
 // Everything here is filtered by business: there is no row-level security.
 
+import { diffChanges } from "@/lib/audit/diff";
+import type { AuditContext } from "@/lib/audit/envelope";
+import { recordAudit } from "@/lib/audit/record";
 import { pool, withTransaction } from "@/lib/db";
 import { fromCents, toCents, CALC_POLICY_VERSION } from "@/lib/billing/money";
 import { combinedBillingEnabled } from "@/lib/billing/switches";
@@ -328,6 +331,8 @@ type CombinedInput = {
   quoteFingerprint: string | null | undefined;
   /** Exactly one payer, for the combined total. */
   participants: PaymentParticipant[];
+  /** Who is taking the payment. Required: the payments and their audit record commit together (docs/plans/audit-logging.md, section 7). */
+  audit: AuditContext;
 };
 
 const RELOAD: CombinedFailure = {
@@ -548,8 +553,20 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
         if (done.rowCount !== 1) throw new Error("An order could not be marked paid");
       }
 
+      // The record of the payment, in the same transaction: if it cannot be written, nothing is paid.
+      const tableList = tablesLabel(quote.tables.map((t) => t.table_number));
+      await recordAudit(client, input.audit, {
+        action: "payment.combined.record",
+        target: { type: "payment", id: groupId, label: tableList },
+        changes: {
+          amount: { from: null, to: quote.total },
+          method: { from: null, to: payer.bank_name },
+        },
+        detail: { tables: tableList, table_count: quote.tables.length },
+      });
+
       // The request row is written LAST. If the id already has a row (Abandon or another attempt won), everything rolls
-      // back and the answer comes from the row that is there.
+      // back, the record of the payment with it, and the answer comes from the row that is there.
       const wrote = await insertCompletedGroupRequest(client, {
         businessId: input.businessId,
         requestId,
@@ -592,7 +609,7 @@ export type GroupEditResult = { ok: true; participant: PaymentParticipant } | { 
  * split mode, the tables or the snapshot. The group and its rows are locked in id order, so two edits cannot interleave,
  * and the whole change is one transaction: it applies to every row or to none.
  */
-export async function updateGroupPayer(input: { businessId: string; groupId: string; updates: GroupPayerUpdate }): Promise<GroupEditResult> {
+export async function updateGroupPayer(input: { businessId: string; groupId: string; updates: GroupPayerUpdate; audit: AuditContext }): Promise<GroupEditResult> {
   const groupId = typeof input.groupId === "string" ? input.groupId.trim().toLowerCase() : "";
   if (!UUID.test(groupId)) return { ok: false, error: "Payment not found" };
   const { updates } = input;
@@ -661,6 +678,34 @@ export async function updateGroupPayer(input: { businessId: string; groupId: str
         WHERE id = $1 AND business_id = $2`,
       [groupId, input.businessId, JSON.stringify([next]), header.phone_number, header.journal_number, header.bank_name],
     );
+
+    // Which fields were corrected, never their values (phone and journal numbers are personal and payment details).
+    const fields = (["phone_number", "journal_number", "bank_name"] as const).filter((key) => (current[key] ?? null) !== (next[key] ?? null));
+    if (fields.length > 0) {
+      const { rows: tables } = await client.query<{ table_number: string | null }>(
+        `SELECT t.table_number FROM public.payments p
+           JOIN public.orders o ON o.id = p.order_id
+           LEFT JOIN public.restaurant_tables t ON t.id = o.table_id AND t.business_id = o.business_id
+          WHERE p.payment_group_id = $1 AND p.business_id = $2 ORDER BY t.table_number`,
+        [groupId, input.businessId],
+      );
+      const tableList = tablesLabel(tables.map((t) => t.table_number));
+      await recordAudit(client, input.audit, {
+        action: "payment.combined.payer.update",
+        target: { type: "payment", id: groupId, label: tableList },
+        changes: diffChanges({ method: current.bank_name }, { method: next.bank_name }, ["method"]),
+        detail: { tables: tableList, fields },
+      });
+    }
     return { ok: true, participant: next };
   });
+}
+
+/** "Tables 4 and 7" for the record: the tables a combined payment covered, in the words a person would use. */
+function tablesLabel(numbers: Array<string | number | null | undefined>): string {
+  const names = numbers
+    .map((n) => (n === null || n === undefined || n === "" ? "?" : String(n)))
+    .sort((x, y) => x.localeCompare(y, undefined, { numeric: true }));
+  if (names.length <= 1) return `Table ${names[0] ?? "?"}`;
+  return `Tables ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
