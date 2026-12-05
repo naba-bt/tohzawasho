@@ -15,6 +15,7 @@ describe("paymentFigures without a snapshot (every old payment)", () => {
       discount: 0,
       gst: 5,
       service_charge: 10,
+      packaging: 0,
       net: 115,
       fromSnapshot: false,
     });
@@ -49,8 +50,19 @@ describe("paymentFigures with a snapshot", () => {
       discount: 100,
       gst: 45, // not 50: GST is on the discounted subtotal
       service_charge: 90, // not 100
+      packaging: 0,
       net: 1035,
       fromSnapshot: true,
+    });
+  });
+
+  it("carries a takeaway's packaging as its own figure, inside the net due and outside GST and the service charge", () => {
+    const withPackaging = { ...snapshot, packaging_amount: 25, net_due: 1060, total_amount: 1060 };
+    expect(paymentFigures(withPackaging, { subtotal: 1000, gst_rate: 5, service_charge_rate: 10 })).toMatchObject({
+      gst: 45,
+      service_charge: 90,
+      packaging: 25,
+      net: 1060,
     });
   });
 

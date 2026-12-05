@@ -253,6 +253,10 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
           WHERE order_id = $1 AND business_id = $2 AND status NOT IN ('held','cancelled')`,
         [input.orderId, input.businessId],
       );
+      // A split by item gives out dishes; packaging belongs to no dish. An equal or percentage split, or one payment, is fine.
+      if (quote.packaging > 0 && input.paymentMode === "split_bill" && input.splitStrategy === "by_item") {
+        return { ok: false, code: "invalid", error: "This bill has packaging, so it cannot be split by item. Split it equally or by percentage, or take one payment." };
+      }
       const badSplit = splitProblem({
         paymentMode: input.paymentMode,
         splitStrategy: input.splitStrategy,
@@ -285,10 +289,10 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
               participants_json, phone_number, journal_number, bank_name,
               calc_policy_version, subtotal_before_discount, discount_amount, gst_base, service_charge_base,
               gst_amount, service_charge_amount, net_due,
-              discount_type, discount_entered_value, discount_reason, discount_by)
+              discount_type, discount_entered_value, discount_reason, discount_by, packaging_amount)
            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
                    $11, $12, $13, $14, $15, $16, $17, $18,
-                   $19, $20, $21, $22)
+                   $19, $20, $21, $22, $23)
            RETURNING *`,
           [
             input.orderId,
@@ -313,6 +317,8 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
             discount?.value ?? null,
             discount?.reason ?? null,
             discount ? input.actorUserId : null,
+            // NULL, not 0, when there is none: a payment without packaging is written exactly as it always was.
+            quote.packaging > 0 ? quote.packaging : null,
           ],
         );
         payment = inserted.rows[0];

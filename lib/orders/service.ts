@@ -348,9 +348,9 @@ export async function reconcileOrderForChange(
   // Paid and written-off orders are never rewritten (billing 3/5, #157).
   await client.query(
     `UPDATE public.orders o
-        SET total = o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2)
+        SET total = o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2) + o.packaging_amount
       WHERE o.id = $1 AND o.business_id = $2 AND o.payment_status = 'pending'
-        AND o.total IS DISTINCT FROM (o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2))`,
+        AND o.total IS DISTINCT FROM (o.subtotal + round(o.subtotal * o.gst_rate / 100, 2) + round(o.subtotal * o.service_charge_rate / 100, 2) + o.packaging_amount)`,
     [orderId, businessId],
   );
   return null;
@@ -408,7 +408,8 @@ async function refreshOrder(
             -- #157). Must stay the same sum as lib/billing/money.ts.
             total = coalesce(l.subtotal, 0)
                     + round(coalesce(l.subtotal, 0) * o.gst_rate / 100, 2)
-                    + round(coalesce(l.subtotal, 0) * o.service_charge_rate / 100, 2),
+                    + round(coalesce(l.subtotal, 0) * o.service_charge_rate / 100, 2)
+                    + o.packaging_amount,
             updated_at = now()
        FROM (
          SELECT jsonb_agg(
