@@ -80,7 +80,10 @@ export default function TableAccordionList({
 
   // Open the table asked for (as the request arrives, not a render later) and bring it into view.
   // A table asked for opens its oldest bill's card (or the table's own card when it has none).
-  const revealKey = reveal ? (cards.find((c) => c.table.id === reveal.id)?.key ?? reveal.id) : null;
+  // `reveal.id` is a bill's id (from a Ready to serve row) or a table's (Find table): the bill's own card first.
+  const revealKey = reveal
+    ? (cards.find((c) => c.key === reveal.id)?.key ?? cards.find((c) => c.table.id === reveal.id)?.key ?? reveal.id)
+    : null;
   const [revealed, setRevealed] = useState(reveal);
   if (reveal !== revealed) {
     setRevealed(reveal);

@@ -37,32 +37,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { applyOrderChange, billName, billsOf, findBill, sortTables, withBills } from "@/lib/utils/table-bills";
-
-// A refresh can be served from a cache a few seconds old (a guest's later round does not clear it), older than what a
-// live update has already shown. Bill by bill the newer copy wins, and a bill this device heard about live in the last
-// half minute is kept when the refresh does not have it yet. "Heard" is this device's own clock at the moment the live
-// update arrived (`heardAt`), never the server's `updated_at`, so a device clock that is off cannot keep a bill longer.
-// A bill nobody updated live (one whose removal was missed) goes at once. The next refresh settles anything else.
-const RECENT_MS = 30_000;
-function keepNewer(current: TableWithOrder[], fetched: TableWithOrder[], heardAt: Map<string, number>): TableWithOrder[] {
-  const now = Date.now();
-  const known = new Map(current.flatMap((t) => billsOf(t).map((b) => [b.id, b] as const)));
-  const fetchedIds = new Set(fetched.flatMap((t) => billsOf(t).map((b) => b.id)));
-  return fetched.map((t) => {
-    const bills = billsOf(t).map((b) => {
-      const mine = known.get(b.id);
-      return mine && Date.parse(mine.updated_at) > Date.parse(b.updated_at) ? { ...mine, since: mine.since ?? b.since } : b;
-    });
-    const before = current.find((c) => c.id === t.id);
-    const recent = before
-      ? billsOf(before).filter((b) => !fetchedIds.has(b.id) && now - (heardAt.get(b.id) ?? -Infinity) < RECENT_MS)
-      : [];
-    return recent.length === 0 && bills.length === billsOf(t).length && bills.every((b, i) => b === billsOf(t)[i])
-      ? t
-      : withBills(t, [...bills, ...recent]);
-  });
-}
+import { REFRESH_KEEP_MS, applyOrderChange, billName, billsOf, findBill, mergeRefresh, sortTables } from "@/lib/utils/table-bills";
 
 const FILTER_KEY = "orders:tab";
 const TAB_NAMES: Record<TableFilter, true> = { all: true, serve: true, kitchen: true, pay: true, empty: true, takeaway: true };
@@ -258,7 +233,7 @@ export default function OrderClient({
   // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
   const showAside = role === "restaurant-owner" && requests.visible;
 
-  // When this device last heard each bill change live (its own clock), for keepNewer.
+  // When this device last heard each bill change live (its own clock), for mergeRefresh.
   const heardAt = useRef(new Map<string, number>());
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
@@ -280,8 +255,8 @@ export default function OrderClient({
     if (result.success) {
       setRefresh((state) => nextRefreshState(state, { ok: true }));
       const now = Date.now();
-      for (const [id, at] of heardAt.current) if (now - at >= RECENT_MS) heardAt.current.delete(id);
-      setTables((prev) => sortTables(keepNewer(prev, result.tables || [], heardAt.current)));
+      for (const [id, at] of heardAt.current) if (now - at >= REFRESH_KEEP_MS) heardAt.current.delete(id);
+      setTables((prev) => sortTables(mergeRefresh(prev, result.tables || [], heardAt.current, now)));
     } else {
       setRefresh((state) => nextRefreshState(state, { ok: false, message: result.error ?? "Failed to fetch order page data" }));
     }

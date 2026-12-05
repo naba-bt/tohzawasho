@@ -42,7 +42,8 @@ export default function ReadyToServe({
   showAll: forceAll = false,
 }: {
   tables: TableWithOrder[];
-  onOpenTable: (tableId: string) => void;
+  /** Opens one bill: its id (a card's key). A table id also works, for the table's oldest bill. */
+  onOpenTable: (billId: string) => void;
   /** The To serve tab: every table, no "Show all". */
   showAll?: boolean;
 }) {
@@ -133,7 +134,7 @@ export default function ReadyToServe({
       {/* One row per table, longest wait first: the eye goes straight down, and Serve is in the same place on every row.
           The rows sit on one white card, like everything else on the warm page. */}
       <ul className="overflow-hidden rounded-xl border border-border/60 bg-background shadow-sm">
-        {shown.map(({ table, orderId, name, lines, shownLines, count, since, cooking }) => {
+        {shown.map(({ orderId, name, lines, shownLines, count, since, cooking }) => {
           const minutes = Math.max(0, Math.floor((now - since) / 60000));
           const tone = minutes >= LATE_MIN ? TONE.late : minutes >= WARN_MIN ? TONE.warn : TONE.fresh;
           const isServing = serving.has(orderId);
@@ -156,7 +157,7 @@ export default function ReadyToServe({
             >
               <button
                 type="button"
-                onClick={() => onOpenTable(table.id)}
+                onClick={() => onOpenTable(orderId)}
                 aria-label={openLabel}
                 aria-haspopup="dialog"
                 // The wait in the label (and in the row's colour and time below) is read from the clock, which the server
