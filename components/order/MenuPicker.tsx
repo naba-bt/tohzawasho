@@ -286,7 +286,7 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
               placeholder="Search dishes"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="h-11 pl-9 pr-10 text-base md:h-9 md:text-sm"
+              className="h-11 pl-9 pr-10 text-base md:h-9 md:text-sm coarse:h-11"
               autoComplete="off"
             />
             {query && (
@@ -327,7 +327,7 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
                   aria-pressed={categoryId === c.id}
                   onClick={() => setCategoryId(c.id)}
                   className={cn(
-                    "min-h-11 shrink-0 rounded-full border px-4 text-sm font-medium transition-colors md:min-h-8 md:px-3",
+                    "min-h-11 shrink-0 rounded-full border px-4 text-sm font-medium transition-colors md:min-h-8 md:px-3 coarse:min-h-11",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     categoryId === c.id
                       ? "border-primary-strong bg-primary-strong text-white"

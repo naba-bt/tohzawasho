@@ -145,7 +145,7 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete, onStart
             <Button
               variant="outline"
               size="icon"
-              className="size-11 md:size-8"
+              className="size-11 md:size-8 coarse:size-11"
               onClick={() => onQuantityChange(item.line_id, -1)}
               disabled={item.quantity <= 1}
               aria-label={`Decrease quantity of ${item.item_name}`}
@@ -158,7 +158,7 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete, onStart
             <Button
               variant="outline"
               size="icon"
-              className="size-11 md:size-8"
+              className="size-11 md:size-8 coarse:size-11"
               onClick={() => onQuantityChange(item.line_id, 1)}
               aria-label={`Increase quantity of ${item.item_name}`}
             >
@@ -168,7 +168,7 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete, onStart
             <Button
               variant="ghost"
               size="icon"
-              className="ml-0.5 size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-8"
+              className="ml-0.5 size-11 text-muted-foreground hover:bg-destructive/10 hover:text-destructive md:size-8 coarse:size-11"
               onClick={() => setShowConfirm(true)}
               aria-label={`Remove ${item.item_name}`}
             >

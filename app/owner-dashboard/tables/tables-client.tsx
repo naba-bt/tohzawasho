@@ -195,7 +195,7 @@ export default function TablesClient({
                   modal, so the dialog it opens can take the focus. */}
               <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="header">
+                  <Button variant="outline">
                     <QrCode className="h-4 w-4" />
                     QR cards
                     <ChevronDown className="h-4 w-4 text-muted-foreground" />
@@ -240,7 +240,7 @@ export default function TablesClient({
                   </div>
                 </DropdownMenuContent>
               </DropdownMenu>
-              <Button variant="default" size="header" onClick={handleAddTable}>
+              <Button variant="default" onClick={handleAddTable}>
                 <Plus className="h-4 w-4" />
                 Add table
               </Button>

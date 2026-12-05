@@ -89,7 +89,7 @@ export default function TableFilters({
               className={cn(
                 // Each tab takes an equal share of the row, so the bar spans the page instead of leaving it blank.
                 // 44px tall on a phone, with room between tabs for a thumb; 32px from md, where a pointer is used.
-                "relative flex h-11 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-8 xl:gap-1 xl:px-1.5 2xl:gap-1.5 2xl:px-2.5",
+                "relative flex h-11 flex-auto items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:h-8 xl:gap-1 xl:px-1.5 2xl:gap-1.5 2xl:px-2.5 coarse:h-11",
                 // The open tab is filled with the brand copper (as the pressed Guest ordering button is), so it reads at a glance.
                 active
                   ? "bg-primary-strong font-semibold text-white shadow-sm"

@@ -73,7 +73,7 @@ function Editor({ list, onClose }: { list: PackagingOption[]; onClose: () => voi
                 aria-label={`Packaging ${i + 1} name`}
                 aria-invalid={tried && badName(r)}
                 autoFocus={i === rows.length - 1 && r.name === ""}
-                className="h-11 md:h-9"
+                className="h-11 md:h-9 coarse:h-11"
               />
               <Input
                 value={r.price}
@@ -81,13 +81,13 @@ function Editor({ list, onClose }: { list: PackagingOption[]; onClose: () => voi
                 inputMode="decimal"
                 aria-label={`${r.name || `Packaging ${i + 1}`} price in Nu.`}
                 aria-invalid={tried && badPrice(r)}
-                className="h-11 tabular-nums md:h-9"
+                className="h-11 tabular-nums md:h-9 coarse:h-11"
               />
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="size-11 text-muted-foreground hover:text-destructive md:size-9"
+                className="size-11 text-muted-foreground hover:text-destructive md:size-9 coarse:size-11"
                 onClick={() => setRows((prev) => prev.filter((x) => x.id !== r.id))}
                 aria-label={`Remove ${r.name || `packaging ${i + 1}`}`}
               >
@@ -106,7 +106,7 @@ function Editor({ list, onClose }: { list: PackagingOption[]; onClose: () => voi
       <Button
         type="button"
         variant="outline"
-        className="h-11 w-fit gap-1.5 md:h-9"
+        className="h-11 w-fit gap-1.5 md:h-9 coarse:h-11"
         onClick={() => setRows((prev) => [...prev, { id: newId("pack"), name: "", price: "" }])}
       >
         <Plus className="size-4" aria-hidden="true" />
@@ -114,10 +114,10 @@ function Editor({ list, onClose }: { list: PackagingOption[]; onClose: () => voi
       </Button>
 
       <DialogFooter className="gap-2 sm:gap-0">
-        <Button type="button" variant="outline" className="h-11 md:h-9" onClick={onClose}>
+        <Button type="button" variant="outline" className="h-11 md:h-9 coarse:h-11" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="button" className="h-11 md:h-9" onClick={save}>
+        <Button type="button" className="h-11 md:h-9 coarse:h-11" onClick={save}>
           Save list
         </Button>
       </DialogFooter>

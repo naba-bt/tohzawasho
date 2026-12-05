@@ -111,7 +111,7 @@ export default function SwitchTableDialog({
             <Select value={selectedTableId} onValueChange={setSelectedTableId}>
               <SelectTrigger
                 id={pickerId}
-                className="h-11 focus-visible:ring-2 focus-visible:ring-ring md:h-9"
+                className="h-11 focus-visible:ring-2 focus-visible:ring-ring md:h-9 coarse:h-11"
               >
                 <SelectValue placeholder="Select a table" />
               </SelectTrigger>
