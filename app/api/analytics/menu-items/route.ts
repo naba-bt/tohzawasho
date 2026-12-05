@@ -1,6 +1,7 @@
 // app/api/analytics/menu-items/route.ts
 import { getMenuItemAnalytics } from "@/lib/actions/analytics/actions";
 import { AnalyticsTimeRange } from "@/lib/types/order";
+import { FORBIDDEN_MESSAGE } from "@/lib/auth/roles";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
     if (!result.success) {
       return NextResponse.json(
         { success: false, error: result.error },
-        { status: 400 },
+        { status: result.error === FORBIDDEN_MESSAGE ? 403 : 400 },
       );
     }
 
