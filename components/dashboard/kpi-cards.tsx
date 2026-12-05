@@ -1,7 +1,12 @@
+"use client";
+
 import { Banknote, Clock, Receipt, ShoppingCart } from "lucide-react";
+import { motion } from "framer-motion";
 import type { ReactNode } from "react";
-import { Card, CardContent } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import { formatCurrency, formatHour12, formatWholeNumber } from "./format";
+import { MotionCard, fadeUp } from "./motion";
 import { RollingNumber } from "./rolling-number";
 import type { LoadedAnalytics } from "./types";
 
@@ -10,25 +15,62 @@ function Kpi({
   icon,
   children,
   caption,
+  hero = false,
+  wide = false,
 }: {
   label: string;
   icon: ReactNode;
   children: ReactNode;
   caption: string;
+  /** The one number that matters most: a copper card, so the eye lands on it first. */
+  hero?: boolean;
+  /** Below 1024px, where the cards sit two to a row, this one takes the whole row. */
+  wide?: boolean;
 }) {
   return (
-    <Card>
-      <CardContent className="p-4 sm:p-5">
-        <div className="flex items-center justify-between gap-2">
-          <p className="text-sm font-medium text-muted-foreground">{label}</p>
-          <span className="text-muted-foreground" aria-hidden="true">
+    <MotionCard
+      lift
+      className={cn(
+        "relative flex min-h-[8.5rem] flex-col overflow-hidden rounded-2xl sm:min-h-[9.5rem]",
+        wide && "max-lg:col-span-2",
+        hero && "border-transparent bg-gradient-to-br from-copper-800 to-copper-950 text-white shadow-[0_14px_30px_-16px_rgb(70_41_15/0.7)]",
+      )}
+    >
+      {/* A soft light in the corner of the copper card, like light on metal. */}
+      {hero && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_80%_at_100%_100%,rgb(199_136_83/0.35),transparent_60%)]"
+        />
+      )}
+      <CardContent className="relative flex flex-1 flex-col p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-2">
+          <p className={cn("text-sm font-medium", hero ? "text-white/85" : "text-muted-foreground")}>{label}</p>
+          <span
+            aria-hidden="true"
+            className={cn(
+              "grid size-8 shrink-0 place-items-center rounded-full sm:size-9",
+              hero ? "bg-white/15 text-white" : "bg-copper-50 text-primary-ink",
+            )}
+          >
             {icon}
           </span>
         </div>
-        <p className="mt-2 text-xl font-semibold tracking-tight sm:text-2xl">{children}</p>
-        <p className="mt-1 truncate text-xs text-muted-foreground">{caption}</p>
+        {/* Big, but a year's revenue ("Nu. 12,20,920.50") still fits on one line: from 1024px, where four cards
+            share the row, it grows with the screen. */}
+        <p
+          className={cn(
+            "mt-auto break-words pt-3 font-heading text-xl font-semibold tabular-nums tracking-tight sm:text-2xl lg:whitespace-nowrap lg:text-[clamp(1.25rem,1.6vw,1.75rem)]",
+            // With the whole row to itself, the copper card's number can be really big.
+            // (Written as the base and sm sizes, which the lg size then replaces from 1024px.)
+            hero && "text-[2rem] leading-tight sm:text-[2rem]",
+          )}
+        >
+          {children}
+        </p>
+        <p className={cn("mt-1 truncate text-xs", hero ? "text-white/75" : "text-muted-foreground")}>{caption}</p>
       </CardContent>
-    </Card>
+    </MotionCard>
   );
 }
 
@@ -50,16 +92,19 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
   return (
     <section aria-label="Key numbers" className="space-y-3">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <Kpi label="Revenue" icon={<Banknote className="h-4 w-4" />} caption={periodLabel}>
-          <RollingNumber value={revenue} formatter={formatCurrency} />
+        {/* Below 1024px Revenue has the whole first row (a year's total stays on one line on a phone), and
+            Busiest hour the last, so the two cards between share a row and no gap is left. */}
+        <Kpi hero wide label="Revenue" icon={<Banknote className="h-4 w-4" />} caption={periodLabel}>
+          <RollingNumber countUp value={revenue} formatter={formatCurrency} />
         </Kpi>
         <Kpi label="Orders" icon={<ShoppingCart className="h-4 w-4" />} caption={periodLabel}>
-          <RollingNumber value={orders} formatter={formatWholeNumber} />
+          <RollingNumber countUp value={orders} formatter={formatWholeNumber} />
         </Kpi>
         <Kpi label="Average bill" icon={<Receipt className="h-4 w-4" />} caption="Revenue per order">
-          <RollingNumber value={average} formatter={formatCurrency} />
+          <RollingNumber countUp value={average} formatter={formatCurrency} />
         </Kpi>
         <Kpi
+          wide
           label="Busiest hour"
           icon={<Clock className="h-4 w-4" />}
           caption={busiest ? `${busiest.order_count} order${busiest.order_count === 1 ? "" : "s"}` : "No orders yet"}
@@ -68,21 +113,21 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
         </Kpi>
       </div>
 
-      <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-1 text-sm text-muted-foreground">
+      <motion.div variants={fadeUp} className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-1 text-sm text-muted-foreground">
         <p className="font-medium">Collected for tax</p>
         <p>
           GST{" "}
           <span className="font-medium text-foreground">
-            <RollingNumber value={gst} formatter={formatCurrency} />
+            <RollingNumber countUp value={gst} formatter={formatCurrency} />
           </span>
         </p>
         <p>
           Service charge{" "}
           <span className="font-medium text-foreground">
-            <RollingNumber value={service} formatter={formatCurrency} />
+            <RollingNumber countUp value={service} formatter={formatCurrency} />
           </span>
         </p>
-      </div>
+      </motion.div>
     </section>
   );
 }

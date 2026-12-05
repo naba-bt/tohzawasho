@@ -8,6 +8,7 @@ import {
   billsOf,
   byBillAge,
   findBill,
+  mergeRefresh,
   sortTables,
   tableCards,
   withBills,
@@ -190,5 +191,45 @@ describe("the order of the tables", () => {
       ]),
     ]);
     expect(tables.map((t) => t.table_number)).toEqual(["4", "3"]);
+  });
+});
+
+describe("merging a refresh into what the screen shows", () => {
+  const OLD = "2026-12-04T03:30:00";
+  const NEW = "2026-12-04T03:31:00";
+  const NOW = 1_000_000;
+
+  it("keeps a bill at the table it was moved to live, when a stale refresh still lists it at the old one", () => {
+    // Live: bill b moved from T1 to T2. The refresh was cached before the move.
+    const current = [table("t1", "1"), table("t2", "2", [bill("b", "t2", { updated_at: NEW })])];
+    const fetched = [table("t1", "1", [bill("b", "t1", { updated_at: OLD })]), table("t2", "2")];
+    const merged = mergeRefresh(current, fetched, new Map([["b", NOW - 1000]]), NOW);
+    expect(billsOf(merged[0])).toEqual([]);
+    expect(billsOf(merged[1]).map((b) => [b.id, b.table_id])).toEqual([["b", "t2"]]);
+  });
+
+  it("takes a move the refresh knows about and this screen does not", () => {
+    const current = [table("t1", "1", [bill("b", "t1", { updated_at: OLD })]), table("t2", "2")];
+    const fetched = [table("t1", "1"), table("t2", "2", [bill("b", "t2", { updated_at: NEW })])];
+    const merged = mergeRefresh(current, fetched, new Map(), NOW);
+    expect(billsOf(merged[0])).toEqual([]);
+    expect(billsOf(merged[1]).map((b) => b.id)).toEqual(["b"]);
+  });
+
+  it("keeps a bill heard live in the last 30 seconds that the refresh does not have yet, and drops an older one", () => {
+    const current = [table("t1", "1", [bill("fresh", "t1"), bill("gone", "t1")])];
+    const fetched = [table("t1", "1")];
+    const heard = new Map([["fresh", NOW - 5_000], ["gone", NOW - 60_000]]);
+    expect(billsOf(mergeRefresh(current, fetched, heard, NOW)[0]).map((b) => b.id)).toEqual(["fresh"]);
+  });
+
+  it("drops a bill missing from the refresh that this device never heard about live, whatever its updated_at", () => {
+    const current = [table("t1", "1", [bill("paid", "t1", { updated_at: new Date(NOW + 3_600_000).toISOString() })])];
+    expect(billsOf(mergeRefresh(current, [table("t1", "1")], new Map(), NOW)[0])).toEqual([]);
+  });
+
+  it("returns the refreshed table itself when nothing changes", () => {
+    const fetched = [table("t1", "1", [bill("a", "t1")])];
+    expect(mergeRefresh(fetched, fetched, new Map(), NOW)[0]).toBe(fetched[0]);
   });
 });

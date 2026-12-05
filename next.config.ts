@@ -25,6 +25,9 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // Lets a phone on the same network load the dev server: a comma-separated list in DEV_ORIGINS (in .env.local, never
+  // committed), e.g. DEV_ORIGINS=192.168.1.20,*.trycloudflare.com. Unset, nothing extra is allowed.
+  ...(process.env.DEV_ORIGINS ? { allowedDevOrigins: process.env.DEV_ORIGINS.split(",").map((o) => o.trim()) } : {}),
   images: {
     // Resized images are cached for a week. Uploaded menu photos get a new file name
     // (timestamp) whenever they change, so a long TTL never serves a stale photo.
