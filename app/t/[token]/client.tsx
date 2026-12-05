@@ -916,6 +916,7 @@ export default function CustomerMenuClient({
           restaurantName={restaurant.name}
           businessId={tableList.visitEnded.businessId}
           tableNumber={tableList.visitEnded.tableNumber}
+          tableId={menuData.table.id}
         />
       )}
       {!viewOnly && !visitEnded && (

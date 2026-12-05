@@ -2,11 +2,13 @@
 
 // When the visit a tab was in ends (paid, written off, the owner closed the table), the tab leaves the table
 // (docs/plans/next-party-and-write-offs.md, 3.8): a short thank-you, then the restaurant's menu, view only. The page
-// REPLACES itself (location.replace), so Back, reopening the tab or restoring it does not bring the table back.
+// REPLACES itself (location.replace), so Back from the menu does not return to this page. The tab also remembers the
+// table it left: if Back (or forward, or a restored page) reaches an earlier page of the same table, that page leaves
+// again at once (useTableSession). A link typed or scanned again is a new visit and is not stopped.
 
 import { useEffect, useRef } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { browserTabStore, forgetVisit, restaurantMenuPath, saveLeftNote } from "./visitNote";
+import { browserTabStore, forgetVisit, rememberLeftTable, restaurantMenuPath, saveLeftNote } from "./visitNote";
 
 // Long enough to read the thank-you at a slow pace, short enough that the guest is not left waiting. The button
 // leaves at once.
@@ -16,10 +18,13 @@ export function VisitEnded({
   restaurantName,
   businessId,
   tableNumber,
+  tableId,
 }: {
   restaurantName: string;
   businessId: string;
   tableNumber: string;
+  /** The table's id, so Back to this table's page leaves again. */
+  tableId: string;
 }) {
   const left = useRef(false);
   const leave = () => {
@@ -27,6 +32,7 @@ export function VisitEnded({
     left.current = true;
     const store = browserTabStore();
     saveLeftNote(store, { tableNumber, businessId }); // this restaurant's menu says once that the visit ended
+    rememberLeftTable(store, tableId, { businessId, tableNumber }); // Back to this table's page leaves again
     forgetVisit(store);
     window.location.replace(restaurantMenuPath(businessId));
   };
