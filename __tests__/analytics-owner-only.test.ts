@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Revenue, best sellers, peak hours and combinations are for the restaurant owner (and restaurant admin). A waiter, kitchen or bar login (the
+// Revenue, best sellers, peak hours and combinations are for the restaurant owner (a restaurant admin only when granted). A waiter, kitchen or bar login (the
 // proxy keeps them off the dashboard page, but not off /api/), a super admin, an unknown role, a missing role and a
 // signed-out caller are all refused, and a refused call must reach neither the database nor the cached figures, so a
 // number stored while someone still had access is never handed to them afterwards.
@@ -92,13 +92,12 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
-const refused = ["waiter", "kitchen", "bar", "super-admin", "platform-admin", "some-future-role", "", null];
+const refused = ["restaurant-admin", "waiter", "kitchen", "bar", "super-admin", "platform-admin", "some-future-role", "", null];
 
 describe.each(actions)("%s", (_name, call) => {
-  // analytics:view is held by the owner and the restaurant admin by default; a waiter only when the owner delegates it
-  // (not enabled in this test), so by default a waiter is refused below.
-  it.each(["restaurant-owner", "restaurant-admin"])("answers the %s of the restaurant from the cache", async (role) => {
-    state.role = role;
+  // analytics:view is the owner's by default. A restaurant admin or a waiter has it only when the owner grants it (grants are
+  // not read in this test, so both are refused below; the grant itself is covered in delegation-guard.test.ts).
+  it("answers the owner of the restaurant from the cache", async () => {
     const result = await call();
     expect(result.success).toBe(true);
     expect(state.cacheReads).toBe(1);

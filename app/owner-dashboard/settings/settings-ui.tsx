@@ -96,19 +96,25 @@ export function ToggleSwitch({
   disabled,
   label,
   description,
+  badge,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   disabled?: boolean;
   label: string;
   description?: string;
+  /** A small tag beside the label (a StatusPill). */
+  badge?: ReactNode;
 }) {
   const labelId = useId();
   return (
     <div className="flex items-center justify-between gap-6">
       <div className="min-w-0">
-        <p id={labelId} className="text-sm font-medium">
-          {label}
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span id={labelId} className="text-sm font-medium">
+            {label}
+          </span>
+          {badge}
         </p>
         {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
       </div>

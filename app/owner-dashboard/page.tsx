@@ -1,7 +1,9 @@
 // app/owner-dashboard/page.tsx
 // /owner-dashboard has no page of its own; it sends the owner where they most likely need to be:
-// Orders while the restaurant is open, the Dashboard when it is closed.
+// Orders while the restaurant is open, the Dashboard when it is closed (and the person may see it: a restaurant admin
+// without that permission goes to Orders, not to the Dashboard and back).
 import { redirect } from "next/navigation";
+import { requirePermission } from "@/lib/auth/roles";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -60,5 +62,9 @@ async function isOpenNow(): Promise<boolean> {
 }
 
 export default async function OwnerHome() {
-  redirect((await isOpenNow()) ? "/owner-dashboard/order" : "/owner-dashboard/dashboard");
+  if (await isOpenNow()) redirect("/owner-dashboard/order");
+  // Not signed in (or the check failed): the Dashboard's own guard sends them to the login page, as before.
+  const access = await requirePermission("analytics:view").catch(() => null);
+  const refused = access !== null && !access.ok && access.error !== "User not authenticated";
+  redirect(refused ? "/owner-dashboard/order" : "/owner-dashboard/dashboard");
 }

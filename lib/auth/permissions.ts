@@ -74,7 +74,7 @@ export const PERMISSION_ROLES = {
   "qr-card:edit": OWNER_ADMIN,
   "settings:manage": OWNER_ADMIN, // stations (separate bar), pausing customer ordering, waiter calls on/off
   "finance-settings:manage": ["restaurant-owner"], // tax rates and the payment QR: what is charged and where the money goes
-  "analytics:view": OWNER_ADMIN, // revenue and menu analytics
+  "analytics:view": ["restaurant-owner"], // the Dashboard: revenue and menu analytics. Delegable to a restaurant admin and a waiter, so it is the owner's to hand out
   "staff:manage": OWNER_ADMIN, // waiter, kitchen, bar accounts (who may touch whom: canManageRole)
   "restaurant-admin:manage": ["restaurant-owner"], // create, remove, reset restaurant admins
   "account-audit:view": ["restaurant-owner"], // who changed which account in this restaurant
@@ -176,11 +176,11 @@ export const DELEGABLE = {
   // From the owner to a restaurant admin. Reserved until the billing work exists.
   "billing:manage": ["restaurant-admin"],
   "audit:view": ["restaurant-admin"],
+  "analytics:view": ["restaurant-admin", "waiter"], // the Dashboard (revenue); a restaurant admin has it only when the owner allows it
   // From the owner to a waiter.
   "session:answer": ["waiter"], // answering a guest is safe to hand over; writing off a bill (session:write-off) is not
   "payment:record": ["waiter"],
   "payment:history": ["waiter"],
-  "analytics:view": ["waiter"],
   "table:manage": ["waiter"],
   "menu:edit": ["waiter"],
 } as const satisfies Partial<Record<Permission, readonly Role[]>>;
