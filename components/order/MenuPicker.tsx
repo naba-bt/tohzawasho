@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getCompleteMenu } from "@/lib/actions/menu/actions";
@@ -147,7 +147,7 @@ function DishTile({
       disabled={disabled}
       onClick={() => onPick(item)}
       className={cn(
-        "relative flex min-h-[72px] w-full flex-col justify-between gap-1 rounded-lg border bg-background p-3 text-left transition-colors",
+        "group relative flex min-h-[72px] w-full flex-col justify-between gap-1 rounded-lg border bg-background p-3 text-left transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         disabled
           ? "cursor-not-allowed bg-muted text-muted-foreground"
@@ -157,7 +157,7 @@ function DishTile({
     >
       <span className="flex items-start gap-2">
         <DietDot isVegetarian={item.is_vegetarian} />
-        <span className={cn("line-clamp-2 text-sm font-medium leading-snug", quantity > 0 && "pr-6")}>
+        <span className={cn("line-clamp-2 text-sm font-medium leading-snug", !disabled && "pr-6")}>
           {item.name}
         </span>
       </span>
@@ -175,6 +175,15 @@ function DishTile({
           </>
         )}
       </span>
+      {/* Before it is in the order a faint + says the tile adds it; after, the count in the order. */}
+      {quantity === 0 && !disabled && (
+        <span
+          aria-hidden="true"
+          className="absolute right-2 top-2 flex size-6 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors group-hover:border-primary group-hover:bg-primary group-hover:text-white"
+        >
+          <Plus className="size-3.5" />
+        </span>
+      )}
       {quantity > 0 && (
         <span
           aria-label={`${quantity} in order`}
@@ -254,7 +263,7 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
   };
 
   const renderGrid = (items: PickerItem[]) => (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]">
       {items.map((item) => (
         <DishTile key={item.id} item={item} quantity={quantities[item.id] ?? 0} onPick={handlePick} />
       ))}
@@ -262,9 +271,10 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
   );
 
   return (
-    <section aria-label="Menu" className="overflow-hidden rounded-lg border">
-      <div className="max-h-[55vh] overflow-y-auto lg:max-h-[60vh]">
-        <div className="sticky top-0 z-10 space-y-2 border-b bg-background p-3">
+    <section aria-label="Menu" className="overflow-hidden rounded-xl border bg-card">
+      {/* As tall as the screen, ending level with the order column beside it (whatever the category shows): the search and the categories stay at the top while the dishes scroll under them. */}
+      <div className="max-h-[60dvh] overflow-y-auto lg:h-[calc(100dvh-7rem-2px)] lg:max-h-none">
+        <div className="sticky top-0 z-10 space-y-2.5 border-b bg-card p-3">
           <div className="relative">
             <Search
               className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -291,11 +301,24 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
             )}
           </div>
 
+          {state.status === "ready" && state.items.some((i) => i.is_vegetarian !== null) && (
+            <p className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full bg-green-600" />
+                Vegetarian
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full bg-red-600" />
+                Non-vegetarian
+              </span>
+            </p>
+          )}
+
           {state.status === "ready" && !trimmed && state.categories.length > 1 && (
             <div
               role="group"
               aria-label="Categories"
-              className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-1 [mask-image:linear-gradient(to_right,black_calc(100%-2.5rem),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
               {[{ id: null as string | null, name: "All" }, ...state.categories].map((c) => (
                 <button
@@ -304,7 +327,7 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
                   aria-pressed={categoryId === c.id}
                   onClick={() => setCategoryId(c.id)}
                   className={cn(
-                    "min-h-11 shrink-0 rounded-full border px-4 text-sm font-medium transition-colors",
+                    "min-h-11 shrink-0 rounded-full border px-4 text-sm font-medium transition-colors md:min-h-8 md:px-3",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
                     categoryId === c.id
                       ? "border-primary-strong bg-primary-strong text-white"
@@ -320,7 +343,7 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
 
         <div className="p-3">
           {state.status === "loading" && (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" aria-busy="true">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(auto-fill,minmax(10.5rem,1fr))]" aria-busy="true">
               {Array.from({ length: 6 }).map((_, i) => (
                 <Skeleton key={i} className="h-[72px] rounded-lg" />
               ))}
@@ -365,8 +388,8 @@ export default function MenuPicker({ onPick, quantities, canEditMenu = false, on
 
           {grouped
             ? grouped.map((g) => (
-                <div key={g.category.id} className="mb-4 last:mb-0">
-                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <div key={g.category.id} className="mb-5 last:mb-0">
+                  <h3 className="mb-2 text-sm font-semibold text-foreground">
                     {g.category.name}
                   </h3>
                   {renderGrid(g.items)}
