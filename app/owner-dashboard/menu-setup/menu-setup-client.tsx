@@ -801,7 +801,7 @@ export default function MenuSetupClient({
                     }}
                     placeholder="Search dishes and categories"
                     aria-label="Search dishes and categories"
-                    className="h-11 rounded-lg bg-background pl-10 pr-11 text-base shadow-sm md:h-9 md:text-sm [&::-webkit-search-cancel-button]:appearance-none"
+                    className="h-11 rounded-lg bg-background pl-10 pr-11 text-base shadow-sm md:h-9 coarse:h-11 md:text-sm [&::-webkit-search-cancel-button]:appearance-none"
                   />
                   {categorySearch && (
                     <button

@@ -324,8 +324,8 @@ export default function DashboardClient({
 
           {/* From 1280px the revenue chart takes two thirds of the first row with Best sellers beside it, and the
               other three cards share the row below. Narrower, it is the same one-then-two-columns layout as before. */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 xl:items-start">
-            {/* From 1280px the chart grows to fill its card, up to a sensible height; a long Best sellers list beside it does not stretch it. */}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {/* From 1280px the cards in a row stretch to the tallest one, and the chart grows to fill its card up to the cap set in RevenueChart (max-h-72), so a long Best sellers list beside it does not make the chart taller than that. */}
             <MotionCard className="rounded-2xl md:col-span-2 xl:col-span-2 xl:flex xl:flex-col">
               <CardHeader className="pb-0">
                 <CardTitle className="text-base sm:text-lg">{revenueChartTitle(loaded.period)}</CardTitle>

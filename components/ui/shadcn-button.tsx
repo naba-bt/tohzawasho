@@ -24,7 +24,8 @@ const buttonVariants = cva(
         // 44px on a phone and on any touch screen (a tablet in a waiter's hand), 36px on a desktop with a mouse: the same
         // height as the inputs, on every page (page headers too).
         default: "h-11 px-4 py-0 md:h-9 coarse:h-11",
-        sm: "px-3 py-2 text-sm",
+        // Small, but still 44px tall on a touch screen. A call site that sets its own height needs its own `coarse:` class.
+        sm: "px-3 py-2 text-sm coarse:min-h-11",
         lg: "px-8 py-4",
         icon: "h-11 w-11 md:h-9 md:w-9 coarse:h-11 coarse:w-11",
         // The waiter's main buttons (the payment dialog): 44px at every width, and the label may wrap onto a second
