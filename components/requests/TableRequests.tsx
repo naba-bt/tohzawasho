@@ -61,6 +61,7 @@ export default function TableRequests({
   businessId,
   active,
   column = false,
+  wide = false,
   focus = 0,
   onState,
 }: {
@@ -72,6 +73,11 @@ export default function TableRequests({
    * (the pause switch, the tables ordering, the blocked phones) stay in the full view.
    */
   column?: boolean;
+  /**
+   * Something is waiting, so the box takes the full width of the page above the tables (its cards side by side) instead of
+   * the narrow column beside them: a request is what the owner should see first, and a card one column wide is easy to miss.
+   */
+  wide?: boolean;
   /** Goes up by one each time a request is opened from the bell or a notification: the column scrolls to the cards. */
   focus?: number;
   onState?: (state: RequestsState) => void;
@@ -141,6 +147,13 @@ export default function TableRequests({
   }, [refresh]);
 
   const count = pendingCount(board);
+  // Tables calling a waiter sit in the column with the requests, so there is one place to look for who needs an answer.
+  // (Only in the column: the full Guest ordering view is not where the owner is waiting to be called.)
+  const calls = useMemo(() => (column ? alerts.filter((a) => a.kind === "waiter_call") : []), [alerts, column]);
+  // Everything that is waiting for an answer in this box, a waiter's call included: it opens the bar and widens the box.
+  // A call someone has already said On my way to needs nobody (lib/utils/attention.ts), so it does not count: its card stays
+  // until Done, but the box does not stay wide, nor announce it again, for a table that is being seen to.
+  const waiting = count + calls.filter((c) => c.state !== "on_the_way").length;
   // Only a restaurant that takes orders from guests' phones gets the Requests column (and the Guest ordering button).
   // With guest ordering off in Settings, or not part of the restaurant's plan, there is nothing to answer, so it is not
   // shown and the tables get the full width. A request that arrived before ordering was switched off still shows until
@@ -152,20 +165,20 @@ export default function TableRequests({
   // switched off: a group still at a table (Cancel order, Seat the next group) or a blocked phone.
   const reachable = visible || (board !== null && (board.sessions.length > 0 || board.blockedTables.length > 0));
   useEffect(() => {
-    onState?.({ count, visible, reachable });
-  }, [count, visible, reachable, onState]);
+    onState?.({ count: waiting, visible, reachable });
+  }, [waiting, visible, reachable, onState]);
 
   // A new request: below 1280px the bar opens by itself (it starts closed only when there is nothing in it), screen
   // readers hear it, and on a wide screen scrolled down the tables a pill points back up to it.
   const [seenCount, setSeenCount] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [arrived, setArrived] = useState(false);
-  if (count !== seenCount) {
-    setSeenCount(count);
-    if (count > seenCount) {
+  if (waiting !== seenCount) {
+    setSeenCount(waiting);
+    if (waiting > seenCount) {
       setExpanded(true);
       setArrived(true);
-      setAnnouncement(count === 1 ? "1 request is waiting for your answer" : `${count} requests are waiting for your answer`);
+      setAnnouncement(waiting === 1 ? "1 request is waiting for your answer" : `${waiting} requests are waiting for your answer`);
     }
   }
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -193,7 +206,7 @@ export default function TableRequests({
     watch.observe(el);
     return () => watch.disconnect();
   }, [column, visible]);
-  const showPill = column && arrived && !inView && count > 0;
+  const showPill = column && arrived && !inView && waiting > 0;
   const goToRequests = useCallback(() => {
     setArrived(false);
     setExpanded(true);
@@ -244,15 +257,14 @@ export default function TableRequests({
   // goes back to the guests' list, so such a group is never left with no card at all.
   const seated = useMemo(() => (board?.sessions ?? []).filter((s) => s.status !== "awaiting_staff"), [board]);
 
-  // Tables calling a waiter sit in the column with the requests, so there is one place to look for who needs an answer.
-  // (Only in the column: the full Guest ordering view is not where the owner is waiting to be called.)
-  const calls = useMemo(() => (column ? alerts.filter((a) => a.kind === "waiter_call") : []), [alerts, column]);
-  const doneCall = async (id: string) => {
+  // A call has two answers: "On my way" the moment someone goes (the guest sees it, and it stays here so the others know),
+  // then "Done" once the table has been seen to.
+  const answerCall = async (id: string, answer: "on_my_way" | "done") => {
     primeAudioContext();
     acknowledge(id); // stop its repeating ring at once
     setBusy(id);
     try {
-      const result = await answerWaiterCall({ callId: id, answer: "done" });
+      const result = await answerWaiterCall({ callId: id, answer });
       if (!result.success) toast.error(result.error);
     } catch (error) {
       if (!noteIfStale(error)) toast.error("Something went wrong. Try again.");
@@ -350,7 +362,8 @@ export default function TableRequests({
                 // own list when there are more requests than fit.
                 // A shade deeper than the warm page, so the white request cards on it stand out (and the empty
                 // column still reads as a panel).
-                "rounded-xl border bg-muted/40 xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
+                "rounded-xl border bg-muted/40",
+                !wide && "xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
                 sorted.length > 0 && "max-xl:border-primary/40 max-xl:bg-primary/5",
               )
             : sorted.length === 0
@@ -424,8 +437,12 @@ export default function TableRequests({
           className={
             column
               ? cn(
-                  "space-y-3 px-3 pb-3 xl:min-h-0 xl:overflow-y-auto xl:overflow-x-hidden xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-                  moreBelow && "xl:[mask-image:linear-gradient(to_bottom,black_calc(100%-4rem),transparent)]",
+                  "px-3 pb-3",
+                  wide
+                    ? // Full width: the cards sit in a grid, as many across as fit.
+                      "grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+                    : "space-y-3 xl:min-h-0 xl:overflow-y-auto xl:overflow-x-hidden xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  !wide && moreBelow && "xl:[mask-image:linear-gradient(to_bottom,black_calc(100%-4rem),transparent)]",
                   !expanded && "max-xl:hidden",
                   sorted.length === 0 && "hidden",
                 )
@@ -456,11 +473,13 @@ export default function TableRequests({
                   <button
                     type="button"
                     disabled={busy === call.id}
-                    onClick={() => doneCall(call.id)}
-                    aria-label={`Done: Table ${call.table} has been seen to`}
+                    onClick={() => answerCall(call.id, call.state === "on_the_way" ? "done" : "on_my_way")}
+                    aria-label={
+                      call.state === "on_the_way" ? `Done: Table ${call.table} has been seen to` : `On my way to Table ${call.table}`
+                    }
                     className="min-h-11 rounded-lg bg-primary-strong px-4 text-sm font-semibold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40 md:min-h-9"
                   >
-                    Done
+                    {call.state === "on_the_way" ? "Done" : "On my way"}
                   </button>
                 </Card>
               );
@@ -701,7 +720,7 @@ export default function TableRequests({
             className="fixed bottom-6 right-6 z-40 inline-flex min-h-11 items-center gap-2 rounded-full bg-primary-strong px-4 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2"
           >
             <ArrowUp className="size-4" aria-hidden="true" />
-            {count === 1 ? "New request" : `${count} requests waiting`}
+            {waiting === 1 ? "New request" : `${waiting} requests waiting`}
           </button>
         )}
       </section>

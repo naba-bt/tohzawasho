@@ -165,7 +165,6 @@ export function useSharedOrder(
   const member = view?.state === "member" && isAtTable(view, tableId) ? view : null;
   const serverRows = member ? snapshot?.basket?.rows : undefined;
   const rows = overlay && overlay.base === snapshot ? overlay.rows : (serverRows ?? []);
-  const locked = member ? (snapshot?.basket?.locked ?? false) : false;
 
   const hereNow = (): SessionSnapshot | null => {
     const now = snapshotRef.current;
@@ -190,10 +189,6 @@ export function useSharedOrder(
     if (!now) return true;
     if (now.view.state === "member" && now.view.paying) {
       tell("settling");
-      return true;
-    }
-    if (now.basket?.locked) {
-      tell("list_locked");
       return true;
     }
     return false;
@@ -250,7 +245,6 @@ export function useSharedOrder(
       if (handOff) clearPending(browserDishStore(), tableId);
       tell(reason);
     };
-    if (now.basket?.locked) return refuse("list_locked");
     const item = itemsById.get(p.itemId);
     const sizeName = p.size ?? item?.sizes[0];
     const sizeId = item && sizeName ? item.sizeIds?.[sizeName.toLowerCase()] : undefined;
@@ -554,7 +548,6 @@ export function useSharedOrder(
       ? {
           youGuestNumber,
           isCaptain,
-          locked,
           members: member.members,
           removeMember,
           status: member.status,

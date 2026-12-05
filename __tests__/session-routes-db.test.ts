@@ -889,10 +889,13 @@ suite("customer endpoints (real database)", () => {
       const again = await call("send", "POST", { cookie, body: { rows, clientRequestId } });
       expect(again.json).toMatchObject({ ok: true, replayed: true, requestId: sent.json.requestId });
 
-      // awaiting the owner: the list is locked
-      const locked = await call("basket", "POST", { cookie, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
-      expect(locked.status).toBe(409);
-      expect(locked.json.reason).toBe("list_locked");
+      // awaiting the owner: the list stays open, so a dish can be added (it waits for the owner's answer to be sent)
+      const added = await call("basket", "POST", { cookie, body: { menuItemId: TEA, sizeId: TEA_R, quantity: 1 } });
+      expect(added.status).toBe(200);
+      expect(added.json.ok).toBe(true);
+      // ...but it cannot be sent until the owner answers
+      const early = await call("send", "POST", { cookie, body: { rows: await listOf(cookie), clientRequestId: key() } });
+      expect(early.json.ok).toBe(false);
 
       const card = (await first.listFirstOrderCards(BIZ_A))[0];
       await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.json.requestId, businessId: BIZ_A, userId: USER_A, decision: "accept", expectedTotal: card.total });

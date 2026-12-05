@@ -499,14 +499,20 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       expect(await basket.updateBasketRow({ cookieToken: guestJoin.token, rowId: captainsRow.id, quantity: 5 })).toEqual({ ok: false, reason: "not_allowed" });
     });
 
-    it("while the first order waits for the owner nothing on the list can be changed", async () => {
+    it("while the first order waits for the owner the list stays open: dishes can be added and changed, but not sent", async () => {
       const started = await sessions.startDraft({ businessId: BIZ_A, tableId: T1, nickname: "Pema" });
       if (!started.ok) throw new Error(started.reason);
       await add(started.token, MOMO, MOMO_R, 1);
       await first.sendFirstOrder({ cookieToken: started.token, rows: await rowsOf(started.token), clientRequestId: key() });
-      const rows = (await basket.readBasket(started.token))!;
-      expect(rows.locked).toBe(true);
-      expect(rows.rows.every((r) => !r.canEdit)).toBe(true);
+      const before = (await basket.readBasket(started.token))!;
+      expect(before.locked).toBe(true); // still says the first order is with the owner
+      expect(before.rows).toEqual([]);
+      const added = await basket.addToBasket({ cookieToken: started.token, menuItemId: TEA, sizeId: TEA_R, quantity: 2 });
+      expect(added.ok).toBe(true);
+      const rows = (await basket.readBasket(started.token))!.rows;
+      expect(rows).toHaveLength(1);
+      expect(rows[0].canEdit).toBe(true);
+      expect(await basket.updateBasketRow({ cookieToken: started.token, rowId: rows[0].id, delta: 1 })).toMatchObject({ ok: true, quantity: 3 });
     });
   });
 

@@ -906,7 +906,7 @@ export default function CustomerMenuClient({
 
       {orderingEnabled && !visitEnded && (
         <>
-          <TableStatusBar order={tableList} />
+          <TableStatusBar order={tableList} tableNumber={tableNumber} />
           <TableGate order={tableList} tableNumber={tableNumber} />
         </>
       )}

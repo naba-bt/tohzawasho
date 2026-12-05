@@ -78,7 +78,7 @@ const WORDS: Record<string, string> = {
   expired: "This order timed out. Tap Add to start again.",
   session_closed: "This order was closed. Tap Add to start again.",
   visit_ended: "Your visit at this table has ended.",
-  list_locked: "The owner is confirming your table. The list opens again after they answer.",
+  list_locked: "The owner is confirming your table. Please wait for their answer.",
   settling: "Your order is closed. Please ask the staff if you'd like anything else. They add it to your bill.",
   bad_quantity: "Please pick between 1 and 20.",
   note_too_long: "That note is too long.",
