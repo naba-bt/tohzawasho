@@ -28,6 +28,11 @@ export interface UserContext {
   role: string | null;
   /** The business this user owns, or their employer's business for staff. */
   businessId: string | null;
+  /**
+   * A name for the person as they should appear in a record: their username, else their sign-in email. Staff emails are
+   * internal (`name@tzs.internal`), so the username matters. Optional so existing callers and mocks are unaffected.
+   */
+  label?: string | null;
 }
 
 /**
@@ -51,7 +56,7 @@ export const getCurrentUserContext = cache(
         .maybeSingle(),
       supabase
         .from("user_profiles")
-        .select("role, employer_business_id")
+        .select("role, employer_business_id, username")
         .eq("id", user.id)
         .maybeSingle(),
     ]);
@@ -60,6 +65,7 @@ export const getCurrentUserContext = cache(
       userId: user.id,
       role: profile?.role ?? null,
       businessId: businessInfo?.id ?? profile?.employer_business_id ?? null,
+      label: profile?.username ?? user.email ?? null,
     };
   },
 );

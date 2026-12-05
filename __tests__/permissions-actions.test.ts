@@ -110,6 +110,7 @@ describe("the wording", () => {
   });
 
   it("hides only what nothing in the app asks for yet", () => {
-    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["billing:manage"]);
+    // The two Activity permissions stay hidden until the Activity pages ship (phase 2 of docs/plans/audit-logging.md).
+    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["platform:audit.view", "billing:manage", "audit:view"]);
   });
 });

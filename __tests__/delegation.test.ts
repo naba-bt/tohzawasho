@@ -28,10 +28,10 @@ type DelegablePermissionName = (typeof DELEGABLE_PERMISSIONS)[number];
 
 describe("the ceiling", () => {
   it("never makes an admin-management, delegation or platform-only permission delegable", () => {
-    const fixed = ["platform-admin:manage", "restaurant-admin:manage", "permissions:delegate", "platform:permissions.delegate", "account-audit:view", "platform:account-audit.view", "platform:signin-rollout.view", "finance-settings:manage"];
+    const fixed = ["platform-admin:manage", "restaurant-admin:manage", "permissions:delegate", "platform:permissions.delegate", "account-audit:view", "platform:account-audit.view", "platform:signin-rollout.view", "finance-settings:manage", "platform:security-log.view", "access-log:view"];
     for (const p of fixed) expect(Object.hasOwn(DELEGABLE, p), p).toBe(false);
     const platformOnly = PERMISSIONS.filter((p) => !(PERMISSION_ROLES[p] as readonly Role[]).some((r) => ROLE_SCOPE[r] === "business"));
-    expect(DELEGABLE_PERMISSIONS.filter((p) => platformOnly.includes(p)).sort()).toEqual(["restaurant:suspend"]);
+    expect(DELEGABLE_PERMISSIONS.filter((p) => platformOnly.includes(p)).sort()).toEqual(["platform:audit.view", "restaurant:suspend"]);
   });
 
   it("lists only real permissions, and only roles that do not hold the permission by default", () => {
@@ -59,8 +59,8 @@ describe("the ceiling", () => {
   });
 
   it("is the plan's first cut", () => {
-    expect(delegablePermissionsFor("platform-admin")).toEqual(["restaurant:suspend"]);
-    expect(delegablePermissionsFor("restaurant-admin")).toEqual(["billing:manage"]);
+    expect(delegablePermissionsFor("platform-admin")).toEqual(["restaurant:suspend", "platform:audit.view"]);
+    expect(delegablePermissionsFor("restaurant-admin")).toEqual(["billing:manage", "audit:view"]);
     expect(delegablePermissionsFor("waiter")).toEqual(["session:manage", "payment:record", "payment:history", "analytics:view", "table:manage", "menu:edit"]);
   });
 });

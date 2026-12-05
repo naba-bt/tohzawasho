@@ -63,6 +63,8 @@ export const PERMISSION_ROLES = {
   "platform-admin:manage": ["super-admin"], // create, remove, reset platform admins
   "platform:permissions.delegate": ["super-admin"], // choose which extra permissions platform admins hold. Never delegable
   "platform:account-audit.view": ["super-admin"], // who changed which account, across every restaurant
+  "platform:audit.view": ["super-admin"], // the platform Activity page (docs/plans/audit-logging.md). Delegable to a platform admin: only signup and feature decisions
+  "platform:security-log.view": ["super-admin"], // sign-ins, failures and refusals across the platform, with IP and device. Never delegable
   "platform:signin-rollout.view": ["super-admin"], // who has linked Google and who has not, and which roles still use a password
 
   // --- Restaurant: setup and settings --------------------------------------------------------
@@ -76,6 +78,8 @@ export const PERMISSION_ROLES = {
   "staff:manage": OWNER_ADMIN, // waiter, kitchen, bar accounts (who may touch whom: canManageRole)
   "restaurant-admin:manage": ["restaurant-owner"], // create, remove, reset restaurant admins
   "account-audit:view": ["restaurant-owner"], // who changed which account in this restaurant
+  "audit:view": ["restaurant-owner"], // the restaurant Activity page. Delegable to a restaurant admin, who then sees only what their own permissions allow
+  "access-log:view": ["restaurant-owner"], // staff sign-ins and failures for this restaurant, without IP. Never delegable
   "billing:manage": ["restaurant-owner"], // reserved for the billing work (#151-#160)
   "permissions:delegate": ["restaurant-owner"], // choose which extra permissions the roles below the owner hold. Never delegable
 
@@ -161,8 +165,12 @@ export function creatableRolesFor(actor: string | null | undefined): Role[] {
 export const DELEGABLE = {
   // From the super admin to a platform admin.
   "restaurant:suspend": ["platform-admin"],
+  // The Activity page: a platform admin sees only signup and feature decisions, a restaurant admin only the events their own
+  // permissions allow. The two security-log permissions are deliberately NOT here: absence is what makes them never delegable.
+  "platform:audit.view": ["platform-admin"],
   // From the owner to a restaurant admin. Reserved until the billing work exists.
   "billing:manage": ["restaurant-admin"],
+  "audit:view": ["restaurant-admin"],
   // From the owner to a waiter.
   "session:manage": ["waiter"],
   "payment:record": ["waiter"],

@@ -48,6 +48,20 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
     description: "Reserved for the billing work.",
     hidden: true,
   },
+  // Not offered on a screen until the Activity pages ship (phase 2 of docs/plans/audit-logging.md): hidden until then.
+  "audit:view": {
+    title: "See the activity log",
+    description:
+      "See who changed what in the restaurant: menu, tables, orders, payments you can already see, and settings that are not owner-only. Staff names are shown.",
+    warning: "This shows what staff did, by name.",
+    hidden: true,
+  },
+  "platform:audit.view": {
+    title: "See signup and feature decisions",
+    description:
+      "See the history of signup approvals and rejections and of restaurant feature changes. Not security events, and not who has been given access.",
+    hidden: true,
+  },
   "restaurant:suspend": {
     title: "Suspend and reactivate restaurants",
     description: "Stop a restaurant from using the app, and let it back in.",

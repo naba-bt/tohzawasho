@@ -418,8 +418,8 @@ Each phase ships on its own and leaves the app working.
 
 **Phase 1: foundation, no visible change.**
 - `db/local/054_audit_log.sql` (table, trigger, indexes, prune function, `audit_feed` view).
-- `lib/audit/{events,context,record,diff,query}.ts`, explicit legacy mappings, envelope validation, `proxy.ts` request id.
-- Permissions and labels from section 8; `lib/audit/coverage.ts` and its test with everything `todo`; tests 1, 2, 3 and 9. Permissions include the `DELEGABLE` entries and labels from the delegation wiring paragraph in section 8.
+- `lib/audit/{events,envelope,request-id,context,record,diff,query}.ts` (`envelope.ts` holds the sanitizing builder both write paths share; `request-id.ts` is the pure id rule `proxy.ts` and `context.ts` use), explicit legacy mappings, envelope validation, `proxy.ts` request id. `getCurrentUserContext` gains an optional `label` (username, else email) so a record can name the actor without another query.
+- Permissions and labels from section 8; `lib/audit/coverage.ts` and its test with everything `todo`; tests 1, 2, 3, 4 (the read side is in this phase, so its tests are too) and 9. Permissions include the `DELEGABLE` entries and labels from the delegation wiring paragraph in section 8.
 - Done when: the migration applies twice, the old app version runs against the new schema, tests green.
 
 **Phase 2: viewers on the history that already exists.**
