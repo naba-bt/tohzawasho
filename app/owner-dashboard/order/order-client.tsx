@@ -718,7 +718,8 @@ export default function OrderClient({
                 canTakeaway ? ` · ${takeaways.takeaways.length} takeaway` : ""
               }`}
         actions={
-          !activePanel && (canTakeaway || (view === "tables" && tables.length > 0)) ? (
+          // The Guest ordering button counts too: in that view it is the way back to the tables.
+          !activePanel && (canTakeaway || (canAnswerRequests && requests.reachable) || (view === "tables" && tables.length > 0)) ? (
             <>
               {/* Find table sits first in the header's actions: on a phone it is a full-width field above the buttons. */}
               {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
@@ -850,6 +851,7 @@ export default function OrderClient({
                       tables={tables}
                       onOpenTable={(id) => setPhoneReveal({ id, at: Date.now() })}
                       showAll={filter === "serve"}
+                      showEmpty={filter === "all"}
                     />
                   </div>
                 )}
@@ -896,6 +898,7 @@ export default function OrderClient({
                       tables={tables}
                       onOpenTable={setOpenTableId}
                       showAll={filter === "serve"}
+                      showEmpty={filter === "all"}
                     />
                   </div>
                 )}
@@ -920,6 +923,7 @@ export default function OrderClient({
                   // the groups (TableFilters), so on a single tab it is one heading whose count matches the tab's.
                   grouped
                   serveList={showServeList}
+                  only={filter === "all" || filter === "takeaway" ? undefined : filter}
                   hasAside={!activePanel && view === "tables" && showAside && !wide}
                   onOpenTableChange={setOpenTableId}
                   onAddOrder={(tableId, tableNumber, newBill) =>

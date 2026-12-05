@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { CheckCheck, Circle, Clock, Loader2 } from "lucide-react";
-import SectionHeading from "./SectionHeading";
+import { Circle, Clock, Loader2 } from "lucide-react";
+import SectionHeading, { SectionEmpty } from "./SectionHeading";
 import { Button } from "@/components/ui/shadcn-button";
 import { TableWithOrder } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
@@ -23,8 +23,8 @@ const LATE_MIN = 10;
 // A row names every dish, wrapping onto more lines when it must: it is the list the waiter carries out, so it never
 // hides one quietly. Only a very big order is cut, to its first few dishes and a count of the rest, so one table
 // cannot push the others off the screen; tapping the row opens the table with them all.
-const ALL_UP_TO = 6;
-const CUT_TO = 5;
+const ALL_UP_TO = 4;
+const CUT_TO = 3;
 // How long a row has waited, in its left edge and its time: grey while it is fresh, then amber, then red.
 const TONE = {
   late: { edge: "border-l-destructive", text: "text-destructive" },
@@ -42,12 +42,15 @@ export default function ReadyToServe({
   tables,
   onOpenTable,
   showAll: forceAll = false,
+  showEmpty = false,
 }: {
   tables: TableWithOrder[];
   /** Opens one bill: its id (a card's key). A table id also works, for the table's oldest bill. */
   onOpenTable: (billId: string) => void;
   /** The To serve tab: every table, no "Show all". */
   showAll?: boolean;
+  /** The All tab: with nothing ready the heading stays, with a line saying so. */
+  showEmpty?: boolean;
 }) {
   const [now, setNow] = useState(() => Date.now());
   // Each table's Serve waits for its own answer: serving a second table must not wake the first one's button while
@@ -103,7 +106,12 @@ export default function ReadyToServe({
         name: bills.length > 1 ? billTitle(table.table_number, order.since) : `Table ${table.table_number}`,
         count: ready.reduce((n, i) => n + i.quantity, 0),
         // A Small and a Large Momo are different dishes to carry out, so the size is shown unless it is "Regular".
-        lines: ready.map((i, idx) => ({ key: i.line_id ?? `${i.menu_item_id}-${idx}`, qty: i.quantity, name: dishName(i) })),
+        // The same dish ordered in several rounds is one entry ("5× Ema Datshi"), so the row reads as what to carry.
+        lines: [...ready.reduce((byName, i) => {
+          const name = dishName(i);
+          byName.set(name, { key: name, qty: (byName.get(name)?.qty ?? 0) + i.quantity, name });
+          return byName;
+        }, new Map<string, { key: string; qty: number; name: string }>()).values()],
         shownLines: shownLines.length === ready.length ? shownLines : undefined,
         notStarted: order.items.filter((i) => i.status === "pending").reduce((n, i) => n + i.quantity, 0),
         preparing: order.items.filter((i) => i.status === "preparing").reduce((n, i) => n + i.quantity, 0),
@@ -119,7 +127,13 @@ export default function ReadyToServe({
     return list.sort((a, b) => Number(allReady(b)) - Number(allReady(a)) || a.since - b.since);
   }, [tables, served]);
 
-  if (rows.length === 0) return null;
+  if (rows.length === 0)
+    return showEmpty ? (
+      <section aria-label="Ready to serve">
+        <SectionHeading title="Ready to serve" count={0} />
+        <SectionEmpty>Nothing is ready to serve</SectionEmpty>
+      </section>
+    ) : null;
 
   const total = rows.reduce((n, r) => n + r.count, 0);
   const everything = forceAll || expanded;
@@ -190,37 +204,35 @@ export default function ReadyToServe({
                     <Elapsed since={since} />
                   </span>
                 </span>
-                {/* The dishes, each with its count set in copper so a quantity is not lost in the text. A few stay on one
-                    line and a big order wraps; from sm up a dish never breaks across two lines. */}
-                <span className="min-w-0 flex-1 text-sm leading-relaxed text-foreground">
-                  {(lines.length > ALL_UP_TO ? lines.slice(0, CUT_TO) : lines).map((line) => (
-                    <span key={line.key} className="mr-3 inline-block sm:whitespace-nowrap">
-                      <span className="mr-1 font-semibold tabular-nums text-primary-ink">{line.qty}×</span>
-                      {line.name}
-                    </span>
-                  ))}
-                  {lines.length > ALL_UP_TO && (
-                    <span className="text-muted-foreground sm:whitespace-nowrap">+{lines.length - CUT_TO} more, tap to see all</span>
-                  )}
-                </span>
-                {/* Where the rest of the table is, in a column of its own so the rows line up. */}
-                <span className="flex flex-wrap content-start gap-1 text-xs font-medium sm:w-44 sm:shrink-0 sm:justify-end">
-                  {served > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-status-idle-soft px-2 py-0.5 text-status-idle-ink">
-                      <CheckCheck className="h-3 w-3" aria-hidden />
-                      Served {served} of {total}
-                    </span>
-                  )}
-                  {notStarted > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-status-idle-soft px-2 py-0.5 text-status-idle-ink">
-                      <Circle className="h-3 w-3" aria-hidden />
-                      {notStarted} not started
-                    </span>
-                  )}
-                  {preparing > 0 && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-copper-100 px-2 py-0.5 text-copper-900">
-                      <Clock className="h-3 w-3" aria-hidden />
-                      {preparing} preparing
+                {/* The dishes, each with its count set in copper so a quantity is not lost in the text, and under them, small,
+                    what is still to come from the kitchen for this table (what was served already is not the waiter's
+                    concern when carrying this round). One column, so the dishes get the row's whole width. */}
+                <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <span className="text-sm leading-relaxed text-foreground">
+                    {(lines.length > ALL_UP_TO ? lines.slice(0, CUT_TO) : lines).map((line) => (
+                      <span key={line.key} className="mr-3 inline-block max-w-full align-top">
+                        <span className="mr-1 font-semibold tabular-nums text-primary-ink">{line.qty}×</span>
+                        {line.name}
+                      </span>
+                    ))}
+                    {lines.length > ALL_UP_TO && (
+                      <span className="text-muted-foreground sm:whitespace-nowrap">+{lines.length - CUT_TO} more, tap to see all</span>
+                    )}
+                  </span>
+                  {(notStarted > 0 || preparing > 0) && (
+                    <span className="flex flex-wrap gap-1 text-xs font-medium">
+                      {notStarted > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-status-idle-soft px-2 py-0.5 text-status-idle-ink">
+                          <Circle className="h-3 w-3" aria-hidden />
+                          {notStarted} not started
+                        </span>
+                      )}
+                      {preparing > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-copper-100 px-2 py-0.5 text-copper-900">
+                          <Clock className="h-3 w-3" aria-hidden />
+                          {preparing} preparing
+                        </span>
+                      )}
                     </span>
                   )}
                 </span>

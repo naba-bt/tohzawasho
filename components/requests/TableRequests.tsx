@@ -349,6 +349,8 @@ export default function TableRequests({
         aria-label="Requests"
         // Below 1280px the box stacks above the tables, and stays even when empty (a short "Nothing is waiting" line), so
         // the place to look for requests never disappears at some screen sizes.
+        // In the full Guest ordering view the requests are answered in the column beside the tables, so an empty list
+        // is not shown here; one that arrives while this view is open still shows, so it is not missed.
         className={
           column
             ? cn(
@@ -362,7 +364,9 @@ export default function TableRequests({
                 !wide && "xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
                 sorted.length > 0 && "max-xl:border-primary/40 max-xl:bg-primary/5",
               )
-            : undefined
+            : sorted.length === 0
+              ? "hidden"
+              : undefined
         }
       >
         {column ? (

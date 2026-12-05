@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { writeOffQuestion } from "@/components/requests/WriteOffDialog";
 import toast from "react-hot-toast";
-import SectionHeading from "./SectionHeading";
+import SectionHeading, { SectionEmpty } from "./SectionHeading";
 import {
   Dialog,
   DialogClose,
@@ -41,6 +41,8 @@ interface TableGridViewProps {
   grouped?: boolean;
   /** The page shows the tables with something ready as its own Ready to serve list, so the grid leaves that group out. */
   serveList?: boolean;
+  /** A single tab (not All): only its own group is shown, so To serve does not also list Preparing. */
+  only?: Group;
   /** A column of requests sits beside the grid, so it has less room. */
   hasAside?: boolean;
   /** The card whose panel is open: a bill's id, or a table's id (its oldest bill). Owned by the page so the Ready to serve
@@ -56,7 +58,7 @@ interface TableGridViewProps {
   onTableSwitched?: (orderId: string) => void;
 }
 
-type Group = "serve" | "kitchen" | "pay" | "empty";
+export type Group = "serve" | "kitchen" | "pay" | "empty";
 
 const GROUPS: Array<{ key: Group; title: string }> = [
   { key: "serve", title: "Ready to serve" },
@@ -64,6 +66,14 @@ const GROUPS: Array<{ key: Group; title: string }> = [
   { key: "pay", title: "Ready to pay" },
   { key: "empty", title: "Empty tables" },
 ];
+
+// On the All tab every section keeps its heading; one with nothing in it says so.
+const EMPTY: Record<Group, string> = {
+  serve: "Nothing is ready to serve",
+  kitchen: "Nothing is being prepared",
+  pay: "No table is waiting to pay",
+  empty: "No empty tables: every table is taken",
+};
 
 // The groups a card is in. A bill with one dish ready and another not finished is in two: Ready to serve for the first
 // and Preparing for the second, so the second never disappears because the first is done (kitchen and bar alike).
@@ -86,6 +96,7 @@ export default function TableGridView({
   role,
   grouped = false,
   serveList = false,
+  only,
   hasAside = false,
   openTableId,
   onOpenTableChange,
@@ -269,12 +280,15 @@ export default function TableGridView({
         <div className="space-y-10">
           {GROUPS.map(({ key, title }) => {
             if (key === "serve" && serveList) return null;
+            if (only && key !== only) return null;
             const members = cards.filter((c) => groupsOf(c).includes(key));
-            if (members.length === 0) return null;
+            if (members.length === 0 && only) return null;
             return (
               <section key={key} aria-label={title}>
                 <SectionHeading title={title} count={members.length} />
-                {key === "empty" && !onlyEmpty ? (
+                {members.length === 0 ? (
+                  <SectionEmpty>{EMPTY[key]}</SectionEmpty>
+                ) : key === "empty" && !onlyEmpty ? (
                   // Beside tables with work, empty tables are not work: a row of small buttons, not a card each. When
                   // they are all there is (the Empty tab, or no orders yet) they get the same cards as the other tabs.
                   <div className="flex flex-wrap gap-2">
