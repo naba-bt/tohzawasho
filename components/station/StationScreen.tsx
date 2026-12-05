@@ -14,8 +14,10 @@ import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
+import CancelledPanel from "./CancelledPanel";
 import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
+import { browserNoticeStorage, loadDismissed, saveDismissed } from "@/lib/client/station-notices";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { UNDO_MS } from "@/lib/utils/undo-window";
 import type { LineMove } from "@/lib/orders/line-moves";
@@ -31,6 +33,7 @@ import {
   readyQueue,
   billLabel,
   billSince,
+  splitCancellation,
   type BulkGroup,
   type DishRow,
   type QueueLine,
@@ -50,6 +53,8 @@ const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call
 
 // A table's cancelled dishes are one notice; the time keeps a later cancellation of the same table a new one.
 const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;
+// Only a notice with a dish that was being made rings: nothing else is on the stove (plan next-party section 10).
+const needsStop = (c: StationCancellation) => splitCancellation(c.lines).stop.length > 0;
 
 const tablesText = (group: BulkGroup) => group.tables.map((t) => `${billLabel(t.table_number, t.bill_since)} ×${t.quantity}`).join(", ");
 
@@ -63,9 +68,10 @@ export default function StationScreen({
   businessId: string | null;
 }) {
   const [lines, setLines] = useState<QueueLine[]>([]);
-  // Tables whose dishes the owner cancelled (a write-off) in the last few minutes, until a cook taps "Got it".
+  // Tables whose dishes the owner cancelled in the last few minutes, until a cook taps "Got it". The tap is remembered in
+  // this browser, so a reload does not bring the notices back (lib/client/station-notices.ts).
   const [cancelled, setCancelled] = useState<StationCancellation[]>([]);
-  const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
+  const [dismissed, setDismissed] = useState<Set<string>>(() => loadDismissed(browserNoticeStorage(), businessId, station));
   const seenCancelled = useRef<Set<string> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -104,8 +110,9 @@ export default function StationScreen({
     }
     seenLineIds.current = new Set(next.map((l) => l.id));
     setCancelled(result.cancelled);
-    // a cancellation that arrives while the screen is open rings once; one already there at the first load does not
-    const keys = new Set(result.cancelled.map(noticeKey));
+    // a cancellation that arrives while the screen is open rings once, and only when there is a dish to stop; one already
+    // there at the first load does not
+    const keys = new Set(result.cancelled.filter(needsStop).map(noticeKey));
     if (seenCancelled.current !== null && [...keys].some((k) => !seenCancelled.current!.has(k))) playRequestSound();
     seenCancelled.current = keys;
   }, [station]);
@@ -355,29 +362,14 @@ export default function StationScreen({
         </div>
       )}
 
-      {cancelled
-        .filter((c) => !dismissed.has(noticeKey(c)))
-        .map((c) => (
-          <div key={noticeKey(c)} role="alert" className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-red-900">
-            <div>
-              <p className="font-semibold">{billLabel(c.table_number, c.bill_since)} was cancelled by the owner. Stop making:</p>
-              <ul className="mt-1 text-sm">
-                {c.lines.map((l) => (
-                  <li key={l.id}>
-                    {l.quantity} × {dishName(l)}
-                    {l.started && <span className="ml-1 font-semibold">(was already being made)</span>}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <button
-              onClick={() => setDismissed((prev) => new Set(prev).add(noticeKey(c)))}
-              className="h-12 shrink-0 rounded-lg bg-red-600 px-5 font-semibold text-white active:bg-red-700"
-            >
-              Got it
-            </button>
-          </div>
-        ))}
+      <CancelledPanel
+        notices={cancelled.filter((c) => !dismissed.has(noticeKey(c)))}
+        onGotIt={() => {
+          const keys = cancelled.map(noticeKey);
+          saveDismissed(browserNoticeStorage(), businessId, station, keys);
+          setDismissed((prev) => new Set([...prev, ...keys]));
+        }}
+      />
 
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-3 md:overflow-visible">
         {columns.map((col) => (
