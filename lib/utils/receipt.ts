@@ -4,6 +4,7 @@ import type {
   ReceiptPaymentLine,
 } from "@/lib/types/order";
 import { round2 } from "@/lib/utils/split-bill";
+import { chargesFor } from "@/lib/billing/money";
 
 type NumericInput = number | string | null | undefined;
 
@@ -65,9 +66,12 @@ export function computeReceiptTotals(
   const subtotal = round2(Number(subtotalInput || 0));
   const gstRate = round2(Number(gstRateInput || 0));
   const serviceChargeRate = round2(Number(serviceChargeRateInput || 0));
-  const gstAmount = round2(subtotal * (gstRate / 100));
-  const serviceChargeAmount = round2(subtotal * (serviceChargeRate / 100));
-  const linesTotal = round2(subtotal + gstAmount + serviceChargeAmount);
+  // The shared helper: exact whole-chhertum sums, each charge rounded half-up (not Math.round on floats).
+  const { gst: gstAmount, service_charge: serviceChargeAmount, total: linesTotal } = chargesFor(
+    subtotal,
+    gstRate,
+    serviceChargeRate,
+  );
 
   const hasPaidTotal =
     paidTotalInput !== null &&

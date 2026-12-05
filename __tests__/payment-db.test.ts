@@ -29,6 +29,7 @@ suite("recording a payment (real database)", () => {
   let db: pg.Client;
   let service: typeof import("@/lib/orders/service");
   let payments: typeof import("@/lib/orders/payment");
+  let checkout: typeof import("@/lib/orders/checkout");
   let closePool: () => Promise<void>;
 
   beforeAll(async () => {
@@ -45,6 +46,7 @@ suite("recording a payment (real database)", () => {
     for (const file of files) await db.query(readFileSync(path.join(process.cwd(), "db", "local", file), "utf8"));
     service = await import("@/lib/orders/service");
     payments = await import("@/lib/orders/payment");
+    checkout = await import("@/lib/orders/checkout");
     const dbModule = await import("@/lib/db");
     closePool = () => dbModule.pool.end();
   }, 120_000);
@@ -117,16 +119,23 @@ suite("recording a payment (real database)", () => {
   const participant = (amount: number, over: Record<string, unknown> = {}) => ({
     participant_id: `p-${randomUUID()}`, person_index: 1, phone_number: "17123456", bank_name: "Cash" as const, journal_number: null, amount, ...over,
   });
-  const pay = (order: { id: string; total: number }, over: Record<string, unknown> = {}) =>
-    payments.recordOrderPayment({
+  // Each call is a new attempt (a new request id) that reviewed the bill as it is at this moment, like a dialog opened
+  // just before Confirm. Tests of the request id itself live in checkout-requests-db.test.ts.
+  const pay = async (order: { id: string; total: number }, over: Record<string, unknown> = {}) => {
+    const quote = await checkout.buildQuote(db, BIZ_A, order.id);
+    return payments.recordOrderPayment({
       businessId: BIZ_A,
+      actorUserId: USER_A,
       orderId: order.id,
+      requestId: `req-${randomUUID()}`,
+      quoteFingerprint: quote?.fingerprint ?? "no-such-order",
       paymentMode: "pay_all",
       splitStrategy: "none",
       participants: [participant(Number(order.total))],
       header: { phone_number: "17123456", journal_number: null, bank_name: "Cash" },
       ...over,
     } as Parameters<typeof payments.recordOrderPayment>[0]);
+  };
 
   const orderStatus = async (id: string) => (await db.query(`SELECT payment_status FROM public.orders WHERE id = $1`, [id])).rows[0].payment_status as string;
   const paymentCount = async () => (await db.query(`SELECT count(*)::int AS n FROM public.payments`)).rows[0].n as number;

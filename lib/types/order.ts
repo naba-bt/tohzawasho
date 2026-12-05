@@ -161,6 +161,10 @@ export interface RecordPaymentParticipantDTO {
 // DTO for recording a payment
 export interface RecordPaymentDTO {
   order_id: string;
+  /** One per checkout attempt, made by the browser. A request without one (a stale tab) is refused with "reload". */
+  request_id?: string;
+  /** The fingerprint of the quote the owner reviewed (getCheckoutQuote). */
+  quote_fingerprint?: string;
   payment_mode: PaymentMode;
   split_strategy: SplitStrategy;
   participants: RecordPaymentParticipantDTO[];
