@@ -109,7 +109,14 @@ export function returnedToLeftTable(input: { navigation: string | undefined; res
   return input.navigation === "back_forward" || input.restored ? input.left : null;
 }
 
-/** How this page was reached ("navigate", "reload", "back_forward", "prerender"), or undefined where the browser does not say. */
+/**
+ * How this page was reached ("navigate", "reload", "back_forward", "prerender"), or undefined where the browser does not say.
+ *
+ * Careful: this describes how the DOCUMENT was first loaded, not the latest move inside it. A table page reached by a
+ * client-side Next <Link> or router.push from a document that was itself opened by Back would read as "back_forward" and
+ * wrongly leave. Nothing does that today (the one in-app link to a table page is a plain <a>, a real navigation); a later
+ * change that links to a table page client-side must not rely on this.
+ */
 export const navigationType = (): string | undefined => {
   try {
     const entry = typeof performance === "undefined" ? undefined : (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined);
