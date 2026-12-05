@@ -1,37 +1,20 @@
 import { notifyAnalyticsUpdate, subscribe } from "@/lib/realtime/eventBus";
-import { createSupabaseServerClient, supabaseAdmin } from "@/lib/supabase/server";
-// import { NextRequest } from "next/server";
+import { FORBIDDEN_MESSAGE, OWNER_ONLY, requireRole } from "@/lib/auth/roles";
 
-async function resolveBusinessId(): Promise<string | null> {
-  const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
-
-  // Try owner first
-  const { data: businessInfo } = await supabaseAdmin
-    .from("business_information")
-    .select("id")
-    .eq("user_id", user.id)
-    .single();
-  if (businessInfo?.id) return businessInfo.id;
-
-  // Fallback: waiter profile
-  const { data: profile } = await supabaseAdmin
-    .from("user_profiles")
-    .select("employer_business_id")
-    .eq("id", user.id)
-    .single();
-
-  return profile?.employer_business_id || null;
+// Revenue figures are for the owner. Anyone else, including a waiter of the same restaurant, is refused, and the
+// role is read on every request, never from a cache.
+async function resolveBusinessId(): Promise<{ businessId: string } | { status: 401 | 403 }> {
+  const access = await requireRole(OWNER_ONLY);
+  if (access.ok) return { businessId: access.businessId };
+  return { status: access.error === FORBIDDEN_MESSAGE ? 403 : 401 };
 }
 
 export async function GET() {
-  const businessId = await resolveBusinessId();
-  if (!businessId) {
-    return new Response("Unauthorized", { status: 401 });
+  const resolved = await resolveBusinessId();
+  if (!("businessId" in resolved)) {
+    return new Response(resolved.status === 403 ? "Forbidden" : "Unauthorized", { status: resolved.status });
   }
+  const { businessId } = resolved;
 
   const stream = new ReadableStream({
     start(controller) {
@@ -54,10 +37,11 @@ export async function GET() {
 
 // Optional: endpoint to manually trigger (useful for future webhooks/testing)
 export async function POST() {
-  const businessId = await resolveBusinessId();
-  if (!businessId) {
-    return new Response("Unauthorized", { status: 401 });
+  const resolved = await resolveBusinessId();
+  if (!("businessId" in resolved)) {
+    return new Response(resolved.status === 403 ? "Forbidden" : "Unauthorized", { status: resolved.status });
   }
+  const { businessId } = resolved;
   notifyAnalyticsUpdate(businessId);
   return new Response("ok", { status: 200 });
 }
