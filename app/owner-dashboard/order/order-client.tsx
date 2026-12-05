@@ -847,6 +847,7 @@ export default function OrderClient({
                       tables={tables}
                       onOpenTable={(id) => setPhoneReveal({ id, at: Date.now() })}
                       showAll={filter === "serve"}
+                      showEmpty={filter === "all"}
                     />
                   </div>
                 )}
@@ -893,6 +894,7 @@ export default function OrderClient({
                       tables={tables}
                       onOpenTable={setOpenTableId}
                       showAll={filter === "serve"}
+                      showEmpty={filter === "all"}
                     />
                   </div>
                 )}
@@ -917,6 +919,7 @@ export default function OrderClient({
                   // the groups (TableFilters), so on a single tab it is one heading whose count matches the tab's.
                   grouped
                   serveList={showServeList}
+                  only={filter === "all" || filter === "takeaway" ? undefined : filter}
                   hasAside={!activePanel && view === "tables" && showAside}
                   onOpenTableChange={setOpenTableId}
                   onAddOrder={(tableId, tableNumber, newBill) =>
