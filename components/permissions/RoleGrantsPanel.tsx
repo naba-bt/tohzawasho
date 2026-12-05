@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState, useTransition } from "react";
 import { ShieldCheck } from "lucide-react";
 import toast from "react-hot-toast";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
-import { SectionError, SectionSkeleton, SettingsSection, ToggleSwitch } from "@/app/owner-dashboard/settings/settings-ui";
+import { SectionError, SectionSkeleton, SettingsSection } from "@/app/owner-dashboard/settings/settings-ui";
 import {
   getPlatformGrants,
   getRoleGrants,
@@ -18,6 +18,7 @@ import {
   type GrantsResult,
 } from "@/lib/actions/permissions/actions";
 import { GRANTEE_LABELS, PERMISSION_LABELS } from "@/lib/auth/permission-labels";
+import { RoleGrantsView } from "./RoleGrantsView";
 
 type Loaded = Extract<GrantsResult, { success: true }>;
 
@@ -29,7 +30,7 @@ const ACTIONS = {
 const WORDS = {
   restaurant: {
     description:
-      "Choose what each role can do beyond its usual work. Everything starts off, as it is today. A change applies the next time they open a page.",
+      "Pick a role, then choose what it may do beyond its usual work, including whether restaurant admins see the Dashboard and Activity. A change applies the next time they open a page.",
   },
   platform: {
     description:
@@ -37,12 +38,11 @@ const WORDS = {
   },
 } as const;
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-
 export default function RoleGrantsPanel({ scope }: { scope: "restaurant" | "platform" }) {
   const { load: loadAction, save } = ACTIONS[scope];
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [activeRole, setActiveRole] = useState("");
   const [asking, setAsking] = useState<{ role: string; permission: string } | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -89,50 +89,15 @@ export default function RoleGrantsPanel({ scope }: { scope: "restaurant" | "plat
     >
       {error && <SectionError message={error} onRetry={load} />}
       {!data && !error && <SectionSkeleton rows={3} />}
-      {data && data.roles.length === 0 && <p className="text-sm text-muted-foreground">There is nothing to choose yet.</p>}
       {data && (
-        <div className="space-y-8">
-          {data.roles.map((row) => (
-            <div key={row.role}>
-              <h4 className="text-sm font-semibold">{GRANTEE_LABELS[row.role]?.title ?? row.role}</h4>
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                Usually: {GRANTEE_LABELS[row.role]?.by_default ?? ""}
-              </p>
-              <div className="mt-4 space-y-5">
-                {row.permissions.map(({ permission, granted }) => {
-                  const label = PERMISSION_LABELS[permission];
-                  return (
-                    <ToggleSwitch
-                      key={permission}
-                      checked={granted}
-                      onChange={(next) => flip(row.role, permission, next)}
-                      disabled={isPending}
-                      label={label.title}
-                      description={label.description}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-
-          {data.history.length > 0 && (
-            <div>
-              <h4 className="text-sm font-semibold">Recent changes</h4>
-              <ul className="mt-2 divide-y text-sm">
-                {data.history.slice(0, 8).map((h) => (
-                  <li key={h.id} className="flex flex-wrap justify-between gap-x-4 py-1.5">
-                    <span>
-                      {h.granted ? "Added" : "Removed"}: {PERMISSION_LABELS[h.permission as keyof typeof PERMISSION_LABELS]?.title ?? h.permission} (
-                      {GRANTEE_LABELS[h.role]?.title.toLowerCase() ?? h.role})
-                    </span>
-                    <span className="text-muted-foreground">{when(h.at)}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
+        <RoleGrantsView
+          roles={data.roles}
+          history={data.history}
+          activeRole={activeRole}
+          pending={isPending}
+          onSelect={setActiveRole}
+          onFlip={flip}
+        />
       )}
 
       <ConfirmDialog

@@ -55,6 +55,25 @@ describe("requirePermission with grants", () => {
     expect((await requirePermission("staff:manage")).ok).toBe(false);
   });
 
+  it("lets a restaurant admin open the dashboard only when the owner granted it, and nothing beside it", async () => {
+    as("restaurant-admin");
+    expect((await requirePermission("analytics:view")).ok).toBe(false);
+    state.business.push({ business_id: "biz-1", role: "restaurant-admin", permission: "analytics:view" });
+    expect(await requirePermission("analytics:view")).toEqual({ ok: true, userId: "u1", businessId: "biz-1", role: "restaurant-admin" });
+    expect((await getEffectivePermissions())?.permissions).toContain("analytics:view");
+    expect((await requirePermission("audit:view")).ok).toBe(false); // Activity is a separate choice
+    expect((await requirePermission("finance-settings:manage")).ok).toBe(false);
+    state.business = []; // revoked: gone on the next request
+    expect((await requirePermission("analytics:view")).ok).toBe(false);
+    expect((await getEffectivePermissions())?.permissions).not.toContain("analytics:view");
+  });
+
+  it("gives the owner the dashboard without reading any grant", async () => {
+    as("restaurant-owner");
+    expect((await requirePermission("analytics:view")).ok).toBe(true);
+    expect(state.reads).toEqual([]);
+  });
+
   it("does not look anything up when the defaults already allow it, or when no grant could ever give it", async () => {
     as("waiter");
     expect((await requirePermission("order:create")).ok).toBe(true); // a default

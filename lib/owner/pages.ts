@@ -47,19 +47,23 @@ export const OWNER_NAV_GROUPS: NavGroup[] = [
 // "owner"). All of them do now; a page added later joins this list once its actions are converted, so it never
 // shows a restaurant admin only refusals.
 export const ADMIN_NAV_GROUPS: NavGroup[] = [
-  { label: "Business", items: ["dashboard", "order", "tables", "menu-setup", "employee", "transactions"] },
+  { label: "Business", items: ["order", "tables", "menu-setup", "employee", "transactions"] },
   { label: "Restaurant", items: ["settings"] },
   { label: "Help", items: ["guide"] },
 ];
 
-// A restaurant admin's sidebar is a list that depends on what the owner granted: Activity is delegable (audit:view), so it joins only
-// for an admin who holds it, and only while the Activity pages are switched on (lib/audit/flag.ts). `permissions` is what
-// getEffectivePermissions returned.
+// A restaurant admin's sidebar is a list that depends on what the owner granted: the Dashboard (analytics:view) and Activity
+// (audit:view) are delegable, so each joins only for an admin who holds it, and Activity only while its pages are switched on
+// (lib/audit/flag.ts). `permissions` is what getEffectivePermissions returned.
 export function adminNavGroups(permissions: readonly string[] | undefined, activityEnabled = false): NavGroup[] {
+  const dashboard = !!permissions?.includes("analytics:view");
   const activity = activityEnabled && !!permissions?.includes("audit:view");
-  return activity
-    ? ADMIN_NAV_GROUPS.map((g) => (g.label === "Restaurant" ? { ...g, items: [...g.items, "activity" as const] } : g))
-    : ADMIN_NAV_GROUPS;
+  if (!dashboard && !activity) return ADMIN_NAV_GROUPS;
+  return ADMIN_NAV_GROUPS.map((g) => {
+    if (g.label === "Business" && dashboard) return { ...g, items: ["dashboard" as const, ...g.items] };
+    if (g.label === "Restaurant" && activity) return { ...g, items: [...g.items, "activity" as const] };
+    return g;
+  });
 }
 
 // The owner's sidebar, without Activity while the pages are switched off (the route is not found then, so the link must not show).

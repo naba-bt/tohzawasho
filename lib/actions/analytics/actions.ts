@@ -36,8 +36,8 @@ import { salesByKind } from "@/lib/analytics/dish-sales";
 // ---------------------------------------------------------------------------
 
 /**
- * Who may read analytics: `analytics:view` (lib/auth/permissions.ts), which today is the owner and,
- * once they exist, a restaurant admin. Waiter, kitchen and bar are refused: this is revenue.
+ * Who may read analytics: `analytics:view` (lib/auth/permissions.ts): the owner, and a restaurant admin or a waiter only
+ * when the owner has granted it. Kitchen and bar are refused: this is revenue.
  *
  * Every public function below calls this BEFORE it reads or builds a cache entry. The cached results
  * are keyed by business, not by user, so the check has to happen on every request; and the check
