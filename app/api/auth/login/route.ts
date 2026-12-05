@@ -13,6 +13,7 @@ import { landingPath } from "@/lib/auth/landing";
 import { queryOne } from "@/lib/db";
 import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
+import { log, requestIdOf } from "@/lib/log";
 
 interface LoginProfile {
   role: Role;
@@ -140,7 +141,7 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (error) {
-    console.error("Login error:", error);
+    log.error("login failed unexpectedly", { requestId: requestIdOf(request.headers), error });
     return NextResponse.json(
       { success: false, error: "Internal server error" },
       { status: 500 }

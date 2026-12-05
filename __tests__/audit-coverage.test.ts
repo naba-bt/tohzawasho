@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AUDIT_COVERAGE, BASELINE_TODO } from "@/lib/audit/coverage";
+import { AUDIT_COVERAGE } from "@/lib/audit/coverage";
 import { isAuditAction } from "@/lib/audit/events";
 import { ENTRY_POLICIES } from "@/lib/auth/entry-points";
 
@@ -48,8 +48,8 @@ describe("audit coverage: every entry point is classified", () => {
   it("only names registered events", () => {
     const problems: string[] = [];
     for (const [id, c] of entries) {
-      const events = c.status === "audited" || c.status === "todo" ? c.events : [];
-      if ((c.status === "audited" || c.status === "todo") && events.length === 0) problems.push(`${id}: no events named`);
+      const events = c.status === "audited" ? c.events : [];
+      if (c.status === "audited" && events.length === 0) problems.push(`${id}: no events named`);
       for (const e of events) if (!isAuditAction(e)) problems.push(`${id}: ${e} is not in lib/audit/events.ts`);
     }
     expect(problems).toEqual([]);
@@ -160,20 +160,15 @@ describe("audit coverage: read-only entries", () => {
   });
 });
 
-describe("audit coverage: the todo list only shrinks", () => {
-  const todoIds = entries.filter(([, c]) => c.status === "todo").map(([id]) => id).sort();
-
-  it("has no duplicate in the baseline", () => {
-    expect(new Set(BASELINE_TODO).size).toBe(BASELINE_TODO.length);
+describe("audit coverage: nothing is left to do", () => {
+  it("has no entry point waiting to be audited (plan 12, phase 6)", () => {
+    const waiting = entries.filter(([, c]) => !["audited", "read-only", "exempt"].includes((c as { status: string }).status)).map(([id]) => id);
+    expect(waiting, `Audit these, or exempt them with a reason:\n${waiting.join("\n")}`).toEqual([]);
   });
 
-  it("does not add a todo (an entry may leave the list, never join it)", () => {
-    const added = todoIds.filter((id) => !BASELINE_TODO.includes(id));
-    expect(added, `New todo entries are not allowed. Audit them, or exempt them with a reason:\n${added.join("\n")}`).toEqual([]);
-  });
-
-  it("drops an entry from the baseline once it is no longer a todo", () => {
-    const done = BASELINE_TODO.filter((id) => !todoIds.includes(id));
-    expect(done, `Delete these from BASELINE_TODO in lib/audit/coverage.ts (they are now audited, exempt or gone):\n${done.join("\n")}`).toEqual([]);
+  it("keeps the legacy readers of the feed: both legacy branches stay in the view", () => {
+    const migration = read("db/local/054_audit_log.sql");
+    expect(migration).toMatch(/FROM public\.account_audit_log/);
+    expect(migration).toMatch(/FROM public\.permission_audit_log/);
   });
 });

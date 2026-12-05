@@ -1,8 +1,9 @@
 // lib/audit/coverage.ts
 // For every server action and API route (the ids in lib/auth/entry-points.ts), whether it writes to the audit log
 // (docs/plans/audit-logging.md, section 11, test 5). __tests__/audit-coverage.test.ts fails when an entry point is not
-// listed here, when a listed one no longer exists, when an `audited` entry's writer or events do not check out, or when
-// the set of `todo` entries grows.
+// listed here, when a listed one no longer exists, or when an `audited` entry's writer or events do not check out.
+// Every entry point is classified for good: there is no "to do later" status (it was the ratchet while the writers were
+// converted, and ended with phase 5). A new entry point must be audited, read-only or exempt with a reason.
 //
 // STATUSES (each entry is exactly one)
 //   audited    writes its canonical events. `writer` says how and where:
@@ -14,9 +15,6 @@
 //   read-only  reads and nothing else. A static scan flags calls that look like writes; that is a warning to resolve, not
 //              proof (helpers can hide a write).
 //   exempt     deliberately not an audit event, with the reason in words (plan 5.4).
-//   todo       should write events and does not yet. `events` names the registered events it will write. The list only
-//              shrinks: BASELINE_TODO below is the set allowed to remain, and converting an entry means moving it to
-//              `audited` AND deleting it from that list.
 //
 // This is a structural check. It does not prove an event is written, or that it shares the change's transaction: the
 // behavioural tests of plan section 11 (test 6) do that for each converted writer.
@@ -26,13 +24,11 @@ export type WriterKind = "direct" | "service" | "legacy";
 export type Coverage =
   | { status: "audited"; writer: { kind: WriterKind; at: string }; events: readonly string[] }
   | { status: "read-only" }
-  | { status: "exempt"; reason: string }
-  | { status: "todo"; events: readonly string[] };
+  | { status: "exempt"; reason: string };
 
 const audited = (kind: WriterKind, at: string, ...events: string[]): Coverage => ({ status: "audited", writer: { kind, at }, events });
 const readOnly = (): Coverage => ({ status: "read-only" });
 const exempt = (reason: string): Coverage => ({ status: "exempt", reason });
-export const todo = (...events: string[]): Coverage => ({ status: "todo", events });
 
 const ROUTINE = "routine order flow (plan 5.4): too frequent to be an audit event; the order and its status history are the record";
 const GUEST = "a guest's own table-session action (a customer capability, plan 5.4); the session service keeps its own operational log";
@@ -243,5 +239,3 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${R}/table-session/join-requests/[id]/respond/route.ts#POST`]: exempt(GUEST),
   [`${R}/table-session/members/[guestNumber]/remove/route.ts#POST`]: exempt(GUEST),
 };
-/** The `todo` entries allowed to remain. Remove an id here when its entry becomes `audited`; adding one needs a reviewed reason. */
-export const BASELINE_TODO: readonly string[] = [];

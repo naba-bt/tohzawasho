@@ -2,6 +2,7 @@
 import { destroySession, getSessionUser } from "@/lib/auth/session";
 import { recordLogout } from "@/lib/audit/security";
 import { NextResponse } from "next/server";
+import { log, requestIdOf } from "@/lib/log";
 
 export async function POST(request: Request) {
   try {
@@ -11,7 +12,7 @@ export async function POST(request: Request) {
     if (who) await recordLogout(request.headers, who.id);
   } catch (error) {
     // Still report success so the client clears its state and redirects.
-    console.error("Logout API error:", error);
+    log.error("logout failed unexpectedly", { requestId: requestIdOf(request.headers), error });
   }
 
   const response = NextResponse.json({

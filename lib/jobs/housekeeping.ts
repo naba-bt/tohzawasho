@@ -5,6 +5,7 @@
 import { pool } from "@/lib/db";
 import { pruneStaleAuthData } from "@/lib/auth/session";
 import { AUDIT_RETENTION } from "@/lib/audit/record";
+import { log } from "@/lib/log";
 
 export const AUTH_CLEANUP_EVERY = "24 hours";
 export const AUDIT_PRUNE_EVERY = "24 hours";
@@ -104,9 +105,10 @@ export async function runDailyHousekeeping(): Promise<Housekeeping> {
       result.auditPrune = await pruneAuditLog();
       // Held for the day only once nothing past its retention is left; otherwise the next tick carries on.
       if (result.auditPrune.backlog) await giveBack("audit_prune");
-      console.log(JSON.stringify({ level: result.auditPrune.overdue ? "error" : "info", msg: "audit_prune", ...result.auditPrune }));
+      const { deleted, batches, backlog, oldestExpiredAt, overdue } = result.auditPrune;
+      (overdue ? log.error : log.info)("audit_prune", { deleted, batches, backlog, oldestExpiredAt });
     } catch (error) {
-      console.error("[tick] pruning the audit log failed; it will be tried again:", (error as Error).message);
+      log.error("audit_prune failed; it will be tried again", { error });
       await giveBack("audit_prune");
     }
   }
