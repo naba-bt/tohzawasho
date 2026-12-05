@@ -731,12 +731,6 @@ export default function OrderClient({
       />
       )}
 
-      {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
-        <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-          No orders yet. Orders appear here as tables order.
-        </p>
-      )}
-
       {/* From 1280px a request that needs an answer stays in a column beside the tables, where it cannot be missed.
           Below that it stacks above them, and with nothing to answer it is not shown at all. It stays in the column while
           guest ordering is on, so the page does not shift when a request arrives. */}
@@ -826,6 +820,12 @@ export default function OrderClient({
               {canTakeaway && filter === "takeaway" && (
                 <TakeawaySection actions={takeaways} canAdd onNew={() => setActivePanel({ mode: "takeaway" })}
                       onChange={(t) => setActivePanel({ mode: "takeaway", existing: t })} />
+              )}
+              {/* With nothing ordered, the note sits here, under the tabs and beside the Requests column, not above the page. */}
+              {tables.length > 0 && filter === "all" && !tables.some((t) => t.active_order) && (
+                <p className="mb-4 text-sm text-muted-foreground">
+                  No orders yet. Orders appear here as tables order.
+                </p>
               )}
               {tables.length > 0 && filter !== "takeaway" && shownTables.length === 0 && (
                 <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
