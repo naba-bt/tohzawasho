@@ -8,9 +8,7 @@
 // - rings for an item it has not seen before (by id, so a missed live signal still rings at the next read): the
 //   request sound when something needs the owner's answer, the order sound for a new order. A request rings again every
 //   60 seconds until someone taps its card or answers it, at most 3 more times (useAlarm);
-// - on a page other than Orders, shows ONE card at the top right, under the bell, listing what arrived (the newest
-//   first, three at most, then "and N more"), each with Open; a request stays on it until it is answered, a new order
-//   for 8 seconds;
+// - on a page other than Orders, shows a card at the top right, under the bell, with Open; a request's toast stays until it is answered;
 // - counts what is waiting for the bell, the one count (the sidebar has none): requests until answered, new orders
 //   until seen on Orders;
 // - turns sound on with any tap anywhere, and tells the "Sound is off" bar when it cannot play.
@@ -42,8 +40,6 @@ const REFRESH_MS = 15_000;
 const COALESCE_MS = 400;
 const NEW_ORDER_TOAST_MS = 8_000;
 const ORDERS_PATH = "/owner-dashboard/order";
-const STACK_ID = "staff-alerts";
-const STACK_ROWS = 3;
 /** The Orders page listens for this to switch to its Requests tab when the bell or a toast opens a request. */
 export const OPEN_REQUESTS_EVENT = "tzs:open-requests";
 
@@ -113,9 +109,7 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   // --- what is waiting ---
   const [items, setItems] = useState<AttentionItem[]>([]);
   const known = useRef<Set<string> | null>(null);
-  // What the alert card lists, the newest first. One card for all of them: a card each piled up down the screen.
-  const shown = useRef<AttentionItem[]>([]);
-  const drawStack = useRef<() => void>(() => {});
+  const toastIds = useRef<Set<string>>(new Set());
   const [seenOrders, setSeenOrders] = useState<Set<string>>(() => new Set());
   // New orders count until seen: on the Orders page (every read while it is open), or in the bell's list.
   const markSeen = useCallback((list: AttentionItem[]) => {
@@ -135,10 +129,7 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   const open = useCallback(
     (item?: AttentionItem) => {
       const toRequests = item ? opensRequests(item) : false;
-      if (item) {
-        shown.current = shown.current.filter((s) => s.id !== item.id);
-        drawStack.current();
-      }
+      if (item) toast.dismiss(`alert:${item.id}`);
       if (onOrdersRef.current) {
         if (toRequests) window.dispatchEvent(new CustomEvent(OPEN_REQUESTS_EVENT));
         return;
@@ -152,46 +143,6 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     openRef.current = open;
   }, [open]);
 
-  // Draws the one alert card again with what it lists now (the same id, so it changes in place), or takes it away.
-  useEffect(() => {
-    drawStack.current = () => {
-      const list = shown.current;
-      if (list.length === 0) {
-        toast.dismiss(STACK_ID);
-        return;
-      }
-      toast.custom(
-        (t) => (
-          <AlertStack
-            items={list}
-            visible={t.visible}
-            onOpen={(item) => openRef.current(item)}
-            onOpenAll={() => {
-              shown.current = [];
-              toast.dismiss(STACK_ID);
-              openRef.current(list.find(opensRequests) ?? list[0]);
-            }}
-            onClose={() => {
-              shown.current = [];
-              toast.dismiss(STACK_ID);
-            }}
-          />
-        ),
-        // Top right, just under the bell (the card's own top margin puts it below the header). It stays until each
-        // item is answered, opened or closed; new orders leave it by themselves (below).
-        { id: STACK_ID, duration: Infinity, position: "top-right" },
-      );
-    };
-  }, []);
-
-  // On the Orders page everything is on the screen itself: the card goes.
-  useEffect(() => {
-    if (onOrders && shown.current.length > 0) {
-      shown.current = [];
-      toast.dismiss(STACK_ID);
-    }
-  }, [onOrders]);
-
   // Applies one read's answer: what is waiting, what rings, the toasts.
   const apply = useCallback((next: AttentionItem[]) => {
     const fresh = arrivals(known.current, next);
@@ -200,30 +151,29 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     if (onOrdersRef.current) markSeen(next);
     // A toast for what is gone (answered, or no longer new) or that someone is already on the way to is taken away.
     const stillUp = new Set(next.filter((item) => item.kind === "new_order" || needsSomeone(item)).map((item) => item.id));
-    const before = shown.current.length;
-    shown.current = shown.current.filter((item) => stillUp.has(item.id));
-    let changed = shown.current.length !== before;
+    for (const id of toastIds.current) {
+      if (!stillUp.has(id)) {
+        toast.dismiss(`alert:${id}`);
+        toastIds.current.delete(id);
+      }
+    }
     const ring = ringFor(fresh);
     if (ring === "call") playCallSound();
     else if (ring === "request") playRequestSound();
     else if (ring === "order") playNewOrderSound();
     // On the Orders page the screen itself shows what arrived; elsewhere a small toast says it.
     if (!onOrdersRef.current) {
-      const add = fresh.filter((f) => stillUp.has(f.id));
-      if (add.length > 0) {
-        shown.current = [...add.reverse(), ...shown.current];
-        changed = true;
-        // A new order only needs to be seen: it leaves the card after a few seconds.
-        for (const item of add.filter((a) => a.kind === "new_order")) {
-          setTimeout(() => {
-            if (!shown.current.some((s) => s.id === item.id)) return;
-            shown.current = shown.current.filter((s) => s.id !== item.id);
-            drawStack.current();
-          }, NEW_ORDER_TOAST_MS);
-        }
+      for (const item of fresh.filter((f) => stillUp.has(f.id))) {
+        toastIds.current.add(item.id);
+        toast.custom((t) => <AlertToast item={item} visible={t.visible} onOpen={() => openRef.current(item)} onClose={() => toast.dismiss(t.id)} />, {
+          id: `alert:${item.id}`,
+          duration: item.kind === "new_order" ? NEW_ORDER_TOAST_MS : Infinity,
+          // Top right, just under the bell (the card's own top margin puts it below the header), so the card and the
+          // bell it belongs to are together. The bell itself stays uncovered.
+          position: "top-right",
+        });
       }
     }
-    if (changed) drawStack.current();
   }, [markSeen]);
   const applyRef = useRef(apply);
   useEffect(() => {
@@ -307,107 +257,34 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   return <StaffAlertsContext.Provider value={value}>{children}</StaffAlertsContext.Provider>;
 }
 
-function KindIcon({ kind, className }: { kind?: AttentionItem["kind"]; className: string }) {
-  if (kind === "waiter_call") return <ConciergeBell className={className} aria-hidden />;
-  if (kind === "new_order") return <ChefHat className={className} aria-hidden />;
-  return <BellRing className={className} aria-hidden />;
-}
-
-// What arrived, as one card at the top right under the bell. One item: "Table 5 · First order", Open and close. More:
-// a heading with the count, the three newest as rows each with its own Open, "and N more", and one button to see them
-// all on Orders.
-function AlertStack({
-  items,
-  visible,
-  onOpen,
-  onOpenAll,
-  onClose,
-}: {
-  items: AttentionItem[];
-  visible: boolean;
-  onOpen: (item: AttentionItem) => void;
-  onOpenAll: () => void;
-  onClose: () => void;
-}) {
-  const single = items.length === 1 ? items[0] : null;
-  const requests = items.filter((i) => i.kind !== "new_order").length;
-  const rows = items.slice(0, STACK_ROWS);
-  const more = items.length - rows.length;
+// One alert, as a card at the top right under the bell: "Table 5 · First order", Open, and a close button.
+function AlertToast({ item, visible, onOpen, onClose }: { item: AttentionItem; visible: boolean; onOpen: () => void; onClose: () => void }) {
+  const request = item.kind !== "new_order";
+  const Icon = item.kind === "waiter_call" ? ConciergeBell : request ? BellRing : ChefHat;
   return (
     <div
       role="status"
-      className={`pointer-events-auto mt-14 w-96 max-w-[calc(100vw-2rem)] rounded-2xl border border-copper-200 bg-white shadow-[0_10px_32px_rgba(94,59,30,0.22)] transition-all duration-200 ${
+      className={`pointer-events-auto mt-14 flex w-96 max-w-[calc(100vw-2rem)] items-center gap-3 rounded-2xl border border-copper-200 bg-white p-3.5 shadow-[0_10px_32px_rgba(94,59,30,0.22)] transition-all duration-200 ${
         visible ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0"
       }`}
     >
-      <div className="flex items-center gap-3 p-3.5">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-copper-100 text-primary-ink">
-          <KindIcon kind={single?.kind} className="size-4" />
-        </span>
-        <span className="min-w-0 flex-1">
-          {single ? (
-            <>
-              <span className="block truncate text-sm font-semibold text-text">Table {single.table}</span>
-              <span className="block truncate text-sm text-stone-600">{KIND_LABEL[single.kind]}</span>
-            </>
-          ) : (
-            <>
-              <span className="block truncate text-sm font-semibold text-text">
-                {requests === items.length ? `${items.length} requests waiting` : `${items.length} new on Orders`}
-              </span>
-              <span className="block truncate text-sm text-stone-600">
-                {requests > 0 && requests < items.length ? `${requests} need your answer` : "Newest first"}
-              </span>
-            </>
-          )}
-        </span>
-        {single && (
-          <button
-            type="button"
-            onClick={() => onOpen(single)}
-            className="h-9 shrink-0 rounded-lg bg-primary-strong px-3 text-sm font-semibold text-white active:bg-copper-800"
-          >
-            Open
-          </button>
-        )}
-        <button type="button" onClick={onClose} aria-label="Close" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100">
-          <X className="size-4" aria-hidden />
-        </button>
-      </div>
-      {!single && (
-        <>
-          <ul className="divide-y divide-stone-100 border-t border-stone-100">
-            {rows.map((item) => {
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    onClick={() => onOpen(item)}
-                    className="flex min-h-11 w-full items-center gap-3 px-3.5 py-2 text-left hover:bg-copper-50 focus-visible:bg-copper-50 focus-visible:outline-none"
-                  >
-                    <KindIcon kind={item.kind} className="size-4 shrink-0 text-stone-500" />
-                    <span className="min-w-0 flex-1 truncate text-sm">
-                      <span className="font-semibold text-text">Table {item.table}</span>
-                      <span className="text-stone-600"> · {KIND_LABEL[item.kind]}</span>
-                    </span>
-                    <span className="shrink-0 text-sm font-semibold text-primary-ink">Open</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="flex items-center justify-between gap-3 border-t border-stone-100 px-3.5 py-2.5">
-            <span className="text-sm text-stone-600">{more > 0 ? `and ${more} more` : ""}</span>
-            <button
-              type="button"
-              onClick={onOpenAll}
-              className="h-9 shrink-0 rounded-lg bg-primary-strong px-3 text-sm font-semibold text-white active:bg-copper-800"
-            >
-              {requests > 0 ? "See all requests" : "See orders"}
-            </button>
-          </div>
-        </>
-      )}
+      <span className={`flex size-9 shrink-0 items-center justify-center rounded-full ${request ? "bg-copper-100 text-primary-ink" : "bg-stone-100 text-stone-700"}`}>
+        <Icon className="size-4" aria-hidden />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold text-text">Table {item.table}</span>
+        <span className="block truncate text-sm text-stone-600">{KIND_LABEL[item.kind]}</span>
+      </span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="h-9 shrink-0 rounded-lg bg-primary-strong px-3 text-sm font-semibold text-white active:bg-copper-800"
+      >
+        Open
+      </button>
+      <button type="button" onClick={onClose} aria-label="Close" className="flex size-9 shrink-0 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100">
+        <X className="size-4" aria-hidden />
+      </button>
     </div>
   );
 }

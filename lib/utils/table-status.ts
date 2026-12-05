@@ -14,8 +14,7 @@ export function statusCounts(items: Line[]): StatusCounts {
   return counts;
 }
 
-// "pay" is the table as a whole: everything is served and the bill is next.
-export type StatusPill = { key: string; text: string; tone: ItemStatus | "pay"; attention?: boolean };
+export type StatusPill = { key: string; text: string; tone: ItemStatus; attention?: boolean };
 
 // Ready first (it is what the owner acts on), then what has not started, what is being made, and what is done.
 // With nothing left to do the card says it is ready to pay.
@@ -26,7 +25,7 @@ export function statusPills(items: Line[]): StatusPill[] {
   if (c.ready) pills.push({ key: "ready", text: `${c.ready} ready to serve`, tone: "ready", attention: true });
   if (c.pending) pills.push({ key: "pending", text: `${c.pending} not started`, tone: "pending" });
   if (c.preparing) pills.push({ key: "preparing", text: `${c.preparing} preparing`, tone: "preparing" });
-  if (!c.ready && !c.pending && !c.preparing) pills.push({ key: "paid", text: "All served · ready to pay", tone: "pay" });
+  if (!c.ready && !c.pending && !c.preparing) pills.push({ key: "paid", text: "All served · ready to pay", tone: "ready" });
   else if (c.served) pills.push({ key: "served", text: `${c.served} served`, tone: "served" });
   return pills;
 }

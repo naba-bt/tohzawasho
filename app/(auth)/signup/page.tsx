@@ -112,7 +112,7 @@ export default function SignupPage() {
   // Show success message if registration was successful
   if (successMessage) {
     return (
-      <div className="font-sans min-h-screen flex items-center justify-center px-6">
+      <div className="font-poppins min-h-screen flex items-center justify-center px-6">
         <div className="max-w-md w-full text-center">
           <div className="bg-green-50 border border-green-200 rounded-lg p-6">
             <div className="text-green-600 text-5xl mb-4">✓</div>
@@ -130,7 +130,7 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="font-sans relative">
+    <div className="font-poppins relative">
       <AnimatePresence mode="popLayout" initial={false} custom={direction}>
         {step === 1 ? (
           <FirstStepSignup

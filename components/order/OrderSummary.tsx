@@ -1,20 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Banknote, ChevronDown, Plus, Receipt, UserPlus } from "lucide-react";
+import { useState, useMemo } from "react";
+import { AlertCircle, Edit, CheckCircle, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { Order, OrderRole, ItemStatus, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
 import PaymentDialog from "./PaymentDialog";
-import { serveReadyDishes } from "./serveReady";
-import toast from "react-hot-toast";
+import { serveTable, undoServe } from "@/lib/actions/station/actions";
 import { cn } from "@/lib/utils";
 import { groupLines, orderLineKey } from "@/lib/utils/group-lines";
 import { DISH_ROW_ORDER, statusCounts } from "@/lib/utils/table-status";
 import { useRouter } from "next/navigation";
 import { attempt } from "@/lib/client/stale-build";
 import { UNDO_MS } from "@/lib/utils/undo-window";
-import WriteOffStep from "@/components/requests/WriteOffDialog";
+import toast from "react-hot-toast";
+import WriteOffDialog from "@/components/requests/WriteOffDialog";
 import { writeOffUnpaidTab } from "@/lib/actions/session/actions";
 
 interface OrderSummaryProps {
@@ -27,10 +27,6 @@ interface OrderSummaryProps {
   onNewGroup?: () => void;
   /** The bill left the table: paid, or written off. The list is read again. */
   onPaid: () => void;
-  /** The write-off step, when the pop-up around this summary owns it: the pop-up's own header then carries the step's
-   *  title and its Back button (top left), so the step does not repeat them. Left out, the summary keeps it itself. */
-  writingOff?: boolean;
-  onWritingOffChange?: (writingOff: boolean) => void;
 }
 
 export default function OrderSummary({
@@ -40,54 +36,13 @@ export default function OrderSummary({
   onEdit,
   onNewGroup,
   onPaid,
-  writingOff: writingOffProp,
-  onWritingOffChange,
 }: OrderSummaryProps) {
   const router = useRouter();
   const [showPayConfirm, setShowPayConfirm] = useState(false);
   const [showTotals, setShowTotals] = useState(false);
   const [serving, setServing] = useState(false);
-  const [writingOffOwn, setWritingOffOwn] = useState(false);
-  const headerOwnsStep = writingOffProp !== undefined;
-  const writingOff = headerOwnsStep ? writingOffProp : writingOffOwn;
-  // Into the step the content slides in from the right, back to the bill from the left (none on the first paint).
-  const [slideFrom, setSlideFrom] = useState<"left" | "right" | null>(null);
-  // The bill's height when the step opens: the step keeps it, so the pop-up (or card) does not jump in size and the
-  // step's buttons sit where the bill's were. Capped, so a very long bill does not leave a tall empty step.
-  // Watched while the bill shows, since the pop-up's ⋯ menu can open the step from outside.
-  const billView = useRef<HTMLDivElement>(null);
-  const [stepHeight, setStepHeight] = useState<number | undefined>(undefined);
-  useEffect(() => {
-    const el = billView.current;
-    if (writingOff || !el) return;
-    const observer = new ResizeObserver(() => setStepHeight(Math.min(el.offsetHeight, window.innerHeight * 0.6)));
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [writingOff]);
-  const setWritingOff = (next: boolean) => {
-    setSlideFrom(next ? "right" : "left");
-    if (headerOwnsStep) onWritingOffChange?.(next);
-    else setWritingOffOwn(next);
-  };
-  // The pop-up's Back button changes the step from outside: slide that way too.
-  const [seenStep, setSeenStep] = useState(writingOff);
-  if (seenStep !== writingOff) {
-    setSeenStep(writingOff);
-    setSlideFrom(writingOff ? "right" : "left");
-  }
-  const slide = cn(
-    slideFrom && "duration-200 ease-out animate-in fade-in motion-reduce:animate-none",
-    slideFrom === "right" && "slide-in-from-right-6",
-    slideFrom === "left" && "slide-in-from-left-6",
-  );
+  const [writingOff, setWritingOff] = useState(false);
   const [writeOffBusy, setWriteOffBusy] = useState(false);
-  // Back from the write-off step puts the focus where it was: on "Write off this bill".
-  const writeOffButton = useRef<HTMLButtonElement>(null);
-  const wasWritingOff = useRef(false);
-  useEffect(() => {
-    if (wasWritingOff.current && !writingOff) writeOffButton.current?.focus();
-    wasWritingOff.current = writingOff;
-  }, [writingOff]);
   const openReceiptPage = (paymentId: string) => {
     const returnTo = encodeURIComponent("/owner-dashboard/order");
     router.push(`/receipt/${paymentId}?returnTo=${returnTo}`);
@@ -134,101 +89,76 @@ export default function OrderSummary({
   const canServeAll = (isOwner || role === "waiter") && readyCount > 0;
   const serveAllReady = async () => {
     setServing(true);
-    await serveReadyDishes(order.id);
+    const called = await attempt(() => serveTable({ order_id: order.id }));
     setServing(false);
+    // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
+    if (!called.ok) {
+      if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
+      return;
+    }
+    const result = called.value;
+    if (!result.success) {
+      toast.error(result.error);
+      return;
+    }
+    toast.custom(
+      (t) => (
+        <div
+          className={cn(
+            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
+            t.visible ? "animate-in fade-in" : "opacity-0",
+          )}
+        >
+          <span>
+            {result.movedLineIds.length === 1 ? "1 dish served" : `${result.movedLineIds.length} dishes served`}
+          </span>
+          <button
+            onClick={async () => {
+              toast.dismiss(t.id);
+              const undone = await undoServe({ order_id: order.id, line_ids: result.movedLineIds, at: result.at });
+              if (!undone.success) toast.error(undone.error);
+            }}
+            className="rounded-full bg-white px-4 py-1 font-semibold text-gray-900"
+          >
+            Undo
+          </button>
+        </div>
+      ),
+      { duration: UNDO_MS },
+    );
   };
 
-  // Writing off: the step takes the bill's place in the same pop-up (or open card), not a second pop-up on top.
-  if (writingOff) {
-    return (
-      <WriteOffStep
-        className={slide}
-        minHeight={stepHeight}
-        titleInHeader={headerOwnsStep}
-        tableNumber={tableNumber ?? ""}
-        busy={writeOffBusy}
-        tab={{
-          total: order.total,
-          waiting: order.items.filter((i) => i.status === "pending").reduce((n, i) => n + i.quantity, 0),
-          preparing: order.items.filter((i) => i.status === "preparing").reduce((n, i) => n + i.quantity, 0),
-          ready: readyCount,
-          served: order.items.filter((i) => i.status === "served").reduce((n, i) => n + i.quantity, 0),
-        }}
-        onCancel={() => setWritingOff(false)}
-        onConfirm={async (note) => {
-          setWriteOffBusy(true);
-          // The amount sent is the one the step showed: a bill that changed since is not written off.
-          const called = await attempt(() => writeOffUnpaidTab({ orderId: order.id, note, expectedTotal: order.total }));
-          setWriteOffBusy(false);
-          if (!called.ok) {
-            if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
-            return;
-          }
-          if (!called.value.success) {
-            toast.error(called.value.error ?? "The bill was not written off.");
-            setWritingOff(false);
-            onPaid();
-            return;
-          }
-          // a bill with nothing left on it is only closed: there was nothing to write off, so Transactions does not list it
-          const where = tableNumber ? `Table ${tableNumber}: ` : "";
-          toast.success(called.value.data.empty ? `${where}bill closed. Nothing was on it, so it is not on Transactions` : `${where}bill written off`);
-          setWritingOff(false);
-          onPaid();
-        }}
-      />
-    );
-  }
-
-  // Subtotal, GST and service charge, opened from the total.
-  const breakdown = (
-    <div className="space-y-1.5 pb-1 text-sm text-muted-foreground">
-      <div className="flex justify-between">
-        <span>Subtotal</span>
-        <span className="tabular-nums">Nu. {subtotal.toFixed(2)}</span>
-      </div>
-      <div className="flex justify-between">
-        <span>GST {gstRate > 0 ? `(${gstRate}%)` : "(0%)"}</span>
-        <span className="tabular-nums">{gstRate > 0 ? `Nu. ${gstAmount.toFixed(2)}` : "\u2014"}</span>
-      </div>
-      <div className="flex justify-between">
-        <span>Service charge {serviceChargeRate > 0 ? `(${serviceChargeRate}%)` : "(0%)"}</span>
-        <span className="tabular-nums">
-          {serviceChargeRate > 0 ? `Nu. ${serviceChargeAmount.toFixed(2)}` : "\u2014"}
-        </span>
-      </div>
-    </div>
-  );
-  const notServed = `${unservedCount} item${unservedCount !== 1 ? "s" : ""} not served yet`;
-
   return (
-    <div ref={billView} className={cn("pt-4", slide)}>
+    <div className="pt-4">
       {canServeAll && (
         <Button
           onClick={serveAllReady}
           disabled={serving}
-          className="mb-3 h-12 w-full rounded-xl bg-primary-strong text-base font-semibold text-white hover:bg-copper-800"
+          className="mb-3 h-12 w-full rounded-xl bg-copper-900 text-base font-semibold text-white hover:bg-copper-950"
         >
           Serve all ready ({readyCount})
         </Button>
       )}
-      {/* Items: one row each, a hairline between them */}
-      <div className="mb-4 divide-y divide-border/60">
+      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
+        Order Summary
+      </p>
+
+      {/* Items */}
+      <div className="space-y-3 mb-4">
         {rows.map(({ line: item, quantity, members }, idx) => (
           <div
             key={item.line_id ?? `${item.menu_item_id}-${item.size_id}-${idx}`}
             className={cn(
-              "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-2.5 text-sm transition-colors first:pt-0 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-x-4",
+              "flex flex-col gap-1 text-sm rounded-md transition-colors",
               // Highlight "ready" rows for waiter — jumps out visually when scanning
               role === "waiter" && item.status === "ready"
                 ? "bg-blue-50 dark:bg-blue-900/20 -mx-2 px-2 py-1"
                 : "",
             )}
           >
-            {/* One line from 640px: the name, the price, then the status (the owner picks any status; kitchen and waiter
-                get their one action button). On a phone the name takes the full width and the price and status share
-                the line below. */}
-            <span className="col-span-2 min-w-0 text-[0.9375rem] text-muted-foreground sm:col-span-1">
+            {/* Row 1: name + status (the owner picks any status; kitchen and waiter get their one action button) */}
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-muted-foreground min-w-0">
                 {quantity}
                 {" \u00d7 "}
                 <span className="font-medium text-foreground">
@@ -239,10 +169,9 @@ export default function OrderSummary({
                     ({item.size_name})
                   </span>
                 )}
-            </span>
+              </span>
 
-            {/* Status: last on the line from 640px, under the name on a phone */}
-            <div className="col-start-2 row-start-2 justify-self-end sm:col-start-3 sm:row-start-1">
+              {/* Status — the owner picks any of the four; kitchen and bar staff move theirs on their own screens too */}
               <ItemStatusDropdown
                 orderId={order.id}
                 lineId={item.line_id}
@@ -256,10 +185,10 @@ export default function OrderSummary({
               />
             </div>
 
-            {/* Price: owner only. Under the name on a phone, between the name and the status from 640px. */}
+            {/* Row 2: price below item name — owner only */}
             {isOwner && (
-              <span className="col-start-1 row-start-2 text-xs text-muted-foreground tabular-nums sm:col-start-2 sm:row-start-1 sm:text-right sm:text-sm">
-                Nu. {(item.unit_price * quantity).toFixed(2)}
+              <span className="text-xs font-medium text-muted-foreground tabular-nums pl-0">
+                = Nu. {(item.unit_price * quantity).toFixed(2)}
               </span>
             )}
           </div>
@@ -299,72 +228,14 @@ export default function OrderSummary({
           );
         })()}
 
-      {/* The total and the buttons. In the pop-up they stay pinned to its bottom edge, so a long bill scrolls under them
-          and Paid, Edit and Write off are never pushed out of sight. */}
-      <div
-        className={cn(
-          headerOwnsStep &&
-            "sticky -bottom-6 z-10 -mx-6 -mb-6 border-t bg-background px-6 pb-4 pt-3 shadow-[0_-8px_16px_-12px_rgba(0,0,0,0.15)]",
-        )}
-      >
-      {/* In the pop-up, one row: the total on the left (a tap opens its breakdown, above), Edit and Paid on the right,
-          and what still holds Paid back said small under "Total". Low, so the dishes above keep the room. */}
-      {headerOwnsStep && (isOwner || role === "waiter") && (
-        <>
-          {isOwner && showTotals && <div className="mb-3">{breakdown}</div>}
-          <div className="flex items-center gap-2">
-            {isOwner ? (
-              <button
-                type="button"
-                aria-expanded={showTotals}
-                onClick={() => setShowTotals((open) => !open)}
-                className="-ml-2 min-w-0 flex-1 rounded-md px-2 py-1 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span className="block truncate text-xs text-muted-foreground">
-                  Total
-                  {!allServed && (
-                    <span id={`paid-reason-${order.id}`} className="font-medium text-status-pay-ink">
-                      {" · "}
-                      {notServed}
-                    </span>
-                  )}
-                </span>
-                <span className="flex items-center gap-1 text-lg font-semibold tabular-nums">
-                  Nu. {total.toFixed(2)}
-                  <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", showTotals && "rotate-180")} />
-                </span>
-              </button>
-            ) : (
-              <span className="flex-1" />
-            )}
-            {/* "Add dishes": what it is mostly for (a round more). The same page also changes or removes dishes the
-                kitchen has not started. */}
-            <Button variant="outline" className="h-11 border-primary px-4 text-primary-ink md:h-10" onClick={onEdit}>
-              <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
-              Add dishes
-            </Button>
-            {isOwner && (
-              <Button
-                className="h-11 px-5 md:h-10"
-                onClick={() => setShowPayConfirm(true)}
-                disabled={!allServed}
-                aria-describedby={!allServed ? `paid-reason-${order.id}` : undefined}
-              >
-                <Banknote className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                Paid
-              </Button>
-            )}
-          </div>
-        </>
-      )}
       {/* Totals — owner only: one line, the breakdown opens on a tap */}
-      {isOwner && !headerOwnsStep && (
-        <div className={cn("mb-4", !headerOwnsStep && "border-t border-dashed pt-2")}>
+      {isOwner && (
+        <div className="border-t border-dashed pt-2 mb-4">
           <button
             type="button"
             aria-expanded={showTotals}
             onClick={() => setShowTotals((open) => !open)}
-            className="-mx-2 flex w-[calc(100%+1rem)] items-center justify-between rounded-md px-2 py-1.5 text-base font-semibold transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex w-full items-center justify-between py-1.5 text-base font-semibold"
           >
             <span>Total</span>
             <span className="flex items-center gap-1.5 tabular-nums">
@@ -372,12 +243,29 @@ export default function OrderSummary({
               <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", showTotals && "rotate-180")} />
             </span>
           </button>
-          {showTotals && breakdown}
+          {showTotals && (
+            <div className="space-y-1.5 pb-1 text-sm text-muted-foreground">
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span className="tabular-nums">Nu. {subtotal.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>GST {gstRate > 0 ? `(${gstRate}%)` : "(0%)"}</span>
+                <span className="tabular-nums">{gstRate > 0 ? `Nu. ${gstAmount.toFixed(2)}` : "\u2014"}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Service charge {serviceChargeRate > 0 ? `(${serviceChargeRate}%)` : "(0%)"}</span>
+                <span className="tabular-nums">
+                  {serviceChargeRate > 0 ? `Nu. ${serviceChargeAmount.toFixed(2)}` : "\u2014"}
+                </span>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* Actions — owner and waiter can edit order; only owner can mark paid */}
-      {!headerOwnsStep && (isOwner || role === "waiter") && (
+      {(isOwner || role === "waiter") && (
         <>
           <div className="flex gap-2">
             <Button
@@ -385,8 +273,8 @@ export default function OrderSummary({
               className="flex-1 border-primary text-primary-ink"
               onClick={onEdit}
             >
-              <Plus className="mr-1.5 h-4 w-4" aria-hidden="true" />
-              Add dishes
+              <Edit className="h-4 w-4 mr-1.5" />
+              Edit
             </Button>
 
             {isOwner && (
@@ -396,7 +284,7 @@ export default function OrderSummary({
                 disabled={!allServed}
                 aria-describedby={!allServed ? `paid-reason-${order.id}` : undefined}
               >
-                <Banknote className="mr-1.5 h-4 w-4" aria-hidden="true" />
+                <CheckCircle className="h-4 w-4 mr-1.5" />
                 {"Paid"}
               </Button>
             )}
@@ -407,39 +295,65 @@ export default function OrderSummary({
               className="mt-2 flex items-center justify-center gap-1.5 text-sm text-muted-foreground"
             >
               <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {notServed}
+              {unservedCount} item{unservedCount !== 1 ? "s" : ""} not served yet
             </p>
           )}
-          {/* The less common actions, as real buttons in one row under Edit and Paid: smaller and quieter than those
-              two, so the eye goes to Paid first, but plainly things to tap. Write off is the one in red. */}
-          {/* In the pop-up these live in its header's ⋯ menu instead (TableGridView), so only Edit and Paid are here. */}
-          {!headerOwnsStep && (onNewGroup || isOwner) && (
-            <div className="mt-4 flex gap-2.5 border-t border-dashed pt-4 [&>*]:flex-1">
-              {onNewGroup && (
-                <Button type="button" variant="outline" className="h-11 gap-1.5 px-3 text-sm md:h-10" onClick={onNewGroup}>
-                  <UserPlus className="size-3.5 shrink-0" aria-hidden="true" />
-                  New group
-                </Button>
-              )}
-              {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
-              {isOwner && (
-                <Button
-                  ref={writeOffButton}
-                  type="button"
-                  variant="outline"
-                  onClick={() => setWritingOff(true)}
-                  disabled={writeOffBusy}
-                  className="h-11 gap-1.5 border-red-200 px-3 text-sm text-red-700 hover:bg-red-50 hover:text-red-800 md:h-10"
-                >
-                  <Receipt className="size-3.5 shrink-0" aria-hidden="true" />
-                  Write off
-                </Button>
-              )}
-            </div>
+          {onNewGroup && (
+            <button
+              type="button"
+              onClick={onNewGroup}
+              className="mt-2 block w-full py-2 text-center text-sm font-medium text-primary-ink underline-offset-2 hover:underline"
+            >
+              A new group: new bill
+            </button>
+          )}
+          {/* The owner can write off a bill that will not be paid (a walk-out, a mistake): it is kept on Transactions. */}
+          {isOwner && (
+            <button
+              type="button"
+              onClick={() => setWritingOff(true)}
+              disabled={writeOffBusy}
+              className="mt-2 block w-full py-2 text-center text-sm font-medium text-red-700 underline-offset-2 hover:underline disabled:opacity-40"
+            >
+              Write off this bill
+            </button>
           )}
         </>
       )}
-      </div>
+
+      {writingOff && (
+        <WriteOffDialog
+          tableNumber={tableNumber ?? ""}
+          tab={{
+            total: order.total,
+            waiting: order.items.filter((i) => i.status === "pending").reduce((n, i) => n + i.quantity, 0),
+            preparing: order.items.filter((i) => i.status === "preparing").reduce((n, i) => n + i.quantity, 0),
+            ready: readyCount,
+            served: order.items.filter((i) => i.status === "served").reduce((n, i) => n + i.quantity, 0),
+          }}
+          onCancel={() => setWritingOff(false)}
+          onConfirm={async (note) => {
+            setWritingOff(false);
+            setWriteOffBusy(true);
+            // The amount sent is the one the dialog showed: a bill that changed since is not written off.
+            const called = await attempt(() => writeOffUnpaidTab({ orderId: order.id, note, expectedTotal: order.total }));
+            setWriteOffBusy(false);
+            if (!called.ok) {
+              if (!called.stale) toast.error("We could not confirm that. Look at the table before you tap again.");
+              return;
+            }
+            if (!called.value.success) {
+              toast.error(called.value.error ?? "The bill was not written off.");
+              onPaid();
+              return;
+            }
+            // a bill with nothing left on it is only closed: there was nothing to write off, so Transactions does not list it
+            const where = tableNumber ? `Table ${tableNumber}: ` : "";
+            toast.success(called.value.data.empty ? `${where}bill closed. Nothing was on it, so it is not on Transactions` : `${where}bill written off`);
+            onPaid();
+          }}
+        />
+      )}
 
       {/* Payment dialog — owner only */}
       {showPayConfirm && (

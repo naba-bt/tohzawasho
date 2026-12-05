@@ -1,33 +1,28 @@
-"use client";
-
-import { motion } from "framer-motion";
 import { ChevronDown, TrendingDown, TrendingUp } from "lucide-react";
 import { useState } from "react";
-import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DISH_RANKING_SIZE } from "@/lib/analytics/dish-ranking";
 import type { DashboardMenuItems, MenuItemAnalytics } from "@/lib/types/order";
 import { formatCalendarDay, formatCurrency } from "./format";
-import { MotionCard, rowIn } from "./motion";
 import { SegmentedControl } from "./segmented-control";
 
 function Empty({ children }: { children: string }) {
   return <p className="py-2 text-sm text-muted-foreground">{children}</p>;
 }
 
-// A ranked row: position, dish, quantity sold and what it earned. The rows slide in one after another once their
-// card has arrived.
+// A ranked row: position, dish, quantity sold and what it earned.
 function RankedList({ dishes }: { dishes: MenuItemAnalytics[] }) {
   return (
     <ol className="divide-y">
       {dishes.map((dish, index) => (
-        <motion.li key={dish.menu_item_id} custom={index} variants={rowIn} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
+        <li key={dish.menu_item_id} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
           <span className="w-5 shrink-0 pt-0.5 text-sm tabular-nums text-muted-foreground">{index + 1}</span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium">{dish.item_name}</p>
             <p className="text-sm text-muted-foreground">{formatCurrency(dish.total_revenue)}</p>
           </div>
           <p className="shrink-0 text-sm font-medium tabular-nums">{dish.total_quantity_sold} sold</p>
-        </motion.li>
+        </li>
       ))}
     </ol>
   );
@@ -73,7 +68,7 @@ export function BestSellersCard({ menuItems, isToday }: { menuItems: DashboardMe
           : sinceNote;
 
   return (
-    <MotionCard className="rounded-2xl">
+    <Card>
       <CardHeader className="pb-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
@@ -87,7 +82,7 @@ export function BestSellersCard({ menuItems, isToday }: { menuItems: DashboardMe
         {sold.length === 0 ? <Empty>{emptyText}</Empty> : <RankedList dishes={sold} />}
         {kind !== "all" && sold.length > 0 && !covers && <p className="text-xs text-muted-foreground">{sinceNote}</p>}
       </CardContent>
-    </MotionCard>
+    </Card>
   );
 }
 
@@ -100,7 +95,7 @@ export function LowPerformersCard({ dishes, isToday }: { dishes: MenuItemAnalyti
   const unsoldCount = unsold.length >= DISH_RANKING_SIZE ? `${unsold.length}+` : String(unsold.length);
 
   return (
-    <MotionCard className="rounded-2xl">
+    <Card>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
           <TrendingDown className="h-4 w-4 text-destructive sm:h-5 sm:w-5" aria-hidden="true" />
@@ -136,6 +131,6 @@ export function LowPerformersCard({ dishes, isToday }: { dishes: MenuItemAnalyti
           </details>
         )}
       </CardContent>
-    </MotionCard>
+    </Card>
   );
 }

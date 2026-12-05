@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   Dialog,
   DialogContent,
@@ -17,7 +17,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { switchOrderTable } from "@/lib/actions/order/actions";
-import { attempt } from "@/lib/client/stale-build";
 import toast from "react-hot-toast";
 
 interface SwitchTableDialogProps {
@@ -37,41 +36,24 @@ export default function SwitchTableDialog({
   onOpenChange,
   onSwitched,
 }: SwitchTableDialogProps) {
-  // Nothing is picked when the dialog opens: a table chosen for the waiter would move the order with a single tap.
   const [selectedTableId, setSelectedTableId] = useState<string>("");
-  const [wasOpen, setWasOpen] = useState(open);
   const [isPending, startTransition] = useTransition();
-  const pickerId = useId();
-  const reasonId = useId();
 
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) setSelectedTableId("");
-  }
+  useEffect(() => {
+    if (!open) return;
+    setSelectedTableId(availableTables[0]?.id ?? "");
+  }, [open, availableTables]);
 
   const selectedTable = useMemo(
     () => availableTables.find((t) => t.id === selectedTableId),
     [availableTables, selectedTableId],
   );
 
-  // Why Switch table cannot be pressed, as text on the screen: a phone never shows a title or a tooltip. With no empty
-  // table the box in the dialog already says so.
-  const reason =
-    availableTables.length > 0 && !selectedTable ? "Pick the table to move the order to." : null;
-
   const handleConfirm = () => {
-    if (!selectedTable) return;
-    const targetId = selectedTable.id;
+    if (!selectedTableId) return;
 
     startTransition(async () => {
-      // A dropped network or a deploy makes the call throw; attempt() keeps that from replacing the whole dashboard.
-      const called = await attempt(() => switchOrderTable(orderId, targetId));
-      if (!called.ok) {
-        // An old build is told by the update banner; otherwise the server could not be reached and nothing was confirmed.
-        if (!called.stale) toast.error("We could not confirm that. Look at the tables before you tap again.");
-        return;
-      }
-      const result = called.value;
+      const result = await switchOrderTable(orderId, selectedTableId);
       if (!result.success) {
         toast.error(result.error ?? "Failed to switch table");
         return;
@@ -89,7 +71,7 @@ export default function SwitchTableDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Switch table</DialogTitle>
+          <DialogTitle>Switch Table</DialogTitle>
           <DialogDescription>
             Move this active order from{" "}
             <span className="font-semibold text-foreground">
@@ -105,14 +87,9 @@ export default function SwitchTableDialog({
           </div>
         ) : (
           <div className="space-y-3">
-            <label htmlFor={pickerId} className="text-sm font-medium">
-              Target table
-            </label>
+            <label className="text-sm font-medium">Target table</label>
             <Select value={selectedTableId} onValueChange={setSelectedTableId}>
-              <SelectTrigger
-                id={pickerId}
-                className="h-11 focus-visible:ring-2 focus-visible:ring-ring md:h-9"
-              >
+              <SelectTrigger>
                 <SelectValue placeholder="Select a table" />
               </SelectTrigger>
               <SelectContent className="bg-white">
@@ -124,15 +101,10 @@ export default function SwitchTableDialog({
                 ))}
               </SelectContent>
             </Select>
-            {reason && (
-              <p id={reasonId} className="text-sm text-muted-foreground">
-                {reason}
-              </p>
-            )}
           </div>
         )}
 
-        <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+        <div className="flex justify-end gap-2 pt-2">
           <Button
             variant="outline"
             onClick={() => onOpenChange(false)}
@@ -142,8 +114,7 @@ export default function SwitchTableDialog({
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={isPending || !selectedTable}
-            aria-describedby={reason ? reasonId : undefined}
+            disabled={isPending || !selectedTableId || availableTables.length === 0}
           >
             {isPending ? "Switching..." : "Switch Table"}
           </Button>

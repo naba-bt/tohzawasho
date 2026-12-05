@@ -1,16 +1,7 @@
 "use client";
 
-import { Button } from "@/components/ui/shadcn-button";
 import { useAuthProfile } from "@/components/AuthProvider";
 import AddOrderPanel from "@/components/order/AddOrderPanel";
-import ReadyToServe from "@/components/order/ReadyToServe";
-import TableFilters, { billMatches, matchesFilter, type TableFilter } from "@/components/order/TableFilters";
-import TableJump from "@/components/order/TableJump";
-import NewTakeawayPanel from "@/components/order/takeaway/NewTakeawayPanel";
-import TakeawaySection from "@/components/order/takeaway/TakeawaySection";
-import { TAKEAWAY_ENABLED } from "@/components/order/takeaway/flag";
-import { takeawayStage, useTakeaways, type Takeaway } from "@/components/order/takeaway/model";
-import { useUnseenTabs } from "@/components/order/useUnseenTabs";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
 import type { OrderNotification } from "@/components/order/OrderNotificationBanner";
 import TableAccordionList from "@/components/order/TableAccordionList";
@@ -27,7 +18,6 @@ import { OPEN_REQUESTS_EVENT } from "@/components/staff/StaffAlerts";
 import { CallsStrip } from "@/components/staff/CallsStrip";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
-import { ShoppingBag } from "lucide-react";
 import { Order, OrderRole, TableWithOrder, isStationRole } from "@/lib/types/order";
 import {
   playItemReadySound,
@@ -36,45 +26,16 @@ import {
 } from "@/lib/utils/notification-sound";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { cn } from "@/lib/utils";
-import { applyOrderChange, billName, billsOf, findBill, sortTables, withBills } from "@/lib/utils/table-bills";
+import { applyOrderChange, billName, billsOf, findBill, sortTables } from "@/lib/utils/table-bills";
 
-// A refresh can be served from a cache a few seconds old (a guest's later round does not clear it), older than what a
-// live update has already shown. Bill by bill the newer copy wins, and a bill that changed in the last half minute is
-// kept when the refresh does not have it yet. The next refresh settles anything else.
-const RECENT_MS = 30_000;
-function keepNewer(current: TableWithOrder[], fetched: TableWithOrder[]): TableWithOrder[] {
-  const known = new Map(current.flatMap((t) => billsOf(t).map((b) => [b.id, b] as const)));
-  const fetchedIds = new Set(fetched.flatMap((t) => billsOf(t).map((b) => b.id)));
-  return fetched.map((t) => {
-    const bills = billsOf(t).map((b) => {
-      const mine = known.get(b.id);
-      return mine && Date.parse(mine.updated_at) > Date.parse(b.updated_at) ? { ...mine, since: mine.since ?? b.since } : b;
-    });
-    const before = current.find((c) => c.id === t.id);
-    const recent = before
-      ? billsOf(before).filter((b) => !fetchedIds.has(b.id) && Date.now() - Date.parse(b.updated_at) < RECENT_MS)
-      : [];
-    return recent.length === 0 && bills.length === billsOf(t).length && bills.every((b, i) => b === billsOf(t)[i])
-      ? t
-      : withBills(t, [...bills, ...recent]);
-  });
-}
-
-const FILTER_KEY = "orders:tab";
-const TAB_NAMES: Record<TableFilter, true> = { all: true, serve: true, kitchen: true, pay: true, empty: true, takeaway: true };
-
-type ActivePanel =
-  | {
-      mode: "add";
-      tableId: string;
-      tableNumber: string;
-      existingOrder?: Order;
-      /** A new group's order on a bill of its own, at a table that has a bill. */
-      newBill?: boolean;
-    }
-  | { mode: "takeaway"; existing?: Takeaway }
-  | null;
+type ActivePanel = {
+  mode: "add";
+  tableId: string;
+  tableNumber: string;
+  existingOrder?: Order;
+  /** A new group's order on a bill of its own, at a table that has a bill. */
+  newBill?: boolean;
+} | null;
 
 export type OrderPageInitialData = {
   tables: TableWithOrder[];
@@ -82,26 +43,22 @@ export type OrderPageInitialData = {
 
 export default function OrderClient({
   initialData,
-  initialRole,
 }: {
   /** Loaded on the server; null makes the page fetch it itself. */
   initialData: OrderPageInitialData | null;
-  /** The signed-in person's role as the server read it, so the first screen is already the right one. */
-  initialRole?: string | null;
 }) {
   const { profile } = useAuthProfile();
-  // The role from the profile once it has loaded, else the one the server read. With neither, the waiter's screen: the
-  // fewest buttons, so a waiter never sees the owner's (the server refuses them anyway), and the owner's appear as soon
-  // as the profile says so.
+  // Derive a safe role — kitchen/waiter/owner. Defaults to owner if profile not
+  // yet loaded (brief flash is fine; buttons are protected by role check anyway).
   const role: OrderRole =
-    (profile?.role as OrderRole | undefined) ?? (initialRole as OrderRole | null | undefined) ?? "waiter";
+    (profile?.role as OrderRole | undefined) ?? "restaurant-owner";
 
   // For waiter/kitchen the profile already carries employer_business_id, so we
   // can start the realtime subscription before the first table fetch resolves.
   // For owners, fall back to tables[0].business_id once tables are loaded.
   const profileBusinessId = profile?.employer_business_id ?? null;
-  const [tables, setTables] = useState<TableWithOrder[]>(() =>
-    sortTables(initialData?.tables ?? []),
+  const [tables, setTables] = useState<TableWithOrder[]>(
+    initialData?.tables ?? [],
   );
   const [isLoading, setIsLoading] = useState(initialData === null);
   // A failed refresh replaces the page only before any data has loaded; after that it is a warning beside the data.
@@ -110,58 +67,6 @@ export default function OrderClient({
   // The owner's extra views (plan 9.2): both stations side by side, and the ready lines across
   // tables. Only the owner sees the switch; kitchen and bar get their own screen from page.tsx.
   const [view, setView] = useState<"tables" | "requests">("tables");
-  // The table whose panel is open on a wide screen (opened by its card or from the Ready to serve list).
-  const [openTableId, setOpenTableIdState] = useState<string | null>(null);
-  // What had focus when a table's pop-up was opened, so closing the pop-up gives focus back to it.
-  const openerRef = useRef<HTMLElement | null>(null);
-  const setOpenTableId = useCallback((id: string | null) => {
-    if (id) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setOpenTableIdState(id);
-  }, []);
-  // The table a phone opens and scrolls to in its list (the wide screen's pop-up is a different thing).
-  const [phoneReveal, setPhoneReveal] = useState<{ id: string; at: number } | null>(null);
-  // The open tab outlives a trip to a receipt and back (taking a payment leaves the page), for this browser tab only.
-  const [filter, setFilterState] = useState<TableFilter>("all");
-  useEffect(() => {
-    // Read after the first paint: the server cannot see this tab's storage, and the page it sent shows All.
-    const saved = sessionStorage.getItem(FILTER_KEY) as TableFilter | null;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (saved && saved !== "all" && saved in TAB_NAMES) setFilterState(saved);
-  }, []);
-  // Which way a new tab's content slides in: from the right when the tab is further along the row, else from the left,
-  // so the content moves the way the tabs do. None on the first paint (or a tab restored from storage).
-  const [slideFrom, setSlideFrom] = useState<"left" | "right" | null>(null);
-  const setFilter = useCallback(
-    (next: TableFilter) => {
-      if (next !== filter) {
-        const order = Object.keys(TAB_NAMES);
-        setSlideFrom(order.indexOf(next) > order.indexOf(filter) ? "right" : "left");
-      }
-      setFilterState(next);
-      sessionStorage.setItem(FILTER_KEY, next);
-    },
-    [filter],
-  );
-  // PROTOTYPE: takeaway orders on fake data (components/order/takeaway/model.ts) until the backend has them.
-  const takeaways = useTakeaways();
-  // What is worth a red dot on a tab: a dish that became ready, a takeaway (or one that became ready), a table that is
-  // ready to pay. The dot shows until that tab is opened (components/order/useUnseenTabs.ts).
-  const unseenItems = useMemo(
-    () => ({
-      // Every bill at a table (a second group has its own), not only the oldest.
-      serve: tables.flatMap((t) =>
-        billsOf(t).flatMap((bill) =>
-          bill.items
-            .filter((i) => i.status === "ready")
-            .map((i) => `${bill.id}:${i.line_id ?? `${i.menu_item_id}:${i.size_id}`}`),
-        ),
-      ),
-      pay: tables.flatMap((t) => billsOf(t).filter((bill) => billMatches(bill.items, "pay")).map((bill) => `${t.id}:${bill.id}`)),
-      takeaway: takeaways.takeaways.flatMap((t) => [t.id, ...(takeawayStage(t) === "ready" ? [`${t.id}:ready`] : [])]),
-    }),
-    [tables, takeaways.takeaways],
-  );
-  const unseenTabs = useUnseenTabs(unseenItems, filter, !isLoading);
   useWakeLock(); // the owner's and waiter's screen stays on while it is open (plan 9.5 rule 6)
   // What customers are asking (plan 14.5). The view stays mounted while another tab is open, so the
   // badge and the sound keep working; the tab itself shows only when customer ordering is in use.
@@ -193,6 +98,15 @@ export default function OrderClient({
     setWantRequests(false);
     setView("requests");
   }
+  // Per-table unread count — incremented on new events, cleared when the user opens the table
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
+  // Per-table notification history — populated alongside the top banner so
+  // missed notifications are still readable when the user opens the table later.
+  const [tableNotifications, setTableNotifications] = useState<
+    Record<string, OrderNotification[]>
+  >({});
+  const MAX_TABLE_NOTIFICATIONS = 30;
+
   // Ref to suppress self-notifications: when THIS device edits an order, the
   // realtime UPDATE fires back to us too. We skip add/cancel detection for that
   // one event so the editor doesn't get a badge for their own action.
@@ -219,17 +133,20 @@ export default function OrderClient({
     tablesRef.current = tables;
   }, [tables]);
 
-  // Plays the sound for an event. What needs doing is read from the tables themselves (the Ready to serve list), so
-  // no per-table history is kept.
-  // The latest event, read out by screen readers (a polite live region at the end of the page), as the sound tells
-  // everyone else.
-  const [announcement, setAnnouncement] = useState("");
+  // Writes to the per-table notification history and plays the sound immediately.
   const pushNotification = useCallback((notif: OrderNotification) => {
-    setAnnouncement(notif.message);
+    // The history belongs to the bill (the card), not the table: two groups' bills at one table each keep their own.
+    const key = notif.billId ?? notif.tableId;
+    if (key) {
+      setTableNotifications((prev) => ({
+        ...prev,
+        [key]: [...(prev[key] ?? []), notif].slice(-MAX_TABLE_NOTIFICATIONS),
+      }));
+    }
     if (notif.sound === "new-order") playNewOrderSound();
     else if (notif.sound === "item-ready") playItemReadySound();
     else if (notif.sound === "payment") playPaymentSound();
-  }, []);
+  }, [MAX_TABLE_NOTIFICATIONS]);
 
   // businessId: prefer profile value (available immediately) over tables[0]
   const tablesBusinessId = useMemo(
@@ -237,16 +154,6 @@ export default function OrderClient({
     [tables],
   );
   const businessId = profileBusinessId ?? tablesBusinessId;
-  // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
-  const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
-  // Owner and waiter get the Ready to serve list at the top of the tables. The column beside the tables is for what
-  // needs an answer from the owner.
-  const showServeList = role === "restaurant-owner" || role === "waiter";
-  // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them). Hidden
-  // until the backend saves them (takeaway/flag.ts).
-  const canTakeaway = showServeList && TAKEAWAY_ENABLED;
-  // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
-  const showAside = role === "restaurant-owner" && requests.visible;
 
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
@@ -267,7 +174,7 @@ export default function OrderClient({
     const result = called.value;
     if (result.success) {
       setRefresh((state) => nextRefreshState(state, { ok: true }));
-      setTables((prev) => sortTables(keepNewer(prev, result.tables || [])));
+      setTables(result.tables || []);
     } else {
       setRefresh((state) => nextRefreshState(state, { ok: false, message: result.error ?? "Failed to fetch order page data" }));
     }
@@ -338,6 +245,10 @@ export default function OrderClient({
           tableId: newOrder.table_id,
           billId: newOrder.id,
         });
+        setUnreadCounts((prev) => ({
+          ...prev,
+          [newOrder.id]: (prev[newOrder.id] ?? 0) + 1,
+        }));
       }
 
       setTables((prev) => sortTables(applyOrderChange(prev, newOrder)));
@@ -387,6 +298,10 @@ export default function OrderClient({
           tableId: updatedOrder.table_id,
           billId: updatedOrder.id,
         });
+        setUnreadCounts((prev) => ({
+          ...prev,
+          [updatedOrder.id]: (prev[updatedOrder.id] ?? 0) + 1,
+        }));
       }
 
       if (
@@ -395,6 +310,12 @@ export default function OrderClient({
         existingOrder &&
         updatedOrder.payment_status === "pending"
       ) {
+        const bumpUnread = () =>
+          setUnreadCounts((prev) => ({
+            ...prev,
+            [updatedOrder.id]: (prev[updatedOrder.id] ?? 0) + 1,
+          }));
+
         const toKey = (menuItemId: string, sizeId: string) =>
           `${menuItemId}::${sizeId}`;
 
@@ -481,6 +402,7 @@ export default function OrderClient({
             tableId: updatedOrder.table_id,
             billId: updatedOrder.id,
           });
+          bumpUnread();
         }
 
         if (reorderedItems.length > 0) {
@@ -495,6 +417,7 @@ export default function OrderClient({
             tableId: updatedOrder.table_id,
             billId: updatedOrder.id,
           });
+          bumpUnread();
         }
 
         if (quantityChanges.length > 0) {
@@ -509,6 +432,7 @@ export default function OrderClient({
             tableId: updatedOrder.table_id,
             billId: updatedOrder.id,
           });
+          bumpUnread();
         }
 
         if (cancelledItems.length > 0) {
@@ -523,6 +447,7 @@ export default function OrderClient({
             tableId: updatedOrder.table_id,
             billId: updatedOrder.id,
           });
+          bumpUnread();
         }
       }
       // Kitchen fallback: if this UPDATE is the first time kitchen is seeing
@@ -540,6 +465,10 @@ export default function OrderClient({
           tableId: updatedOrder.table_id,
           billId: updatedOrder.id,
         });
+        setUnreadCounts((prev) => ({
+          ...prev,
+          [updatedOrder.id]: (prev[updatedOrder.id] ?? 0) + 1,
+        }));
       }
 
       // Detect: any individual item that just became ready
@@ -582,6 +511,10 @@ export default function OrderClient({
             tableId: updatedOrder.table_id,
             billId: updatedOrder.id,
           });
+          setUnreadCounts((prev) => ({
+            ...prev,
+            [updatedOrder.id]: (prev[updatedOrder.id] ?? 0) + 1,
+          }));
         }
       }
 
@@ -604,6 +537,19 @@ export default function OrderClient({
       // A paid or written-off bill leaves the screen, a moved bill goes to its new table, any other change updates the
       // bill in place. Other bills at the same table are left as they are.
       setTables((prev) => sortTables(applyOrderChange(prev, updatedOrder)));
+
+      // A bill that is closed (paid, written off, cancelled) cannot be opened any more, so its unread count and notes
+      // could never be cleared: drop them with it. A bill that only moved keeps them.
+      if (updatedOrder.payment_status !== "pending") {
+        const drop = <T,>(prev: Record<string, T>) => {
+          if (!(updatedOrder.id in prev)) return prev;
+          const next = { ...prev };
+          delete next[updatedOrder.id];
+          return next;
+        };
+        setUnreadCounts(drop);
+        setTableNotifications(drop);
+      }
     },
     [role, pushNotification],
   );
@@ -614,6 +560,39 @@ export default function OrderClient({
     onUpdate: handleOrderUpdate,
     onResync: fetchData,
   });
+
+  // `key` is the card's: a bill's id
+  const handleTableOpen = useCallback((key: string) => {
+    setUnreadCounts((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  const dismissTableNotification = useCallback(
+    (tableId: string, notifId: string) => {
+      setTableNotifications((prev) => {
+        const list = (prev[tableId] ?? []).filter((n) => n.id !== notifId);
+        if (list.length === 0) {
+          const { [tableId]: _removed, ...rest } = prev;
+          void _removed; // Intentionally unused
+          return rest;
+        }
+        return { ...prev, [tableId]: list };
+      });
+    },
+    [],
+  );
+
+  const clearTableNotifications = useCallback((tableId: string) => {
+    setTableNotifications((prev) => {
+      const { [tableId]: _removed, ...rest } = prev;
+      void _removed; // Intentionally unused
+      return rest;
+    });
+  }, []);
 
   // ── Manual data fetching ──────────────────────────────────────────────────
 
@@ -668,34 +647,8 @@ export default function OrderClient({
     fetchData();
   }, [fetchData]);
 
-  if (isLoading) return <OrdersSkeleton requests={role === "restaurant-owner"} />;
+  if (isLoading) return <OrdersSkeleton />;
   if (refresh.fatal) return <OrderError message={refresh.fatal} onRetry={fetchData} />;
-
-  // "Jump to table": an occupied table opens (its pop-up on a wide screen, its card in the list on a phone), an empty one
-  // starts a new order (not for the kitchen or bar): there is nothing else to do with an empty table, and Back leaves.
-  const jumpToTable = (table: TableWithOrder) => {
-    // Show every table, so the one that opens is not filtered out from under its pop-up.
-    setFilter("all");
-    if (table.active_order) {
-      if (window.matchMedia("(max-width: 767.98px)").matches) setPhoneReveal({ id: table.id, at: Date.now() });
-      else setOpenTableId(table.id);
-    } else if (!isStationRole(role)) setActivePanel({ mode: "add", tableId: table.id, tableNumber: table.table_number });
-  };
-
-  // What needs an answer is always in the side column. This is the rest of guest ordering: the pause switch, the
-  // tables that are ordering and the blocked phones.
-  const guestOrderingButton = (
-    <Button
-      type="button"
-      variant="outline"
-      size="header"
-      onClick={() => setView(view === "tables" ? "requests" : "tables")}
-      aria-pressed={view === "requests"}
-      className="aria-pressed:border-transparent aria-pressed:bg-primary-strong aria-pressed:text-white aria-pressed:hover:bg-copper-800 aria-pressed:hover:text-white"
-    >
-      {view === "requests" ? "Back to tables" : "Guest ordering"}
-    </Button>
-  );
 
   return (
     <PageShell>
@@ -710,31 +663,54 @@ export default function OrderClient({
       )}
       {/* Tables calling a waiter: above the tabs, so the owner and waiters see them whichever tab is open. */}
       {!activePanel && <CallsStrip />}
-      {/* While an order is open its panel has the page's heading (the table, or New takeaway), so there is one. */}
-      {!activePanel && (
       <PageHeader
         title="Orders"
-        description={`${tables.filter((t) => t.active_order).length} of ${
+        description={
+          activePanel
+            ? "Adding order"
+            : `${tables.filter((t) => t.active_order).length} of ${
                 tables.length
-              } table${tables.length !== 1 ? "s" : ""} occupied${
-                canTakeaway ? ` · ${takeaways.takeaways.length} takeaway` : ""
-              }`}
+              } table${tables.length !== 1 ? "s" : ""} occupied`
+        }
         actions={
-          !activePanel && (canTakeaway || (view === "tables" && tables.length > 0)) ? (
-            <>
-              {/* Find table sits first in the header's actions: on a phone it is a full-width field above the buttons. */}
-              {view === "tables" && tables.length > 0 && <TableJump tables={tables} onJump={jumpToTable} />}
-              {role === "restaurant-owner" && requests.visible && guestOrderingButton}
-              {canTakeaway && view === "tables" && (
-                <Button type="button" size="header" onClick={() => setActivePanel({ mode: "takeaway" })}>
-                  <ShoppingBag className="mr-1.5 size-4" aria-hidden="true" />
-                  New takeaway
-                </Button>
-              )}
-            </>
+          role === "restaurant-owner" && !activePanel && requests.visible ? (
+          <div className="flex max-w-full overflow-x-auto rounded-lg border p-0.5 text-sm">
+            {(
+              [
+                ["tables", "Tables"],
+                ...(requests.visible ? ([["requests", "Requests"]] as const) : []),
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => setView(key)}
+                aria-pressed={view === key}
+                className={`min-h-11 shrink-0 rounded-md px-3 py-1.5 md:min-h-9 ${
+                  view === key ? "bg-primary-strong text-white" : "text-muted-foreground"
+                }`}
+              >
+                {label}
+                {key === "requests" && requests.count > 0 && (
+                  <span
+                    aria-label={`${requests.count} waiting`}
+                    className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white"
+                  >
+                    {requests.count}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
           ) : undefined
         }
       />
+
+      {role === "restaurant-owner" && (
+        <TableRequests
+          businessId={businessId}
+          active={!activePanel && view === "requests"}
+          onState={setRequests}
+        />
       )}
 
       {!activePanel && tables.length > 0 && !tables.some((t) => t.active_order) && (
@@ -743,210 +719,82 @@ export default function OrderClient({
         </p>
       )}
 
-      {/* From 1280px a request that needs an answer stays in a column beside the tables, where it cannot be missed.
-          Below that it stacks above them, and with nothing to answer it is not shown at all. It stays in the column while
-          guest ordering is on, so the page does not shift when a request arrives. */}
+      {/* Content */}
       <div
-        className={
-          !activePanel && view === "tables" && showAside
-            ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]"
-            : undefined
-        }
+        className={`${activePanel ? "max-w-5xl" : ""} ${
+          role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
+        }`}
       >
-        <aside
-          className={
-            !activePanel && view === "tables" && showAside
-              ? "space-y-4 xl:order-2"
-              : undefined
-          }
-        >
-          {role === "restaurant-owner" && (
-            <TableRequests
-              businessId={businessId}
-              active={!activePanel}
-              column={view === "tables"}
-              onState={setRequests}
-            />
-          )}
-        </aside>
+        {activePanel && !isStationRole(role) ? (
+          <AddOrderPanel
+            tableId={activePanel.tableId}
+            tableNumber={activePanel.tableNumber}
+            existingOrder={activePanel.existingOrder}
+            newBill={activePanel.newBill}
+            canEditMenu={role === "restaurant-owner"}
+            onBack={() => setActivePanel(null)}
+            onOrderPlaced={handleOrderPlaced}
+            onOrderSubmitting={handleOrderSubmitting}
+            onOrderFailed={handleOrderFailed}
+            onOrderUpdated={(tableId, orderId) =>
+              handleOrderEdited(tableId, orderId)
+            }
+          />
+        ) : (
+          <>
+            {/* Mobile: accordion list */}
+            <div className="md:hidden max-w-2xl">
+              <TableAccordionList
+                tables={tables}
+                role={role}
+                unreadCounts={unreadCounts}
+                tableNotifications={tableNotifications}
+                onTableOpen={handleTableOpen}
+                onDismissTableNotification={dismissTableNotification}
+                onClearTableNotifications={clearTableNotifications}
+                onAddOrder={(tableId, tableNumber, newBill) =>
+                  setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
+                }
+                onEditOrder={(tableId, tableNumber, order) =>
+                  setActivePanel({
+                    mode: "add",
+                    tableId,
+                    tableNumber,
+                    existingOrder: order,
+                  })
+                }
+                onTablePaid={handleTablePaid}
+                onTableSwitched={handleTableSwitched}
+              />
+            </div>
 
-        {/* Content */}
-        <div
-          className={`min-w-0 xl:order-1 ${
-            role === "restaurant-owner" && !activePanel && view !== "tables" ? "hidden" : ""
-          }`}
-        >
-          {activePanel?.mode === "takeaway" && canTakeaway ? (
-            <NewTakeawayPanel
-              key={activePanel.existing?.id ?? "new"}
-              existing={activePanel.existing}
-              canEditMenu={role === "restaurant-owner"}
-              onBack={() => setActivePanel(null)}
-              onPlaced={(t) => {
-                if (activePanel.existing) takeaways.replace(t);
-                else takeaways.add(t);
-                setFilter("takeaway");
-                setActivePanel(null);
-              }}
-            />
-          ) : activePanel?.mode === "add" && !isStationRole(role) ? (
-            <AddOrderPanel
-              tableId={activePanel.tableId}
-              tableNumber={activePanel.tableNumber}
-              existingOrder={activePanel.existingOrder}
-              newBill={activePanel.newBill}
-              canEditMenu={role === "restaurant-owner"}
-              onBack={() => setActivePanel(null)}
-              onOrderPlaced={handleOrderPlaced}
-              onOrderSubmitting={handleOrderSubmitting}
-              onOrderFailed={handleOrderFailed}
-              onOrderUpdated={(tableId, orderId) =>
-                handleOrderEdited(tableId, orderId)
-              }
-            />
-          ) : (
-            <>
-              {tables.length > 0 && (
-                <div className="mb-6">
-                  <TableFilters
-                    tables={tables}
-                    takeawayCount={canTakeaway ? takeaways.takeaways.length : undefined}
-                    unseen={unseenTabs}
-                    value={filter}
-                    onChange={setFilter}
-                  />
-                </div>
-              )}
-              {/* A tab's content slides in (keyed by the tab, so it plays on each change); a still screen for anyone who
-                  asks for less motion. */}
-              <div
-                key={filter}
-                className={cn(
-                  slideFrom && "duration-300 ease-out animate-in fade-in motion-reduce:animate-none",
-                  slideFrom === "right" && "slide-in-from-right-8",
-                  slideFrom === "left" && "slide-in-from-left-8",
-                )}
-              >
-              {/* The Takeaway tab: all of them. On the All tab they come after Ready to serve (see below). */}
-              {canTakeaway && filter === "takeaway" && (
-                <TakeawaySection actions={takeaways} canAdd onNew={() => setActivePanel({ mode: "takeaway" })}
-                      onChange={(t) => setActivePanel({ mode: "takeaway", existing: t })} />
-              )}
-              {tables.length > 0 && filter !== "takeaway" && shownTables.length === 0 && (
-                <p className="rounded-lg border border-dashed px-4 py-6 text-center text-sm text-muted-foreground">
-                  No tables match this filter.
-                </p>
-              )}
-              {(tables.length === 0 || shownTables.length > 0) && (
-              <>
-              {/* Mobile: accordion list */}
-              <div className="md:hidden max-w-2xl">
-                {/* The phone gets the same Ready to serve list as a wide screen: a waiter carries dishes with a phone in
-                    hand. A row opens its table in the list below. */}
-                {showServeList && (filter === "all" || filter === "serve") && (
-                  <div className="mb-6">
-                    <ReadyToServe
-                      tables={tables}
-                      onOpenTable={(id) => setPhoneReveal({ id, at: Date.now() })}
-                      showAll={filter === "serve"}
-                    />
-                  </div>
-                )}
-                <TableAccordionList
-                  tables={shownTables}
-                  allTables={tables}
-                  role={role}
-                  reveal={phoneReveal}
-                  onAddOrder={(tableId, tableNumber, newBill) =>
-                    setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
-                  }
-                  onEditOrder={(tableId, tableNumber, order) =>
-                    setActivePanel({
-                      mode: "add",
-                      tableId,
-                      tableNumber,
-                      existingOrder: order,
-                    })
-                  }
-                  onTablePaid={handleTablePaid}
-                  onTableSwitched={handleTableSwitched}
-                />
-                {/* On a phone the takeaways come after the tables, so the tables that need serving are on the first
-                    screen; a couple show, with a way to the rest (the Takeaway tab shows them all). */}
-                {canTakeaway && filter === "all" && takeaways.takeaways.length > 0 && (
-                  <div className="mt-8">
-                    <TakeawaySection
-                      actions={takeaways}
-                      canAdd
-                      onNew={() => setActivePanel({ mode: "takeaway" })}
-                      onChange={(t) => setActivePanel({ mode: "takeaway", existing: t })}
-                      limit={2}
-                      onSeeAll={() => setFilter("takeaway")}
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* Desktop: a grid of cards; a card opens its table in a panel */}
-              <div className="hidden md:block">
-                {showServeList && (filter === "all" || filter === "serve") && (
-                  <div className="mb-10">
-                    <ReadyToServe
-                      tables={tables}
-                      onOpenTable={setOpenTableId}
-                      showAll={filter === "serve"}
-                    />
-                  </div>
-                )}
-                {/* After Ready to serve, which is what needs doing first; the rest of the tables follow. */}
-                {canTakeaway && filter === "all" && (
-                  <TakeawaySection
-                    actions={takeaways}
-                    canAdd
-                    onNew={() => setActivePanel({ mode: "takeaway" })}
-                      onChange={(t) => setActivePanel({ mode: "takeaway", existing: t })}
-                    limit={4}
-                    onSeeAll={() => setFilter("takeaway")}
-                  />
-                )}
-                <TableGridView
-                  tables={shownTables}
-                  allTables={tables}
-                  role={role}
-                  openTableId={openTableId}
-                  openerRef={openerRef}
-                  // Every tab is laid out the same way, a heading and then its tables. A tab's filter is exactly one of
-                  // the groups (TableFilters), so on a single tab it is one heading whose count matches the tab's.
-                  grouped
-                  serveList={showServeList}
-                  hasAside={!activePanel && view === "tables" && showAside}
-                  onOpenTableChange={setOpenTableId}
-                  onAddOrder={(tableId, tableNumber, newBill) =>
-                    setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
-                  }
-                  onEditOrder={(tableId, tableNumber, order) =>
-                    setActivePanel({
-                      mode: "add",
-                      tableId,
-                      tableNumber,
-                      existingOrder: order,
-                    })
-                  }
-                  onTablePaid={handleTablePaid}
-                  onTableSwitched={handleTableSwitched}
-                />
-              </div>
-              </>
-              )}
-              </div>
-            </>
-          )}
-        </div>
-        {/* Inside the grid (it takes no cell: it is positioned out of the flow), not a page section of its own, so the
-            page's section spacing adds no empty band under the tables. */}
-        <p className="sr-only" aria-live="polite" aria-atomic="true">
-          {announcement}
-        </p>
+            {/* Desktop: kanban grid */}
+            <div className="hidden md:block">
+              <TableGridView
+                tables={tables}
+                role={role}
+                unreadCounts={unreadCounts}
+                tableNotifications={tableNotifications}
+                onTableOpen={handleTableOpen}
+                onDismissTableNotification={dismissTableNotification}
+                onClearTableNotifications={clearTableNotifications}
+                onAddOrder={(tableId, tableNumber, newBill) =>
+                  setActivePanel({ mode: "add", tableId, tableNumber, ...(newBill ? { newBill: true } : {}) })
+                }
+                onEditOrder={(tableId, tableNumber, order) =>
+                  setActivePanel({
+                    mode: "add",
+                    tableId,
+                    tableNumber,
+                    existingOrder: order,
+                  })
+                }
+                onTablePaid={handleTablePaid}
+                onTableSwitched={handleTableSwitched}
+              />
+            </div>
+          </>
+        )}
       </div>
     </PageShell>
   );

@@ -18,17 +18,6 @@ export const askedAgo = (askedAt: string, now: number): string => {
   return ago === "just now" ? "Asked just now" : `Asked ${ago} ago`;
 };
 
-// How long the guest has waited, as its colour: plain, then amber from 40% of the time a request is kept, then red from
-// 80%, when it is about to drop. Read from the request's own window, so it follows the restaurant's setting (5 minutes:
-// amber at 2, red at 4).
-export const waitTone = (askedAt: string, expiresAt: string, now: number): "fresh" | "warn" | "late" => {
-  const asked = new Date(askedAt).getTime();
-  const window = new Date(expiresAt).getTime() - asked;
-  if (!(window > 0)) return "fresh";
-  const share = (now - asked) / window;
-  return share >= 0.8 ? "late" : share >= 0.4 ? "warn" : "fresh";
-};
-
 // What the badge on the Requests tab counts: everything the owner is being asked, and nothing that is only a table.
 export const pendingCount = (board: SessionBoard | null): number =>
   board

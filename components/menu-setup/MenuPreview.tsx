@@ -323,9 +323,8 @@ export function MenuPreviewButton({ version }: { version: string }) {
       <Button
         ref={button}
         variant="outline"
-        size="header"
         // A fixed width, so the button does not change size when its words change.
-        className={`hidden w-36 justify-center md:inline-flex ${open ? "bg-muted" : ""}`}
+        className={`hidden w-36 justify-center md:inline-flex md:h-10 ${open ? "bg-muted" : ""}`}
         aria-expanded={open}
         aria-controls="menu-preview-panel"
         onClick={toggle}
@@ -334,7 +333,7 @@ export function MenuPreviewButton({ version }: { version: string }) {
           "Hide preview"
         ) : (
           <>
-            <PhonePlayIcon className="h-4 w-4" />
+            <PhonePlayIcon className="mr-2 h-4 w-4" />
             Preview
           </>
         )}
