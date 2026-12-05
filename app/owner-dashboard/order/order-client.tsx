@@ -8,7 +8,6 @@ import TableFilters, { billMatches, matchesFilter, type TableFilter } from "@/co
 import TableJump from "@/components/order/TableJump";
 import NewTakeawayPanel from "@/components/order/takeaway/NewTakeawayPanel";
 import TakeawaySection from "@/components/order/takeaway/TakeawaySection";
-import { TAKEAWAY_ENABLED } from "@/components/order/takeaway/flag";
 import { takeawayStage, useTakeaways, type Takeaway } from "@/components/order/takeaway/model";
 import { useUnseenTabs } from "@/components/order/useUnseenTabs";
 import TableRequests, { type RequestsState } from "@/components/requests/TableRequests";
@@ -61,7 +60,10 @@ export type OrderPageInitialData = {
 export default function OrderClient({
   initialData,
   initialRole,
+  takeawayEnabled,
 }: {
+  /** The server switch for takeaway orders (TAKEAWAY_ENABLED), read by the page: off hides every takeaway screen. */
+  takeawayEnabled: boolean;
   /** Loaded on the server; null makes the page fetch it itself. */
   initialData: OrderPageInitialData | null;
   /** The signed-in person's role as the server read it, so the first screen is already the right one. */
@@ -125,8 +127,30 @@ export default function OrderClient({
     },
     [filter],
   );
-  // PROTOTYPE: takeaway orders on fake data (components/order/takeaway/model.ts) until the backend has them.
-  const takeaways = useTakeaways(TAKEAWAY_ENABLED);
+  // Whoever may mark a table served (owner, restaurant admin, waiter) gets the Ready to serve list at the top of the
+  // tables. The column beside the tables is for what needs an answer from the owner.
+  const showServeList = useCan("order:serve");
+  // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them), and only while
+  // the server switch is on.
+  const canTakeaway = showServeList && takeawayEnabled;
+  const takeaways = useTakeaways(canTakeaway);
+  // A live event that a takeaway changed reads the list again (a moment later, so a burst of changes is one read).
+  const refreshTakeaways = takeaways.refresh;
+  const takeawayRefresh = useRef(refreshTakeaways);
+  useEffect(() => {
+    takeawayRefresh.current = refreshTakeaways;
+  }, [refreshTakeaways]);
+  const takeawayTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const takeawayChanged = useCallback(() => {
+    if (takeawayTimer.current) clearTimeout(takeawayTimer.current);
+    takeawayTimer.current = setTimeout(() => void takeawayRefresh.current(), 400);
+  }, []);
+  useEffect(
+    () => () => {
+      if (takeawayTimer.current) clearTimeout(takeawayTimer.current);
+    },
+    [],
+  );
   // What is worth a red dot on a tab: a dish that became ready, a takeaway (or one that became ready), a table that is
   // ready to pay. The dot shows until that tab is opened (components/order/useUnseenTabs.ts).
   const unseenItems = useMemo(
@@ -229,12 +253,6 @@ export default function OrderClient({
   const businessId = profileBusinessId ?? tablesBusinessId;
   // The side column exists for the people who answer requests and serve dishes; the kitchen and bar have no use for it.
   const shownTables = useMemo(() => tables.filter((t) => matchesFilter(t, filter)), [tables, filter]);
-  // Whoever may mark a table served (owner, restaurant admin, waiter) gets the Ready to serve list at the top of the
-  // tables. The column beside the tables is for what needs an answer from the owner.
-  const showServeList = useCan("order:serve");
-  // Takeaway orders are taken at the counter by the owner and waiters (the kitchen and bar only cook them). Hidden
-  // until the backend saves them (takeaway/flag.ts).
-  const canTakeaway = showServeList && TAKEAWAY_ENABLED;
   // The column stays while guest ordering is in use, empty or not, so the page does not shift when a request arrives.
   const showAside = canAnswerRequests && requests.visible;
   // With something waiting the requests take the full width above the tables; otherwise they are a slim column beside them.
@@ -315,7 +333,10 @@ export default function OrderClient({
   const handleOrderInsert = useCallback(
     (newOrder: Order) => {
       // A takeaway has no table: it is not a table's bill, so none of the table screens or alerts below apply to it.
-      if (newOrder.kind === "takeaway") return;
+      if (newOrder.kind === "takeaway") {
+        takeawayChanged();
+        return;
+      }
       const table = tablesRef.current.find((t) => t.id === newOrder.table_id);
       const tableNum = tableName(table, newOrder);
 
@@ -341,12 +362,15 @@ export default function OrderClient({
       heardAt.current.set(newOrder.id, Date.now());
       setTables((prev) => sortTables(applyOrderChange(prev, newOrder)));
     },
-    [pushNotification],
+    [pushNotification, takeawayChanged],
   );
 
   const handleOrderUpdate = useCallback(
     (updatedOrder: Order) => {
-      if (updatedOrder.kind === "takeaway") return;
+      if (updatedOrder.kind === "takeaway") {
+        takeawayChanged();
+        return;
+      }
       // Read current state from ref (pure — no side effects inside setter).
       // The bill is found by its id, wherever it is now, so a move to another table is not taken for a new order.
       const targetTable = tablesRef.current.find(
@@ -606,7 +630,7 @@ export default function OrderClient({
       heardAt.current.set(updatedOrder.id, Date.now());
       setTables((prev) => sortTables(applyOrderChange(prev, updatedOrder)));
     },
-    [role, pushNotification],
+    [role, pushNotification, takeawayChanged],
   );
 
   useOrderRealtime({
@@ -779,10 +803,11 @@ export default function OrderClient({
               key={activePanel.existing?.id ?? "new"}
               existing={activePanel.existing}
               canEditMenu={canEditMenu}
+              rates={takeaways.rates}
+              actions={takeaways}
               onBack={() => setActivePanel(null)}
-              onPlaced={(t) => {
-                if (activePanel.existing) takeaways.replace(t);
-                else takeaways.add(t);
+              onPlaced={() => {
+                void takeaways.refresh();
                 setFilter("takeaway");
                 setActivePanel(null);
               }}

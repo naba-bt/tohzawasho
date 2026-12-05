@@ -6,7 +6,7 @@ import PrintButton from "./print-button";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { cn } from "@/lib/utils";
-import { TAKEAWAY_ENABLED } from "@/components/order/takeaway/flag";
+import { takeawayEnabled } from "@/lib/billing/switches";
 
 export const metadata: Metadata = { title: "Quick guide" };
 
@@ -188,7 +188,7 @@ export default function GuidePage() {
               </p>
             </Section>
 
-            {TAKEAWAY_ENABLED && (
+            {takeawayEnabled() && (
               <Section title="Takeaway">
                 <p className="flex gap-2">
                   <ShoppingBag className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />

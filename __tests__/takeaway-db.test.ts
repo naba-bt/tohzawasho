@@ -457,11 +457,16 @@ suite("takeaway orders (real database)", () => {
       });
       const listed = await takeaways.readTakeaways(BIZ_A);
       expect(listed.map((t) => t.name)).toEqual(["First", "Second"]);
-      expect(listed[1]).toMatchObject({ id: second.id, handover: "delivery", location: "Motithang", paid: false, packagingWaived: false });
+      expect(listed[1]).toMatchObject({ id: second.id, handover: "delivery", location: "Motithang", paid: false, packagingWaived: false, gstRate: 5, serviceRate: 10 });
       expect(listed[0].items).toHaveLength(1);
       expect(listed[0].items[0]).toMatchObject({ item_name: "Pork Momo", quantity: 1, status: "pending" });
       expect(first.id).toBe(listed[0].id);
       expect(await takeaways.readTakeaways(BIZ_B)).toEqual([]);
+    });
+
+    it("gives the rates a new takeaway will be priced with, per restaurant", async () => {
+      expect(await takeaways.readTakeawayRates(BIZ_A)).toEqual({ gst: 5, service: 10 });
+      expect(await takeaways.readTakeawayRates(BIZ_B)).toEqual({ gst: 0, service: 0 });
     });
   });
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { ArrowLeft, Minus, Pencil, Plus, ShoppingBag } from "lucide-react";
 import toast from "react-hot-toast";
@@ -11,34 +11,48 @@ import { Input } from "@/components/ui/input";
 import MenuPicker from "@/components/order/MenuPicker";
 import OrderItemRow, { type CartItem } from "@/components/order/OrderItemRow";
 import SizePickerModal from "@/components/order/SizePickerModal";
-import { BANK_OPTIONS, type MenuSearchResult } from "@/lib/types/order";
+import { BANK_OPTIONS, type BankName, type MenuSearchResult } from "@/lib/types/order";
+import { createTakeaway, getOrder, updateOrder } from "@/lib/actions/order/actions";
+import { updateTakeaway } from "@/lib/actions/takeaway/actions";
+import { attempt } from "@/lib/client/stale-build";
+import { countByDish, mergeEdit } from "@/lib/utils/order-edit";
 import { cn } from "@/lib/utils";
 import { formatNu } from "@/lib/utils/menu-price";
 import PackagingListDialog from "./PackagingListDialog";
 import {
-  GST_RATE,
-  SERVICE_RATE,
   newId,
   takeawayBill,
   usePackagingList,
+  type ActionResult,
   type PackagingLine,
   type PackagingOption,
+  type Rates,
   type Takeaway,
+  type useTakeaways,
 } from "./model";
 
 // A new takeaway: who it is for and how to reach them, whether it is collected or delivered (and where to), the
-// dishes, any packaging from the owner's list, and whether it is paid now or later. PROTOTYPE: placing it only adds
-// it to the fake list.
+// dishes, any packaging from the owner's list, and whether it is paid now or later.
 //
 // Name, phone and (for a delivery) the place are required, but they can be filled in at any point: staff often get
 // the order first and the name last. Nothing complains until "Place", which then points at each one still missing.
 //
 // With `existing` the same page changes a takeaway already placed (the customer rang to add a drink): it opens filled
 // in, dishes the kitchen has not started can still change, started ones stay as they are (as at a table), and the
-// payment is left to the takeaway's own pop-up.
+// payment is left to the takeaway's own pop-up. A takeaway that is already paid cannot be changed (the server refuses),
+// so the pop-up does not offer this page for it.
 
 type Field = "name" | "phone" | "location";
 const FIELD_ID: Record<Field, string> = { name: "takeaway-name", phone: "takeaway-phone", location: "takeaway-location" };
+
+type Who = {
+  name: string;
+  phone: string;
+  handover: Takeaway["handover"];
+  location: string | null;
+  packaging_waived: boolean;
+  packaging: Array<{ optionId: string; quantity: number }>;
+};
 
 const digits = (s: string) => s.replace(/\D/g, "").length;
 
@@ -46,7 +60,7 @@ function problems(name: string, phone: string, handover: Takeaway["handover"], l
   const out: Partial<Record<Field, string>> = {};
   if (!name.trim()) out.name = "Add the customer's name.";
   if (!phone.trim()) out.phone = "Add a number to call.";
-  else if (digits(phone) < 8) out.phone = "That number looks too short.";
+  else if (digits(phone) < 5) out.phone = "That number looks too short.";
   if (handover === "delivery" && !location.trim()) out.location = "Add where it should go.";
   return out;
 }
@@ -97,15 +111,27 @@ function Block({ title, aside, children }: { title: string; aside?: React.ReactN
 export default function NewTakeawayPanel({
   existing,
   canEditMenu,
+  rates: newRates,
+  actions,
   onBack,
   onPlaced,
 }: {
   existing?: Takeaway;
   canEditMenu: boolean;
+  /** The restaurant's rates, for a takeaway placed now (one already placed keeps its own). */
+  rates: Rates;
+  actions: ReturnType<typeof useTakeaways>;
   onBack: () => void;
-  onPlaced: (t: Takeaway) => void;
+  /** It was saved: the page reads the list again and shows it. */
+  onPlaced: () => void;
 }) {
-  const packagingList = usePackagingList();
+  const packagingChoices = usePackagingList(true);
+  const packagingList = packagingChoices.list;
+  const rates: Rates = existing ? { gst: existing.gstRate, service: existing.serviceRate } : newRates;
+  const [saving, setSaving] = useState(false);
+  // One id for one attempt to place it: pressing the button again after a lost answer never places a second order.
+  const requestIdRef = useRef<string | null>(null);
+  const [journal, setJournal] = useState("");
   const [name, setName] = useState(existing?.name ?? "");
   const [phone, setPhone] = useState(existing?.phone ?? "");
   const [handover, setHandover] = useState<Takeaway["handover"]>(existing?.handover ?? "pickup");
@@ -116,7 +142,7 @@ export default function NewTakeawayPanel({
   const [packaging, setPackaging] = useState<PackagingLine[]>(existing?.packaging ?? []);
   const [waived, setWaived] = useState(existing?.packagingWaived ?? false);
   const [payNow, setPayNow] = useState(false);
-  const [method, setMethod] = useState("Cash");
+  const [method, setMethod] = useState<BankName>("Cash");
   const [sizeItem, setSizeItem] = useState<MenuSearchResult | null>(null);
   // Set by the first "Place": from then on each missing field says so, and stops saying so once it is filled.
   const [tried, setTried] = useState(false);
@@ -184,7 +210,7 @@ export default function NewTakeawayPanel({
   const hasPackaging = packaging.length > 0;
 
   const items = cart.map((c) => ({ ...c, subtotal: c.unit_price * c.quantity }));
-  const bill = takeawayBill({ items, packaging, packagingWaived: waived });
+  const bill = takeawayBill({ items, packaging, packagingWaived: waived && packaging.length > 0 }, rates);
   const dishCount = cart.reduce((n, c) => n + c.quantity, 0);
   const editable = cart.filter((c) => !existing || c.status === "pending");
   const locked = existing ? cart.filter((c) => c.status !== "pending") : [];
@@ -202,7 +228,7 @@ export default function NewTakeawayPanel({
     else onBack();
   };
 
-  const place = () => {
+  const place = async () => {
     const found = problems(name, phone, handover, location);
     const first = (["name", "phone", "location"] as Field[]).find((f) => found[f]);
     if (first) {
@@ -215,23 +241,95 @@ export default function NewTakeawayPanel({
       toast.error("Please add at least one dish", { position: "bottom-center" });
       return;
     }
-    const who = {
+    if (!existing && payNow && method !== "Cash" && !journal.trim()) {
+      toast.error("Add the journal number of the transfer", { position: "bottom-center" });
+      document.getElementById("takeaway-journal")?.focus();
+      return;
+    }
+    const who: Who = {
       name: name.trim(),
       phone: phone.trim(),
       handover,
-      location: handover === "delivery" ? location.trim() : undefined,
-      note: note.trim() || undefined,
-      items,
-      packaging,
-      packagingWaived: hasPackaging && waived,
+      location: handover === "delivery" ? location.trim() : null,
+      packaging_waived: hasPackaging && waived,
+      packaging: packaging.map((p) => ({ optionId: p.id, quantity: p.count })),
     };
-    if (existing) {
-      onPlaced({ ...existing, ...who });
-      toast.success(`Takeaway for ${who.name} updated`, { position: "bottom-center" });
+    setSaving(true);
+    try {
+      if (existing) await saveChanges(who);
+      else await placeNew(who);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const unreachable = (e: { stale: boolean }) => {
+    if (!e.stale) toast.error("We could not confirm that. Look at the takeaway before you try again.", { position: "bottom-center" });
+  };
+
+  const placeNew = async (who: Who) => {
+    requestIdRef.current ??= crypto.randomUUID();
+    const dishes = [...countByDish(cart)].map(([key, quantity]) => {
+      const [menu_item_id, size_id] = key.split("::");
+      return { menu_item_id, size_id, quantity };
+    });
+    const placed = await attempt(() => createTakeaway({ ...who, items: dishes, special_note: note.trim() || null, client_request_id: requestIdRef.current! }));
+    if (!placed.ok) return unreachable(placed);
+    if (!placed.value.success || !placed.value.order) {
+      toast.error(placed.value.error ?? "Failed to place the takeaway", { position: "bottom-center" });
       return;
     }
-    onPlaced({ id: newId("takeaway"), created_at: new Date().toISOString(), ...who, paid: payNow, payMethod: payNow ? method : undefined });
-    toast.success(`Takeaway for ${who.name} placed`, { position: "bottom-center" });
+    requestIdRef.current = null;
+    if (payNow) {
+      const paid: ActionResult = await actions.pay({ id: placed.value.order.id, phone: who.phone }, { method, journal, requestId: crypto.randomUUID() });
+      if (paid.ok) toast.success(`Takeaway for ${who.name} placed and paid`, { position: "bottom-center" });
+      else toast.error(`Placed for ${who.name}, but the payment was not taken: ${paid.error} Open it to try again.`, { position: "bottom-center", duration: 7000 });
+    } else {
+      toast.success(`Takeaway for ${who.name} placed`, { position: "bottom-center" });
+    }
+    onPlaced();
+  };
+
+  // The dishes first (on top of the order as it is now, so a dish someone else added meanwhile is kept), then who it is
+  // for and the packaging. If the second part is refused the dishes are already saved, and the message says so.
+  const saveChanges = async (who: Who) => {
+    if (!existing) return;
+    const mine = countByDish(cart);
+    const same = (a: unknown[], b: unknown[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+    const changedDishes = !same([...mine], [...countByDish(existing.items)]) || note.trim() !== (existing.note ?? "");
+    if (changedDishes) {
+      const read = await attempt(() => getOrder(existing.id));
+      if (!read.ok) return unreachable(read);
+      if (!read.value.success || !read.value.order) {
+        toast.error(read.value.error ?? "We could not read this order. Try again.", { position: "bottom-center" });
+        return;
+      }
+      const merged = mergeEdit(countByDish(existing.items), mine, countByDish(read.value.order.items));
+      const saved = await attempt(() => updateOrder(existing.id, { items: merged.items, special_note: note.trim() }));
+      if (!saved.ok) return unreachable(saved);
+      if (!saved.value.success) {
+        toast.error(saved.value.error ?? "Failed to update the takeaway", { position: "bottom-center" });
+        return;
+      }
+    }
+    const detailsChanged =
+      who.name !== existing.name ||
+      who.phone !== existing.phone ||
+      who.handover !== existing.handover ||
+      (who.location ?? "") !== (existing.location ?? "") ||
+      who.packaging_waived !== existing.packagingWaived ||
+      !same(who.packaging.map((p) => [p.optionId, p.quantity]), existing.packaging.map((p) => [p.id, p.count]));
+    if (detailsChanged) {
+      const saved = await attempt(() => updateTakeaway({ order_id: existing.id, ...who }));
+      if (!saved.ok) return unreachable(saved);
+      if (!saved.value.success) {
+        toast.error(`${changedDishes ? "The dishes are saved, but " : ""}${saved.value.error}`, { position: "bottom-center", duration: 7000 });
+        if (changedDishes) onPlaced();
+        return;
+      }
+    }
+    toast.success(`Takeaway for ${who.name} updated`, { position: "bottom-center" });
+    onPlaced();
   };
 
   const field = (f: Field) => ({
@@ -246,7 +344,6 @@ export default function NewTakeawayPanel({
       </p>
     );
 
-  const paidBefore = existing?.paid ? takeawayBill(existing).total : 0;
   const buttonLabel = existing
     ? hasEntries
       ? "Save changes"
@@ -402,7 +499,11 @@ export default function NewTakeawayPanel({
               }
             >
               <p className="-mt-2 mb-2 text-xs text-muted-foreground">Optional. Leave it at 0 if none is charged.</p>
-              {packChoices.length === 0 ? (
+              {packChoices.length === 0 && !packagingChoices.loaded ? (
+                <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
+                  {packagingChoices.failed ? "The packaging list could not be loaded." : "Loading…"}
+                </p>
+              ) : packChoices.length === 0 ? (
                 <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
                   {canEditMenu ? "No packaging set up. Add boxes and cups with Edit list." : "No packaging set up."}
                 </p>
@@ -439,16 +540,7 @@ export default function NewTakeawayPanel({
               )}
             </Block>
 
-            {existing ? (
-              existing.paid && (
-                <div className="py-4">
-                  <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-                    Already paid {formatNu(paidBefore)} by {existing.payMethod}.
-                    {bill.total > paidBefore && ` Take the extra ${formatNu(bill.total - paidBefore)} when it is collected.`}
-                  </p>
-                </div>
-              )
-            ) : (
+            {!existing && (
               <Block title="Payment">
                 <Segmented
                   label="When is it paid"
@@ -466,13 +558,24 @@ export default function NewTakeawayPanel({
                   <select
                     aria-label="Payment method"
                     value={method}
-                    onChange={(e) => setMethod(e.target.value)}
+                    onChange={(e) => setMethod(e.target.value as BankName)}
                     className="mt-2 h-11 w-full rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm coarse:h-11"
                   >
                     {BANK_OPTIONS.map((b) => (
                       <option key={b}>{b}</option>
                     ))}
                   </select>
+                )}
+                {payNow && method !== "Cash" && (
+                  <Input
+                    id="takeaway-journal"
+                    value={journal}
+                    onChange={(e) => setJournal(e.target.value)}
+                    placeholder="Transaction / journal number"
+                    aria-label="Transaction / journal number"
+                    autoComplete="off"
+                    className="mt-2 h-11 md:h-9 coarse:h-11"
+                  />
                 )}
               </Block>
             )}
@@ -484,11 +587,11 @@ export default function NewTakeawayPanel({
                 <span className="tabular-nums">{formatNu(bill.dishes)}</span>
               </div>
               <div className="flex justify-between">
-                <span>Service charge {SERVICE_RATE}%</span>
+                <span>Service charge {rates.service}%</span>
                 <span className="tabular-nums">{formatNu(bill.service)}</span>
               </div>
               <div className="flex justify-between">
-                <span>GST {GST_RATE}%</span>
+                <span>GST {rates.gst}%</span>
                 <span className="tabular-nums">{formatNu(bill.gst)}</span>
               </div>
               {hasPackaging && (
@@ -511,8 +614,8 @@ export default function NewTakeawayPanel({
               <span className="text-sm text-muted-foreground">Total</span>
               <span className="text-base font-semibold tabular-nums">{formatNu(bill.total)}</span>
             </div>
-            <Button className="h-11 w-full" onClick={place} disabled={cart.length === 0 || (!!existing && !hasEntries)}>
-              {buttonLabel}
+            <Button className="h-11 w-full" onClick={() => void place()} disabled={saving || cart.length === 0 || (!!existing && !hasEntries)}>
+              {saving ? "Saving…" : buttonLabel}
             </Button>
           </div>
         </section>
@@ -538,7 +641,7 @@ export default function NewTakeawayPanel({
         }}
       />
 
-      <PackagingListDialog open={editingList} list={packagingList} onClose={() => setEditingList(false)} />
+      <PackagingListDialog open={editingList} list={packagingList} onClose={() => setEditingList(false)} onSaved={() => void packagingChoices.reload()} />
 
       <SizePickerModal
         item={sizeItem}

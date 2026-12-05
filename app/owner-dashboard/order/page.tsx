@@ -2,6 +2,7 @@
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { getCurrentUserContext } from "@/lib/auth/business";
 import StationScreen from "@/components/station/StationScreen";
+import { takeawayEnabled } from "@/lib/billing/switches";
 import OrderClient from "./order-client";
 
 // Loads the tables and their open orders on the server so the page arrives filled in. If that
@@ -21,6 +22,7 @@ export default async function OrderPage() {
   return (
     <OrderClient
       initialRole={context?.role ?? null}
+      takeawayEnabled={takeawayEnabled()}
       initialData={
         result?.success
           ? { tables: result.tables ?? [] }

@@ -5,21 +5,15 @@ import { Bike, Check, CheckCheck, ChevronDown, Circle, Clock, MapPin, Phone, Plu
 import toast from "react-hot-toast";
 import { Button } from "@/components/ui/shadcn-button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Input } from "@/components/ui/input";
 import SectionHeading from "@/components/order/SectionHeading";
 import { useFillToBottom } from "@/components/order/useFillToBottom";
-import { BANK_OPTIONS, type ItemStatus } from "@/lib/types/order";
+import { BANK_OPTIONS, type BankName, type ItemStatus } from "@/lib/types/order";
+import { useCan } from "@/components/AuthProvider";
 import { cn } from "@/lib/utils";
 import { formatNu } from "@/lib/utils/menu-price";
-import { UNDO_MS } from "@/lib/utils/undo-window";
-import {
-  GST_RATE,
-  SERVICE_RATE,
-  minutesSince,
-  takeawayBill,
-  takeawayStage,
-  type Takeaway,
-  type useTakeaways,
-} from "./model";
+import { minutesSince, takeawayBill, takeawayStage, type ActionResult, type Rates, type Takeaway, type useTakeaways } from "./model";
 
 type Actions = ReturnType<typeof useTakeaways>;
 
@@ -87,8 +81,8 @@ function PaidChip({ t }: { t: Takeaway }) {
   return t.paid ? <Chip tone="ready">Paid</Chip> : <Chip tone="pay">Unpaid</Chip>;
 }
 
-function TakeawayCard({ t, onOpen }: { t: Takeaway; onOpen: () => void }) {
-  const bill = takeawayBill(t);
+function TakeawayCard({ t, rates, onOpen }: { t: Takeaway; rates: Rates; onOpen: () => void }) {
+  const bill = takeawayBill(t, rates);
   const dishes = t.items.reduce((n, i) => n + i.quantity, 0);
   return (
     <button
@@ -145,41 +139,42 @@ function TakeawayDialog({
   /** Change its dishes, packaging or name (dishes the kitchen has started stay as they are). */
   onChange?: () => void;
 }) {
-  const [method, setMethod] = useState("Cash");
-  const bill = takeawayBill(t);
+  const [method, setMethod] = useState<BankName>("Cash");
+  const [journal, setJournal] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  // One id for one payment attempt: pressing the button again after a lost answer never pays twice.
+  const requestId = useRef<string | null>(null);
+  const canCancel = useCan("session:write-off");
+  const rates = { gst: t.gstRate, service: t.serviceRate };
+  const bill = takeawayBill(t, rates);
   const stage = takeawayStage(t);
+  const cash = method === "Cash";
 
-  // Taking the payment is one tap, so for a few seconds it can be taken back, like the other one-tap actions here.
+  // Runs one action: the pop-up shows what is happening and says why when the server refuses.
+  const act = async (call: () => Promise<ActionResult>, done?: () => void) => {
+    setBusy(true);
+    setProblem(null);
+    const result = await call();
+    setBusy(false);
+    if (!result.ok) setProblem(result.error);
+    else done?.();
+  };
+
   const takePayment = () => {
-    const before = t;
-    const amount = formatNu(bill.total);
-    actions.pay(t.id, method);
-    toast.custom(
-      (shown) => (
-        <div
-          data-takeaway-undo
-          className={cn(
-            "flex items-center gap-3 rounded-full bg-gray-900 py-1.5 pl-4 pr-1.5 text-sm text-white shadow-lg",
-            shown.visible ? "animate-in fade-in" : "opacity-0",
-          )}
-        >
-          <span>
-            {before.name} paid {amount}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              toast.dismiss(shown.id);
-              actions.unpay(before);
-            }}
-            className="min-h-9 rounded-full bg-white px-4 font-semibold text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
-          >
-            Undo
-          </button>
-        </div>
-      ),
-      // At the bottom, as an undo bar: the top right holds the page's buttons and the alerts bell.
-      { duration: UNDO_MS, position: "bottom-center" },
+    if (!cash && !journal.trim()) {
+      setProblem("Add the journal number of the transfer.");
+      document.getElementById("takeaway-journal")?.focus();
+      return;
+    }
+    requestId.current ??= crypto.randomUUID();
+    void act(
+      () => actions.pay(t, { method, journal, requestId: requestId.current! }),
+      () => {
+        requestId.current = null;
+        toast.success(`${t.name} paid ${formatNu(bill.total)}`, { position: "bottom-center" });
+      },
     );
   };
 
@@ -188,10 +183,6 @@ function TakeawayDialog({
       <DialogContent
         className="max-h-[90dvh] max-w-md overflow-y-auto"
         hideClose
-        // The payment's Undo toast sits outside the pop-up; tapping it should not also close the pop-up.
-        onPointerDownOutside={(e) => {
-          if (e.target instanceof Element && e.target.closest("[data-takeaway-undo]")) e.preventDefault();
-        }}
       >
         <DialogHeader className="text-left">
           {/* The title, then Add dishes and the close button on one line, centred on each other. */}
@@ -204,7 +195,7 @@ function TakeawayDialog({
               )}
               Takeaway · {t.name}
             </DialogTitle>
-            {onChange && stage !== "handed" && (
+            {onChange && stage !== "handed" && !t.paid && (
               <Button type="button" variant="outline" size="sm" className="h-11 shrink-0 gap-1.5 md:h-8 coarse:h-11" onClick={onChange}>
                 <Plus className="size-3.5" aria-hidden="true" />
                 Add dishes
@@ -253,7 +244,8 @@ function TakeawayDialog({
                   <select
                     aria-label={`Status of ${i.item_name}`}
                     value={i.status}
-                    onChange={(e) => actions.setItemStatus(t.id, i.line_id!, e.target.value as ItemStatus)}
+                    disabled={busy}
+                    onChange={(e) => void act(() => actions.setItemStatus(t, i.line_id!, e.target.value as ItemStatus))}
                     className="h-8 cursor-pointer appearance-none rounded-full bg-transparent pl-6 pr-6 focus:outline-none coarse:h-11"
                   >
                     {STATUSES.map((s) => (
@@ -271,10 +263,10 @@ function TakeawayDialog({
 
         <div className="space-y-1.5 rounded-lg bg-muted/40 px-3 py-3">
           <Row label="Dishes" value={formatNu(bill.dishes)} />
-          <Row label={`Service charge ${SERVICE_RATE}%`} value={formatNu(bill.service)} muted />
-          <Row label={`GST ${GST_RATE}%`} value={formatNu(bill.gst)} muted />
+          <Row label={`Service charge ${t.serviceRate}%`} value={formatNu(bill.service)} muted />
+          <Row label={`GST ${t.gstRate}%`} value={formatNu(bill.gst)} muted />
           {t.packaging.map((p) => (
-            <Row key={p.id} label={`${p.name} × ${p.count}`} value={formatNu(p.price * p.count)} muted strike={t.packagingWaived} />
+            <Row key={`${p.id}`} label={`${p.name} × ${p.count}`} value={formatNu(p.price * p.count)} muted strike={t.packagingWaived} />
           ))}
           {t.packagingWaived && <Row label="Packaging given free" value={`− ${formatNu(bill.packagingFull)}`} muted />}
           <div className="my-1 border-t" />
@@ -292,34 +284,83 @@ function TakeawayDialog({
             Paid by {t.payMethod}
           </p>
         ) : (
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="sr-only" htmlFor="takeaway-method">
-              Payment method
-            </label>
-            <select
-              id="takeaway-method"
-              value={method}
-              onChange={(e) => setMethod(e.target.value)}
-              className="h-11 rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm coarse:h-11"
-            >
-              {BANK_OPTIONS.map((b) => (
-                <option key={b}>{b}</option>
-              ))}
-            </select>
-            <Button className="flex-1" onClick={takePayment}>
-              Take payment {formatNu(bill.total)}
-            </Button>
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="sr-only" htmlFor="takeaway-method">
+                Payment method
+              </label>
+              <select
+                id="takeaway-method"
+                value={method}
+                disabled={busy}
+                onChange={(e) => {
+                  setMethod(e.target.value as BankName);
+                  setProblem(null);
+                }}
+                className="h-11 rounded-lg border bg-background px-3 text-base md:h-9 md:text-sm coarse:h-11"
+              >
+                {BANK_OPTIONS.map((b) => (
+                  <option key={b}>{b}</option>
+                ))}
+              </select>
+              <Button className="flex-1" disabled={busy || bill.total <= 0} onClick={takePayment}>
+                {busy ? "Working…" : `Take payment ${formatNu(bill.total)}`}
+              </Button>
+            </div>
+            {!cash && (
+              <div>
+                <label htmlFor="takeaway-journal" className="mb-1 block text-xs font-medium text-muted-foreground">
+                  Transaction / journal number
+                </label>
+                <Input
+                  id="takeaway-journal"
+                  value={journal}
+                  onChange={(e) => setJournal(e.target.value)}
+                  autoComplete="off"
+                  className="h-11 md:h-9 coarse:h-11"
+                />
+              </div>
+            )}
           </div>
         )}
 
         {stage === "ready" && (
-          <Button variant={t.paid ? "default" : "outline"} onClick={() => actions.handOver(t.id)}>
+          <Button variant={t.paid ? "default" : "outline"} disabled={busy} onClick={() => void act(() => actions.handOver(t.id), onClose)}>
             {t.paid ? "Hand over order" : "Hand over, pay later"}
           </Button>
         )}
         {stage === "handed" && !t.paid && (
           <p className="text-sm text-muted-foreground">Handed over. It stays here until the payment is taken.</p>
         )}
+        {t.paid && stage !== "handed" && (
+          <p className="text-sm text-muted-foreground">Paid. It leaves this list once it is handed over.</p>
+        )}
+
+        {problem && (
+          <p role="alert" className="text-sm text-destructive">
+            {problem}
+          </p>
+        )}
+
+        {/* Cancelling is for the owner and admins, and only before anything is paid. */}
+        {canCancel && !t.paid && stage !== "handed" && (
+          <Button type="button" variant="ghost" className="h-11 text-destructive hover:text-destructive md:h-9 coarse:h-11" disabled={busy} onClick={() => setConfirmCancel(true)}>
+            Cancel this takeaway
+          </Button>
+        )}
+        <ConfirmDialog
+          open={confirmCancel}
+          title={`Cancel ${t.name}'s takeaway?`}
+          description="Its dishes are cancelled and the kitchen is told. This cannot be undone."
+          confirmLabel="Cancel takeaway"
+          cancelLabel="Keep it"
+          destructive
+          onCancel={() => setConfirmCancel(false)}
+          onConfirm={() => {
+            setConfirmCancel(false);
+            void act(() => actions.cancel(t.id), onClose);
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -388,16 +429,21 @@ export default function TakeawaySection({
     // The space under it is for the tables that follow on the All tab; on the Takeaway tab nothing follows.
     <section aria-label="Takeaway" className={limit !== undefined ? "mb-6 md:mb-10" : undefined}>
       <SectionHeading title="Takeaway" count={list.length} />
+      {actions.error && (
+        <p role="status" className="mb-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          {actions.error}
+        </p>
+      )}
       {list.length === 0 ? (
         // Nothing to collect: a small drawing of a paper bag, what this place is for, and the one thing to do next.
         // The same type sizes as the empty Requests column beside it, so the two read as one set.
         <div ref={emptyRef} className="flex flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border bg-background px-6 py-8 text-center">
           <EmptyBag />
-          <p className="text-sm font-medium text-foreground">No takeaway orders yet</p>
+          <p className="text-sm font-medium text-foreground">{actions.loaded ? "No takeaway orders yet" : "Loading takeaways…"}</p>
           <p className="max-w-[16rem] text-sm text-muted-foreground">
-            Orders for collection or delivery will show up here.
+            {actions.loaded ? "Orders for collection or delivery will show up here." : "One moment."}
           </p>
-          {canAdd && (
+          {canAdd && actions.loaded && (
             <Button type="button" onClick={onNew} className="mt-3 h-11 md:h-9 coarse:h-11">
               <Plus className="mr-1.5 size-4" aria-hidden="true" />
               New takeaway
@@ -417,7 +463,7 @@ export default function TakeawaySection({
           {/* As many cards per row as the width allows, each at least 14rem: the requests column can take a third of the
               page, and a fixed number of columns would squeeze the names. */}
           {shown.map((t) => (
-            <TakeawayCard key={t.id} t={t} onOpen={() => setOpenId(t.id)} />
+            <TakeawayCard key={t.id} t={t} rates={{ gst: t.gstRate, service: t.serviceRate }} onOpen={() => setOpenId(t.id)} />
           ))}
         </div>
       )}
