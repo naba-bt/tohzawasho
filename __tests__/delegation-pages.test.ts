@@ -110,6 +110,6 @@ describe("requirePagePermission", () => {
     await expect(requirePagePermission("table:manage")).rejects.toThrow("NEXT_REDIRECT");
     state.access = { ok: false, error: "User not authenticated" };
     await expect(requirePagePermission("table:manage")).rejects.toThrow("NEXT_REDIRECT");
-    expect(state.redirected).toEqual(["/owner-dashboard/order", "/login"]);
+    expect(state.redirected).toEqual(["/owner-dashboard/order?notice=no_access", "/login"]);
   });
 });

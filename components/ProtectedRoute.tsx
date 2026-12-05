@@ -4,7 +4,7 @@ import { Loader2 } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { useAuthProfile } from "./AuthProvider";
-import { homeFor } from "@/lib/auth/routing";
+import { homeFor, withNoAccessNotice } from "@/lib/auth/routing";
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -49,7 +49,8 @@ export default function ProtectedRoute({
       // Check role requirements
       if (allowedRoles && !allowedRoles.includes(profile.role)) {
         // Staff go to the order page, as the server does.
-        router.push(homeFor(profile.role) ?? "/login");
+        const home = homeFor(profile.role);
+        router.push(home ? withNoAccessNotice(home) : "/login");
         return;
       }
     }

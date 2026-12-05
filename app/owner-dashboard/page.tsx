@@ -2,6 +2,7 @@
 // /owner-dashboard has no page of its own; it sends the owner where they most likely need to be:
 // Orders while the restaurant is open, the Dashboard when it is closed.
 import { redirect } from "next/navigation";
+import { NO_ACCESS_NOTICE, withNoAccessNotice } from "@/lib/auth/routing";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +60,9 @@ async function isOpenNow(): Promise<boolean> {
   }
 }
 
-export default async function OwnerHome() {
-  redirect((await isOpenNow()) ? "/owner-dashboard/order" : "/owner-dashboard/dashboard");
+export default async function OwnerHome({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const target = (await isOpenNow()) ? "/owner-dashboard/order" : "/owner-dashboard/dashboard";
+  // A person the proxy sent here from a page they may not use keeps the notice on the way to the page that opens.
+  const { notice } = await searchParams;
+  redirect(notice === NO_ACCESS_NOTICE ? withNoAccessNotice(target) : target);
 }

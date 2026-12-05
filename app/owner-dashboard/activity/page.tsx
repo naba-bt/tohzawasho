@@ -7,6 +7,7 @@ import { ActivityView } from "@/components/audit/ActivityView";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
+import { homeAfterRefusal } from "@/lib/auth/refusal";
 import { requirePagePermission } from "@/lib/auth/page-guard";
 
 export default async function ActivityPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -27,7 +28,7 @@ export default async function ActivityPage({ searchParams }: { searchParams: Pro
           Could not load activity
         </div>
       ) : (
-        redirect("/owner-dashboard/order")
+        redirect(homeAfterRefusal("/owner-dashboard/order", result.error))
       )}
     </PageShell>
   );

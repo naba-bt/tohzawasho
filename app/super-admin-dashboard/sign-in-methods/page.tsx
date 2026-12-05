@@ -1,6 +1,7 @@
 // app/super-admin-dashboard/sign-in-methods/page.tsx
 import { redirect } from "next/navigation";
 import { getSignInRollout } from "@/lib/actions/rollout/actions";
+import { homeAfterRefusal } from "@/lib/auth/refusal";
 import { PLATFORM_HOME } from "@/lib/auth/routing";
 
 const ROLE_NAMES = {
@@ -14,7 +15,7 @@ const ROLE_NAMES = {
 // setting (PASSWORD_LOGIN_ROLES), changed by whoever runs the server once every account in a role has linked.
 export default async function SignInMethodsPage() {
   const result = await getSignInRollout().catch(() => null);
-  if (!result?.success) redirect(PLATFORM_HOME);
+  if (!result?.success) redirect(homeAfterRefusal(PLATFORM_HOME, result?.error));
   const { rollout } = result;
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6 px-4 pb-10 sm:px-6">
