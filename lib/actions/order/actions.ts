@@ -21,6 +21,7 @@ import {
   lineKey,
   lookupStaffReplay,
   placeStaffOrder,
+  marksNewToGo,
   readOrderLines,
   setLineStatus,
   type LineSnapshot,
@@ -613,10 +614,9 @@ export async function updateOrder(
     const startedItems = data.started_items ?? [];
     const startError = await checkStartStatuses(startedItems.map((item) => item.status));
     if (startError) return { success: false, error: startError };
-    // Lines already marked to go may stay (and be changed) while the switch is off; a new one may not be marked.
+    // Lines already marked to go may stay (and be changed) while the switch is off; a dish not yet to go on this order may not be marked.
     if (data.items?.some((item) => item.to_go) && !takeawayEnabled()) {
-      const held = (await readOrderLines(businessId, orderId)).filter((l) => l.to_go).length;
-      if (held === 0) return { success: false, error: TAKEAWAY_OFF };
+      if (marksNewToGo(data.items, await readOrderLines(businessId, orderId))) return { success: false, error: TAKEAWAY_OFF };
     }
     if (startedItems.some((item) => (item.status as string) === "pending" || !(item.quantity > 0))) {
       return { success: false, error: "Each dish added with a status needs a quantity and a status other than not started" };

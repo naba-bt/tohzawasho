@@ -94,7 +94,19 @@ export function parseLineKey(key: string): { menu_item_id: string; size_id: stri
   return { menu_item_id, size_id, to_go: mark === "go" };
 }
 
-const STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
+/**
+ * True when an edit marks a dish to go that the order does not already hold to go (same dish and size). A line already to go
+ * may stay and be changed; a new dish to go is a new mark. Pure.
+ */
+export function marksNewToGo(
+  requested: Array<{ menu_item_id: string; size_id: string; quantity: number; to_go?: boolean }>,
+  held: Array<{ menu_item_id: string; size_id: string; to_go?: boolean }>,
+): boolean {
+  const have = new Set(held.filter((l) => l.to_go).map((l) => lineKey(l.menu_item_id, l.size_id)));
+  return requested.some((r) => r.to_go === true && r.quantity > 0 && !have.has(lineKey(r.menu_item_id, r.size_id)));
+}
+
+const STATUSES: ItemStatus[] =["pending", "preparing", "ready", "served"];
 const MAX_NOTE_LENGTH = 200;
 
 // ---------------------------------------------------------------------------

@@ -82,6 +82,16 @@ export function cleanPackagingChoices(raw: unknown): { ok: true; value: Takeaway
   return { ok: true, value: packaging };
 }
 
+/**
+ * True when the chosen packaging cannot add a charge to the bill: every choice is a line that is already on it, in a
+ * quantity no larger than it has. An empty choice (taking all packaging off) qualifies. Pure; this is what stays allowed
+ * while takeaway is switched off, so a mistaken charge can still be taken off or reduced.
+ */
+export function packagingOnlyShrinks(current: Array<{ id: string; count: number }>, choices: TakeawayInput["packaging"]): boolean {
+  const have = new Map(current.map((l) => [l.id, l.count]));
+  return choices.every((c) => c.quantity <= (have.get(c.optionId) ?? 0));
+}
+
 // ---------------------------------------------------------------------------
 // Reading the open takeaways
 // ---------------------------------------------------------------------------
