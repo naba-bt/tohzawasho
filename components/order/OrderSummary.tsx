@@ -342,6 +342,17 @@ export default function OrderSummary({
       {headerOwnsStep && (isOwner || role === "waiter") && (
         <>
           {canTakePayment && showTotals && <div className="mb-3">{breakdown}</div>}
+          {/* Food to take away is packed from here (it used to be only in the pop-up's ⋯ menu, where it was easy to miss). */}
+          {canPack && (
+            <button
+              type="button"
+              onClick={() => setPacking(true)}
+              className="mb-2 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-md border border-dashed text-sm font-medium text-primary-ink transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-9 coarse:min-h-11"
+            >
+              <PackageOpen className="size-4 shrink-0" aria-hidden="true" />
+              Pack for takeaway
+            </button>
+          )}
           <div className="flex items-center gap-2">
             {canTakePayment ? (
               <button
