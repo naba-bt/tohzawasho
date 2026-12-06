@@ -131,7 +131,8 @@ function rowsOf(lines: QueueLine[]): DishRow[] {
   return rows;
 }
 
-const dishKey = (l: QueueLine) => [l.menu_item_id, l.size_id, l.note ?? ""].join("|");
+// A dish to go is never made in one batch with the same dish eaten here: the pack-up is the difference.
+const dishKey = (l: QueueLine) => [l.menu_item_id, l.size_id, l.note ?? "", l.to_go ? "go" : ""].join("|");
 
 // Only for lines started before preparation-group ids existed (migration 032): dishes started within this long of
 // each other are taken to be one press. Lines with an id never use this.

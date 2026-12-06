@@ -511,6 +511,156 @@ suite("takeaway orders (real database)", () => {
     });
   });
 
+  describe("food to take away from a table (migration 061)", () => {
+    async function seat(lines: import("@/lib/orders/service").NewLine[] = [momo(1)]) {
+      const placed = await service.placeStaffOrder({
+        businessId: BIZ_A, userId: USER_A, tableId: T1, lines, specialNote: null, gstRate: 5, serviceChargeRate: 10, clientRequestId: `req-${randomUUID()}`,
+      });
+      if (!placed.ok) throw new Error(`place failed: ${placed.error}`);
+      return placed.order;
+    }
+    const packTable = (orderId: string, packaging: Array<{ optionId: string; quantity: number }>, waived = false) =>
+      takeaways.setTablePackaging({ businessId: BIZ_A, userId: USER_A, orderId, packaging, waived, audit: ownerAudit() });
+    const figures = async (id: string) => {
+      const r = await row(id);
+      return { packaging: Number(r.packaging_amount), total: Number(r.total), waived: r.packaging_waived as boolean };
+    };
+
+    it("keeps a dish to go as a line of its own beside the same dish eaten here, and shows it in the order's copy", async () => {
+      const order = await seat([momo(1), { ...momo(1), to_go: true }]);
+      const lines = (await db.query(`SELECT to_go, quantity FROM public.order_items WHERE order_id = $1 ORDER BY seq`, [order.id])).rows;
+      expect(lines).toEqual([{ to_go: false, quantity: 1 }, { to_go: true, quantity: 1 }]);
+      const copy = (await row(order.id)).items as Array<{ to_go?: boolean }>;
+      expect(copy.filter((i) => i.to_go === true)).toHaveLength(1);
+    });
+
+    it("lists a dish to go on the station's queue with its mark", async () => {
+      await seat([{ ...momo(1), to_go: true }]);
+      const queue = await service.readStationQueue(BIZ_A, "kitchen");
+      expect(queue.flatMap((t) => t.lines).map((l) => l.to_go)).toEqual([true]);
+    });
+
+    it("adds packaging to the table's bill, outside GST and the service charge", async () => {
+      const m = await box("Medium box", 15);
+      const order = await seat([momo(1)]);
+      expect(await packTable(order.id, [{ optionId: m.id, quantity: 2 }])).toEqual({ ok: true });
+      // 100 + 5 GST + 10 service charge + 2 x 15 packaging
+      expect(await figures(order.id)).toEqual({ packaging: 30, total: 145, waived: false });
+      expect((await checkout.buildQuote(db, BIZ_A, order.id))?.total).toBe(145);
+      expect(await takeaways.readTablePackaging(BIZ_A, order.id)).toEqual({ lines: [{ id: m.id, name: "Medium box", price: 15, count: 2 }], waived: false });
+    });
+
+    it("gives the packaging free, keeps what was chosen, and puts it back", async () => {
+      const m = await box("Cup", 5);
+      const order = await seat([momo(1)]);
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }]);
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }], true);
+      expect(await figures(order.id)).toEqual({ packaging: 0, total: 115, waived: true });
+      expect((await takeaways.readTablePackaging(BIZ_A, order.id))?.lines).toHaveLength(1);
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }], false);
+      expect(await figures(order.id)).toEqual({ packaging: 5, total: 120, waived: false });
+    });
+
+    it("replaces the whole choice, and an empty choice takes the packaging off", async () => {
+      const a = await box("Box", 10);
+      const b = await box("Bag", 2);
+      const order = await seat([momo(1)]);
+      await packTable(order.id, [{ optionId: a.id, quantity: 1 }, { optionId: b.id, quantity: 3 }]);
+      expect((await figures(order.id)).packaging).toBe(16);
+      await packTable(order.id, [{ optionId: b.id, quantity: 1 }]);
+      expect((await figures(order.id)).packaging).toBe(2);
+      await packTable(order.id, []);
+      expect(await figures(order.id)).toEqual({ packaging: 0, total: 115, waived: false });
+      expect((await takeaways.readTablePackaging(BIZ_A, order.id))?.lines).toEqual([]);
+    });
+
+    it("keeps the packaging when a dish is added to the order afterwards", async () => {
+      const m = await box("Box", 10);
+      const order = await seat([momo(1)]);
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }]);
+      const edited = await service.editStaffOrder({
+        businessId: BIZ_A,
+        userId: USER_A,
+        orderId: order.id,
+        requested: [{ menu_item_id: MOMO, size_id: MOMO_R, quantity: 2 }],
+        snapshots: new Map([[service.lineKey(MOMO, MOMO_R), snap(MOMO, MOMO_R, "Pork Momo")]]),
+        verifiedDemandKeys: new Set([service.lineKey(MOMO, MOMO_R)]),
+        rates: { gstRate: 5, serviceChargeRate: 10 },
+        audit: ownerAudit(),
+      });
+      expect(edited).toMatchObject({ ok: true });
+      // 200 + 10 + 20 + 10 packaging
+      expect(await figures(order.id)).toEqual({ packaging: 10, total: 240, waived: false });
+    });
+
+    it("is refused for a takeaway, for another restaurant's order and once the bill is paid", async () => {
+      const m = await box("Box", 10);
+      const takeawayOrder = await place([momo(1)]);
+      expect(await packTable(takeawayOrder.id, [{ optionId: m.id, quantity: 1 }])).toMatchObject({ ok: false, code: "not_found" });
+      const order = await seat([momo(1)]);
+      expect(await takeaways.setTablePackaging({ businessId: BIZ_B, userId: USER_B, orderId: order.id, packaging: [], waived: false, audit: { ...ownerAudit(), businessId: BIZ_B } }))
+        .toMatchObject({ ok: false, code: "not_found" });
+      await setAll(order.id, "preparing");
+      await setAll(order.id, "ready");
+      await setAll(order.id, "served");
+      expect(await pay(order.id)).toMatchObject({ ok: true });
+      expect(await packTable(order.id, [{ optionId: m.id, quantity: 1 }])).toMatchObject({ ok: false, code: "not_pending" });
+    });
+
+    it("refuses another restaurant's packaging and changes nothing", async () => {
+      const theirs = await box("Theirs", 10, BIZ_B);
+      const order = await seat([momo(1)]);
+      expect(await packTable(order.id, [{ optionId: theirs.id, quantity: 1 }])).toMatchObject({ ok: false });
+      expect(await figures(order.id)).toEqual({ packaging: 0, total: 115, waived: false });
+    });
+
+    it("is paid with the packaging on the payment, and the receipt figures add up", async () => {
+      const m = await box("Box", 10);
+      const order = await seat([momo(1)]);
+      await packTable(order.id, [{ optionId: m.id, quantity: 2 }]);
+      await setAll(order.id, "preparing");
+      await setAll(order.id, "ready");
+      await setAll(order.id, "served");
+      expect(await pay(order.id)).toMatchObject({ ok: true });
+      const payment = (await db.query(`SELECT total_amount::float8 AS total, packaging_amount::float8 AS packaging, net_due::float8 AS net FROM public.payments WHERE order_id = $1`, [order.id])).rows[0];
+      expect(payment).toEqual({ total: 135, packaging: 20, net: 135 });
+    });
+
+    it("records who changed the packaging, with the amounts", async () => {
+      const m = await box("Box", 10);
+      const order = await seat([momo(1)]);
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }]);
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }]); // the same choice again records nothing
+      await packTable(order.id, [{ optionId: m.id, quantity: 1 }], true);
+      const log = (await db.query(`SELECT actor_id, changes FROM public.audit_log WHERE action = 'order.update' AND target_id = $1 ORDER BY id`, [order.id])).rows;
+      expect(log).toHaveLength(2);
+      expect(log[0].actor_id).toBe(USER_A);
+      expect(log[0].changes.packaging_amount).toEqual({ from: 0, to: 10 });
+      expect(log[1].changes.packaging_waived).toEqual({ from: false, to: true });
+      expect(log[1].changes.packaging_amount).toEqual({ from: 10, to: 0 });
+    });
+
+    it("keeps a table with packaging out of a combined payment: it is paid on its own", async () => {
+      const combined = await import("@/lib/orders/combined-payment");
+      const T2 = "33333333-1111-0000-0000-000000000002";
+      await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'T2')`, [T2, BIZ_A]);
+      const m = await box("Box", 10);
+      const first = await seat([momo(1)]);
+      const secondPlaced = await service.placeStaffOrder({
+        businessId: BIZ_A, userId: USER_A, tableId: T2, lines: [momo(1)], specialNote: null, gstRate: 5, serviceChargeRate: 10, clientRequestId: `req-${randomUUID()}`,
+      });
+      if (!secondPlaced.ok) throw new Error(secondPlaced.error);
+      for (const id of [first.id, secondPlaced.order.id]) {
+        await setAll(id, "preparing");
+        await setAll(id, "ready");
+        await setAll(id, "served");
+      }
+      expect((await combined.listCombineOptions(BIZ_A, first.id))[0]).toMatchObject({ order_id: secondPlaced.order.id, ready: true });
+      await packTable(secondPlaced.order.id, [{ optionId: m.id, quantity: 1 }]);
+      expect((await combined.listCombineOptions(BIZ_A, first.id))[0]).toMatchObject({ order_id: secondPlaced.order.id, ready: false, reason: expect.stringMatching(/packaging/) });
+    });
+  });
+
   describe("cleaning what staff typed", () => {
     const raw = (over: Record<string, unknown> = {}) => ({ name: "  Karma  Dorji ", phone: "17 12 34 56", handover: "pickup", location: "ignored", waived: false, packaging: [], ...over });
     it("tidies a good entry and drops the place of a pickup", () => {

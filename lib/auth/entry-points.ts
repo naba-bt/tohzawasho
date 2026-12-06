@@ -131,6 +131,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   // --- takeaway (orders with no table) and the owner's packaging list ---
   [`${A}/takeaway/actions.ts#getTakeaways`]: P("order:view"),
   [`${A}/takeaway/actions.ts#updateTakeaway`]: P("order:edit"),
+  [`${A}/takeaway/actions.ts#getTablePackaging`]: P("order:view"),
+  [`${A}/takeaway/actions.ts#updateTablePackaging`]: P("order:edit"),
   [`${A}/takeaway/actions.ts#handOverTakeaway`]: P("order:serve"),
   [`${A}/takeaway/actions.ts#cancelTakeaway`]: P("session:write-off"),
   [`${A}/takeaway/actions.ts#getPackagingOptions`]: P("order:view"),

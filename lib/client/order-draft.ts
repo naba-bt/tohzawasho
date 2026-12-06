@@ -16,6 +16,8 @@ export type DraftItem = {
   unit_price: number;
   quantity: number;
   status: "pending";
+  /** Marked to go (kept if present; a draft from before the mark existed has none). */
+  to_go?: true;
 };
 
 export type OrderDraft = { items: DraftItem[]; note: string };

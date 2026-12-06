@@ -5,6 +5,8 @@ export interface DeltaLine {
   item_name: string;
   size_name: string | null;
   quantity: number;
+  /** Packed to take away: the same dish to go is told apart in the record. */
+  to_go?: boolean;
 }
 
 export interface LineDelta {
@@ -12,7 +14,8 @@ export interface LineDelta {
   removed: string[];
 }
 
-const nameOf = (line: DeltaLine) => (line.size_name && line.size_name.trim() !== "" ? `${line.item_name} (${line.size_name})` : line.item_name);
+const nameOf = (line: DeltaLine) =>
+  `${line.size_name && line.size_name.trim() !== "" ? `${line.item_name} (${line.size_name})` : line.item_name}${line.to_go ? " (to go)" : ""}`;
 
 function totals(lines: readonly DeltaLine[]): Map<string, number> {
   const out = new Map<string, number>();

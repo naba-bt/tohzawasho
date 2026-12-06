@@ -10,6 +10,7 @@ import { serveReadyDishes, type ShownLine } from "./serveReady";
 import { waited } from "@/lib/utils/waited";
 import { Elapsed } from "@/components/ui/elapsed";
 import { dishName } from "@/lib/utils/station-queue";
+import ToGoBadge from "./ToGoBadge";
 import { billTitle, billsOf } from "@/lib/utils/table-bills";
 
 // On the All tab only this many show, so the kitchen and payment sections below stay on the screen. The To serve tab
@@ -78,7 +79,7 @@ export default function ReadyToServe({
       /** The bill these dishes are on: a table with several groups has one row per bill that has something ready. */
       orderId: string;
       name: string;
-      lines: Array<{ key: string; qty: number; name: string }>;
+      lines: Array<{ key: string; qty: number; name: string; toGo: boolean }>;
       // The lines as shown, for the served message; left out if a line has no id to match it by.
       shownLines?: ShownLine[];
       count: number;
@@ -107,11 +108,14 @@ export default function ReadyToServe({
         count: ready.reduce((n, i) => n + i.quantity, 0),
         // A Small and a Large Momo are different dishes to carry out, so the size is shown unless it is "Regular".
         // The same dish ordered in several rounds is one entry ("5× Ema Datshi"), so the row reads as what to carry.
+        // A dish to go is its own entry, with its mark: it goes out in a bag, not to the table.
         lines: [...ready.reduce((byName, i) => {
           const name = dishName(i);
-          byName.set(name, { key: name, qty: (byName.get(name)?.qty ?? 0) + i.quantity, name });
+          const toGo = i.to_go === true;
+          const key = toGo ? `${name}::go` : name;
+          byName.set(key, { key, qty: (byName.get(key)?.qty ?? 0) + i.quantity, name, toGo });
           return byName;
-        }, new Map<string, { key: string; qty: number; name: string }>()).values()],
+        }, new Map<string, { key: string; qty: number; name: string; toGo: boolean }>()).values()],
         shownLines: shownLines.length === ready.length ? shownLines : undefined,
         notStarted: order.items.filter((i) => i.status === "pending").reduce((n, i) => n + i.quantity, 0),
         preparing: order.items.filter((i) => i.status === "preparing").reduce((n, i) => n + i.quantity, 0),
@@ -169,7 +173,7 @@ export default function ReadyToServe({
           // The open button's name carries what the row shows, so a screen reader hears the dishes and the wait too.
           const openLabel =
             `${name}, ${minutes < 1 ? "ready just now" : `waited ${waited(since, now)}`}: ` +
-            lines.map((line) => `${line.qty} × ${line.name}`).join(", ") +
+            lines.map((line) => `${line.qty} × ${line.name}${line.toGo ? " (to go)" : ""}`).join(", ") +
             (progress ? `; ${progress}` : "") +
             ". Open table";
           return (
@@ -213,6 +217,7 @@ export default function ReadyToServe({
                       <span key={line.key} className="mr-3 inline-block max-w-full align-top">
                         <span className="mr-1 font-semibold tabular-nums text-primary-ink">{line.qty}×</span>
                         {line.name}
+                        {line.toGo && <ToGoBadge className="ml-1.5 align-middle" />}
                       </span>
                     ))}
                     {lines.length > ALL_UP_TO && (

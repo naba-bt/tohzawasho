@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Banknote, ChevronDown, Plus, Receipt, UserPlus } from "lucide-react";
+import { AlertCircle, Banknote, ChevronDown, PackageOpen, Plus, Receipt, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { useCan } from "@/components/AuthProvider";
 import { Order, OrderRole, ItemStatus, isManagerRole, isStationRole } from "@/lib/types/order";
 import ItemStatusDropdown from "./ItemStatusDropdown";
+import ToGoBadge from "./ToGoBadge";
+import PackLeftoversDialog from "./PackLeftoversDialog";
 import PaymentDialog from "./PaymentDialog";
 import { serveReadyDishes } from "./serveReady";
 import toast from "react-hot-toast";
@@ -16,7 +18,7 @@ import { useRouter } from "next/navigation";
 import { attempt } from "@/lib/client/stale-build";
 import { UNDO_MS } from "@/lib/utils/undo-window";
 import WriteOffStep from "@/components/requests/WriteOffDialog";
-import { chargesFor } from "@/lib/billing/money";
+import { chargesFor, fromCents, toCents } from "@/lib/billing/money";
 import { writeOffUnpaidTab } from "@/lib/actions/session/actions";
 
 interface OrderSummaryProps {
@@ -33,6 +35,11 @@ interface OrderSummaryProps {
    *  title and its Back button (top left), so the step does not repeat them. Left out, the summary keeps it itself. */
   writingOff?: boolean;
   onWritingOffChange?: (writingOff: boolean) => void;
+  /** Takeaway is switched on: food can be packed to take away, with packaging added to this bill. */
+  takeawayEnabled?: boolean;
+  /** The "Pack for takeaway" dialog, when the pop-up's own ⋯ menu opens it; left out, the summary has its own button. */
+  packing?: boolean;
+  onPackingChange?: (packing: boolean) => void;
 }
 
 export default function OrderSummary({
@@ -44,12 +51,18 @@ export default function OrderSummary({
   onPaid,
   writingOff: writingOffProp,
   onWritingOffChange,
+  takeawayEnabled = false,
+  packing: packingProp,
+  onPackingChange,
 }: OrderSummaryProps) {
   const router = useRouter();
   const [showPayConfirm, setShowPayConfirm] = useState(false);
   const [showTotals, setShowTotals] = useState(false);
   const [serving, setServing] = useState(false);
   const [writingOffOwn, setWritingOffOwn] = useState(false);
+  const [packingOwn, setPackingOwn] = useState(false);
+  const packing = packingProp ?? packingOwn;
+  const setPacking = (next: boolean) => (onPackingChange ? onPackingChange(next) : setPackingOwn(next));
   const headerOwnsStep = writingOffProp !== undefined;
   const writingOff = headerOwnsStep ? writingOffProp : writingOffOwn;
   // Into the step the content slides in from the right, back to the bill from the left (none on the first paint).
@@ -99,13 +112,18 @@ export default function OrderSummary({
   const serviceChargeRate = order.service_charge_rate ?? 0;
   const subtotal = order.subtotal;
   // Each charge rounded half-up to 2 decimals, then added: the same figure as the stored total and the receipt.
-  const { gst: gstAmount, service_charge: serviceChargeAmount, total } = chargesFor(subtotal, gstRate, serviceChargeRate);
+  const { gst: gstAmount, service_charge: serviceChargeAmount, total: dishesTotal } = chargesFor(subtotal, gstRate, serviceChargeRate);
+  // Packaging for food packed to take away: on top of the dishes, outside GST and the service charge.
+  const packagingAmount = Number(order.packaging_amount ?? 0);
+  const total = fromCents(toCents(dishesTotal) + toCents(packagingAmount));
 
   const isOwner = isManagerRole(role); // the owner or a restaurant admin
   // Money and closing a bill are separate permissions: the owner and a restaurant admin hold both, a waiter only what the
   // owner has granted (the server checks each action again).
   const canTakePayment = useCan("payment:record");
   const canWriteOff = useCan("session:write-off");
+  const canEditOrder = useCan("order:edit");
+  const canPack = takeawayEnabled && canEditOrder && order.payment_status === "pending" && order.kind !== "takeaway";
   const allServed = order.items.every((i) => i.status === "served");
   // portions, like the pills in the card header
   const unservedCount = order.items.filter((i) => i.status !== "served").reduce((n, i) => n + i.quantity, 0);
@@ -202,6 +220,12 @@ export default function OrderSummary({
           {serviceChargeRate > 0 ? `Nu. ${serviceChargeAmount.toFixed(2)}` : "\u2014"}
         </span>
       </div>
+      {packagingAmount > 0 && (
+        <div className="flex justify-between">
+          <span>Packaging</span>
+          <span className="tabular-nums">Nu. {packagingAmount.toFixed(2)}</span>
+        </div>
+      )}
     </div>
   );
   const notServed = `${unservedCount} item${unservedCount !== 1 ? "s" : ""} not served yet`;
@@ -244,6 +268,7 @@ export default function OrderSummary({
                     ({item.size_name})
                   </span>
                 )}
+                {item.to_go && <ToGoBadge className="ml-2 align-middle" />}
             </span>
 
             {/* Status: last on the line from 640px, under the name on a phone */}
@@ -418,8 +443,14 @@ export default function OrderSummary({
           {/* The less common actions, as real buttons in one row under Edit and Paid: smaller and quieter than those
               two, so the eye goes to Paid first, but plainly things to tap. Write off is the one in red. */}
           {/* In the pop-up these live in its header's ⋯ menu instead (TableGridView), so only Edit and Paid are here. */}
-          {!headerOwnsStep && (onNewGroup || canWriteOff) && (
+          {!headerOwnsStep && (onNewGroup || canWriteOff || canPack) && (
             <div className="mt-4 flex gap-2.5 border-t border-dashed pt-4 [&>*]:flex-1">
+              {canPack && (
+                <Button type="button" variant="outline" className="h-11 gap-1.5 px-3 text-sm md:h-10 coarse:h-11" onClick={() => setPacking(true)}>
+                  <PackageOpen className="size-3.5 shrink-0" aria-hidden="true" />
+                  Pack for takeaway
+                </Button>
+              )}
               {onNewGroup && (
                 <Button type="button" variant="outline" className="h-11 gap-1.5 px-3 text-sm md:h-10 coarse:h-11" onClick={onNewGroup}>
                   <UserPlus className="size-3.5 shrink-0" aria-hidden="true" />
@@ -445,6 +476,10 @@ export default function OrderSummary({
         </>
       )}
       </div>
+
+      {canPack && (
+        <PackLeftoversDialog open={packing} onOpenChange={setPacking} orderId={order.id} tableNumber={tableNumber} onSaved={onPaid} />
+      )}
 
       {/* Payment dialog — owner only */}
       {showPayConfirm && (

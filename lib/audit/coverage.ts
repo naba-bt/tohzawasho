@@ -99,6 +99,8 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/order/actions.ts#createTakeaway`]: audited("direct", "lib/actions/order/actions.ts#createTakeaway", "order.packaging.waive"),
   [`${A}/takeaway/actions.ts#getTakeaways`]: readOnly(),
   [`${A}/takeaway/actions.ts#updateTakeaway`]: audited("service", "lib/orders/takeaway.ts#updateTakeawayDetails", "order.update"),
+  [`${A}/takeaway/actions.ts#getTablePackaging`]: readOnly(),
+  [`${A}/takeaway/actions.ts#updateTablePackaging`]: audited("service", "lib/orders/takeaway.ts#setTablePackaging", "order.update"),
   [`${A}/takeaway/actions.ts#handOverTakeaway`]: exempt(ROUTINE),
   [`${A}/takeaway/actions.ts#cancelTakeaway`]: audited("service", "lib/orders/takeaway.ts#cancelTakeaway", "order.cancel"),
   [`${A}/takeaway/actions.ts#getPackagingOptions`]: readOnly(),

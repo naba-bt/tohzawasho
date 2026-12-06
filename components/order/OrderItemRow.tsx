@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Minus, Plus, Trash2, Check, CheckCheck, ChevronDown, Circle, Clock } from "lucide-react";
+import { Minus, Plus, Trash2, Check, CheckCheck, ChevronDown, Circle, Clock, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { ItemStatus } from "@/lib/types/order";
 import {
@@ -23,6 +23,8 @@ export interface CartItem {
   unit_price: number;
   quantity: number;
   status: ItemStatus;
+  /** Packed for the guest to take away. A dish to go and the same dish eaten here are two lines. */
+  to_go?: true;
   /** Owner only: a new dish saved already preparing, ready or served (a wrong plate eaten at another table). */
   startAs?: "preparing" | "ready" | "served";
 }
@@ -33,6 +35,8 @@ interface OrderItemRowProps {
   item: CartItem;
   onQuantityChange: (lineId: string, delta: number) => void;
   onDelete: (lineId: string) => void;
+  /** Given when takeaway is switched on: lets a dish that has not started be marked to go (or not). */
+  onToGo?: (lineId: string, on: boolean) => void;
   /** Given only to the owner: lets a new dish be saved with a status other than not started. */
   onStartAs?: (lineId: string, status: CartItem["startAs"]) => void;
 }
@@ -63,7 +67,7 @@ function getStatusClasses(status: ItemStatus): string {
 
 // One dish in the order: its name and size, the line's price, and either the − and + buttons (not started yet, so it can
 // still change) or where the kitchen is with it (it can no longer change, so there is nothing to press).
-export default function OrderItemRow({ item, onQuantityChange, onDelete, onStartAs }: OrderItemRowProps) {
+export default function OrderItemRow({ item, onQuantityChange, onDelete, onToGo, onStartAs }: OrderItemRowProps) {
   const [showConfirm, setShowConfirm] = useState(false);
   const isPendingItem = item.status === "pending";
   const size = item.size_name !== "Regular" ? item.size_name : null;
@@ -113,6 +117,26 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete, onStart
             {size && <>{size} · </>}
             <span className="tabular-nums">{formatNu(item.unit_price * item.quantity)}</span>
           </p>
+          {onToGo && isPendingItem && !item.startAs ? (
+            // A switch on the row, so the dish can be packed for the guest to take away. It is a button that stays pressed.
+            <button
+              type="button"
+              aria-pressed={item.to_go === true}
+              onClick={() => onToGo(item.line_id, item.to_go !== true)}
+              className={cn(
+                "mr-2 mt-1.5 inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring coarse:h-9",
+                item.to_go ? "border-copper-300 bg-copper-100 text-copper-900" : "border-border bg-transparent text-muted-foreground hover:bg-muted",
+              )}
+            >
+              <ShoppingBag className="size-3" aria-hidden />
+              To go
+            </button>
+          ) : item.to_go ? (
+            <span className="mr-2 mt-1.5 inline-flex items-center gap-1 rounded-full bg-copper-100 px-2 py-0.5 text-xs font-semibold text-copper-900">
+              <ShoppingBag className="size-3" aria-hidden />
+              To go
+            </span>
+          ) : null}
           {onStartAs && isPendingItem && item.line_id.startsWith("new-") && (
             // The status the dish is added with, as a pill like the ones on dishes already sent; tap it to change.
             <span

@@ -61,10 +61,17 @@ export function cleanTakeawayInput(raw: RawTakeawayInput): { ok: true; value: Ta
     if (location.length < 1) return { ok: false, error: "Enter where it is going" };
     if (location.length > 300) return { ok: false, error: "The delivery place is too long (300 characters at most)" };
   }
+  const packaging = cleanPackagingChoices(raw.packaging);
+  if (!packaging.ok) return packaging;
+  return { ok: true, value: { name, phone, handover: raw.handover, location, waived: raw.waived === true, packaging: packaging.value } };
+}
+
+/** The packaging chosen from the owner's list (an option and a quantity each, 30 entries at most). Pure; the quantity range is checked with the list. */
+export function cleanPackagingChoices(raw: unknown): { ok: true; value: TakeawayInput["packaging"] } | { ok: false; error: string } {
   const packaging: TakeawayInput["packaging"] = [];
-  if (raw.packaging !== undefined && raw.packaging !== null) {
-    if (!Array.isArray(raw.packaging) || raw.packaging.length > 30) return { ok: false, error: "Packaging could not be read" };
-    for (const p of raw.packaging as unknown[]) {
+  if (raw !== undefined && raw !== null) {
+    if (!Array.isArray(raw) || raw.length > 30) return { ok: false, error: "Packaging could not be read" };
+    for (const p of raw as unknown[]) {
       const entry = p as { optionId?: unknown; quantity?: unknown } | null;
       if (!entry || typeof entry.optionId !== "string" || !/^[0-9a-f-]{36}$/i.test(entry.optionId) || typeof entry.quantity !== "number") {
         return { ok: false, error: "Packaging could not be read" };
@@ -72,7 +79,7 @@ export function cleanTakeawayInput(raw: RawTakeawayInput): { ok: true; value: Ta
       packaging.push({ optionId: entry.optionId, quantity: entry.quantity });
     }
   }
-  return { ok: true, value: { name, phone, handover: raw.handover, location, waived: raw.waived === true, packaging } };
+  return { ok: true, value: packaging };
 }
 
 // ---------------------------------------------------------------------------
@@ -237,6 +244,87 @@ export async function updateTakeawayDetails(input: {
         },
         detail: { table: "Takeaway" },
       });
+      return { ok: true as const };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Packaging on a table's bill (food packed to take away from a dine-in order)
+// ---------------------------------------------------------------------------
+
+export type TablePackaging = { lines: TakeawayPackagingLine[]; waived: boolean };
+
+/** The packaging on a table's open bill: what was chosen (with its name and price at that moment) and whether it is waived. */
+export async function readTablePackaging(businessId: string, orderId: string): Promise<TablePackaging | null> {
+  const { rows: order } = await pool.query<{ waived: boolean }>(
+    `SELECT packaging_waived AS waived FROM public.orders WHERE id = $1 AND business_id = $2 AND kind = 'table'`,
+    [orderId, businessId],
+  );
+  if (order.length === 0) return null;
+  const { rows } = await pool.query<{ id: string | null; name: string; price: number; count: number }>(
+    `SELECT packaging_option_id::text AS id, name, unit_price::float8 AS price, quantity AS count
+       FROM public.order_packaging_lines WHERE order_id = $1 AND business_id = $2 ORDER BY name`,
+    [orderId, businessId],
+  );
+  return { lines: rows.map((r) => ({ id: r.id ?? "", name: r.name, price: r.price, count: r.count })), waived: order[0].waived };
+}
+
+/**
+ * Pack leftovers, or food to take away, on a table's open bill: the packaging chosen from the owner's list is added to that
+ * bill (the table keeps ONE bill), untaxed, and the staff may waive it. The whole choice is replaced, like a takeaway's.
+ */
+export async function setTablePackaging(input: {
+  businessId: string;
+  userId: string;
+  orderId: string;
+  packaging: TakeawayInput["packaging"];
+  waived: boolean;
+  audit: AuditContext;
+}): Promise<{ ok: true } | ServiceError> {
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return { ok: false as const, code: "not_pending" as const, error: "This bill is already settled." };
+      }
+      const info = await client.query<{ kind: string; table_number: string | null }>(
+        `SELECT o.kind, t.table_number FROM public.orders o LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
+          WHERE o.id = $1 AND o.business_id = $2`,
+        [input.orderId, input.businessId],
+      );
+      if (info.rows[0]?.kind !== "table") return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      const refused = await reconcileOrderForChange(client, input.businessId, input.orderId);
+      if (refused) return refused;
+      const resolved = await resolvePackaging(client, input.businessId, input.orderId, input.packaging);
+      if (!resolved.ok) return { ok: false as const, code: "conflict" as const, error: resolved.error };
+      const before = await client.query<{ total: number; waived: boolean; packaging: number }>(
+        `SELECT total::float8 AS total, packaging_waived AS waived, packaging_amount::float8 AS packaging FROM public.orders WHERE id = $1`,
+        [input.orderId],
+      );
+      await writePackaging(client, input.businessId, input.orderId, resolved.lines, input.waived);
+      const refreshed = await refreshOrder(client, input.businessId, input.orderId);
+      const after = await client.query<{ packaging: number }>(`SELECT packaging_amount::float8 AS packaging FROM public.orders WHERE id = $1`, [input.orderId]);
+      const packagingNow = after.rows[0]?.packaging ?? 0;
+      const table = info.rows[0].table_number;
+      const was = before.rows[0];
+      if (!was || was.total !== Number(refreshed.total) || was.waived !== input.waived || was.packaging !== packagingNow) {
+        await recordAudit(client, input.audit, {
+          action: "order.update",
+          target: { type: "order", id: input.orderId, label: table ? `Table ${table}` : "an order" },
+          changes: {
+            total: { from: was?.total ?? null, to: refreshed.total },
+            packaging_amount: { from: was?.packaging ?? 0, to: packagingNow },
+            ...(was && was.waived !== input.waived ? { packaging_waived: { from: was.waived, to: input.waived } } : {}),
+          },
+          detail: { table },
+        });
+      }
       return { ok: true as const };
     });
   } catch (error) {

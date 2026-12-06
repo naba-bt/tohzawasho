@@ -837,7 +837,7 @@ export async function getReceiptData(paymentId: string): Promise<{
       },
       items,
       ...totals,
-      ...(isTakeaway && hasSnapshot(payment) && Number(payment.packaging_amount ?? 0) > 0
+      ...(hasSnapshot(payment) && Number(payment.packaging_amount ?? 0) > 0
         ? { packaging_amount: Number(payment.packaging_amount) }
         : {}),
       discount_reason: totals.discount_amount > 0 ? (payment.discount_reason ?? null) : null,
