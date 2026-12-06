@@ -33,6 +33,12 @@ async function handleNotification(payload: string) {
 
   const order = await queryOne<Order>("SELECT * FROM orders WHERE id = $1", [msg.id]);
   if (!order) return;
+  // A takeaway's customer phone and delivery place are not broadcast: every staff screen on the stream (the kitchen's and
+  // the bar's too) receives this row, and the takeaway screen reads them with its own permission check.
+  if (order.kind === "takeaway") {
+    delete (order as unknown as Record<string, unknown>).customer_phone;
+    delete (order as unknown as Record<string, unknown>).delivery_location;
+  }
   // the bill's "since" time rides with it, so the screen can label two groups' bills at one table (plan next-party 3.1)
   order.since = (await readBillSince(msg.business_id, [order.id])).get(order.id) ?? null;
   order.host_name = (await readBillHosts(msg.business_id, [order.id])).get(order.id) ?? null;

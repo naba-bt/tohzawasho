@@ -63,7 +63,7 @@ export function mergeRefresh(
   const placed = new Map<string, Order[]>();
   // `listedAt`: the table the bill came under, used only when its own table is not in the refresh.
   const place = (listedAt: string, b: Order) => {
-    const at = tableIds.has(b.table_id) ? b.table_id : listedAt;
+    const at = b.table_id !== null && tableIds.has(b.table_id) ? b.table_id : listedAt;
     placed.set(at, [...(placed.get(at) ?? []), b]);
   };
   for (const t of fetched) {

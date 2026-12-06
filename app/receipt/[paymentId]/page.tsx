@@ -147,9 +147,9 @@ export default async function ReceiptPage({
           <span className={styles.metaLabel}>Date & Time</span>
           <span className={styles.metaValue}>{formatDateTime(receipt.paid_at)}</span>
 
-          <span className={styles.metaLabel}>{receipt.group ? "Tables" : "Table"}</span>
+          <span className={styles.metaLabel}>{receipt.group ? "Tables" : receipt.kind === "takeaway" ? "Order" : "Table"}</span>
           <span className={styles.metaValue}>
-            {receipt.group ? receipt.table_number : `#${receipt.table_number}`}
+            {receipt.group || receipt.kind === "takeaway" ? receipt.table_number : `#${receipt.table_number}`}
           </span>
 
           <span className={styles.metaLabel}>Receipt No.</span>
@@ -234,6 +234,12 @@ export default async function ReceiptPage({
                 : "—"}
             </span>
           </div>
+          {(receipt.packaging_amount ?? 0) > 0 && (
+            <div className={styles.totalRow}>
+              <span>Packaging</span>
+              <span>{formatCurrency(receipt.packaging_amount ?? 0)}</span>
+            </div>
+          )}
           {receipt.adjustment !== 0 && (
             <div className={styles.totalRow}>
               <span>Adjustment</span>

@@ -41,7 +41,7 @@ export async function writeOffTab(input: {
     // Lock the order first (the session comes after it, like payment), and bring it up to date with
     // anything the previous app version wrote before deciding what is on it.
     const found = await db.query<{ table_id: string; payment_status: string }>(
-      `SELECT table_id, payment_status FROM public.orders WHERE id = $1 AND business_id = $2 FOR UPDATE`,
+      `SELECT table_id, payment_status FROM public.orders WHERE id = $1 AND business_id = $2 AND kind = 'table' FOR UPDATE`,
       [input.orderId, input.businessId],
     );
     if (!found.rows[0]) return { ok: false, reason: "not_found" };

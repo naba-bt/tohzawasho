@@ -30,11 +30,13 @@ import { randomUUID } from "node:crypto";
 import { readBillSince } from "@/lib/orders/bill-since";
 import { withTransaction } from "@/lib/db";
 import { auditContextFrom } from "@/lib/audit/context";
-import { recordAudit } from "@/lib/audit/record";
+import { recordAudit, recordAuditAfter } from "@/lib/audit/record";
+import { takeawayEnabled } from "@/lib/billing/switches";
 import { readBillHosts } from "@/lib/orders/bill-host";
 import { billMoveBlocked } from "@/lib/sessions/next-group";
 import { byBillAge } from "@/lib/utils/table-bills";
 import { userError } from "@/lib/audit/user-error";
+import { cleanTakeawayInput } from "@/lib/orders/takeaway";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -346,7 +348,14 @@ export async function getOrder(orderId: string): Promise<{
       .single();
 
     if (error) throw error;
-    return { success: true, order: order as Order };
+    const found = { ...(order as Order) };
+    // The customer's phone and the delivery place are for the people who hand a takeaway over, not the kitchen or the bar
+    // (the same rule as getTakeaways and the live stream); both see an order's id on their screens.
+    if (access.role === "kitchen" || access.role === "bar") {
+      delete (found as unknown as Record<string, unknown>).customer_phone;
+      delete (found as unknown as Record<string, unknown>).delivery_location;
+    }
+    return { success: true, order: found };
   } catch (error) {
     console.error("Error fetching order:", error);
     return {
@@ -481,6 +490,107 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
       success: false,
       error: await userError(error, "Failed to create order"),
     };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Create a takeaway (pickup or delivery): an order with no table
+// ---------------------------------------------------------------------------
+
+export async function createTakeaway(data: {
+  items: Array<{ menu_item_id: string; size_id: string; quantity: number; note?: string | null }>;
+  special_note?: string | null;
+  client_request_id?: string;
+  name: string;
+  phone: string;
+  handover: "pickup" | "delivery";
+  location?: string | null;
+  packaging_waived?: boolean;
+  packaging?: Array<{ optionId: string; quantity: number }>;
+}): Promise<{ success: boolean; order?: Order; error?: string }> {
+  try {
+    const access = await requirePermission("order:create");
+    if (!access.ok) return { success: false, error: access.error };
+    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
+    const businessId = access.businessId;
+
+    const details = cleanTakeawayInput({
+      name: data.name,
+      phone: data.phone,
+      handover: data.handover,
+      location: data.location,
+      waived: data.packaging_waived,
+      packaging: data.packaging,
+    });
+    if (!details.ok) return { success: false, error: details.error };
+    if (!Array.isArray(data.items) || data.items.length === 0) return { success: false, error: "Add at least one dish" };
+
+    const clientRequestId = usableRequestId(data.client_request_id);
+    const noteChecks = data.items.map((item) => cleanNote(item.note));
+    if (!noteChecks.every((n) => n.ok)) return { success: false, error: "A dish note is too long" };
+    const notes = noteChecks.map((n) => (n as { ok: true; note: string | null }).note);
+
+    // A retry of a request that already succeeded gets the first order back (before any other check).
+    if (data.client_request_id) {
+      const replay = await lookupStaffReplay({
+        businessId,
+        userId: access.userId,
+        tableId: null,
+        lines: data.items.map((item, i) => ({
+          menu_item_id: item.menu_item_id,
+          size_id: item.size_id,
+          quantity: item.quantity,
+          note: notes[i],
+          item_name: "",
+          size_name: "",
+          unit_price: 0,
+        })),
+        specialNote: data.special_note || null,
+        clientRequestId,
+        takeaway: details.value,
+      });
+      if (replay.state === "same") return { success: true, order: replay.order };
+      if (replay.state === "different") {
+        return { success: false, error: "That request was already used for a different order. Please try again." };
+      }
+    }
+
+    const supabase = await createSupabaseServerClient();
+    const built = await buildOrderItems(supabase, businessId, data.items);
+    if (!built.success || !built.lines) return { success: false, error: built.error };
+    const lines = built.lines.map((line) => ({ ...line, status: "pending" as const }));
+
+    const rates = await getBusinessTaxRates(supabase, businessId);
+    if (!rates.success) return { success: false, error: rates.error };
+
+    const placed = await placeStaffOrder({
+      businessId,
+      userId: access.userId,
+      tableId: null,
+      lines,
+      specialNote: data.special_note || null,
+      gstRate: rates.gstRate,
+      serviceChargeRate: rates.serviceChargeRate,
+      clientRequestId,
+      takeaway: details.value,
+    });
+    if (!placed.ok) return { success: false, error: placed.error };
+    // Waiving the packaging is a discount: record who did it. (Placing a takeaway is otherwise routine and not an event.)
+    if (details.value.waived) {
+      recordAuditAfter(await auditContextFrom(access), {
+        action: "order.packaging.waive",
+        target: { type: "order", id: placed.order.id, label: details.value.name },
+      });
+    }
+
+    revalidatePath("/owner-dashboard/order");
+    invalidateOrderTablesCache(businessId);
+    invalidateAnalyticsCache(businessId);
+    notifyAnalyticsUpdate(businessId);
+    return { success: true, order: placed.order as Order };
+  } catch (error) {
+    console.error("Error creating takeaway:", error);
+    return { success: false, error: await userError(error, "Failed to create takeaway") };
   }
 }
 
@@ -658,6 +768,8 @@ export async function switchOrderTable(
         const existingOrder = found[0];
         if (!existingOrder) return { ok: false, error: "Order not found" };
         if (existingOrder.payment_status !== "pending") return { ok: false, error: "Only active orders can be moved" };
+        // A takeaway has no table to move from, and moving it to one would make it a table's bill.
+        if ((existingOrder as { kind?: string }).kind === "takeaway") return { ok: false, error: "A takeaway cannot be moved to a table" };
         if (existingOrder.table_id === targetTableId) return { ok: false, error: "Order is already on that table" };
 
         const { rows: targets } = await client.query<{ is_active: boolean; table_number: string }>(

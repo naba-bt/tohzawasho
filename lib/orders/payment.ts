@@ -168,13 +168,17 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       const quote = applied.quotes[0];
       const orderTotal = quote.total;
       // The table's name, for the record of the payment.
-      const { rows: tableRows } = await client.query<{ table_number: string | null }>(
-        `SELECT t.table_number
+      const { rows: tableRows } = await client.query<{ table_number: string | null; kind: string }>(
+        `SELECT t.table_number, o.kind
            FROM public.orders o LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
           WHERE o.id = $1 AND o.business_id = $2`,
         [input.orderId, input.businessId],
       );
       const tableNumber = tableRows[0]?.table_number ?? null;
+      // A takeaway may be paid before it is made: it stays open (in the kitchen's and the bar's queues) until the last dish is
+      // served, and is finished then (migration 059 does it when the last dish is served after the payment).
+      const isTakeaway = tableRows[0]?.kind === "takeaway";
+      const recordLabel = isTakeaway ? "a takeaway" : tableNumber ? `Table ${tableNumber}` : "a bill";
       const { rows: existing } = await client.query<Payment>(
         `SELECT * FROM public.payments WHERE order_id = $1 AND business_id = $2`,
         [input.orderId, input.businessId],
@@ -194,6 +198,12 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
           code: "not_pending",
           error: already ? "A different payment is already recorded for this order" : "Payment already completed",
         };
+      }
+      // A takeaway paid up front is still open (pending) while its dishes are made, but it is paid: a second attempt is
+      // answered like one for a finished order, never a second payment.
+      if (already && isTakeaway && quote.payment_status === "pending") {
+        if (samePayment(already, input, orderTotal)) return { ok: true, payment: already, alreadyRecorded: true };
+        return { ok: false, code: "not_pending", error: "A different payment is already recorded for this order" };
       }
       // Only an open (pending) order can be paid. Any other state, such as a written-off tab, is refused rather
       // than quietly turned into "completed".
@@ -220,7 +230,7 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
         [input.orderId, input.businessId],
       );
       const unserved = waiting[0]?.portions ?? 0;
-      if (unserved > 0) {
+      if (unserved > 0 && !isTakeaway) {
         return {
           ok: false,
           code: "unserved",
@@ -324,19 +334,24 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
         payment = inserted.rows[0];
       }
 
+      // A table's bill is closed by its payment (every dish was served first). A takeaway is closed by it only when nothing is
+      // left to serve; paid earlier, it stays open and is finished when its last dish is served.
       const done = await client.query(
-        `UPDATE public.orders SET payment_status = 'completed', updated_at = now()
-          WHERE id = $1 AND business_id = $2 AND payment_status = 'pending'`,
-        [input.orderId, input.businessId],
+        `UPDATE public.orders o SET payment_status = 'completed', updated_at = now()
+          WHERE o.id = $1 AND o.business_id = $2 AND o.payment_status = 'pending'
+            AND ($3::boolean = false OR NOT EXISTS (
+                  SELECT 1 FROM public.order_items i
+                   WHERE i.order_id = o.id AND i.business_id = o.business_id AND i.status IN ('pending','preparing','ready')))`,
+        [input.orderId, input.businessId, isTakeaway],
       );
       // Cannot happen under the lock; if it ever did, throwing rolls the payment row back with it.
-      if (done.rowCount !== 1) throw new Error("The order could not be marked paid");
+      if (done.rowCount !== 1 && !(isTakeaway && unserved > 0)) throw new Error("The order could not be marked paid");
 
       // The record of the payment, in the same transaction: if it cannot be written, the payment is not taken.
       const methods = new Set(input.participants.map((p) => p.bank_name));
       await recordAudit(client, input.audit, {
         action: "payment.record",
-        target: { type: "payment", id: payment.id, label: tableNumber ? `Table ${tableNumber}` : "a bill" },
+        target: { type: "payment", id: payment.id, label: recordLabel },
         changes: {
           amount: { from: null, to: orderTotal },
           method: { from: null, to: methods.size === 1 ? [...methods][0] : "mixed" },
@@ -349,7 +364,7 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       if (discount && !already) {
         await recordAudit(client, input.audit, {
           action: "payment.discount.apply",
-          target: { type: "payment", id: payment.id, label: tableNumber ? `Table ${tableNumber}` : "a bill" },
+          target: { type: "payment", id: payment.id, label: recordLabel },
           changes: { amount: { from: null, to: quote.discount } },
           detail: { reason: discount.reason },
         });

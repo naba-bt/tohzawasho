@@ -314,6 +314,8 @@ export default function OrderClient({
 
   const handleOrderInsert = useCallback(
     (newOrder: Order) => {
+      // A takeaway has no table: it is not a table's bill, so none of the table screens or alerts below apply to it.
+      if (newOrder.kind === "takeaway") return;
       const table = tablesRef.current.find((t) => t.id === newOrder.table_id);
       const tableNum = tableName(table, newOrder);
 
@@ -331,7 +333,7 @@ export default function OrderClient({
           id: `insert:${newOrder.id}:${Date.now()}`,
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
-          tableId: newOrder.table_id,
+          tableId: newOrder.table_id ?? undefined,
           billId: newOrder.id,
         });
       }
@@ -344,6 +346,7 @@ export default function OrderClient({
 
   const handleOrderUpdate = useCallback(
     (updatedOrder: Order) => {
+      if (updatedOrder.kind === "takeaway") return;
       // Read current state from ref (pure — no side effects inside setter).
       // The bill is found by its id, wherever it is now, so a move to another table is not taken for a new order.
       const targetTable = tablesRef.current.find(
@@ -381,7 +384,7 @@ export default function OrderClient({
           message: `Order moved from Table ${previousTableNum} to Table ${tableNum}`,
           variant: "info" as const,
           sound: "new-order" as const,
-          tableId: updatedOrder.table_id,
+          tableId: updatedOrder.table_id ?? undefined,
           billId: updatedOrder.id,
         });
       }
@@ -475,7 +478,7 @@ export default function OrderClient({
             id: `added:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: ${addedItems.join(", ")} added to order`,
             variant: "info" as const,
-            tableId: updatedOrder.table_id,
+            tableId: updatedOrder.table_id ?? undefined,
             billId: updatedOrder.id,
           });
         }
@@ -489,7 +492,7 @@ export default function OrderClient({
             id: `reorder:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: reordered ${itemNames}`,
             variant: "info" as const,
-            tableId: updatedOrder.table_id,
+            tableId: updatedOrder.table_id ?? undefined,
             billId: updatedOrder.id,
           });
         }
@@ -503,7 +506,7 @@ export default function OrderClient({
             id: `qty:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: quantity updated (${changeText})`,
             variant: "info" as const,
-            tableId: updatedOrder.table_id,
+            tableId: updatedOrder.table_id ?? undefined,
             billId: updatedOrder.id,
           });
         }
@@ -517,7 +520,7 @@ export default function OrderClient({
             id: `cancelled:${updatedOrder.id}:${Date.now()}`,
             message: `Table ${tableNum}: ${itemNames} cancelled`,
             variant: "warning" as const,
-            tableId: updatedOrder.table_id,
+            tableId: updatedOrder.table_id ?? undefined,
             billId: updatedOrder.id,
           });
         }
@@ -534,7 +537,7 @@ export default function OrderClient({
           id: `insert:${updatedOrder.id}:${Date.now()}`,
           message: `New order at Table ${tableNum}`,
           variant: "info" as const,
-          tableId: updatedOrder.table_id,
+          tableId: updatedOrder.table_id ?? undefined,
           billId: updatedOrder.id,
         });
       }
@@ -576,7 +579,7 @@ export default function OrderClient({
             } ready for pickup`,
             variant: "success" as const,
             sound: "item-ready" as const,
-            tableId: updatedOrder.table_id,
+            tableId: updatedOrder.table_id ?? undefined,
             billId: updatedOrder.id,
           });
         }
@@ -593,7 +596,7 @@ export default function OrderClient({
           message: `Table ${tableNum}: payment received`,
           variant: "success" as const,
           sound: "payment" as const,
-          tableId: updatedOrder.table_id,
+          tableId: updatedOrder.table_id ?? undefined,
           billId: updatedOrder.id,
         });
       }

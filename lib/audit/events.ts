@@ -151,6 +151,18 @@ export const AUDIT_EVENTS = {
     category: "audit", group: "menu", target: "menu_item", adminSeeWith: "menu:view",
     template: "removed {target} from the menu",
   }),
+  "packaging.option.create": def({
+    category: "audit", group: "menu", target: "packaging_option", adminSeeWith: "menu:view",
+    changes: ["name", "price"], template: "added {target} to the packaging list",
+  }),
+  "packaging.option.update": def({
+    category: "audit", group: "menu", target: "packaging_option", adminSeeWith: "menu:view",
+    changes: ["name", "price"], template: "changed the packaging {target}",
+  }),
+  "packaging.option.delete": def({
+    category: "audit", group: "menu", target: "packaging_option", adminSeeWith: "menu:view",
+    template: "removed {target} from the packaging list",
+  }),
   "menu.setup.complete": def({
     category: "audit", group: "menu", adminSeeWith: "menu:view", detail: ["items"],
     template: "finished the menu setup ({detail.items} dishes)",
@@ -304,8 +316,12 @@ export const AUDIT_EVENTS = {
   }),
   "order.update": def({
     category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",
-    changes: ["total", "table", "lines_added", "lines_removed"], detail: ["added", "removed", "table", "added_with_status"],
+    changes: ["total", "table", "lines_added", "lines_removed", "packaging_waived"], detail: ["added", "removed", "table", "added_with_status"],
     template: "edited an order at {target}",
+  }),
+  "order.packaging.waive": def({
+    category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",
+    template: "waived the packaging on a takeaway for {target}",
   }),
   "order.table.switch": def({
     category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",

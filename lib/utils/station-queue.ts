@@ -20,6 +20,8 @@ import { readyText, waitingText } from "@/lib/utils/ticket-age";
 
 export type QueueLine = StationTicketLine & {
   order_id: string;
+  /** "takeaway": `table_number` is its label ("Takeaway · Karma"), not a table. */
+  kind: "table" | "takeaway";
   table_number: string;
   // when the line's bill began (the ticket's `bill_since`)
   bill_since: string | null;
@@ -30,6 +32,7 @@ export type QueueLine = StationTicketLine & {
 export type DishRow = {
   key: string;
   order_id: string;
+  kind: "table" | "takeaway";
   table_number: string;
   bill_since: string | null;
   special_note: string | null;
@@ -55,6 +58,7 @@ export type BulkGroup = {
 
 export type TableCard = {
   order_id: string;
+  kind: "table" | "takeaway";
   table_number: string;
   bill_since: string | null;
   special_note: string | null;
@@ -89,6 +93,7 @@ export function flattenTickets(tickets: StationTicket[]): QueueLine[] {
     t.lines.map((l) => ({
       ...l,
       order_id: t.order_id,
+      kind: t.kind,
       table_number: t.table_number,
       bill_since: t.bill_since,
       special_note: t.special_note,
@@ -112,6 +117,7 @@ function rowsOf(lines: QueueLine[]): DishRow[] {
       rows.push({
         key: `${orderId}|${g.line.id}`,
         order_id: orderId,
+        kind: g.line.kind,
         table_number: g.line.table_number,
         bill_since: g.line.bill_since,
         special_note: g.line.special_note,
@@ -217,6 +223,7 @@ function cardsOf(lines: QueueLine[]): TableCard[] {
     const sorted = rows.sort(byAge);
     return {
       order_id: orderId,
+      kind: sorted[0].kind,
       table_number: sorted[0].table_number,
       bill_since: sorted[0].bill_since,
       special_note: sorted[0].special_note,

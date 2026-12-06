@@ -67,6 +67,19 @@ export type ServiceError = {
   code?: "conflict" | "busy" | "key_reused" | "not_pending" | "not_found";
 };
 
+/** The customer and packaging of a takeaway (cleaned and checked by the caller). */
+export type TakeawayInput = {
+  name: string;
+  phone: string;
+  handover: "pickup" | "delivery";
+  /** Where a delivery goes; null for a pickup. */
+  location: string | null;
+  /** Staff gave the packaging free: the lines stay, nothing is charged. */
+  waived: boolean;
+  /** The packaging chosen from the owner's list. */
+  packaging: Array<{ optionId: string; quantity: number }>;
+};
+
 export const lineKey = (menuItemId: string, sizeId: string) => `${menuItemId}::${sizeId}`;
 
 const STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
@@ -92,12 +105,26 @@ export function cleanNote(
 
 // Same key with a different body is refused, so the hash covers everything that makes up the order.
 export function hashPlacement(input: {
-  tableId: string;
+  tableId: string | null;
   specialNote: string | null;
   lines: NewLine[];
+  /** A takeaway's customer and packaging; absent for a table order, so a table order hashes as it always did. */
+  takeaway?: TakeawayInput;
 }): string {
   const canonical = JSON.stringify({
     t: input.tableId,
+    ...(input.takeaway
+      ? {
+          k: [
+            input.takeaway.name,
+            input.takeaway.phone,
+            input.takeaway.handover,
+            input.takeaway.location,
+            input.takeaway.waived,
+            [...input.takeaway.packaging].map((p) => [p.optionId, p.quantity]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+          ],
+        }
+      : {}),
     n: input.specialNote ?? null,
     // The status joins the fingerprint only when it is not "pending", so a request made before dishes could start with a
     // status still hashes the same.
@@ -317,7 +344,7 @@ export async function readOrderLines(businessId: string, orderId: string): Promi
 }
 
 // Lock the order row for the rest of the transaction.
-async function lockOrder(
+export async function lockOrder(
   client: PoolClient,
   businessId: string,
   orderId: string,
@@ -395,7 +422,7 @@ async function syncFromLegacyWriter(
 
 // Rewrite orders.items, subtotal and total from the live rows (held and cancelled lines are not in
 // the bill). The rates stay the ones stored on the order. This is the "derived copy" of plan 14.9.
-async function refreshOrder(
+export async function refreshOrder(
   client: PoolClient,
   businessId: string,
   orderId: string,
@@ -438,6 +465,97 @@ async function refreshOrder(
     [orderId, businessId],
   );
   return rows[0];
+}
+
+// ---------------------------------------------------------------------------
+// Packaging on a takeaway
+// ---------------------------------------------------------------------------
+
+/** True when the order is a takeaway with a payment recorded. A table order is never "paid" while it is pending. */
+export async function takeawayIsPaid(client: Pick<PoolClient, "query">, businessId: string, orderId: string): Promise<boolean> {
+  const { rows } = await client.query<{ paid: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM public.payments p WHERE p.order_id = o.id AND p.business_id = o.business_id) AS paid
+       FROM public.orders o WHERE o.id = $1 AND o.business_id = $2 AND o.kind = 'takeaway'`,
+    [orderId, businessId],
+  );
+  return rows[0]?.paid === true;
+}
+
+export type PackagingLineRow = { option_id: string | null; name: string; unit_price: number; quantity: number };
+
+/**
+ * The packaging lines a takeaway should have, from the choices made. A line the order already has keeps the name and price it
+ * was chosen at (a later change to the list never alters it); a new one is copied from the owner's list as it is now. Read and
+ * checked BEFORE anything is written, so a bad choice leaves nothing behind. An option that was archived can only stay on an
+ * order that already holds it.
+ */
+export async function resolvePackaging(
+  client: Pick<PoolClient, "query">,
+  businessId: string,
+  orderId: string | null,
+  choices: TakeawayInput["packaging"],
+): Promise<{ ok: true; lines: PackagingLineRow[] } | { ok: false; error: string }> {
+  const merged = new Map<string, number>();
+  for (const c of choices) {
+    if (!Number.isInteger(c.quantity) || c.quantity < 1 || c.quantity > 99) return { ok: false, error: "Packaging needs a quantity from 1 to 99" };
+    merged.set(c.optionId, (merged.get(c.optionId) ?? 0) + c.quantity);
+  }
+  if (merged.size === 0) return { ok: true, lines: [] };
+  const ids = [...merged.keys()];
+  const current = orderId
+    ? (
+        await client.query<PackagingLineRow>(
+          `SELECT packaging_option_id::text AS option_id, name, unit_price::float8 AS unit_price, quantity
+             FROM public.order_packaging_lines WHERE order_id = $1 AND business_id = $2`,
+          [orderId, businessId],
+        )
+      ).rows
+    : [];
+  const held = new Map(current.filter((l) => l.option_id).map((l) => [l.option_id as string, l]));
+  const { rows: options } = await client.query<{ id: string; name: string; price: number; archived: boolean }>(
+    `SELECT id::text, name, price::float8 AS price, archived_at IS NOT NULL AS archived
+       FROM public.packaging_options WHERE business_id = $1 AND id = ANY($2::uuid[])`,
+    [businessId, ids],
+  );
+  const byId = new Map(options.map((o) => [o.id, o]));
+  const lines: PackagingLineRow[] = [];
+  for (const [optionId, quantity] of merged) {
+    const kept = held.get(optionId);
+    if (kept) {
+      lines.push({ option_id: optionId, name: kept.name, unit_price: kept.unit_price, quantity });
+      continue;
+    }
+    const option = byId.get(optionId);
+    if (!option || option.archived) return { ok: false, error: "That packaging is not on the list any more. Choose again." };
+    lines.push({ option_id: optionId, name: option.name, unit_price: option.price, quantity });
+  }
+  return { ok: true, lines };
+}
+
+/** Replace a takeaway's packaging lines with the resolved ones, and bring orders.packaging_amount in line (0 when waived). */
+export async function writePackaging(
+  client: PoolClient,
+  businessId: string,
+  orderId: string,
+  lines: PackagingLineRow[],
+  waived: boolean,
+): Promise<void> {
+  await client.query(`DELETE FROM public.order_packaging_lines WHERE order_id = $1 AND business_id = $2`, [orderId, businessId]);
+  for (const l of lines) {
+    await client.query(
+      `INSERT INTO public.order_packaging_lines (business_id, order_id, packaging_option_id, name, unit_price, quantity)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [businessId, orderId, l.option_id, l.name, l.unit_price, l.quantity],
+    );
+  }
+  await client.query(
+    `UPDATE public.orders o
+        SET packaging_waived = $3,
+            packaging_amount = CASE WHEN $3 THEN 0 ELSE
+              coalesce((SELECT sum(p.unit_price * p.quantity) FROM public.order_packaging_lines p WHERE p.order_id = o.id), 0) END
+      WHERE o.id = $1 AND o.business_id = $2`,
+    [orderId, businessId, waived],
+  );
 }
 
 async function insertSubmission(
@@ -736,7 +854,7 @@ export async function cancelCustomerLine(
 }
 
 // pg errors that have a plain-words answer.
-function describeDbError(error: unknown): ServiceError | null {
+export function describeDbError(error: unknown): ServiceError | null {
   const code = (error as { code?: string } | null)?.code;
   if (code === "55P03") {
     return {
@@ -759,10 +877,11 @@ function describeDbError(error: unknown): ServiceError | null {
 export async function lookupStaffReplay(input: {
   businessId: string;
   userId: string;
-  tableId: string;
+  tableId: string | null;
   lines: NewLine[];
   specialNote: string | null;
   clientRequestId: string;
+  takeaway?: TakeawayInput;
 }): Promise<
   | { state: "none" }
   | { state: "same"; order: Order }
@@ -778,6 +897,7 @@ export async function lookupStaffReplay(input: {
     tableId: input.tableId,
     specialNote: input.specialNote,
     lines: input.lines,
+    takeaway: input.takeaway,
   });
   if (rows[0].payload_hash !== hash) return { state: "different" };
   const order = await pool.query<Order>(
@@ -790,12 +910,15 @@ export async function lookupStaffReplay(input: {
 export async function placeStaffOrder(input: {
   businessId: string;
   userId: string;
-  tableId: string;
+  /** null for a takeaway, which has no table. */
+  tableId: string | null;
   lines: NewLine[];
   specialNote: string | null;
   gstRate: number;
   serviceChargeRate: number;
   clientRequestId: string;
+  /** Makes this a takeaway (pickup or delivery): the customer, and the packaging chosen. */
+  takeaway?: TakeawayInput;
   /**
    * A bill for a group of its own beside the bills already at the table (plan next-party 3.4, D30: "A new group: new
    * bill"). Without it, a table that has a bill refuses ("use edit instead"), as before migration 044 made that the
@@ -807,6 +930,7 @@ export async function placeStaffOrder(input: {
     tableId: input.tableId,
     specialNote: input.specialNote,
     lines: input.lines,
+    takeaway: input.takeaway,
   });
 
   try {
@@ -835,7 +959,7 @@ export async function placeStaffOrder(input: {
       // Without `newBill`, a table that already has a bill refuses. Two staff placing at once must not both win, so the
       // table row is locked first (FOR NO KEY UPDATE: it excludes another placement, a start or a resume at this table,
       // but not the foreign key of an order insert) and the check is made under it.
-      if (!input.newBill) {
+      if (!input.newBill && !input.takeaway) {
         await client.query(`SELECT 1 FROM public.restaurant_tables WHERE id = $1 AND business_id = $2 FOR NO KEY UPDATE`, [input.tableId, input.businessId]);
         const has = await client.query(
           `SELECT 1 FROM public.orders WHERE business_id = $1 AND table_id = $2 AND payment_status = 'pending' LIMIT 1`,
@@ -849,13 +973,38 @@ export async function placeStaffOrder(input: {
           };
         }
       }
-      const inserted = await client.query<{ id: string }>(
-        `INSERT INTO public.orders
-           (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
-         VALUES ($1, $2, '[]'::jsonb, $3, 0, $4, $5, 0, 'pending')
-         RETURNING id`,
-        [input.businessId, input.tableId, input.specialNote, input.gstRate, input.serviceChargeRate],
-      );
+      // A takeaway's packaging is read and checked before anything is written, so a bad choice leaves nothing behind.
+      let packaging: PackagingLineRow[] = [];
+      if (input.takeaway) {
+        const resolved = await resolvePackaging(client, input.businessId, null, input.takeaway.packaging);
+        if (!resolved.ok) return { ok: false as const, code: "conflict" as const, error: resolved.error };
+        packaging = resolved.lines;
+      }
+      const inserted = input.takeaway
+        ? await client.query<{ id: string }>(
+            `INSERT INTO public.orders
+               (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status,
+                kind, customer_name, customer_phone, handover, delivery_location)
+             VALUES ($1, NULL, '[]'::jsonb, $2, 0, $3, $4, 0, 'pending', 'takeaway', $5, $6, $7, $8)
+             RETURNING id`,
+            [
+              input.businessId,
+              input.specialNote,
+              input.gstRate,
+              input.serviceChargeRate,
+              input.takeaway.name,
+              input.takeaway.phone,
+              input.takeaway.handover,
+              input.takeaway.location,
+            ],
+          )
+        : await client.query<{ id: string }>(
+            `INSERT INTO public.orders
+               (business_id, table_id, items, special_note, subtotal, gst_rate, service_charge_rate, total, payment_status)
+             VALUES ($1, $2, '[]'::jsonb, $3, 0, $4, $5, 0, 'pending')
+             RETURNING id`,
+            [input.businessId, input.tableId, input.specialNote, input.gstRate, input.serviceChargeRate],
+          );
       const orderId: string = inserted.rows[0].id;
 
       const submissionId = await insertSubmission(client, {
@@ -871,6 +1020,7 @@ export async function placeStaffOrder(input: {
         submissionId,
         lines: input.lines,
       });
+      if (input.takeaway) await writePackaging(client, input.businessId, orderId, packaging, input.takeaway.waived);
       const order = await refreshOrder(client, input.businessId, orderId);
       return { ok: true as const, order, replayed: false };
     });
@@ -920,6 +1070,10 @@ export async function editStaffOrder(input: {
       }
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
+      // A takeaway that has been paid is a settled bill: its dishes can no longer change (it stays open only until it is handed over).
+      if (await takeawayIsPaid(client, input.businessId, input.orderId)) {
+        return { ok: false as const, code: "not_pending" as const, error: "This takeaway has been paid, so it cannot be changed." };
+      }
 
       // The order as the lock found it (plan 5.2): what the record's "from" says.
       let linesBefore: LineRow[] | null = null;
@@ -1162,7 +1316,10 @@ export type StationTicketLine = {
 // a table that orders again an hour later has a fresh line on an old order.
 export type StationTicket = {
   order_id: string;
-  table_id: string;
+  /** Null for a takeaway. */
+  table_id: string | null;
+  /** A takeaway has no table: `table_number` then holds its label ("Takeaway · Karma") and the screen does not add "Table". */
+  kind: "table" | "takeaway";
   table_number: string;
   // When the bill's first dish was placed (all stations): "T1 · 3:30 pm" on every ticket, so two groups' bills at one
   // table are never taken for one (plan next-party 3.4, D29).
@@ -1202,7 +1359,8 @@ export async function readStationQueue(
   const { rows } = await pool.query<
     Omit<StationTicketLine, "placed_at" | "preparing_started_at" | "ready_at"> & {
       order_id: string;
-      table_id: string;
+      table_id: string | null;
+      kind: "table" | "takeaway";
       table_number: string;
       bill_since: string | Date | null;
       special_note: string | null;
@@ -1213,8 +1371,8 @@ export async function readStationQueue(
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
             i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.preparation_group_id, i.ready_at,
-            o.table_id, o.special_note,
-            coalesce(t.table_number, '?') AS table_number,
+            o.table_id, o.special_note, o.kind,
+            CASE WHEN o.kind = 'takeaway' THEN 'Takeaway · ' || coalesce(o.customer_name, '') ELSE coalesce(t.table_number, '?') END AS table_number,
             (SELECT min(x.placed_at) FROM public.order_items x
               WHERE x.order_id = o.id AND x.business_id = o.business_id) AS bill_since
        FROM public.order_items i
@@ -1236,6 +1394,7 @@ export async function readStationQueue(
         : (tickets.push({
             order_id: row.order_id,
             table_id: row.table_id,
+            kind: row.kind,
             table_number: row.table_number,
             bill_since: row.bill_since ? isoOf(row.bill_since) : null,
             special_note: row.special_note,
@@ -1295,7 +1454,7 @@ export async function readStationCancellations(businessId: string, station: Stat
     bill_since: string | Date | null;
   }>(
     `SELECT n.id, n.order_id, n.item_name, n.size_name, n.quantity, n.cancelled_at, n.started,
-            coalesce(t.table_number, '?') AS table_number,
+            CASE WHEN o.kind = 'takeaway' THEN 'Takeaway · ' || coalesce(o.customer_name, '') ELSE coalesce(t.table_number, '?') END AS table_number,
             (SELECT min(x.placed_at) FROM public.order_items x
               WHERE x.order_id = o.id AND x.business_id = o.business_id) AS bill_since
        FROM (
@@ -1564,6 +1723,15 @@ export async function cancelPendingLine(input: {
       }
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
+      // A takeaway that has been paid is a settled bill (it stays open only until it is handed over): dropping a dish would lower
+      // the order below what the customer paid, and nothing records a refund. The owner settles it by hand.
+      if (await takeawayIsPaid(client, input.businessId, input.orderId)) {
+        return {
+          ok: false as const,
+          code: "not_pending" as const,
+          error: "This takeaway has been paid, so a dish cannot be cancelled. Ask the owner to settle it.",
+        };
+      }
 
       const lines = await readLines(client, input.businessId, input.orderId);
       const line = lines.find((l) => l.id === input.lineId);
@@ -1597,7 +1765,8 @@ export async function cancelPendingLine(input: {
 
 export type ReadyTable = {
   order_id: string;
-  table_id: string;
+  table_id: string | null;
+  kind: "table" | "takeaway";
   table_number: string;
   // When the newest of these ready lines became ready: "Ready 3 min ago" counts from here.
   ready_at: string;
@@ -1616,7 +1785,8 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
   const { rows } = await pool.query<{
     id: string;
     order_id: string;
-    table_id: string;
+    table_id: string | null;
+    kind: "table" | "takeaway";
     table_number: string;
     item_name: string;
     size_name: string;
@@ -1626,7 +1796,7 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
     ready_at: string | Date | null;
   }>(
     `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station, i.ready_at,
-            o.table_id, coalesce(t.table_number, '?') AS table_number
+            o.table_id, o.kind, CASE WHEN o.kind = 'takeaway' THEN 'Takeaway · ' || coalesce(o.customer_name, '') ELSE coalesce(t.table_number, '?') END AS table_number
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
        LEFT JOIN public.restaurant_tables t ON t.id = o.table_id
@@ -1643,6 +1813,7 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
         : (tables.push({
             order_id: row.order_id,
             table_id: row.table_id,
+            kind: row.kind,
             table_number: row.table_number,
             ready_at: isoOf(row.ready_at ?? new Date()),
             lines: [],

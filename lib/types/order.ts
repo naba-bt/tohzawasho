@@ -25,7 +25,10 @@ export interface OrderItemDetail {
 export interface Order {
   id: string;
   business_id: string;
-  table_id: string;
+  /** Null for a takeaway, which has no table. */
+  table_id: string | null;
+  /** "table" for a table's bill (the default), "takeaway" for pickup or delivery. */
+  kind?: "table" | "takeaway";
   items: OrderItemDetail[];
   special_note?: string;
   subtotal: number;
@@ -355,7 +358,12 @@ export interface ReceiptData {
   payment_id: string;
   order_id: string;
   paid_at: string;
+  /** "Takeaway" for a takeaway, which has no table. */
   table_number: string;
+  /** Present for a takeaway: the receipt says "Takeaway" where a table's says "Table". */
+  kind?: "takeaway";
+  /** Packaging charged on a takeaway (outside GST and the service charge); absent or 0 when there is none. */
+  packaging_amount?: number;
   payment_mode: PaymentMode;
   split_strategy: SplitStrategy;
   paid_by: ReceiptPaymentLine[];
