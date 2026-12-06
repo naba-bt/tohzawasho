@@ -1502,7 +1502,7 @@ export async function readStationCancellations(businessId: string, station: Stat
 // tables that had just sent, and the second press then formed a group of its own.
 
 // A station's button (plan 9.2): Start moves pending lines of this station forward to preparing, Ready
-// preparing lines to ready. Since 2026-11-21 a press names the lines it moves (one dish of a table, or a bulk
+// preparing lines to ready, Served ready lines to served (the kitchen or bar hands the plate over itself). Since 2026-11-21 a press names the lines it moves (one dish of a table, or a bulk
 // group's lines of this order); omitted, every line of the order at this station in the right state moves.
 // When two devices press the same button, the second finds nothing to move and is told so (rule 9).
 // Returns the moved line ids so the caller can offer Undo for exactly these lines.
@@ -1515,14 +1515,14 @@ export async function advanceStationTicket(input: {
   orderId: string;
   role: ManagerRole | StationRole;
   station: Station;
-  to: "preparing" | "ready";
+  to: "preparing" | "ready" | "served";
   lineIds?: string[];
   preparationGroupId?: string;
 }): Promise<{ ok: true; order: Order; movedLineIds: string[]; at: string } | ServiceError> {
   if (!isManagerRole(input.role) && input.role !== input.station) {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
   }
-  const from = input.to === "preparing" ? "pending" : "preparing";
+  const from = input.to === "preparing" ? "pending" : input.to === "ready" ? "preparing" : "ready";
   try {
     return await withTransaction(async (client) => {
       const order = await lockOrder(client, input.businessId, input.orderId);
@@ -1537,6 +1537,14 @@ export async function advanceStationTicket(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
+      // A takeaway is handed over by the owner or a waiter (they choose paid or pay later); the station only cooks it.
+      if (input.to === "served") {
+        const kind = await client.query(`SELECT 1 FROM public.orders WHERE id = $1 AND business_id = $2 AND kind = 'takeaway'`, [input.orderId, input.businessId]);
+        if (kind.rowCount) {
+          return { ok: false as const, code: "conflict" as const, error: "A takeaway is handed over by the owner or a waiter" };
+        }
+      }
+
       // `at` is the exact time this press stamped on its lines (as text, to the microsecond): the Undo of this press
       // must name it, so it can never undo a later press of the same dish.
       const { rows } = await client.query<{ id: string; at: string }>(
@@ -1544,10 +1552,11 @@ export async function advanceStationTicket(input: {
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'preparing' THEN now() ELSE preparing_started_at END,
                 preparation_group_id = CASE WHEN $4 = 'preparing' THEN $7::uuid ELSE preparation_group_id END,
-                ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END
+                ready_at = CASE WHEN $4 = 'ready' THEN now() ELSE ready_at END,
+                served_at = CASE WHEN $4 = 'served' THEN now() ELSE served_at END
           WHERE i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
             AND ($6::uuid[] IS NULL OR i.id = ANY($6::uuid[]))
-          RETURNING i.id, (CASE WHEN $4 = 'preparing' THEN i.preparing_started_at ELSE i.ready_at END)::text AS at`,
+          RETURNING i.id, (CASE WHEN $4 = 'preparing' THEN i.preparing_started_at WHEN $4 = 'ready' THEN i.ready_at ELSE i.served_at END)::text AS at`,
         [input.businessId, input.orderId, input.station, input.to, from, input.lineIds ?? null, input.preparationGroupId ?? randomUUID()],
       );
       if (rows.length === 0) {
@@ -1639,7 +1648,7 @@ export async function undoStationTicket(input: {
   role: ManagerRole | StationRole;
   station: Station;
   lineIds: string[];
-  undoOf: "preparing" | "ready";
+  undoOf: "preparing" | "ready" | "served";
   at?: string;
   /** Who is undoing it, for the audit record written in this transaction. */
   audit: AuditContext;
@@ -1648,7 +1657,7 @@ export async function undoStationTicket(input: {
     return { ok: false, error: `This ticket belongs to the ${input.station}` };
   }
   if (input.lineIds.length === 0) return { ok: false, error: "Nothing to undo" };
-  const backTo = input.undoOf === "preparing" ? "pending" : "preparing";
+  const backTo = input.undoOf === "preparing" ? "pending" : input.undoOf === "ready" ? "preparing" : "ready";
   try {
     return await withTransaction(async (client) => {
       const order = await lockOrder(client, input.businessId, input.orderId);
@@ -1668,7 +1677,7 @@ export async function undoStationTicket(input: {
         orderId: input.orderId,
         lineIds: input.lineIds,
         status: input.undoOf,
-        stamp: input.undoOf === "preparing" ? "preparing_started_at" : "ready_at",
+        stamp: input.undoOf === "preparing" ? "preparing_started_at" : input.undoOf === "ready" ? "ready_at" : "served_at",
         at: input.at ?? null,
         station: input.station,
       });
@@ -1679,7 +1688,8 @@ export async function undoStationTicket(input: {
             SET status = $4,
                 preparing_started_at = CASE WHEN $4 = 'pending' THEN NULL ELSE preparing_started_at END,
                 preparation_group_id = CASE WHEN $4 = 'pending' THEN NULL ELSE preparation_group_id END,
-                ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END
+                ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END,
+                served_at = CASE WHEN $5 = 'served' THEN NULL ELSE served_at END
           WHERE business_id = $1 AND order_id = $2 AND station = $3
             AND id = ANY($6::uuid[]) AND status = $5`,
         [input.businessId, input.orderId, input.station, backTo, input.undoOf, checked.eligible],

@@ -424,7 +424,7 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       if (!r.ok) throw new Error(JSON.stringify(r));
       return r;
     };
-    const undo = (undoOf: "preparing" | "ready", moves: Array<{ orderId: string; lineIds: string[]; at?: string }>) =>
+    const undo = (undoOf: "preparing" | "ready" | "served", moves: Array<{ orderId: string; lineIds: string[]; at?: string }>) =>
       lineMoves.undoLineMoves({ audit: ownerAudit(), ...owner, station: "kitchen", undoOf, moves });
     const dish = async (order: { id: string }) => ({ orderId: order.id, lineIds: await lineIdsOf(order.id, "Pork Momo") });
     // a press made this long ago, as the database sees it (the stamp the Undo must then name is the aged one)
@@ -527,6 +527,65 @@ suite("station line moves and batch bookkeeping (real database)", () => {
       expect(await lineMoves.undoLineMoves({ audit: ownerAudit(), businessId: BIZ_A, role: "bar", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false });
       expect(await lineMoves.undoLineMoves({ audit: ownerAudit(), businessId: BIZ_B, role: "restaurant-owner", station: "kitchen", undoOf: "preparing", moves: started.moves })).toMatchObject({ ok: false, code: "not_found" });
       expect(await statuses()).toEqual(["preparing", "pending"]);
+    });
+
+    describe("the station's own Served", () => {
+      const served = async (moves: Array<{ orderId: string; lineIds: string[] }>, role: "kitchen" | "bar" | "restaurant-owner" = "restaurant-owner", station: "kitchen" | "bar" = "kitchen") =>
+        lineMoves.advanceLines({ businessId: BIZ_A, role, station, to: "served", moves });
+      const readyDish = async (order: { id: string }) => {
+        await start([await dish(order)]);
+        await ready([await dish(order)]);
+      };
+
+      it("serves the station's ready dishes, stamps served_at, and its Undo puts them back to ready", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        const r = await served([await dish(order)], "kitchen");
+        if (!r.ok) throw new Error(JSON.stringify(r));
+        expect(await statuses()).toEqual(["served"]);
+        expect(r.moves[0].at).toBe((await db.query(`SELECT served_at::text AS at FROM public.order_items WHERE order_id = $1`, [order.id])).rows[0].at);
+        expect(await lineMoves.undoLineMoves({ audit: ownerAudit(), businessId: BIZ_A, role: "kitchen", station: "kitchen", undoOf: "served", moves: r.moves })).toEqual({ ok: true, skipped: 0 });
+        expect((await db.query(`SELECT status, served_at FROM public.order_items WHERE order_id = $1`, [order.id])).rows[0]).toEqual({ status: "ready", served_at: null });
+      });
+
+      it("serves only what is ready: a dish still being made stays where it is", async () => {
+        const order = await place([momo(1), beer(1)], T1);
+        await start([await dish(order)]);
+        await ready([await dish(order)]);
+        const ids = await lineIdsOf(order.id);
+        const r = await served([{ orderId: order.id, lineIds: ids }], "kitchen");
+        expect(r.ok).toBe(true);
+        expect((await statuses()).filter((x) => x === "served")).toHaveLength(1);
+      });
+
+      it("refuses after the undo window, and a bar cannot serve the kitchen's dish", async () => {
+        await separateBar();
+        const order = await place([momo(1), beer(1)], T1);
+        await readyDish(order);
+        const lineIds = await lineIdsOf(order.id, "Pork Momo");
+        expect(await served([{ orderId: order.id, lineIds }], "bar", "kitchen")).toMatchObject({ ok: false });
+        expect(await statuses()).toEqual(["ready", "pending"]);
+        const r = await served([{ orderId: order.id, lineIds }], "kitchen");
+        if (!r.ok) throw new Error(JSON.stringify(r));
+        const at = await makeOld(order.id, "served_at", 300);
+        expect(await undo("served", [{ orderId: order.id, lineIds, at }])).toMatchObject({ ok: false, error: "It is too late to undo that." });
+      });
+
+      it("never serves a takeaway: the owner or a waiter hands it over", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        await db.query(`UPDATE public.orders SET kind = 'takeaway', table_id = NULL, customer_name = 'Pema', customer_phone = '17123456', handover = 'pickup' WHERE id = $1`, [order.id]);
+        expect(await served([await dish(order)], "kitchen")).toMatchObject({ ok: false, error: "A takeaway is handed over by the owner or a waiter" });
+        expect(await served([await dish(order)])).toMatchObject({ ok: false });
+        expect(await statuses()).toEqual(["ready"]);
+      });
+
+      it("a second press finds nothing and says so", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        expect((await served([await dish(order)])).ok).toBe(true);
+        expect(await served([await dish(order)])).toMatchObject({ ok: false, error: "Already done" });
+      });
     });
 
     describe("the waiter's Serve and its Undo", () => {

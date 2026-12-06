@@ -42,7 +42,7 @@ import {
 const REFRESH_MS = 10_000;
 // The server enforces this window plus a grace period (lib/utils/undo-window.ts): the button is not just hidden.
 
-type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready"; label: string };
+type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready" | "served"; label: string };
 
 // The alarm follows the waiting LINES, not the card: tapping a card acknowledges the lines it has now, so a
 // second round of the same dish is new to tap.
@@ -190,7 +190,7 @@ export default function StationScreen({
   };
 
   // Start or Ready for exactly the lines a card shows (one dish of a table, or a bulk group across tables).
-  const press = async (ofLines: QueueLine[], to: "preparing" | "ready", label: string) => {
+  const press = async (ofLines: QueueLine[], to: "preparing" | "ready" | "served", label: string) => {
     primeAudioContext();
     setBusy(true);
     const called = await attempt(() => advanceLines({ moves: movesOf(ofLines), to, station }), ACTION_WAIT_MS);
@@ -215,7 +215,7 @@ export default function StationScreen({
         ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved just now (already moved on). Tap again for them.`
         : null,
     );
-    showUndo({ moves: result.moves, undoOf: to, label: `${label} ${to === "preparing" ? "started" : "ready"}` });
+    showUndo({ moves: result.moves, undoOf: to, label: `${label} ${to === "preparing" ? "started" : to === "ready" ? "ready" : "served"}` });
     refresh();
   };
 
@@ -324,8 +324,8 @@ export default function StationScreen({
     </article>
   );
 
-  // A table's card in Preparing (each dish has its own Ready) and in Ready (nothing to press: the owner or the
-  // waiter serves it from the table's card on the Orders page).
+  // A table's card in Preparing (each dish has its own Ready) and in Ready (one Served for the whole card: the
+  // station hands its own plates over, but never a takeaway, which the owner or a waiter hands over; the owner or a waiter can still do it from the table's card on the Orders page).
   const tableCard = (card: TableCard, status: "preparing" | "ready") => (
     <article
       key={card.order_id}
@@ -369,11 +369,20 @@ export default function StationScreen({
           All ready
         </button>
       )}
-      {status === "ready" && (
+      {status === "ready" && card.kind === "takeaway" && (
         <p className="mt-2 flex items-center gap-2 border-t pt-2 text-sm font-medium text-copper-900">
           <span aria-hidden className="size-2 rounded-full bg-copper-900" />
-          Waiting to be served
+          Waiting to be handed over
         </p>
+      )}
+      {status === "ready" && card.kind !== "takeaway" && (
+        <button
+          disabled={busy}
+          onClick={() => press(card.rows.flatMap((row) => row.lines), "served", billLabel(card.table_number, card.bill_since))}
+          className="mt-2 h-12 w-full rounded-lg bg-copper-900 text-base font-semibold text-white active:bg-copper-950 disabled:opacity-40"
+        >
+          Served
+        </button>
       )}
     </article>
   );

@@ -25,13 +25,13 @@ const wrongStation = (role: Role, station: Station) => role !== "restaurant-owne
 // `at` is the stamp the press put on that order's lines; the Undo of the press sends it back (audit F11).
 export type LineMove = { orderId: string; lineIds: string[]; at?: string };
 
-// Start (pending to preparing) or Ready (preparing to ready) for the named lines. Fails only when nothing at
+// Start (pending to preparing), Ready (preparing to ready) or Served (ready to served) for the named lines. Fails only when nothing at
 // all could move; a press that moved some and skipped others reports how many orders it skipped.
 export async function advanceLines(input: {
   businessId: string;
   role: Role;
   station: Station;
-  to: "preparing" | "ready";
+  to: "preparing" | "ready" | "served";
   moves: LineMove[];
 }): Promise<{ ok: true; moves: LineMove[]; skipped: number } | ServiceError> {
   if (wrongStation(input.role, input.station)) return { ok: false, error: `These lines belong to the ${input.station}` };
@@ -71,7 +71,7 @@ export async function undoLineMoves(input: {
   businessId: string;
   role: Role;
   station: Station;
-  undoOf: "preparing" | "ready";
+  undoOf: "preparing" | "ready" | "served";
   moves: LineMove[];
   /** Who is undoing it: each order's record is written in that order's own transaction. */
   audit: AuditContext;
