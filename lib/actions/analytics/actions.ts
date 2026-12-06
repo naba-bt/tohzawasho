@@ -79,7 +79,11 @@ interface CompletedOrderRow {
 }
 
 /** The payment columns the money figures need: when it was paid, what was received, and the snapshot if it has one. */
-type PaymentRow = PaymentFiguresInput & { created_at: string };
+type PaymentRow = PaymentFiguresInput & {
+  created_at: string;
+  bank_name: string | null;
+  participants_json?: Array<{ bank_name?: string | null; amount?: number | string | null }> | null;
+};
 
 /** The payment of an order, whichever shape the join returned. */
 function getPayment(order: CompletedOrderRow): PaymentRow | null {
@@ -99,6 +103,22 @@ function getPaymentDate(order: CompletedOrderRow): string | null {
  */
 function figuresOf(order: CompletedOrderRow): PaymentFigures {
   return paymentFigures(getPayment(order) ?? { total_amount: order.total }, order);
+}
+
+/**
+ * How much of an order's money (`net`) was paid in cash; the rest came through a bank app. A split bill can be paid
+ * with different methods, and then the payment's own method is empty, so the people on it say: their cash shares over
+ * their whole, applied to the money received (the share is proportional, so a table of a combined payment, whose row
+ * may list the whole group's payers, still gets its right part). A payment with no people listed (an older one) is
+ * all cash or all not cash by its own method.
+ */
+function cashOf(order: CompletedOrderRow, net: number): number {
+  const payment = getPayment(order);
+  const people = Array.isArray(payment?.participants_json) ? payment.participants_json : [];
+  const shares = people.map((p) => ({ cash: p.bank_name === "Cash", amount: Number(p.amount) || 0 }));
+  const whole = shares.reduce((sum, s) => sum + s.amount, 0);
+  if (whole > 0) return (net * shares.reduce((sum, s) => (s.cash ? sum + s.amount : sum), 0)) / whole;
+  return payment?.bank_name === "Cash" ? net : 0;
 }
 
 // Reads that are already running, so that the revenue, best-seller and
@@ -121,7 +141,7 @@ function fetchCompletedOrders(
     const { data, error } = await supabaseAdmin
       .from("orders")
       .select(
-        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
+        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, bank_name, participants_json, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
       )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
@@ -194,6 +214,8 @@ export async function getRevenueAnalytics(
           current_period_orders: 0,
           current_period_gst: 0,
           current_period_service_charge: 0,
+          current_period_cash: 0,
+          current_period_bank: 0,
         },
       };
     }
@@ -249,6 +271,7 @@ export async function getRevenueAnalytics(
     let currentPeriodOrders = 0;
     let currentPeriodGst = 0;
     let currentPeriodServiceCharge = 0;
+    let currentPeriodCash = 0;
 
     // For custom date ranges, current period is the same as the selected range
     if (timeRange.period && timeRange.period !== "custom") {
@@ -270,6 +293,7 @@ export async function getRevenueAnalytics(
             currentPeriodOrders += 1;
             currentPeriodGst += figures.gst;
             currentPeriodServiceCharge += figures.service_charge;
+            currentPeriodCash += cashOf(order, figures.net);
           }
         }
       });
@@ -279,6 +303,7 @@ export async function getRevenueAnalytics(
       currentPeriodOrders = ordersList.length;
       currentPeriodGst = totalGst;
       currentPeriodServiceCharge = totalServiceCharge;
+      currentPeriodCash = ordersList.reduce((sum, order) => sum + cashOf(order, figuresOf(order).net), 0);
     }
 
     const analytics: RevenueAnalytics = {
@@ -297,6 +322,9 @@ export async function getRevenueAnalytics(
       current_period_orders: currentPeriodOrders,
       current_period_gst: currentPeriodGst,
       current_period_service_charge: currentPeriodServiceCharge,
+      current_period_cash: currentPeriodCash,
+      // Everything that was not cash came through a bank app, so the two always add up to the revenue shown.
+      current_period_bank: currentPeriodRevenue - currentPeriodCash,
     };
 
     return { success: true, analytics };
