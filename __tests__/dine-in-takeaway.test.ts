@@ -212,4 +212,8 @@ describe("packagingOnlyShrinks (packaging while takeaway is switched off)", () =
     expect(packagingOnlyShrinks(on, [{ optionId: "bag", quantity: 1 }])).toBe(false);
     expect(packagingOnlyShrinks([], [{ optionId: "box", quantity: 1 }])).toBe(false);
   });
+  it("adds up entries for the same option before comparing, as saving does", () => {
+    expect(packagingOnlyShrinks(on, [{ optionId: "box", quantity: 2 }, { optionId: "box", quantity: 2 }])).toBe(false);
+    expect(packagingOnlyShrinks(on, [{ optionId: "box", quantity: 1 }, { optionId: "box", quantity: 1 }])).toBe(true);
+  });
 });
