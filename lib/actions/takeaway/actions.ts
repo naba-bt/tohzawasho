@@ -19,6 +19,7 @@ import {
   createPackagingOption,
   handOverTakeaway as handOverTakeawayService,
   listPackagingOptions,
+  readTakeawayRates,
   readTakeaways,
   updatePackagingOption,
   updateTakeawayDetails,
@@ -42,15 +43,18 @@ function invalidate(businessId: string) {
 // Orders
 // ---------------------------------------------------------------------------
 
-export async function getTakeaways(): Promise<{ success: true; takeaways: OpenTakeaway[] } | { success: false; error: string }> {
+export async function getTakeaways(): Promise<
+  { success: true; takeaways: OpenTakeaway[]; rates: { gst: number; service: number } } | { success: false; error: string }
+> {
   try {
     const access = await requirePermission("order:view");
     if (!access.ok) return { success: false, error: access.error };
-    const all = await readTakeaways(access.businessId);
+    const [all, rates] = await Promise.all([readTakeaways(access.businessId), readTakeawayRates(access.businessId)]);
     // The customer's phone and the delivery place are for the people who hand the order over, not the kitchen or the bar.
     const seesContact = access.role !== "kitchen" && access.role !== "bar";
     return {
       success: true,
+      rates,
       takeaways: seesContact ? all : all.map((t) => {
         const copy = { ...t, phone: "" };
         delete copy.location;

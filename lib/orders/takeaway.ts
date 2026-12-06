@@ -93,6 +93,9 @@ export type OpenTakeaway = {
   note?: string;
   packaging: TakeawayPackagingLine[];
   packagingWaived: boolean;
+  /** The GST and service charge percentages the order was placed with (they stay fixed for it). */
+  gstRate: number;
+  serviceRate: number;
   paid: boolean;
   payMethod?: string;
 };
@@ -106,6 +109,8 @@ type TakeawayRow = {
   created_at: string;
   special_note: string | null;
   packaging_waived: boolean;
+  gst_rate: number;
+  service_charge_rate: number;
   paid: boolean;
   pay_method: string | null;
   items: OrderItemDetail[] | null;
@@ -120,6 +125,7 @@ export async function readTakeaways(businessId: string): Promise<OpenTakeaway[]>
   const { rows } = await pool.query<TakeawayRow>(
     `SELECT o.id::text AS id, o.customer_name, o.customer_phone, o.handover, o.delivery_location,
             o.created_at::text AS created_at, o.special_note, o.packaging_waived,
+            o.gst_rate::float8 AS gst_rate, o.service_charge_rate::float8 AS service_charge_rate,
             EXISTS (SELECT 1 FROM public.payments p WHERE p.order_id = o.id AND p.business_id = o.business_id) AS paid,
             (SELECT min(p.bank_name) FROM public.payments p WHERE p.order_id = o.id AND p.business_id = o.business_id) AS pay_method,
             (SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
@@ -150,9 +156,21 @@ export async function readTakeaways(businessId: string): Promise<OpenTakeaway[]>
     // A line whose list entry was deleted has no id; its name is the key the screen can use.
     packaging: (r.packaging ?? []).map((p) => ({ ...p, id: p.id ?? p.name, price: Number(p.price) })),
     packagingWaived: r.packaging_waived,
+    gstRate: Number(r.gst_rate),
+    serviceRate: Number(r.service_charge_rate),
     paid: r.paid === true,
     ...(r.pay_method ? { payMethod: r.pay_method } : {}),
   }));
+}
+
+/** The restaurant's GST and service charge percentages: what a takeaway placed now will be priced with. */
+export async function readTakeawayRates(businessId: string): Promise<{ gst: number; service: number }> {
+  const { rows } = await pool.query<{ gst: number; service: number }>(
+    `SELECT coalesce(gst_rate, 0)::float8 AS gst, coalesce(service_charge_rate, 0)::float8 AS service
+       FROM public.business_information WHERE id = $1`,
+    [businessId],
+  );
+  return { gst: Number(rows[0]?.gst ?? 0), service: Number(rows[0]?.service ?? 0) };
 }
 
 // ---------------------------------------------------------------------------
