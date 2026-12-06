@@ -88,7 +88,7 @@ async function dishNow(db: Db, businessId: string, menuItemId: string, sizeId: s
   return rows[0] ?? null;
 }
 
-type HeldRow = { id: string; device_id: string; menu_item_id: string; size_id: string; quantity: number; note: string | null };
+type HeldRow = { id: string; device_id: string; menu_item_id: string; size_id: string; quantity: number; note: string | null; to_go?: boolean };
 
 // The lines a set of rows become on the order, or the dishes that can no longer be ordered.
 async function linesFor(
@@ -115,6 +115,7 @@ async function linesFor(
       unit_price: dish.unit_price,
       quantity: row.quantity,
       note: row.note,
+      ...(row.to_go ? { to_go: true } : {}),
       addedByDeviceId: row.device_id,
     });
     prices.set(row.id, dish.unit_price);
@@ -192,7 +193,7 @@ export async function sendRound(input: {
       // A send that was undone, declined or ran out gave its rows back: it must be sent again with a new key.
       if (old.status !== "accepted" && old.status !== "held") return { ok: false, reason: "request_withdrawn" };
       const sent = await db.query<HeldRow>(
-        `SELECT id, device_id, menu_item_id, size_id, quantity, note FROM public.basket_items
+        `SELECT id, device_id, menu_item_id, size_id, quantity, note, to_go FROM public.basket_items
           WHERE session_id = $1 AND consumed_by_submission_id = $2`,
         [member.session.id, old.id],
       );
@@ -244,7 +245,7 @@ export async function sendRound(input: {
     if (tableCount.rows[0].n >= MAX_SENDS_PER_TABLE_PER_HOUR) return { ok: false, reason: "table_busy" };
 
     const named = await db.query<HeldRow & { version: number; consumed: boolean }>(
-      `SELECT id, device_id, menu_item_id, size_id, quantity, note, version,
+      `SELECT id, device_id, menu_item_id, size_id, quantity, note, to_go, version,
               (consumed_by_submission_id IS NOT NULL) AS consumed
          FROM public.basket_items WHERE session_id = $1 AND id = ANY($2::uuid[]) ORDER BY created_at, id FOR UPDATE`,
       [member.session.id, input.rows.map((r) => r.id)],
@@ -474,7 +475,7 @@ export type LargeOrderCard = {
   table_number: string;
   asked_at: string;
   expires_at: string;
-  lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number }>;
+  lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number; to_go?: true }>;
   total: number;
 };
 
@@ -509,9 +510,9 @@ export async function listLargeOrderCards(businessId: string): Promise<LargeOrde
   );
   const cards: LargeOrderCard[] = [];
   for (const r of requests.rows) {
-    const lines = await pool.query<{ item_name: string; size_name: string; quantity: number; unit_price: number }>(
+    const lines = await pool.query<{ item_name: string; size_name: string; quantity: number; unit_price: number; to_go: boolean }>(
       `SELECT coalesce(mi.name, '?') AS item_name, coalesce(sz.size_name, '?') AS size_name, b.quantity,
-              coalesce(sz.price, 0)::float8 AS unit_price
+              coalesce(sz.price, 0)::float8 AS unit_price, b.to_go
          FROM public.basket_items b
          LEFT JOIN public.menu_items mi ON mi.id = b.menu_item_id
          LEFT JOIN public.menu_item_sizes sz ON sz.id = b.size_id
@@ -525,7 +526,7 @@ export async function listLargeOrderCards(businessId: string): Promise<LargeOrde
       table_number: r.table_number,
       asked_at: r.asked_at,
       expires_at: r.expires_at,
-      lines: lines.rows,
+      lines: lines.rows.map(({ to_go, ...l }) => ({ ...l, ...(to_go ? { to_go: true as const } : {}) })),
       total: totalWithCharges(subtotalOf(lines.rows), Number(r.gst_rate), Number(r.service_charge_rate)),
     });
   }
@@ -616,7 +617,7 @@ export async function decideLargeOrder(input: {
     }
 
     const held = await db.query<HeldRow>(
-      `SELECT id, device_id, menu_item_id, size_id, quantity, note FROM public.basket_items
+      `SELECT id, device_id, menu_item_id, size_id, quantity, note, to_go FROM public.basket_items
         WHERE session_id = $1 AND consumed_by_submission_id = $2 ORDER BY created_at, id`,
       [sessionId, submissionId],
     );

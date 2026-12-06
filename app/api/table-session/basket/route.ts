@@ -8,7 +8,7 @@ import { failed, fromResult, readJson, tableCookie, uuid } from "@/lib/sessions/
 export const dynamic = "force-dynamic";
 
 const addSchema = z
-  .object({ menuItemId: uuid, sizeId: uuid, quantity: z.number(), note: z.string().max(1000).nullish(), requestKey: z.string().min(8).max(64).optional() })
+  .object({ menuItemId: uuid, sizeId: uuid, quantity: z.number(), note: z.string().max(1000).nullish(), requestKey: z.string().min(8).max(64).optional(), toGo: z.boolean().optional() })
   .strict();
 
 export async function POST(request: NextRequest) {

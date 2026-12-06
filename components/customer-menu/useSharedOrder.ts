@@ -33,7 +33,7 @@ import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderL
 
 // `key` is the add request's key, made when the dish is tapped and kept with it: a repeat of the same add after a
 // reload or a lost answer cannot put the dish on the list twice.
-type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string };
+type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string; toGo?: true };
 
 /** The question the screen is asking this guest, or null. */
 // "newGroup": the group at the table has finished eating, so the phone is asked whether it is a new group (plan next-party 3.2).
@@ -112,7 +112,9 @@ export function useSharedOrder(
   useEffect(() => {
     // Restored once per table when the page opens. The first answer from the server then decides what becomes of it.
     const kept = loadPending(browserDishStore(), tableId, Date.now());
-    if (kept && !pending.current) pending.current = { itemId: kept.itemId, size: kept.size, qty: kept.qty, note: kept.note, key: kept.key };
+    if (kept && !pending.current) {
+      pending.current = { itemId: kept.itemId, size: kept.size, qty: kept.qty, note: kept.note, key: kept.key, ...(kept.toGo ? { toGo: true as const } : {}) };
+    }
   }, [tableId]);
   const tmpCount = useRef(0);
   // Rows shown before the server gave them an id, and the id it gave.
@@ -251,8 +253,12 @@ export function useSharedOrder(
     if (!item || !sizeName || !sizeId) return refuse("dish_unavailable");
     const note = cleanNote(p.note);
     const rowsNow = currentRows();
-    // The same dish, size and note again is one more on the guest's own line, not a new row.
-    const same = handOff ? undefined : rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note);
+    // The same dish, size and note again is one more on the guest's own line, not a new row. A dish to go and the same dish
+    // eaten here are two lines, so each keeps its own count.
+    const toGo = p.toGo === true;
+    const same = handOff
+      ? undefined
+      : rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note && (r.toGo === true) === toGo);
     if (same) return changeQty(same.id, same.quantity + p.qty);
     if (rowsNow.length >= 30) return refuse("list_full");
     const quantity = Math.max(1, Math.min(MAX_QTY, Math.floor(p.qty)));
@@ -269,6 +275,7 @@ export function useSharedOrder(
         unitPrice: item.price[sizeName.toLowerCase()] ?? priceSummary(item).from,
         quantity,
         note,
+        ...(toGo ? { toGo: true as const } : {}),
         addedBy: { guestNumber: now.view.you.guestNumber, nickname: now.view.you.nickname },
         mine: true,
         canEdit: true,
@@ -280,7 +287,7 @@ export function useSharedOrder(
       const result = await addDish({
         post: (body) => callApi("/api/table-session/basket", "POST", body),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        body: { menuItemId: item.id, sizeId, quantity, note },
+        body: { menuItemId: item.id, sizeId, quantity, note, ...(toGo ? { toGo: true as const } : {}) },
         requestKey: p.key,
       });
       if (handOff) settleAfterAdd(browserDishStore(), tableId, p.key, result, Date.now());
@@ -293,11 +300,13 @@ export function useSharedOrder(
   });
 
   const add = useCallback(
-    (itemId: string, size: string | null, qty = 1, note: string | null = null) => {
-      const p = { itemId, size, qty, note, key: newRequestKey() };
+    (itemId: string, size: string | null, qty = 1, note: string | null = null, toGo = false) => {
+      const p: Pending = { itemId, size, qty, note, key: newRequestKey(), ...(toGo ? { toGo: true as const } : {}) };
       // The guest adds this dish again themselves: a kept copy of the same dish, whose answer was never known, is not repeated too.
       const kept = loadPending(browserDishStore(), tableId, Date.now());
-      if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null)) clearPending(browserDishStore(), tableId);
+      if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null) && (kept.toGo === true) === toGo) {
+        clearPending(browserDishStore(), tableId);
+      }
       const go = (now: SessionSnapshot | null) => {
         if (isAtTable(now?.view, tableId)) {
           // Their group is paying: nothing more goes on the list; the staff add it to the bill (plan next-party 3.3, D31).
@@ -422,6 +431,7 @@ export function useSharedOrder(
       size: item.sizes.length > 1 ? row.sizeName : null,
       qty: row.quantity,
       note: row.note,
+      ...(row.toGo ? { toGo: true as const } : {}),
       item,
       unitPrice: row.unitPrice,
       soldOut,

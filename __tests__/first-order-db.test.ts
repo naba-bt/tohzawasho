@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -646,6 +646,64 @@ suite("shared list and first order (real database)", () => {
       await db.query(`UPDATE public.table_access_requests SET status = 'declined', decided_at = now() - interval '11 seconds' WHERE id = $1`, [request.requestId]);
       expect(await sessions.readMemberView(captain.token)).toEqual({ state: "none" });
       expect((await db.query(`SELECT status, close_reason FROM public.table_sessions`)).rows[0]).toEqual({ status: "closed", close_reason: "declined" });
+    });
+  });
+
+  describe("dishes to take away (migration 062)", () => {
+    beforeEach(() => {
+      process.env.TAKEAWAY_ENABLED = "true";
+    });
+    afterEach(() => {
+      delete process.env.TAKEAWAY_ENABLED;
+    });
+    const addToGo = async (token: string, menuItemId = MOMO, sizeId = MOMO_R, quantity = 1) => {
+      const r = await basket.addToBasket({ cookieToken: token, menuItemId, sizeId, quantity, toGo: true });
+      if (!r.ok) throw new Error(r.reason);
+      return r.rowId;
+    };
+
+    it("is refused while takeaway is off, and a dish eaten here is not affected", async () => {
+      const { token } = await captainStarts();
+      delete process.env.TAKEAWAY_ENABLED;
+      expect(await basket.addToBasket({ cookieToken: token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1, toGo: true })).toEqual({ ok: false, reason: "takeaway_off" });
+      expect(await count("basket_items")).toBe(0);
+      expect((await basket.addToBasket({ cookieToken: token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1, toGo: false })).ok).toBe(true);
+      expect((await basket.addToBasket({ cookieToken: token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 })).ok).toBe(true);
+    });
+
+    it("is a row of its own on the shared list, marked, beside the same dish eaten here", async () => {
+      const { token } = await captainStarts();
+      await add(token, MOMO, MOMO_R, 1);
+      await addToGo(token, MOMO, MOMO_R, 2);
+      const rows = (await basket.readBasket(token))!.rows;
+      expect(rows.map((r) => [r.quantity, r.toGo])).toEqual([[1, undefined], [2, true]]);
+    });
+
+    it("reaches the owner's card, the order's line, the station and the guest's own view", async () => {
+      const captain = await captainStarts();
+      await add(captain.token, MOMO, MOMO_R, 1);
+      await addToGo(captain.token, MOMO, MOMO_R, 1);
+      const sent = await send(captain.token, await rowsOf(captain.token));
+      if (!sent.ok) throw new Error(sent.reason);
+      const card = (await first.listFirstOrderCards(BIZ_A)).find((c) => c.request_id === sent.requestId)!;
+      expect(card.lines.map((l) => l.to_go)).toEqual([undefined, true]);
+      // waiting for the owner, the guest already sees which dish is to go
+      const tableOrder = await import("@/lib/sessions/table-order");
+      expect((await tableOrder.readTableOrder(captain.token))!.rounds[0].lines.map((l) => l.toGo)).toEqual([undefined, true]);
+
+      expect(await accept(sent.requestId)).toMatchObject({ ok: true });
+      expect((await db.query(`SELECT quantity, to_go FROM public.order_items ORDER BY seq`)).rows).toEqual([{ quantity: 1, to_go: false }, { quantity: 1, to_go: true }]);
+      expect((await orders.readStationQueue(BIZ_A, "kitchen"))[0].lines.map((l) => l.to_go)).toEqual([undefined, true]);
+      expect((await tableOrder.readTableOrder(captain.token))!.rounds[0].lines.map((l) => l.toGo)).toEqual([undefined, true]);
+    });
+
+    it("keeps the mark when the owner declines and the dish goes back to the list", async () => {
+      const captain = await captainStarts();
+      await addToGo(captain.token);
+      const sent = await send(captain.token, await rowsOf(captain.token));
+      if (!sent.ok) throw new Error(sent.reason);
+      await first.decideFirstOrder({ audit: ownerAudit(), requestId: sent.requestId, ...owner, decision: "decline" });
+      expect((await basket.readBasket(captain.token))!.rows.map((r) => r.toGo)).toEqual([true]);
     });
   });
 });

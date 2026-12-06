@@ -8,6 +8,7 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronRight, Pencil, Plus, X } from "lucide-react";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { useState } from "react";
 import { computeReceiptTotals } from "@/lib/utils/receipt";
 import { Stepper } from "./AddControl";
@@ -203,7 +204,7 @@ export function OrderSheet({
   // A plain function (not a component): it uses this sheet's note editing state, and a component made
   // inside another would start over on every keystroke.
   const renderLine = (line: PricedLine) => {
-    const label = [line.item.name, line.size, line.note].filter(Boolean).join(", ");
+    const label = [line.item.name, line.size, line.toGo ? "to go" : null, line.note].filter(Boolean).join(", ");
     // On the table's list a friend's dish is read-only, except that the captain may remove it.
     const editable = line.editable !== false;
     const friend = order.shared && !line.mine && line.addedBy ? shortName(line.addedBy) : null;
@@ -221,6 +222,7 @@ export function OrderSheet({
               </span>
             )}
           </div>
+          {line.toGo && <ToGoBadge className="mt-1" />}
           <p className="mt-0.5 text-[0.8125rem] text-stone-500">
             {line.size && <span>{line.size} · </span>}
             {line.soldOut ? (

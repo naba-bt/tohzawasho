@@ -34,6 +34,7 @@ import { setOrderingPaused } from "@/lib/actions/settings/actions";
 import { CANT_REFRESH, noteIfStale } from "@/lib/client/stale-build";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { primeAudioContext } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "@/components/staff/StaffAlerts";
@@ -48,7 +49,7 @@ import { blockedLeftText, guestLabel, guestLines, leftLines, notServedSentence, 
 
 const REFRESH_MS = 15_000;
 
-type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
+type Line = { item_name: string; size_name: string; quantity: number; unit_price: number; to_go?: boolean };
 
 // `visible`: the request column is shown. `reachable`: the full Guest ordering view is (always true when `visible` is).
 export type RequestsState = { count: number; visible: boolean; reachable: boolean };
@@ -1116,7 +1117,9 @@ function JoinAsk({ who }: { who: { captain_name: string | null } | undefined }) 
 
 // The same dish at the same price is one row with a count, however many guests added it (like the receipt).
 function Lines({ lines, total, inline = false }: { lines: Line[]; total?: number; inline?: boolean }) {
-  const grouped = groupLines(lines, receiptLineKey);
+  // A dish to go is not counted with the same dish eaten here.
+  const lineKeyOf = (l: Line) => `${receiptLineKey(l)}${l.to_go ? "|go" : ""}`;
+  const grouped = groupLines(lines, lineKeyOf);
   // On a card in the Orders page panel: one dish a line, the size in grey, and under them the total, as on the bill, just
   // above the button that accepts it.
   if (inline) {
@@ -1126,6 +1129,7 @@ function Lines({ lines, total, inline = false }: { lines: Line[]; total?: number
           <li key={i} className="truncate">
             <span className="font-medium tabular-nums">{quantity} ×</span> {l.item_name}
             {l.size_name !== "Regular" && <span className="text-muted-foreground"> ({l.size_name.replace(/\s*\(.*\)$/, "")})</span>}
+            {l.to_go && <ToGoBadge className="ml-1.5 align-middle" />}
           </li>
         ))}
         {total !== undefined && (
@@ -1141,10 +1145,11 @@ function Lines({ lines, total, inline = false }: { lines: Line[]; total?: number
     // The dishes as a quiet block under the table's heading: what was ordered, without a price per line, and the total the
     // owner decides on at the end.
     <ul className="w-full space-y-1.5 rounded-lg bg-muted/50 px-3 py-2.5">
-      {groupLines(lines, receiptLineKey).map(({ line: l, quantity }, i) => (
+      {groupLines(lines, lineKeyOf).map(({ line: l, quantity }, i) => (
         <li key={i} className="text-sm">
           <span className="font-medium tabular-nums">{quantity} ×</span> {l.item_name}
           {l.size_name !== "Regular" && <span className="text-muted-foreground"> · {l.size_name}</span>}
+          {l.to_go && <ToGoBadge className="ml-1.5 align-middle" />}
         </li>
       ))}
       {total !== undefined && (

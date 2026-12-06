@@ -30,6 +30,8 @@ export interface PricedLine extends OrderLine {
   soldOut: boolean;
   /** The chosen size was renamed or removed since it was added. */
   sizeGone: boolean;
+  /** Only on the table's shared list: to be packed to take away. Absent = eaten here. */
+  toGo?: true;
   /** Only on the table's shared list: who added it, and whether this phone may change it. */
   addedBy?: { guestNumber: number; nickname: string | null } | null;
   mine?: boolean;
@@ -211,7 +213,8 @@ export interface OrderList {
   rates?: { gst: number; service: number };
   /** The dish's quantity on this phone's own lines (what its + and - change). */
   qtyByItem: Map<string, number>;
-  add: (itemId: string, size: string | null, qty?: number, note?: string | null) => void;
+  /** `toGo`: pack this dish to take away (the table's shared list only; the phone's own list has no such thing). */
+  add: (itemId: string, size: string | null, qty?: number, note?: string | null, toGo?: boolean) => void;
   setQty: (key: string, qty: number) => void;
   /** False when the note could not be saved here (a join of same-dish lines past the limit). */
   setNote: (key: string, note: string | null) => boolean;
