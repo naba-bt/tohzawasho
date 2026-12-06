@@ -11,11 +11,17 @@ import { recordAudit } from "@/lib/audit/record";
 import { invalidateAvailability } from "@/lib/menu/availability";
 import { parseMerchantNqr, type StaticNqrInfo } from "@/lib/utils/nqr";
 import { userError } from "@/lib/audit/user-error";
+import { normalizeGstNumber } from "@/lib/billing/gst-number";
 
 export interface TaxSettings {
   gst_rate: number;
   service_charge_rate: number;
+  /** The restaurant's GST registration number, printed on the bill; null when the owner has not entered one. */
+  gst_number: string | null;
 }
+
+/** What the owner saves. Leaving `gst_number` out keeps the number as it is (callers that only change the rates). */
+export type TaxSettingsUpdate = Pick<TaxSettings, "gst_rate" | "service_charge_rate"> & { gst_number?: string | null };
 
 
 /** Fetch the restaurant-wide GST and service charge rates. */
@@ -35,7 +41,7 @@ export async function getTaxSettings(): Promise<{
         const supabase = supabaseAdmin;
         const { data, error } = await supabase
           .from("business_information")
-          .select("gst_rate, service_charge_rate")
+          .select("gst_rate, service_charge_rate, gst_number")
           .eq("id", businessId)
           .single();
 
@@ -46,6 +52,7 @@ export async function getTaxSettings(): Promise<{
           data: {
             gst_rate: Number(data.gst_rate ?? 0),
             service_charge_rate: Number(data.service_charge_rate ?? 0),
+            gst_number: (data.gst_number as string | null) ?? null,
           },
         };
       },
@@ -64,8 +71,8 @@ export async function getTaxSettings(): Promise<{
   }
 }
 
-/** Save restaurant-wide GST and service charge rates. */
-export async function updateTaxSettings(settings: TaxSettings): Promise<{
+/** Save restaurant-wide GST and service charge rates, and the GST number printed on the bill. */
+export async function updateTaxSettings(settings: TaxSettingsUpdate): Promise<{
   success: boolean;
   error?: string;
 }> {
@@ -88,22 +95,35 @@ export async function updateTaxSettings(settings: TaxSettings): Promise<{
       };
     }
 
+    // The GST number: left out keeps what is saved; blank clears it; anything else must look like a number.
+    let gstNumber: { set: boolean; value: string | null } = { set: false, value: null };
+    if (settings.gst_number !== undefined) {
+      const parsed = normalizeGstNumber(settings.gst_number);
+      if (!parsed.ok) return { success: false, error: parsed.error };
+      gstNumber = { set: true, value: parsed.value };
+    }
+
     // One transaction (it was a separate pgrest call, which cannot join one): the rates are read under a lock, changed, and the
     // record of the change commits with them. If the record cannot be written, the rates are not changed.
     const audit = await auditContextFrom(access);
     const found = await withTransaction(async (client) => {
-      const { rows } = await client.query<{ gst_rate: number; service_charge_rate: number }>(
-        `SELECT gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate
+      const { rows } = await client.query<{ gst_rate: number; service_charge_rate: number; gst_number: string | null }>(
+        `SELECT gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate, gst_number
            FROM public.business_information WHERE id = $1 FOR UPDATE`,
         [businessId],
       );
       const before = rows[0];
       if (!before) return false;
+      const nextGstNumber = gstNumber.set ? gstNumber.value : before.gst_number;
       await client.query(
-        `UPDATE public.business_information SET gst_rate = $2, service_charge_rate = $3, updated_at = now() WHERE id = $1`,
-        [businessId, settings.gst_rate, settings.service_charge_rate],
+        `UPDATE public.business_information SET gst_rate = $2, service_charge_rate = $3, gst_number = $4, updated_at = now() WHERE id = $1`,
+        [businessId, settings.gst_rate, settings.service_charge_rate, nextGstNumber],
       );
-      const changes = diffChanges(before, { ...settings }, ["gst_rate", "service_charge_rate"]);
+      const changes = diffChanges(
+        before,
+        { gst_rate: settings.gst_rate, service_charge_rate: settings.service_charge_rate, gst_number: nextGstNumber },
+        ["gst_rate", "service_charge_rate", "gst_number"],
+      );
       if (hasChanges(changes)) await recordAudit(client, audit, { action: "settings.tax.update", changes });
       return true;
     });

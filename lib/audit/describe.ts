@@ -42,6 +42,7 @@ export const roleLabel = (role: string | null | undefined): string => (role ? (R
 const FIELD_LABELS: Record<string, string> = {
   customer_ordering: "Customer ordering",
   gst_rate: "GST",
+  gst_number: "GST No",
   service_charge_rate: "Service charge",
   separate_bar: "Separate bar",
   bar_categories: "Bar categories",

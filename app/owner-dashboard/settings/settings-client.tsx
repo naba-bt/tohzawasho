@@ -22,6 +22,7 @@ import { SaveState, SectionError, SettingsGroup, SettingsSection } from "./setti
 import type { PaymentQrSettings } from "@/lib/actions/settings/actions";
 import toast from "react-hot-toast";
 import { PageHeader } from "@/components/owner-nav/page-header";
+import { GST_NUMBER_MAX_LENGTH, normalizeGstNumber } from "@/lib/billing/gst-number";
 
 const schema = z.object({
   gst_rate: z
@@ -36,6 +37,11 @@ const schema = z.object({
     .refine((v) => !isNaN(Number(v)) && Number(v) >= 0 && Number(v) <= 100, {
       message: "Must be between 0 and 100",
     }),
+  // Optional: blank means no GST No on the bill. The same rule as the server's (lib/billing/gst-number.ts).
+  gst_number: z.string().superRefine((value, ctx) => {
+    const result = normalizeGstNumber(value);
+    if (!result.ok) ctx.addIssue({ code: "custom", message: result.error });
+  }),
 });
 
 type FormData = z.infer<typeof schema>;
@@ -115,6 +121,7 @@ export default function SettingsClient({
     defaultValues: {
       gst_rate: String(initialSettings?.gst_rate ?? 0),
       service_charge_rate: String(initialSettings?.service_charge_rate ?? 0),
+      gst_number: initialSettings?.gst_number ?? "",
     },
   });
 
@@ -126,6 +133,7 @@ export default function SettingsClient({
         reset({
           gst_rate: String(result.data.gst_rate),
           service_charge_rate: String(result.data.service_charge_rate),
+          gst_number: result.data.gst_number ?? "",
         });
       } else {
         setError(result.error ?? "Failed to load settings");
@@ -152,11 +160,14 @@ export default function SettingsClient({
       const result = await updateTaxSettings({
         gst_rate: Number(data.gst_rate),
         service_charge_rate: Number(data.service_charge_rate),
+        gst_number: data.gst_number,
       });
 
       if (result.success) {
         toast.success("Tax settings saved");
-        reset(data); // clear dirty state
+        // The field shows what was saved (spaces tidied), and the form is clean again.
+        const saved = normalizeGstNumber(data.gst_number);
+        reset({ ...data, gst_number: saved.ok ? (saved.value ?? "") : data.gst_number });
       } else {
         toast.error(result.error ?? "Failed to save settings");
       }
@@ -214,6 +225,29 @@ export default function SettingsClient({
                   error={errors.service_charge_rate?.message}
                   inputProps={register("service_charge_rate")}
                 />
+                <div className="sm:col-span-2">
+                  <label htmlFor="gst_number" className="text-sm font-medium">
+                    GST No
+                  </label>
+                  <Input
+                    id="gst_number"
+                    type="text"
+                    autoComplete="off"
+                    maxLength={GST_NUMBER_MAX_LENGTH}
+                    placeholder="Your GST registration number"
+                    aria-invalid={errors.gst_number ? true : undefined}
+                    aria-describedby="gst_number-hint"
+                    className={`mt-1.5 h-11 text-base ${
+                      errors.gst_number
+                        ? "border-destructive focus-visible:ring-destructive"
+                        : "focus-visible:border-primary focus-visible:ring-primary"
+                    }`}
+                    {...register("gst_number")}
+                  />
+                  <p id="gst_number-hint" className={`mt-1.5 text-sm ${errors.gst_number ? "text-destructive" : "text-muted-foreground"}`}>
+                    {errors.gst_number?.message ?? "Printed on the bill. Leave it empty to print nothing."}
+                  </p>
+                </div>
               </div>
             </form>
           </SettingsSection>

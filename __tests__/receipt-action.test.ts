@@ -240,6 +240,12 @@ describe("getReceiptData: what is on the bill", () => {
     expect(receipt?.items).toHaveLength(1);
   });
 
+  it("carries the restaurant's GST No when it has one, and null when it has none", async () => {
+    expect((await getReceiptData(PAYMENT_ID)).receipt?.restaurant.gst_number).toBeNull();
+    state.tables.business_information[0].gst_number = "GST-12345/A";
+    expect((await getReceiptData(PAYMENT_ID)).receipt?.restaurant.gst_number).toBe("GST-12345/A");
+  });
+
   it("lists payers in order, with no cash journal number and no payer phone numbers", async () => {
     const { receipt } = await getReceiptData(PAYMENT_ID);
     expect(receipt?.paid_by).toEqual([
