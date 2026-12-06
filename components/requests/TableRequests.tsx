@@ -61,7 +61,6 @@ export default function TableRequests({
   businessId,
   active,
   column = false,
-  wide = false,
   focus = 0,
   onState,
 }: {
@@ -73,11 +72,6 @@ export default function TableRequests({
    * (the pause switch, the tables ordering, the blocked phones) stay in the full view.
    */
   column?: boolean;
-  /**
-   * Something is waiting, so the box takes the full width of the page above the tables (its cards side by side) instead of
-   * the narrow column beside them: a request is what the owner should see first, and a card one column wide is easy to miss.
-   */
-  wide?: boolean;
   /** Goes up by one each time a request is opened from the bell or a notification: the column scrolls to the cards. */
   focus?: number;
   onState?: (state: RequestsState) => void;
@@ -150,9 +144,9 @@ export default function TableRequests({
   // Tables calling a waiter sit in the column with the requests, so there is one place to look for who needs an answer.
   // (Only in the column: the full Guest ordering view is not where the owner is waiting to be called.)
   const calls = useMemo(() => (column ? alerts.filter((a) => a.kind === "waiter_call") : []), [alerts, column]);
-  // Everything that is waiting for an answer in this box, a waiter's call included: it opens the bar and widens the box.
+  // Everything that is waiting for an answer in this box, a waiter's call included: it opens the bar below 1280px.
   // A call someone has already said On my way to needs nobody (lib/utils/attention.ts), so it does not count: its card stays
-  // until Done, but the box does not stay wide, nor announce it again, for a table that is being seen to.
+  // until Done, but it is not announced again for a table that is being seen to.
   const waiting = count + calls.filter((c) => c.state !== "on_the_way").length;
   // Only a restaurant that takes orders from guests' phones gets the Requests column (and the Guest ordering button).
   // With guest ordering off in Settings, or not part of the restaurant's plan, there is nothing to answer, so it is not
@@ -362,8 +356,8 @@ export default function TableRequests({
                 // own list when there are more requests than fit.
                 // A shade deeper than the warm page, so the white request cards on it stand out (and the empty
                 // column still reads as a panel).
-                "rounded-xl border bg-muted/40",
-                !wide && "xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
+                // The column never spreads across the page when a request arrives: the tables beside it stay where they are.
+                "rounded-xl border bg-muted/40 xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
                 sorted.length > 0 && "max-xl:border-primary/40 max-xl:bg-primary/5",
               )
             : sorted.length === 0
@@ -437,12 +431,8 @@ export default function TableRequests({
           className={
             column
               ? cn(
-                  "px-3 pb-3",
-                  wide
-                    ? // Full width: the cards sit in a grid, as many across as fit.
-                      "grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-                    : "space-y-3 xl:min-h-0 xl:overflow-y-auto xl:overflow-x-hidden xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-                  !wide && moreBelow && "xl:[mask-image:linear-gradient(to_bottom,black_calc(100%-4rem),transparent)]",
+                  "space-y-3 px-3 pb-3 xl:min-h-0 xl:overflow-y-auto xl:overflow-x-hidden xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  moreBelow && "xl:[mask-image:linear-gradient(to_bottom,black_calc(100%-4rem),transparent)]",
                   !expanded && "max-xl:hidden",
                   sorted.length === 0 && "hidden",
                 )
