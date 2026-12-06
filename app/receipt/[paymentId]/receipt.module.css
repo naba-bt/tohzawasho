@@ -1,6 +1,10 @@
+/* The bill is read off thermal paper (80mm roll) as often as on screen. Thermal heads print pure black dots only:
+   grey text turns into faint, broken dots, and thin monospace strokes (Courier) fade. So the bill uses pure black,
+   a solid sans-serif face and real bold weights, on screen and on paper alike. */
+
 .page {
   min-height: 100vh;
-  padding: 1.5rem;
+  padding: 1.5rem 1rem;
   background: #f4f4f5;
 }
 
@@ -8,53 +12,56 @@
   width: min(100%, 460px);
   margin: 0 auto;
   background: #ffffff;
-  color: #111827;
+  color: #000000;
   border: 1px solid #e5e7eb;
   box-shadow: 0 8px 24px rgba(17, 24, 39, 0.08);
   border-radius: 8px;
-  padding: 1rem 1.1rem;
-  font-family: "Courier New", Courier, monospace;
+  padding: 1.1rem 1.2rem;
+  font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  box-sizing: border-box;
 }
 
 .restaurantName {
-  font-size: 1.15rem;
-  font-weight: 700;
+  font-size: 1.3rem;
+  font-weight: 800;
   text-align: center;
   margin: 0;
 }
 
 .restaurantMeta {
-  margin: 0.35rem 0;
+  margin: 0.3rem 0;
   text-align: center;
-  font-size: 0.8rem;
-  color: #4b5563;
+  font-size: 0.85rem;
+  font-weight: 600;
 }
 
 .divider {
-  border-top: 1px dashed #d1d5db;
+  border-top: 2px dashed #000000;
   margin: 0.75rem 0;
 }
 
 .metaGrid {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 0.4rem 0.8rem;
-  font-size: 0.8rem;
+  gap: 0.35rem 0.8rem;
+  font-size: 0.85rem;
 }
 
 .metaLabel {
-  color: #6b7280;
+  font-weight: 600;
 }
 
 .metaValue {
   text-align: right;
-  font-weight: 600;
+  font-weight: 800;
 }
 
 .itemsTable {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.8rem;
+  font-size: 0.85rem;
   table-layout: fixed;
 }
 
@@ -86,30 +93,32 @@
 }
 
 .itemsTable th {
-  color: #6b7280;
-  font-weight: 700;
+  font-weight: 800;
   padding: 0.3rem 0;
+  border-bottom: 2px solid #000000;
 }
 
 .itemsTable td {
-  padding: 0.3rem 0;
+  padding: 0.35rem 0;
   vertical-align: top;
+  font-weight: 600;
 }
 
 .itemName {
-  font-weight: 600;
+  font-weight: 800;
   overflow-wrap: anywhere;
 }
 
 .itemSize {
-  color: #6b7280;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
+  font-weight: 600;
   margin-top: 0.1rem;
 }
 
 .totals {
   margin-top: 0.4rem;
-  font-size: 0.82rem;
+  font-size: 0.88rem;
+  font-weight: 600;
 }
 
 .totalRow {
@@ -121,16 +130,15 @@
 }
 
 .grandTotal {
-  font-size: 0.95rem;
+  font-size: 1.1rem;
   font-weight: 800;
-  border-top: 1px solid #d1d5db;
+  border-top: 2px solid #000000;
   margin-top: 0.25rem;
   padding-top: 0.5rem;
 }
 
 .paymentHeading {
-  font-weight: 700;
-  color: #4b5563;
+  font-weight: 800;
   margin-bottom: 0.2rem;
 }
 
@@ -139,16 +147,43 @@
 }
 
 .paymentRef {
-  color: #6b7280;
-  font-size: 0.72rem;
+  font-size: 0.78rem;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
 .footer {
   text-align: center;
-  font-size: 0.76rem;
-  color: #6b7280;
+  font-size: 0.82rem;
+  font-weight: 700;
   margin-top: 0.65rem;
+}
+
+/* A combined payment lists every table; a dashed rule separates one table from the next. */
+.tableBlock + .tableBlock {
+  border-top: 2px dashed #000000;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+}
+
+.tableHeading {
+  margin: 0 0 0.3rem;
+  font-size: 0.95rem;
+  font-weight: 800;
+}
+
+.tableTotal {
+  font-weight: 800;
+  border-top: 1px solid #000000;
+  margin-top: 0.15rem;
+  padding-top: 0.3rem;
+}
+
+/* No page margin: the paper itself is 72mm wide and carries its own padding. With a page margin of 6mm on an 80mm roll
+   only 68mm was printable, so the 80mm bill was cut or shrunk by the driver, which is what made it look blurred. */
+@page {
+  size: auto;
+  margin: 0;
 }
 
 @media print {
@@ -160,15 +195,19 @@
   }
 
   .paper {
-    width: 80mm;
-    max-width: 80mm;
+    width: 72mm;
+    max-width: 72mm;
+    margin: 0 auto;
     border: none;
     box-shadow: none;
     border-radius: 0;
-    padding: 4mm 3.5mm;
+    padding: 5mm 3mm;
+    font-size: 0.78rem;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
-  /* Fit 80mm thermal paper: keep "Nu. 0.00" and labels on one line */
+  /* Fit the roll: keep "Nu. 0.00" and labels on one line */
   .metaLabel,
   .qtyCol,
   .priceCol,
@@ -178,11 +217,11 @@
 
   .metaGrid,
   .itemsTable {
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
 
   .itemCol {
-    width: 38%;
+    width: 34%;
   }
 
   .qtyHeaderCol,
@@ -192,37 +231,19 @@
 
   .priceHeaderCol,
   .priceCol {
-    width: 26%;
+    width: 28%;
     padding-right: 0.3rem;
   }
 
   .totalHeaderCol,
   .totalCol {
-    width: 28%;
+    width: 30%;
   }
-}
 
-@page {
-  size: auto;
-  margin: 6mm;
-}
-
-/* A combined payment lists every table; a dashed rule separates one table from the next. */
-.tableBlock + .tableBlock {
-  border-top: 1px dashed #d1d5db;
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-}
-
-.tableHeading {
-  margin: 0 0 0.3rem;
-  font-size: 0.85rem;
-  font-weight: 700;
-}
-
-.tableTotal {
-  font-weight: 700;
-  border-top: 1px solid #e5e7eb;
-  margin-top: 0.15rem;
-  padding-top: 0.3rem;
+  /* Never split a line, a total or a table block across two pages of the roll */
+  .itemsTable tr,
+  .totalRow,
+  .tableBlock {
+    break-inside: avoid;
+  }
 }
