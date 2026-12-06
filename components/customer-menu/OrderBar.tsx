@@ -204,7 +204,7 @@ export function OrderSheet({
   // A plain function (not a component): it uses this sheet's note editing state, and a component made
   // inside another would start over on every keystroke.
   const renderLine = (line: PricedLine) => {
-    const label = [line.item.name, line.size, line.toGo ? "to go" : null, line.note].filter(Boolean).join(", ");
+    const label = [line.item.name, line.size, line.toGo ? "takeaway" : null, line.note].filter(Boolean).join(", ");
     // On the table's list a friend's dish is read-only, except that the captain may remove it.
     const editable = line.editable !== false;
     const friend = order.shared && !line.mine && line.addedBy ? shortName(line.addedBy) : null;

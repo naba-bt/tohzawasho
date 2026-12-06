@@ -218,7 +218,7 @@ function SheetBody({
           )}
 
           {canAdd && canToGo && (
-            // One switch, read as "eat here" or "take away": the dish goes to the kitchen as it is, only marked.
+            // One switch, read as "eat here" or "takeaway": the dish goes to the kitchen as it is, only marked.
             <label
               className={cn(
                 "mt-6 flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-copper-700",
@@ -237,8 +237,8 @@ function SheetBody({
               </span>
               <ShoppingBag aria-hidden className="size-4 shrink-0 text-copper-800" />
               <span className="flex-1 text-[0.9375rem] text-text">
-                <span className="font-bold">Take this away</span>
-                <span className="block text-[0.8125rem] text-stone-500">Packed for you to carry. Packaging may be added to the bill.</span>
+                <span className="font-bold">Takeaway</span>
+                <span className="block text-[0.8125rem] text-stone-500">Packed for you to take with you. Packaging may be added to the bill.</span>
               </span>
             </label>
           )}
