@@ -12,7 +12,7 @@ import type { SharedOrder } from "./useSharedOrder";
 const barClass =
   "font-menu fixed inset-x-0 top-0 z-40 border-b border-copper-200 bg-copper-50 px-4 py-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] text-copper-900";
 
-type JoinRequest = { requestId: string; guestNumber: number; nickname: string | null };
+type JoinRequest = { requestId: string; guestNumber: number; nickname: string | null; newHere?: boolean };
 
 // A guest asking to join pops up over the menu on the phones already at the table: the strip at the top is easy to
 // miss while looking at dishes. It names who is asking and has the same two answers. Closing it (the X or a tap
@@ -57,7 +57,9 @@ function JoinRequestPopup({ order, requests, tableNumber }: { order: SharedOrder
                 {shortName(first)} wants to join
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-sm text-stone-600">
-                {tableNumber ? `Table ${tableNumber}. ` : ""}Let them in to order with your table?
+                {tableNumber ? `Table ${tableNumber}. ` : ""}
+                {/* a phone that said it is not with this group (the list had been left alone for a while) */}
+                {first.newHere ? "They say they are new here and not with your group. Let them in to order with your table?" : "Let them in to order with your table?"}
                 {pending.length > 1 && ` ${pending.length - 1} more ${pending.length === 2 ? "is" : "are"} waiting.`}
               </Dialog.Description>
               <div className="mt-5 flex gap-2.5">
@@ -118,7 +120,7 @@ export function TableStatusBar({ order, tableNumber = null }: { order: SharedOrd
           {view.joinRequests.map((request) => (
             <li key={request.requestId} className="flex items-center justify-between gap-3">
               <span className="min-w-0 truncate text-sm font-semibold">
-                {shortName(request)} wants to join
+                {shortName(request)} wants to join{request.newHere ? " (new here)" : ""}
               </span>
               <span className="flex shrink-0 items-center gap-1.5">
                 <button

@@ -164,7 +164,8 @@ suite("who is at the table (real database)", () => {
       await allow(sonam.requestId, "owner", undefined, "give_table");
       expect(await device(sonam.deviceId)).toMatchObject({ role: "captain", name_notice: null });
       expect((await device(sonam.deviceId)).admitted_at).not.toBeNull();
-      expect((await device(captain.deviceId)).role).toBe("removed");
+      // the earlier captain is out of the table but not shut out of the session: they may ask again
+      expect(await device(captain.deviceId)).toMatchObject({ role: "visitor", admitted_at: null });
 
       const karma = await ask("Karma");
       await allow(karma.requestId, "owner");

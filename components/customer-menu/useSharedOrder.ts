@@ -37,7 +37,8 @@ type Pending = { itemId: string; size: string | null; qty: number; note: string 
 
 /** The question the screen is asking this guest, or null. */
 // "newGroup": the group at the table has finished eating, so the phone is asked whether it is a new group (plan next-party 3.2).
-export type Gate = "name" | "join" | "newGroup" | "waiting" | "declined" | null;
+// "stale": the order there is a draft nobody has touched for a while, so the phone is asked whether it is with them or new here.
+export type Gate = "name" | "join" | "newGroup" | "stale" | "waiting" | "declined" | null;
 
 export type SharedOrder = OrderList & {
   /** The guest's place at the table: none yet, waiting to be let in, or at the table. */
@@ -46,6 +47,8 @@ export type SharedOrder = OrderList & {
   gateError: string | null;
   /** The name of the person who started the order at this table, for the join screens (null when not known). */
   captainName: string | null;
+  /** With the "stale" screen: how many minutes the draft there has been left alone. */
+  staleMinutes: number | null;
   busy: boolean;
   /** The closed table this browser could continue, when the owner may be asked. */
   canResume: boolean;
@@ -53,8 +56,9 @@ export type SharedOrder = OrderList & {
   resumeWaiting: boolean;
   /** The visit this tab was in ended (paid, written off, closed): the screen thanks the guests and leaves the table. */
   visitEnded: RecordedVisitAnswer | null;
-  /** `choice`: on the "New at Table X?" screen, Yes starts a group of its own and No asks to join the group there. */
-  submitName: (name: string, choice?: "newGroup" | "join") => Promise<void>;
+  /** `choice`: on the "New at Table X?" screen, Yes starts a group of its own and No asks to join the group there; on the
+   *  left-behind-draft screen "newHere" asks the owner to give this phone the table, and "join" asks to join the group. */
+  submitName: (name: string, choice?: "newGroup" | "join" | "newHere") => Promise<void>;
   closeGate: () => void;
   reopenWaiting: () => void;
   respondToJoin: (requestId: string, decision: "allow" | "decline") => Promise<void>;
@@ -85,6 +89,8 @@ export function useSharedOrder(
   const [gateError, setGateError] = useState<string | null>(null);
   // Who started the order this phone is about to ask to join: told with "already has an order", then by the visitor view.
   const [joinCaptain, setJoinCaptain] = useState<string | null>(null);
+  // How long the draft this phone is about to ask to join has been left alone (null: it is not left behind).
+  const [joinStale, setJoinStale] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [ackDeclined, setAckDeclined] = useState(false);
   // The rows as this phone shows them, until the server's answer replaces them.
@@ -455,7 +461,7 @@ export function useSharedOrder(
           ? "waiting"
           : "none";
 
-  const submitName = async (rawName: string, choice?: "newGroup" | "join") => {
+  const submitName = async (rawName: string, choice?: "newGroup" | "join" | "newHere") => {
     const nickname = rawName.trim();
     if (!token || !nickname) return setGateError(explain("bad_name"));
     setBusy(true);
@@ -464,8 +470,8 @@ export function useSharedOrder(
     const start = () => askForPlace(callApi, token, "draft", nickname, choice === "newGroup");
     let result = canResume
       ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
-      : gate === "join" || choice === "join" || access === "declined"
-        ? await askForPlace(callApi, token, "join", nickname)
+      : gate === "join" || gate === "stale" || choice === "join" || choice === "newHere" || access === "declined"
+        ? await askForPlace(callApi, token, "join", nickname, false, choice === "newHere")
         : await start();
     // If the session ended since the guest was told no, start a new draft instead of asking to join.
     if (!result.ok && result.reason === "no_session") result = await start();
@@ -473,8 +479,11 @@ export function useSharedOrder(
       // Someone is already ordering here: the same name is used to ask to join.
       setBusy(false);
       setJoinCaptain(typeof result.captainName === "string" ? result.captainName : null);
+      // The draft there was left alone for a while (decided on the server): ask "with them, or new here?".
+      const stale = typeof result.staleMinutes === "number" ? result.staleMinutes : null;
+      setJoinStale(stale);
       // The group there has finished eating (decided on the server): ask "New at Table X?" instead of "ask to join".
-      setGate(result.allServed === true && choice !== "newGroup" ? "newGroup" : "join");
+      setGate(result.allServed === true && choice !== "newGroup" ? "newGroup" : stale !== null ? "stale" : "join");
       return;
     }
     if (!result.ok && alreadyAsked(result.reason)) {
@@ -576,6 +585,7 @@ export function useSharedOrder(
     gate: shownGate,
     gateError,
     captainName: (snapshot?.view.state === "visitor" ? snapshot.view.captainName : null) ?? joinCaptain,
+    staleMinutes: joinStale,
     busy,
     canResume: resumeHere(snapshot?.resume, tableId)?.state === "can_resume",
     resumeWaiting: resumeHere(snapshot?.resume, tableId)?.state === "waiting",

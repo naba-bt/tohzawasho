@@ -27,7 +27,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
   // A phone that already has an order at another table is told before it gives a name here. Never a block, and it can be
   // put away (a host may order for two tables).
   const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const elsewhere = noticeDismissed || (gate !== "name" && gate !== "join" && gate !== "newGroup") ? null : elsewhereNotice(order.snapshot?.elsewhere);
+  const elsewhere = noticeDismissed || (gate !== "name" && gate !== "join" && gate !== "newGroup" && gate !== "stale") ? null : elsewhereNotice(order.snapshot?.elsewhere);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     // On "New at Table X?" the main button (Yes) is the one a Return key press means.
@@ -76,6 +76,31 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         </button>
       </>
     );
+  } else if (gate === "stale") {
+    // The order there is a draft nobody has touched for a while: its owner may have gone. Nothing about the dishes is
+    // told, only how long it has been quiet. "With them" asks the table as ever; "new here" goes to the restaurant at once,
+    // which may give this phone the table. Return means "with them": the safer of the two.
+    title = `Table ${tableNumber} has an unsent list`;
+    body = (
+      <>
+        <p className="mt-1 text-sm text-stone-600">
+          {captain ? `${captain} started a list here` : "Someone started a list here"}, but nobody has touched it for {staleWords(order.staleMinutes)} and nothing was sent. Are you with them?
+        </p>
+        <NameField name={name} setName={setName} error={order.gateError} />
+        <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
+          {captain ? `I'm with ${captain}` : "I'm with them"}
+        </button>
+        <button
+          type="button"
+          disabled={order.busy}
+          onClick={() => void order.submitName(name, "newHere")}
+          className="mt-2 flex h-12 w-full items-center justify-center rounded-full border border-stone-300 px-6 text-base font-bold text-text transition-colors hover:bg-stone-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+        >
+          I&rsquo;m new here
+        </button>
+        <p className="mt-2 text-center text-xs text-stone-500">New here? The restaurant is told straight away and can give you the table.</p>
+      </>
+    );
   } else if (gate === "newGroup") {
     // The group before them has finished eating (decided on the server; the phone only learns yes or no, plan next-party
     // 3.2, D24). A wrong tap costs nothing: the new group's first order still goes to the owner for Accept.
@@ -108,7 +133,9 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         <p className="mt-1 text-sm text-stone-600">
           {resumeWaiting
             ? "Your table opens as soon as they answer. If it takes long, please ask at the counter."
-            : "Waiting for someone at the table to let you in. Your dish will be added once you are in."}
+            : visitor?.newHere
+              ? "The restaurant has been told you are new here. They can give you the table. Your dish will be added once you are in."
+              : "Waiting for someone at the table to let you in. Your dish will be added once you are in."}
         </p>
         {visitor && <p className="mt-3 text-sm font-semibold text-text">You are Guest {visitor.guestNumber}</p>}
         <button type="button" onClick={order.closeGate} className={`${quietButtonClass} mt-3`}>
@@ -120,7 +147,14 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
     // The phone asked to join and no one let it in (the captain said no, maybe by mistake, or the owner did, or
     // nobody answered in time), or it was taken off the table. Either way the friend can ask again from here.
     const answer = visitor?.answer;
-    title = answer === "expired" ? "Nobody answered in time" : answer === "removed" ? "You were taken off this table" : "You were not let in";
+    title =
+      answer === "expired"
+        ? "Nobody answered in time"
+        : answer === "table_given"
+          ? "The table was given to someone else"
+          : answer === "removed"
+            ? "You were taken off this table"
+            : "You were not let in";
     body = (
       <>
         <p className="mt-1 text-sm text-stone-600">
@@ -128,9 +162,11 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
             ? `${decider} said no. If that was a mistake, ask to join again.`
             : answer === "owner_declined"
               ? "The restaurant said no. If that was a mistake, ask to join again."
-              : answer === "removed"
-                ? "You were removed from this order. If that was a mistake, ask to join again."
-                : "Nobody answered in time. Ask to join again."}
+              : answer === "table_given"
+                ? "The restaurant gave this table to someone else, and the list that was here was cleared. If you are still here, ask to join again."
+                : answer === "removed"
+                  ? "You were removed from this order. If that was a mistake, ask to join again."
+                  : "Nobody answered in time. Ask to join again."}
         </p>
         <NameField name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
@@ -182,6 +218,12 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+// "20 minutes" the unsent list of a left-behind draft has been left alone; the server only says so from 5 minutes on.
+function staleWords(minutes: number | null): string {
+  if (minutes === null) return "a while";
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 }
 
 function NameField({ name, setName, error }: { name: string; setName: (name: string) => void; error: string | null }) {

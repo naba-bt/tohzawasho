@@ -369,7 +369,7 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect((accepted as { data: { sessionId?: string } }).data.sessionId).toBeTruthy();
     });
 
-    it("the owner answers a join the captain left for 60 seconds, and can give the table to that phone", async () => {
+    it("the owner answers a join the captain left for 60 seconds; giving the table is refused once the order is sent", async () => {
       const { captain } = await openTable();
       const joined = await guest(captain.token);
       expect((await actions.getSessionBoard() as { data: { joins: unknown[] } }).data.joins).toHaveLength(0); // the captain's first
@@ -379,7 +379,10 @@ suite("owner actions on customer requests, and the tick (real database)", () => 
       expect(board.data.joins).toMatchObject([{ request_id: joined.requestId, guest_number: 2, table_number: "T1" }]);
       expect(JSON.stringify(board.data)).not.toContain("Dorji");
       expect(await actions.answerJoin({ requestId: joined.requestId, decision: "nonsense" as never })).toMatchObject({ success: false });
-      expect(await actions.answerJoin({ requestId: joined.requestId, decision: "give_table" })).toMatchObject({ success: true, data: { decision: "give_table" } });
+      // the table has sent its order (it is open), so there is nothing to give: the owner lets the phone in instead, and the ask stays unanswered
+      expect(await actions.answerJoin({ requestId: joined.requestId, decision: "give_table" })).toMatchObject({ success: false, reason: "not_allowed" });
+      expect(await requestStatus(joined.requestId)).toBe("pending");
+      expect(await actions.answerJoin({ requestId: joined.requestId, decision: "allow" })).toMatchObject({ success: true, data: { decision: "allow" } });
       expect(await actions.answerJoin({ requestId: joined.requestId, decision: "allow" })).toMatchObject({ success: false, reason: "already_answered" });
     });
   });
