@@ -79,7 +79,10 @@ interface CompletedOrderRow {
 }
 
 /** The payment columns the money figures need: when it was paid, what was received, and the snapshot if it has one. */
-type PaymentRow = PaymentFiguresInput & { created_at: string };
+type PaymentRow = PaymentFiguresInput & { created_at: string; bank_name: string | null };
+
+/** Paid in cash, as opposed to through a bank app. */
+const paidInCash = (order: CompletedOrderRow) => getPayment(order)?.bank_name === "Cash";
 
 /** The payment of an order, whichever shape the join returned. */
 function getPayment(order: CompletedOrderRow): PaymentRow | null {
@@ -121,7 +124,7 @@ function fetchCompletedOrders(
     const { data, error } = await supabaseAdmin
       .from("orders")
       .select(
-        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
+        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, bank_name, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
       )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
@@ -194,6 +197,8 @@ export async function getRevenueAnalytics(
           current_period_orders: 0,
           current_period_gst: 0,
           current_period_service_charge: 0,
+          current_period_cash: 0,
+          current_period_bank: 0,
         },
       };
     }
@@ -249,6 +254,7 @@ export async function getRevenueAnalytics(
     let currentPeriodOrders = 0;
     let currentPeriodGst = 0;
     let currentPeriodServiceCharge = 0;
+    let currentPeriodCash = 0;
 
     // For custom date ranges, current period is the same as the selected range
     if (timeRange.period && timeRange.period !== "custom") {
@@ -270,6 +276,7 @@ export async function getRevenueAnalytics(
             currentPeriodOrders += 1;
             currentPeriodGst += figures.gst;
             currentPeriodServiceCharge += figures.service_charge;
+            if (paidInCash(order)) currentPeriodCash += figures.net;
           }
         }
       });
@@ -279,6 +286,7 @@ export async function getRevenueAnalytics(
       currentPeriodOrders = ordersList.length;
       currentPeriodGst = totalGst;
       currentPeriodServiceCharge = totalServiceCharge;
+      currentPeriodCash = ordersList.reduce((sum, order) => (paidInCash(order) ? sum + figuresOf(order).net : sum), 0);
     }
 
     const analytics: RevenueAnalytics = {
@@ -297,6 +305,9 @@ export async function getRevenueAnalytics(
       current_period_orders: currentPeriodOrders,
       current_period_gst: currentPeriodGst,
       current_period_service_charge: currentPeriodServiceCharge,
+      current_period_cash: currentPeriodCash,
+      // Everything that was not cash came through a bank app, so the two always add up to the revenue shown.
+      current_period_bank: currentPeriodRevenue - currentPeriodCash,
     };
 
     return { success: true, analytics };

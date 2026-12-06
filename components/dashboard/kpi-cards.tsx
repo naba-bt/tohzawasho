@@ -15,6 +15,7 @@ function Kpi({
   icon,
   children,
   caption,
+  extra,
   hero = false,
   wide = false,
 }: {
@@ -22,6 +23,8 @@ function Kpi({
   icon: ReactNode;
   children: ReactNode;
   caption: string;
+  /** Smaller figures under the main number, inside the same card. */
+  extra?: ReactNode;
   /** The one number that matters most: a copper card, so the eye lands on it first. */
   hero?: boolean;
   /** Below 1024px, where the cards sit two to a row, this one takes the whole row. */
@@ -68,6 +71,7 @@ function Kpi({
         >
           {children}
         </p>
+        {extra}
         <p className={cn("mt-1 truncate text-xs", hero ? "text-white/75" : "text-muted-foreground")}>{caption}</p>
       </CardContent>
     </MotionCard>
@@ -84,6 +88,8 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
   const average = orders > 0 ? revenue / orders : 0;
   const gst = data.revenue.current_period_gst ?? 0;
   const service = data.revenue.current_period_service_charge ?? 0;
+  const cash = data.revenue.current_period_cash ?? 0;
+  const bank = data.revenue.current_period_bank ?? 0;
 
   const busiest = [...data.peakHours]
     .filter((h) => h.order_count > 0)
@@ -94,7 +100,29 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         {/* Below 1024px Revenue has the whole first row (a year's total stays on one line on a phone), and
             Busiest hour the last, so the two cards between share a row and no gap is left. */}
-        <Kpi hero wide label="Revenue" icon={<Banknote className="h-4 w-4" />} caption={periodLabel}>
+        <Kpi
+          hero
+          wide
+          label="Revenue"
+          icon={<Banknote className="h-4 w-4" />}
+          caption={periodLabel}
+          extra={
+            <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 border-t border-white/20 pt-2 text-sm text-white/85">
+              <div className="flex items-baseline gap-1.5">
+                <dt>Cash</dt>
+                <dd className="font-semibold tabular-nums text-white">
+                  <RollingNumber countUp value={cash} formatter={formatCurrency} />
+                </dd>
+              </div>
+              <div className="flex items-baseline gap-1.5">
+                <dt>Bank app</dt>
+                <dd className="font-semibold tabular-nums text-white">
+                  <RollingNumber countUp value={bank} formatter={formatCurrency} />
+                </dd>
+              </div>
+            </dl>
+          }
+        >
           <RollingNumber countUp value={revenue} formatter={formatCurrency} />
         </Kpi>
         <Kpi label="Orders" icon={<ShoppingCart className="h-4 w-4" />} caption={periodLabel}>

@@ -187,6 +187,20 @@ describe("analytics order reads", () => {
     expect(analytics?.current_period_revenue).toBe(115 + 1035 + 230 + 115);
   });
 
+  it("splits the revenue into cash and bank app, and the two always add up to the revenue", async () => {
+    const paid = (subtotal: number, bank_name: string | null) => ({
+      ...order([{ id: "tea", name: "Tea", qty: 1, subtotal }]),
+      payments: { created_at: new Date().toISOString(), total_amount: subtotal, bank_name },
+    });
+    state.orders = [paid(100, "Cash"), paid(250, "mBOB"), paid(40, "Cash"), paid(60, "DK Bank")];
+
+    const { analytics } = await getRevenueAnalytics(range);
+
+    expect(analytics?.current_period_revenue).toBe(450);
+    expect(analytics?.current_period_cash).toBe(140);
+    expect(analytics?.current_period_bank).toBe(310);
+  });
+
   it("lists a dish that sold nothing as a low performer, and not as a best seller", async () => {
     const menu = await getMenuItemAnalytics(range);
 
@@ -200,7 +214,7 @@ describe("analytics order reads", () => {
     await getRevenueAnalytics(range);
     const [columns] = state.orderSelects;
     expect(columns).not.toContain("*");
-    expect(columns).toContain("payments!inner(created_at, total_amount, calc_policy_version");
+    expect(columns).toContain("payments!inner(created_at, bank_name, total_amount, calc_policy_version");
     expect(columns).not.toContain("special_note");
   });
 

@@ -413,6 +413,9 @@ export interface RevenueAnalytics {
   current_period_orders?: number;
   current_period_gst?: number;
   current_period_service_charge?: number;
+  /** Revenue of the period paid in cash, and the rest (paid through a bank app). */
+  current_period_cash?: number;
+  current_period_bank?: number;
 }
 
 export interface MenuItemAnalytics {
