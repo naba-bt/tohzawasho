@@ -20,6 +20,7 @@ import {
   createPackagingOption,
   handOverTakeaway as handOverTakeawayService,
   listPackagingOptions,
+  packagingOnlyShrinks,
   readTablePackaging,
   readTakeawayRates,
   readTakeaways,
@@ -136,10 +137,18 @@ export async function updateTablePackaging(data: {
   try {
     const access = await requirePermission("order:edit");
     if (!access.ok) return { success: false, error: access.error };
-    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
     if (typeof data?.order_id !== "string" || !UUID.test(data.order_id)) return { success: false, error: "That is not a valid request" };
     const choices = cleanPackagingChoices(data.packaging);
     if (!choices.ok) return { success: false, error: choices.error };
+    if (!takeawayEnabled()) {
+      // Switched off: packaging may still be reduced, taken off or waived (so a mistaken charge can be undone), never added or raised.
+      const now = await readTablePackaging(access.businessId, data.order_id);
+      const raisesCharge =
+        !now ||
+        !packagingOnlyShrinks(now.lines, choices.value) ||
+        (choices.value.length > 0 && now.waived && data.packaging_waived !== true);
+      if (raisesCharge) return { success: false, error: "Takeaway orders are switched off." };
+    }
     const done = await setTablePackaging({
       businessId: access.businessId,
       userId: access.userId,

@@ -11,7 +11,8 @@ vi.mock("@/lib/db", () => ({
   withTransaction: vi.fn(),
 }));
 
-import { hashPlacement, lineKey, parseLineKey, planLineEdit, type LineRow, type LineSnapshot, type NewLine } from "@/lib/orders/service";
+import { hashPlacement, lineKey, marksNewToGo, parseLineKey, planLineEdit, type LineRow, type LineSnapshot, type NewLine } from "@/lib/orders/service";
+import { packagingOnlyShrinks } from "@/lib/orders/takeaway";
 import { lineDelta } from "@/lib/orders/line-delta";
 import { orderLineKey, stationLineKey } from "@/lib/utils/group-lines";
 import { countByDish, dishKey, mergeEdit } from "@/lib/utils/order-edit";
@@ -173,5 +174,42 @@ describe("an unsent order that is given back after a reload", () => {
     };
     saveOrderDraft(storage, "t1", { items: [item], note: "" });
     expect(loadOrderDraft(storage, "t1")?.items[0]?.to_go).toBe(true);
+  });
+});
+
+describe("marksNewToGo (an edit while takeaway is switched off)", () => {
+  const held = [{ menu_item_id: "momo", size_id: "momo-r", to_go: true }, { menu_item_id: "tea", size_id: "tea-r" }];
+  const want = (menu_item_id: string, size_id: string, to_go?: true, quantity = 1) => ({ menu_item_id, size_id, quantity, ...(to_go ? { to_go } : {}) });
+
+  it("lets a dish that is already to go stay, and be changed", () => {
+    expect(marksNewToGo([want("momo", "momo-r", true, 3)], held)).toBe(false);
+  });
+  it("refuses a different dish marked to go, even when the order already holds one to go", () => {
+    expect(marksNewToGo([want("momo", "momo-r", true), want("tea", "tea-r", true)], held)).toBe(true);
+    expect(marksNewToGo([want("momo", "momo-l", true)], held)).toBe(true);
+  });
+  it("refuses a dish held only eaten here, now marked to go", () => {
+    expect(marksNewToGo([want("tea", "tea-r", true)], held)).toBe(true);
+  });
+  it("ignores dishes eaten here and lines asked for in a quantity of nothing", () => {
+    expect(marksNewToGo([want("tea", "tea-r")], held)).toBe(false);
+    expect(marksNewToGo([want("tea", "tea-r", true, 0)], held)).toBe(false);
+  });
+  it("refuses any dish to go on an order that holds none", () => {
+    expect(marksNewToGo([want("momo", "momo-r", true)], [])).toBe(true);
+  });
+});
+
+describe("packagingOnlyShrinks (packaging while takeaway is switched off)", () => {
+  const on = [{ id: "box", count: 2 }, { id: "cup", count: 1 }];
+  it("allows taking all packaging off, and keeping or reducing a line", () => {
+    expect(packagingOnlyShrinks(on, [])).toBe(true);
+    expect(packagingOnlyShrinks(on, [{ optionId: "box", quantity: 2 }])).toBe(true);
+    expect(packagingOnlyShrinks(on, [{ optionId: "box", quantity: 1 }, { optionId: "cup", quantity: 1 }])).toBe(true);
+  });
+  it("refuses a raised quantity or a line that is not on the bill", () => {
+    expect(packagingOnlyShrinks(on, [{ optionId: "box", quantity: 3 }])).toBe(false);
+    expect(packagingOnlyShrinks(on, [{ optionId: "bag", quantity: 1 }])).toBe(false);
+    expect(packagingOnlyShrinks([], [{ optionId: "box", quantity: 1 }])).toBe(false);
   });
 });
