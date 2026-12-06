@@ -140,7 +140,8 @@ async function readFacts(db: Db, businessId: string, orderIds: string[]): Promis
     `SELECT o.id::text AS id, coalesce(t.table_number, '?') AS table_number, o.is_test, o.payment_status
        FROM public.orders o
        LEFT JOIN public.restaurant_tables t ON t.id = o.table_id AND t.business_id = o.business_id
-      WHERE o.business_id = $1 AND o.id = ANY($2::uuid[])`,
+      -- A takeaway has no table to combine with: it is paid on its own.
+      WHERE o.business_id = $1 AND o.id = ANY($2::uuid[]) AND o.kind = 'table'`,
     [businessId, orderIds],
   );
   return new Map(rows.map((r) => [r.id, r]));
@@ -287,8 +288,8 @@ export async function hasCombineCandidate(businessId: string, orderId: string): 
   const { rows } = await pool.query<{ found: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM public.orders
-        WHERE business_id = $1 AND payment_status = 'pending' AND id <> $2 AND NOT is_test
-     ) AS found`,
+        WHERE business_id = $1 AND payment_status = 'pending' AND id <> $2 AND NOT is_test AND kind = 'table'
+     ) AND EXISTS (SELECT 1 FROM public.orders WHERE id = $2 AND business_id = $1 AND kind = 'table') AS found`,
     [businessId, orderId],
   );
   return rows[0]?.found === true;
@@ -301,7 +302,7 @@ export async function hasCombineCandidate(businessId: string, orderId: string): 
 export async function listCombineOptions(businessId: string, orderId: string): Promise<CombinedTableView[]> {
   const { rows: others } = await pool.query<{ id: string }>(
     `SELECT id::text AS id FROM public.orders
-      WHERE business_id = $1 AND payment_status = 'pending' AND id <> $2 AND NOT is_test
+      WHERE business_id = $1 AND payment_status = 'pending' AND id <> $2 AND NOT is_test AND kind = 'table'
       ORDER BY created_at, id LIMIT 60`,
     [businessId, orderId],
   );

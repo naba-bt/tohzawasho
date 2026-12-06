@@ -42,6 +42,11 @@ export type CheckoutQuote = {
   service_charge_rate: number;
   gst: number;
   service_charge: number;
+  /**
+   * Packaging charged on a takeaway (0 for a table, and 0 when staff waived it). Its own figure: GST and the service charge
+   * are worked out on the dishes only, and a discount does not touch it. Part of `total`.
+   */
+  packaging: number;
   /** What is due: the figure the payers must add up to. */
   total: number;
   calc_policy_version: number;
@@ -55,13 +60,27 @@ export type CheckoutQuote = {
  * Returns null for an order that is not found in this business.
  */
 export async function buildQuote(db: Db, businessId: string, orderId: string): Promise<(CheckoutQuote & { payment_status: string }) | null> {
-  const { rows: orders } = await db.query<{ table_id: string | null; payment_status: string; gst_rate: number; service_charge_rate: number }>(
-    `SELECT table_id::text, payment_status, gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate
+  const { rows: orders } = await db.query<{ table_id: string | null; payment_status: string; gst_rate: number; service_charge_rate: number; packaging_waived: boolean }>(
+    `SELECT table_id::text, payment_status, gst_rate::float8 AS gst_rate, service_charge_rate::float8 AS service_charge_rate, packaging_waived
        FROM public.orders WHERE id = $1 AND business_id = $2`,
     [orderId, businessId],
   );
   const order = orders[0];
   if (!order) return null;
+  // Packaging (a takeaway only): the lines as they were chosen, unless staff waived it. Worked out from the lines, never
+  // from orders.packaging_amount, like the dishes.
+  const { rows: packagingRows } = order.packaging_waived
+    ? { rows: [] as Array<{ name: string; unit_price: number; quantity: number }> }
+    : await db.query<{ name: string; unit_price: number; quantity: number }>(
+        `SELECT name, unit_price::float8 AS unit_price, quantity
+           FROM public.order_packaging_lines WHERE order_id = $1 AND business_id = $2`,
+        [orderId, businessId],
+      );
+  const packagingLines = packagingRows
+    .map((l) => [l.name, toCents(l.unit_price), Number(l.quantity)] as const)
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const packagingCents = packagingLines.reduce((sum, l) => sum + l[1] * l[2], 0);
+  const packaging = packagingCents / 100;
   const { rows: lines } = await db.query<{ menu_item_id: string | null; size_id: string | null; unit_price: number; quantity: number; status: string }>(
     `SELECT menu_item_id::text, size_id::text, unit_price::float8 AS unit_price, quantity, status
        FROM public.order_items
@@ -86,6 +105,8 @@ export async function buildQuote(db: Db, businessId: string, orderId: string): P
       gst_rate: order.gst_rate,
       service_rate: order.service_charge_rate,
       discount,
+      // Added only when there is packaging, so the fingerprint of a bill without any is what it always was.
+      ...(packagingCents > 0 ? { packaging: packagingLines } : {}),
     }),
   );
   return {
@@ -99,7 +120,8 @@ export async function buildQuote(db: Db, businessId: string, orderId: string): P
     service_charge_rate: order.service_charge_rate,
     gst: charges.gst,
     service_charge: charges.service_charge,
-    total: charges.total - discount,
+    packaging,
+    total: round2(charges.total - discount + packaging),
     calc_policy_version: CALC_POLICY_VERSION,
     fingerprint,
   };
@@ -138,7 +160,8 @@ export function applyDiscount<Q extends CheckoutQuote>(
       discount_info: discount,
       gst: charges.gst,
       service_charge: charges.service_charge,
-      total: charges.total,
+      // The discount is on the dishes; packaging is added back on top of what is left.
+      total: round2(charges.total + q.packaging),
       fingerprint: sha256(
         JSON.stringify({
           v: 1,

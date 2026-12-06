@@ -121,7 +121,7 @@ function fetchCompletedOrders(
     const { data, error } = await supabaseAdmin
       .from("orders")
       .select(
-        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due)",
+        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
       )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")

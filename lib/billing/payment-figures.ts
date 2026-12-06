@@ -24,6 +24,8 @@ export type PaymentFiguresInput = {
   gst_amount?: Num;
   service_charge_amount?: Num;
   net_due?: Num;
+  /** Packaging charged on a takeaway; NULL for every other payment. */
+  packaging_amount?: Num;
 };
 
 /** The columns of the payment's order these figures need (its stored subtotal and rates). */
@@ -36,6 +38,8 @@ export type PaymentFigures = {
   discount: number;
   gst: number;
   service_charge: number;
+  /** Packaging on a takeaway (0 for a table, and for any payment without it). Part of `net`, outside GST and the service charge. */
+  packaging: number;
   /** The money received for this order. */
   net: number;
   fromSnapshot: boolean;
@@ -54,6 +58,7 @@ export function paymentFigures(payment: PaymentFiguresInput, order: OrderFigures
       discount: n(payment.discount_amount),
       gst: n(payment.gst_amount),
       service_charge: n(payment.service_charge_amount),
+      packaging: n(payment.packaging_amount),
       net: n(payment.net_due),
       fromSnapshot: true,
     };
@@ -64,6 +69,7 @@ export function paymentFigures(payment: PaymentFiguresInput, order: OrderFigures
     discount: 0,
     gst: subtotal * (n(order.gst_rate) / 100),
     service_charge: subtotal * (n(order.service_charge_rate) / 100),
+    packaging: 0,
     net: n(payment.total_amount),
     fromSnapshot: false,
   };
