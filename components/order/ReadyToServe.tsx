@@ -173,7 +173,7 @@ export default function ReadyToServe({
           // The open button's name carries what the row shows, so a screen reader hears the dishes and the wait too.
           const openLabel =
             `${name}, ${minutes < 1 ? "ready just now" : `waited ${waited(since, now)}`}: ` +
-            lines.map((line) => `${line.qty} × ${line.name}${line.toGo ? " (to go)" : ""}`).join(", ") +
+            lines.map((line) => `${line.qty} × ${line.name}${line.toGo ? " (takeaway)" : ""}`).join(", ") +
             (progress ? `; ${progress}` : "") +
             ". Open table";
           return (

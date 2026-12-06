@@ -15,7 +15,7 @@ export interface LineDelta {
 }
 
 const nameOf = (line: DeltaLine) =>
-  `${line.size_name && line.size_name.trim() !== "" ? `${line.item_name} (${line.size_name})` : line.item_name}${line.to_go ? " (to go)" : ""}`;
+  `${line.size_name && line.size_name.trim() !== "" ? `${line.item_name} (${line.size_name})` : line.item_name}${line.to_go ? " (takeaway)" : ""}`;
 
 function totals(lines: readonly DeltaLine[]): Map<string, number> {
   const out = new Map<string, number>();
