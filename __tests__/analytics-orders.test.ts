@@ -201,6 +201,29 @@ describe("analytics order reads", () => {
     expect(analytics?.current_period_bank).toBe(310);
   });
 
+  it("counts a split bill paid with different methods by what each person paid", async () => {
+    const split = (total: number, people: Array<[string, number]>, bank_name: string | null = null) => ({
+      ...order([{ id: "tea", name: "Tea", qty: 1, subtotal: total }]),
+      payments: {
+        created_at: new Date().toISOString(),
+        total_amount: total,
+        bank_name, // empty when the people used different methods
+        participants_json: people.map(([bank, amount]) => ({ bank_name: bank, amount })),
+      },
+    });
+    state.orders = [
+      split(200, [["Cash", 100], ["mBOB", 100]]), // half and half
+      split(300, [["Cash", 300]], "Cash"), // one person, cash
+      split(100, [["DK Bank", 40], ["Cash", 20], ["mBOB", 40]]), // three people, one paid cash
+    ];
+
+    const { analytics } = await getRevenueAnalytics(range);
+
+    expect(analytics?.current_period_revenue).toBe(600);
+    expect(analytics?.current_period_cash).toBe(100 + 300 + 20);
+    expect(analytics?.current_period_bank).toBe(100 + 80);
+  });
+
   it("lists a dish that sold nothing as a low performer, and not as a best seller", async () => {
     const menu = await getMenuItemAnalytics(range);
 
@@ -214,7 +237,7 @@ describe("analytics order reads", () => {
     await getRevenueAnalytics(range);
     const [columns] = state.orderSelects;
     expect(columns).not.toContain("*");
-    expect(columns).toContain("payments!inner(created_at, bank_name, total_amount, calc_policy_version");
+    expect(columns).toContain("payments!inner(created_at, bank_name, participants_json, total_amount, calc_policy_version");
     expect(columns).not.toContain("special_note");
   });
 
