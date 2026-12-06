@@ -2,7 +2,7 @@ import { ShoppingBag } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
- * "To go": this dish is packed for the guest to take away. A shape and a word, so it is not told by colour alone. `loud`
+ * "Takeaway": this dish is packed for the guest to take away. A shape and a word, so it is not told by colour alone. `loud`
  * is for the kitchen and bar screens, read at a glance from across the pass.
  */
 export default function ToGoBadge({ loud = false, className }: { loud?: boolean; className?: string }) {
@@ -15,7 +15,7 @@ export default function ToGoBadge({ loud = false, className }: { loud?: boolean;
       )}
     >
       <ShoppingBag className={loud ? "size-4" : "size-3"} aria-hidden />
-      To go
+      Takeaway
     </span>
   );
 }

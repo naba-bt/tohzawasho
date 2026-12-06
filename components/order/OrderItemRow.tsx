@@ -129,12 +129,12 @@ export default function OrderItemRow({ item, onQuantityChange, onDelete, onToGo,
               )}
             >
               <ShoppingBag className="size-3" aria-hidden />
-              To go
+              Takeaway
             </button>
           ) : item.to_go ? (
             <span className="mr-2 mt-1.5 inline-flex items-center gap-1 rounded-full bg-copper-100 px-2 py-0.5 text-xs font-semibold text-copper-900">
               <ShoppingBag className="size-3" aria-hidden />
-              To go
+              Takeaway
             </span>
           ) : null}
           {onStartAs && isPendingItem && item.line_id.startsWith("new-") && (

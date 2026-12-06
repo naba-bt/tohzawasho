@@ -113,7 +113,7 @@ describe("telling a dish to go from the same dish eaten here", () => {
 
   it("words them differently in the activity log", () => {
     const line = (to_go: boolean | undefined, quantity: number) => ({ item_name: "Momo", size_name: "Regular", quantity, to_go });
-    expect(lineDelta([line(undefined, 1)], [line(undefined, 1), line(true, 2)])).toEqual({ added: ["2 × Momo (Regular) (to go)"], removed: [] });
+    expect(lineDelta([line(undefined, 1)], [line(undefined, 1), line(true, 2)])).toEqual({ added: ["2 × Momo (Regular) (takeaway)"], removed: [] });
   });
 });
 
