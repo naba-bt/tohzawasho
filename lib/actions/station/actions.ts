@@ -90,17 +90,17 @@ function cleanMoves(moves: unknown): LineMove[] | null {
   return clean;
 }
 
-// Start or Ready for the lines a press names: one dish of a table, or a bulk group's lines across tables.
+// Start, Ready or Served for the lines a press names: one dish of a table, or a bulk group's lines across tables.
 export async function advanceLines(data: {
   moves: LineMove[];
-  to: "preparing" | "ready";
+  to: "preparing" | "ready" | "served";
   station?: Station;
 }): Promise<{ success: true; moves: LineMove[]; skipped: number } | { success: false; error: string }> {
   try {
     const caller = stationCaller(await requirePermission("station:advance"), data.station);
     if ("error" in caller) return { success: false, error: caller.error };
     const moves = cleanMoves(data.moves);
-    if (!moves || (data.to !== "preparing" && data.to !== "ready")) return { success: false, error: "That is not a valid request" };
+    if (!moves || (data.to !== "preparing" && data.to !== "ready" && data.to !== "served")) return { success: false, error: "That is not a valid request" };
     const moved = await advanceLinesService({
       businessId: caller.businessId,
       role: caller.role,
@@ -120,7 +120,7 @@ export async function advanceLines(data: {
 // The 10-second Undo of a press: exactly the lines it moved go back one step.
 export async function undoLines(data: {
   moves: LineMove[];
-  undo_of: "preparing" | "ready";
+  undo_of: "preparing" | "ready" | "served";
   station?: Station;
 }): Promise<{ success: true; skipped: number } | { success: false; error: string }> {
   try {
@@ -128,7 +128,7 @@ export async function undoLines(data: {
     const caller = stationCaller(access, data.station);
     if ("error" in caller || !access.ok) return { success: false, error: "error" in caller ? caller.error : "Not allowed" };
     const moves = cleanMoves(data.moves);
-    if (!moves || (data.undo_of !== "preparing" && data.undo_of !== "ready")) return { success: false, error: "That is not a valid request" };
+    if (!moves || (data.undo_of !== "preparing" && data.undo_of !== "ready" && data.undo_of !== "served")) return { success: false, error: "That is not a valid request" };
     const undone = await undoLineMoves({
       businessId: caller.businessId,
       role: caller.role,
