@@ -194,8 +194,8 @@ export const AUDIT_EVENTS = {
   // ===== Settings =============================================================================================
   // Tax and the payment QR are owner-only permissions (finance-settings:manage): a restaurant admin never sees them here.
   "settings.tax.update": def({
-    category: "audit", group: "settings", changes: ["gst_rate", "service_charge_rate"],
-    template: "changed the tax rates",
+    category: "audit", group: "settings", changes: ["gst_rate", "service_charge_rate", "gst_number"],
+    template: "changed the tax settings",
   }),
   "settings.payment-qr.update": def({
     category: "audit", group: "settings", changes: ["changed"],

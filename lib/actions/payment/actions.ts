@@ -785,7 +785,7 @@ export async function getReceiptData(paymentId: string): Promise<{
     // owner's profile row (and shouldn't need to once user_profiles is locked down).
     const { data: businessInfo, error: businessInfoError } = await supabaseAdmin
       .from("business_information")
-      .select("user_id, location")
+      .select("user_id, location, gst_number")
       .eq("id", businessId)
       .single();
 
@@ -832,6 +832,8 @@ export async function getReceiptData(paymentId: string): Promise<{
         business_name: businessName,
         location: businessInfo.location,
         phone_number: businessPhone,
+        // The restaurant's current GST No (not snapshotted, like its name and phone): null when none is set.
+        gst_number: (businessInfo.gst_number as string | null) ?? null,
       },
       items,
       ...totals,

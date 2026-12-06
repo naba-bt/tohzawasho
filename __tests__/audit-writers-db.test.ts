@@ -118,6 +118,46 @@ suite("the audited writers (real database)", () => {
       expect(Number((await biz()).gst_rate)).toBe(7);
     });
 
+    it("saves the GST No, records it, keeps it when left out, and clears it when blank", async () => {
+      const { updateTaxSettings } = await import("@/lib/actions/settings/actions");
+      expect((await biz()).gst_number).toBeNull();
+      expect(await updateTaxSettings({ gst_rate: 5, service_charge_rate: 10, gst_number: "  BT 12345  /A " })).toEqual({ success: true });
+      expect((await biz()).gst_number).toBe("BT 12345 /A");
+      const [row] = await events("settings.tax.update");
+      expect(row.changes).toEqual({ gst_number: { from: null, to: "BT 12345 /A" } });
+
+      // a call that only changes the rates leaves the number alone
+      expect(await updateTaxSettings({ gst_rate: 6, service_charge_rate: 10 })).toEqual({ success: true });
+      expect((await biz()).gst_number).toBe("BT 12345 /A");
+
+      // the same number again is not a change
+      const before = (await events("settings.tax.update")).length;
+      expect(await updateTaxSettings({ gst_rate: 6, service_charge_rate: 10, gst_number: "BT 12345 /A" })).toEqual({ success: true });
+      expect(await events("settings.tax.update")).toHaveLength(before);
+
+      // blank clears it
+      expect(await updateTaxSettings({ gst_rate: 6, service_charge_rate: 10, gst_number: "   " })).toEqual({ success: true });
+      expect((await biz()).gst_number).toBeNull();
+      const last = (await events("settings.tax.update")).at(-1);
+      expect(last?.changes).toEqual({ gst_number: { from: "BT 12345 /A", to: null } });
+    });
+
+    it("refuses a GST No that does not look like a number, and changes nothing", async () => {
+      const { updateTaxSettings } = await import("@/lib/actions/settings/actions");
+      const result = await updateTaxSettings({ gst_rate: 9, service_charge_rate: 12, gst_number: "<b>x</b>" });
+      expect(result).toMatchObject({ success: false });
+      expect(Number((await biz()).gst_rate)).toBe(5);
+      expect((await biz()).gst_number).toBeNull();
+      expect(await events()).toHaveLength(0);
+    });
+
+    it("keeps one restaurant's GST No apart from another's", async () => {
+      const { updateTaxSettings } = await import("@/lib/actions/settings/actions");
+      await updateTaxSettings({ gst_rate: 5, service_charge_rate: 10, gst_number: "OWNER-A-1" });
+      expect((await biz(BIZ)).gst_number).toBe("OWNER-A-1");
+      expect((await biz(BIZ_B)).gst_number).toBeNull();
+    });
+
     it("does not change the rates when the record cannot be written", async () => {
       const { updateTaxSettings } = await import("@/lib/actions/settings/actions");
       asBrokenAudit();

@@ -172,7 +172,7 @@ Action names are `domain.thing.verb`. "Tx" means written inside the change's tra
 | `payment.record` | `payment/actions.ts#recordPayment` → `lib/orders/payment.ts` | amount, method, table or session, split | Tx |
 | `payment.update`, `payment.participant.update` | `payment/actions.ts#updatePayment`, `#updatePaymentParticipant` | amount, method, status from → to | Tx |
 | `payment.discount.apply`, `payment.refund` | billing work (#157-#159), **reserved now** so the new code writes them from day one | amount, reason | Tx |
-| `settings.tax.update` | `settings/actions.ts#updateTaxSettings` | each rate from → to | Tx (convert to `withTransaction` in phase 3) |
+| `settings.tax.update` | `settings/actions.ts#updateTaxSettings` | each rate, and the GST No, from → to | Tx (convert to `withTransaction` in phase 3) |
 | `settings.payment-qr.update` | `#updatePaymentQr` | `{ changed: true }` only, never the image or number | Tx after conversion (5.5): pgrest today; phase 3 |
 | `settings.stations.update`, `settings.waiter-call.update`, `settings.ordering.pause`, `settings.ordering.resume` | `#updateStationSettings`, `waiter-call/actions.ts#setWaiterCallEnabled`, `#setOrderingPaused` | from → to | `settings.stations.update`: Tx (already in `withTransaction`). The other three are one query each today (5.5): wrap in `withTransaction` in phase 4, then Tx; after until then |
 | `menu.category.create/update/delete` | `menu/actions.ts`, `app/api/menu/categories/**` | name, order | after |

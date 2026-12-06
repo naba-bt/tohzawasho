@@ -140,6 +140,9 @@ export default async function ReceiptPage({
         {receipt.restaurant.phone_number && (
           <p className={styles.restaurantMeta}>Phone: {receipt.restaurant.phone_number}</p>
         )}
+        {receipt.restaurant.gst_number && (
+          <p className={styles.restaurantMeta}>GST No: {receipt.restaurant.gst_number}</p>
+        )}
 
         <div className={styles.divider} />
 

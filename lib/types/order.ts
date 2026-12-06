@@ -371,6 +371,8 @@ export interface ReceiptData {
     business_name: string;
     location: string;
     phone_number?: string | null;
+    /** The restaurant's GST registration number, printed under its name; null or absent when not set. */
+    gst_number?: string | null;
   };
   items: ReceiptLineItem[];
   subtotal: number;
