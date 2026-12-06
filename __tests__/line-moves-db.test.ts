@@ -571,6 +571,15 @@ suite("station line moves and batch bookkeeping (real database)", () => {
         expect(await undo("served", [{ orderId: order.id, lineIds, at }])).toMatchObject({ ok: false, error: "It is too late to undo that." });
       });
 
+      it("never serves a takeaway: the owner or a waiter hands it over", async () => {
+        const order = await place([momo(1)], T1);
+        await readyDish(order);
+        await db.query(`UPDATE public.orders SET kind = 'takeaway', table_id = NULL, customer_name = 'Pema', customer_phone = '17123456', handover = 'pickup' WHERE id = $1`, [order.id]);
+        expect(await served([await dish(order)], "kitchen")).toMatchObject({ ok: false, error: "A takeaway is handed over by the owner or a waiter" });
+        expect(await served([await dish(order)])).toMatchObject({ ok: false });
+        expect(await statuses()).toEqual(["ready"]);
+      });
+
       it("a second press finds nothing and says so", async () => {
         const order = await place([momo(1)], T1);
         await readyDish(order);

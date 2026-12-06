@@ -1537,6 +1537,14 @@ export async function advanceStationTicket(input: {
       const notReady = await syncFromLegacyWriter(client, input.orderId);
       if (notReady) return notReady;
 
+      // A takeaway is handed over by the owner or a waiter (they choose paid or pay later); the station only cooks it.
+      if (input.to === "served") {
+        const kind = await client.query(`SELECT 1 FROM public.orders WHERE id = $1 AND business_id = $2 AND kind = 'takeaway'`, [input.orderId, input.businessId]);
+        if (kind.rowCount) {
+          return { ok: false as const, code: "conflict" as const, error: "A takeaway is handed over by the owner or a waiter" };
+        }
+      }
+
       // `at` is the exact time this press stamped on its lines (as text, to the microsecond): the Undo of this press
       // must name it, so it can never undo a later press of the same dish.
       const { rows } = await client.query<{ id: string; at: string }>(

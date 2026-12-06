@@ -325,7 +325,7 @@ export default function StationScreen({
   );
 
   // A table's card in Preparing (each dish has its own Ready) and in Ready (one Served for the whole card: the
-  // station hands its own plates over; the owner or a waiter can still do it from the table's card on the Orders page).
+  // station hands its own plates over, but never a takeaway, which the owner or a waiter hands over; the owner or a waiter can still do it from the table's card on the Orders page).
   const tableCard = (card: TableCard, status: "preparing" | "ready") => (
     <article
       key={card.order_id}
@@ -369,7 +369,13 @@ export default function StationScreen({
           All ready
         </button>
       )}
-      {status === "ready" && (
+      {status === "ready" && card.kind === "takeaway" && (
+        <p className="mt-2 flex items-center gap-2 border-t pt-2 text-sm font-medium text-copper-900">
+          <span aria-hidden className="size-2 rounded-full bg-copper-900" />
+          Waiting to be handed over
+        </p>
+      )}
+      {status === "ready" && card.kind !== "takeaway" && (
         <button
           disabled={busy}
           onClick={() => press(card.rows.flatMap((row) => row.lines), "served", billLabel(card.table_number, card.bill_since))}
