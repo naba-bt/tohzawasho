@@ -5,14 +5,16 @@
 // service charge. The staff may give it free. Saving replaces the whole choice, so it can also be changed or taken off.
 
 import { useEffect, useState } from "react";
-import { Loader2, Minus, Plus } from "lucide-react";
+import { Loader2, Minus, Pencil, Plus } from "lucide-react";
 import toast from "react-hot-toast";
 import { Button } from "@/components/ui/shadcn-button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useCan } from "@/components/AuthProvider";
 import { getTablePackaging, updateTablePackaging } from "@/lib/actions/takeaway/actions";
 import { attempt } from "@/lib/client/stale-build";
 import { cn } from "@/lib/utils";
 import { formatNu } from "@/lib/utils/menu-price";
+import PackagingListDialog from "./takeaway/PackagingListDialog";
 import { usePackagingList, type PackagingLine, type PackagingOption } from "./takeaway/model";
 
 interface PackLeftoversDialogProps {
@@ -26,6 +28,9 @@ interface PackLeftoversDialogProps {
 
 export default function PackLeftoversDialog({ open, onOpenChange, orderId, tableNumber, onSaved }: PackLeftoversDialogProps) {
   const list = usePackagingList(open);
+  // The owner's list (each box, cup or bag and its price) is changed with menu:edit, here as in a new takeaway.
+  const canEditList = useCan("menu:edit");
+  const [editingList, setEditingList] = useState(false);
   // What the bill holds now (null while it is being read), and what is chosen on this screen.
   const [saved, setSaved] = useState<{ lines: PackagingLine[]; waived: boolean } | null>(null);
   const [lines, setLines] = useState<PackagingLine[]>([]);
@@ -128,7 +133,11 @@ export default function PackLeftoversDialog({ open, onOpenChange, orderId, table
           </p>
         ) : choices.length === 0 ? (
           <p className="rounded-lg border border-dashed px-3 py-4 text-center text-sm text-muted-foreground">
-            {list.failed ? "The packaging list could not be loaded." : "No packaging is set up. The owner adds boxes and cups from a takeaway order."}
+            {list.failed
+              ? "The packaging list could not be loaded."
+              : canEditList
+                ? "No packaging is set up. Add your boxes and cups with Edit packaging."
+                : "No packaging is set up. The owner adds boxes and cups."}
           </p>
         ) : (
           <>
@@ -171,6 +180,18 @@ export default function PackLeftoversDialog({ open, onOpenChange, orderId, table
           </>
         )}
 
+        {canEditList && !loadError && saved !== null && (list.loaded || list.failed) && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setEditingList(true)}
+            className="-my-1 inline-flex min-h-11 items-center gap-1.5 self-start rounded-md px-1 text-sm font-medium text-primary-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 md:min-h-9 coarse:min-h-11"
+          >
+            <Pencil className="size-3.5" aria-hidden />
+            Edit packaging
+          </button>
+        )}
+
         <div className="mt-2 flex gap-3">
           <Button variant="outline" className="flex-1" disabled={busy} onClick={() => onOpenChange(false)}>
             Cancel
@@ -180,6 +201,7 @@ export default function PackLeftoversDialog({ open, onOpenChange, orderId, table
           </Button>
         </div>
       </DialogContent>
+      <PackagingListDialog open={editingList} list={list.list} onClose={() => setEditingList(false)} onSaved={() => void list.reload()} />
     </Dialog>
   );
 }
