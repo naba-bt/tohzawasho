@@ -285,7 +285,7 @@ export async function listReopens(db: Db, businessId: string, limit = 60): Promi
   }));
 }
 
-/** Tables that still hold an unpaid bill, with how many bills and what they come to: the close's warning. Their bills count in the next day. */
+/** Tables that still hold an unpaid bill, with how many bills each has: the close's warning. Their bills count in the next day. */
 export interface UnpaidTable {
   table: string;
   bills: number;

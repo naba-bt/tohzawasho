@@ -454,4 +454,31 @@ suite("the business day (real database)", () => {
       expect(await day.listUnpaidTables(pool, BIZ_A)).toEqual([]);
     });
   });
+
+  describe("the analytics window (by business day)", () => {
+    it("is null with the switch off, and groups a night under the day it began with it on", async () => {
+      const win = await import("@/lib/day/window");
+      await paid(100, { at: "2026-12-05T11:00:00Z" }); // 5 PM Bhutan, 5 Dec
+      await paid(50, { at: "2026-12-05T19:30:00Z" }); // 1:30 AM Bhutan, 6 Dec: still the night of the 5th
+      const closed = await day.closeDay({ ...owner });
+      expect(closed.ok).toBe(true);
+      await paid(70);
+
+      delete process.env.DAY_CLOSE_ENABLED;
+      expect(await win.resolveDayWindow(BIZ_A, { period: "weekly" })).toBeNull();
+
+      process.env.DAY_CLOSE_ENABLED = "true";
+      try {
+        const w = await win.resolveDayWindow(BIZ_A, { start_date: "2026-12-05", end_date: "2026-12-06" });
+        expect(w).not.toBeNull();
+        expect(w!.labelOf(new Date("2026-12-05T19:30:00Z"))).toBe("2026-12-05");
+        expect(w!.includes(new Date("2026-12-05T19:30:00Z"))).toBe(true);
+        const today = await win.resolveDayWindow(BIZ_A, { period: "daily" });
+        expect(today!.openDayOnly).toBe(true);
+        expect(today!.includes(new Date("2026-12-05T19:30:00Z"))).toBe(false);
+      } finally {
+        delete process.env.DAY_CLOSE_ENABLED;
+      }
+    });
+  });
 });

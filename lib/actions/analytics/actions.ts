@@ -26,11 +26,16 @@ import {
   DEFAULT_COMBINATION_SIZE,
   type CombinationSize,
 } from "@/lib/analytics/combinations";
+import { dayCloseEnabled } from "@/lib/billing/switches";
 import { cashShare } from "@/lib/billing/cash-share";
+import { resolveDayWindow, type DayWindow } from "@/lib/day/window";
 import { paymentFigures, type PaymentFigures, type PaymentFiguresInput } from "@/lib/billing/payment-figures";
 import { readKindSince, readMenuDishes } from "@/lib/analytics/dish-catalog";
 import { bestDishes, DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
 import { salesByKind } from "@/lib/analytics/dish-sales";
+
+// Read once at load, while resolveDayWindow reads the switch on every call. They agree because the env never changes while the server runs (it is set in .env and the app restarted); a cache entry made with it on is never served with it off.
+const dayKey = dayCloseEnabled() ? "-days" : "";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -120,9 +125,10 @@ const inFlightOrderReads = new Map<string, Promise<CompletedOrderRow[]>>();
 function fetchCompletedOrders(
   businessId: string,
   timeRange: AnalyticsTimeRange,
+  days: DayWindow | null = null,
 ): Promise<CompletedOrderRow[]> {
-  const { startDate, endDate } = getDateRange(timeRange);
-  const key = `${businessId}:${startDate.toISOString()}:${endDate.toISOString()}`;
+  const { startDate, endDate } = days ?? getDateRange(timeRange);
+  const key = `${businessId}:${startDate.toISOString()}:${endDate.toISOString()}:${days ? "days" : "calendar"}`;
 
   const running = inFlightOrderReads.get(key);
   if (running) return running;
@@ -139,7 +145,9 @@ function fetchCompletedOrders(
       .lte("payments.created_at", endDate.toISOString());
 
     if (error) throw error;
-    return (data ?? []) as unknown as CompletedOrderRow[];
+    const rows = (data ?? []) as unknown as CompletedOrderRow[];
+    // By business day: keep the payments whose day belongs to the period (a night after midnight stays with the day it began).
+    return days ? rows.filter((order) => { const at = getPaymentDate(order); return at !== null && days.includes(new Date(at)); }) : rows;
   })().finally(() => {
     inFlightOrderReads.delete(key);
   });
@@ -166,9 +174,21 @@ export async function getRevenueAnalytics(
 
     const getCachedStats = unstable_cache(
       async () => {
-        const { startDate, endDate } = getDateRange(timeRange);
+        const days = await resolveDayWindow(businessId, timeRange);
+        // The chart runs to the period's own end, not to where payments are read until (a night may run past it).
+        const { startDate } = days ?? getDateRange(timeRange);
+        const endDate = days ? days.periodEnd : getDateRange(timeRange).endDate;
+        // Where a payment's bar is: by hour for the open day, else by the business day's label (its month for the year).
+        const bucketOf = (paidAt: Date): string => {
+          if (!days) return revenueBucketKey(paidAt, timeRange.period);
+          if (days.openDayOnly) return revenueBucketKey(paidAt, "daily");
+          const label = days.labelOf(paidAt);
+          return timeRange.period === "yearly" ? label.slice(0, 7) : label;
+        };
+        const fillHours = (map: Map<string, { revenue: number; orders: number }>) =>
+          fillHourlyRevenue(map, startDate, endDate, new Date(), days?.openDayOnly === true);
 
-    const ordersList = await fetchCompletedOrders(businessId, timeRange);
+    const ordersList = await fetchCompletedOrders(businessId, timeRange, days);
 
     // Even if no orders, return filled time periods with zeros
     let dailyRevenueForEmpty: Array<{
@@ -180,7 +200,7 @@ export async function getRevenueAnalytics(
     if (timeRange.period === "yearly") {
       dailyRevenueForEmpty = fillMonthlyRevenue(new Map(), startDate, endDate);
     } else if (timeRange.period === "daily") {
-      dailyRevenueForEmpty = fillHourlyRevenue(new Map(), startDate, endDate);
+      dailyRevenueForEmpty = fillHours(new Map());
     } else {
       dailyRevenueForEmpty = fillDailyRevenue(new Map(), startDate, endDate);
     }
@@ -234,7 +254,7 @@ export async function getRevenueAnalytics(
       const paymentDate = getPaymentDate(order);
 
       if (paymentDate) {
-        const key = revenueBucketKey(new Date(paymentDate), timeRange.period);
+        const key = bucketOf(new Date(paymentDate));
 
         const existing = revenueMap.get(key) || { revenue: 0, orders: 0 };
         revenueMap.set(key, {
@@ -250,7 +270,7 @@ export async function getRevenueAnalytics(
     if (timeRange.period === "yearly") {
       dailyRevenue = fillMonthlyRevenue(revenueMap, startDate, endDate);
     } else if (timeRange.period === "daily") {
-      dailyRevenue = fillHourlyRevenue(revenueMap, startDate, endDate);
+      dailyRevenue = fillHours(revenueMap);
     } else {
       // Daily for "weekly", "monthly" and custom ranges
       dailyRevenue = fillDailyRevenue(revenueMap, startDate, endDate);
@@ -265,18 +285,15 @@ export async function getRevenueAnalytics(
 
     // For custom date ranges, current period is the same as the selected range
     if (timeRange.period && timeRange.period !== "custom") {
-      const { startDate: currentStart, endDate: currentEnd } =
-        getCurrentPeriodDateRange(timeRange);
+      // By business day the list already holds exactly the period's payments.
+      const { startDate: currentStart, endDate: currentEnd } = getCurrentPeriodDateRange(timeRange);
 
       ordersList.forEach((order) => {
         const paymentDate = getPaymentDate(order);
 
         if (paymentDate) {
           const paymentDateTime = new Date(paymentDate);
-          if (
-            paymentDateTime >= currentStart &&
-            paymentDateTime <= currentEnd
-          ) {
+          if (days || (paymentDateTime >= currentStart && paymentDateTime <= currentEnd)) {
             const figures = figuresOf(order);
 
             currentPeriodRevenue += figures.net;
@@ -319,7 +336,7 @@ export async function getRevenueAnalytics(
 
     return { success: true, analytics };
       },
-      [`revenue-analytics-${businessId}-${JSON.stringify(timeRange)}`],
+      [`revenue-analytics-${businessId}${dayKey}-${JSON.stringify(timeRange)}`],
       { revalidate: 300, tags: [`revenue-analytics-${businessId}`] } // 5 minutes
     );
 
@@ -361,7 +378,7 @@ export async function getMenuItemAnalytics(
     const getCachedStats = unstable_cache(
       async () => {
     const [ordersList, menuDishes, kindSince] = await Promise.all([
-      fetchCompletedOrders(businessId, timeRange),
+      fetchCompletedOrders(businessId, timeRange, await resolveDayWindow(businessId, timeRange)),
       readMenuDishes(businessId),
       readKindSince(businessId),
     ]);
@@ -388,7 +405,7 @@ export async function getMenuItemAnalytics(
           kind_record,
         };
       },
-      [`menu-item-analytics-${businessId}-${JSON.stringify(timeRange)}-${limit || DISH_RANKING_SIZE}`],
+      [`menu-item-analytics-${businessId}${dayKey}-${JSON.stringify(timeRange)}-${limit || DISH_RANKING_SIZE}`],
       { revalidate: 300, tags: [`menu-item-analytics-${businessId}`] }
     );
 
@@ -424,7 +441,9 @@ export async function getPeakHoursAnalytics(
     const getCachedStats = unstable_cache(
       async () => {
         const supabase = supabaseAdmin;
-    const { startDate, endDate } = getCurrentPeriodDateRange(timeRange);
+    // Today, by business day, is the open day: from the hour it opened until now.
+    const days = await resolveDayWindow(businessId, timeRange);
+    const { startDate, endDate } = days?.openDayOnly ? days : getCurrentPeriodDateRange(timeRange);
 
     // Aggregate by hour of creation in Postgres (db/local/041_peak_hours_real_orders.sql): real orders only, no practice
     // or empty ones. The hour is bucketed in the restaurant's time zone, not the server's.
@@ -447,7 +466,7 @@ export async function getPeakHoursAnalytics(
 
             return { success: true, analytics };
       },
-      [`peak-hours-analytics-${businessId}-${JSON.stringify(timeRange)}`],
+      [`peak-hours-analytics-${businessId}${dayKey}-${JSON.stringify(timeRange)}`],
       { revalidate: 300, tags: [`peak-hours-analytics-${businessId}`] }
     );
 
@@ -485,12 +504,12 @@ export async function getItemCombinations(
     const limitValue = limit || 10;
     const getCachedStats = unstable_cache(
       async () => {
-        const ordersList = await fetchCompletedOrders(businessId, timeRange);
+        const ordersList = await fetchCompletedOrders(businessId, timeRange, await resolveDayWindow(businessId, timeRange));
         // Dishes are counted once per order and per combination: see lib/analytics/combinations.ts.
         return { success: true, combinations: countCombinations(ordersList, size, limitValue) };
       },
       // The size is part of the key: a cached list of pairs must never be shown as triples.
-      [`item-combinations-analytics-${businessId}-${JSON.stringify(timeRange)}-${limitValue}-${size}`],
+      [`item-combinations-analytics-${businessId}${dayKey}-${JSON.stringify(timeRange)}-${limitValue}-${size}`],
       { revalidate: 300, tags: [`item-combinations-analytics-${businessId}`] }
     );
 
