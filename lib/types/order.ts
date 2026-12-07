@@ -251,7 +251,7 @@ export interface Payment {
   participants_json?: PaymentParticipant[];
   participants?: PaymentParticipant[];
   // joined from orders via getPaymentHistory
-  order?: { total: number };
+  order?: { total: number; /** 'table' or 'takeaway' */ kind?: string | null };
   // Billing (migration 043): the group a combined payment's rows share, and the snapshot of how this payment's
   // amount was worked out. All null on a payment without them; see lib/billing/payment-figures.ts.
   payment_group_id?: string | null;
@@ -416,6 +416,8 @@ export interface RevenueAnalytics {
   }>;
   current_period_revenue?: number;
   current_period_orders?: number;
+  /** How many of those orders were take away (the rest were dine in). */
+  current_period_takeaway_orders?: number;
   current_period_gst?: number;
   current_period_service_charge?: number;
   /** Revenue of the period paid in cash, and the rest (paid through a bank app). */

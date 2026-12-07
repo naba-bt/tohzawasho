@@ -54,6 +54,8 @@ export interface ReopenedDay {
 }
 
 export interface OpenDay extends DayFigures {
+  /** How many of `orders` were take away. Read for the dashboard only; a closed day does not store it. */
+  takeaway?: number;
   openedAt: string;
   /** The date of the first payment (Bhutan time), or of the start when there is none: what the day would be listed under. */
   label: string;
@@ -146,7 +148,14 @@ export async function readOpenDay(db: Db, businessId: string): Promise<OpenDay |
   if (!start) return null;
   const figures = await figuresBetween(db, businessId, start.openedAt, null);
   const { firstPaidAt, ...rest } = figures;
-  return { ...rest, openedAt: start.openedAt, label: await labelOf(db, firstPaidAt, start.openedAt) };
+  const { rows: takeawayRows } = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n
+       FROM public.payments p
+       JOIN public.orders o ON o.id = p.order_id AND o.business_id = p.business_id
+      WHERE p.business_id = $1 AND o.payment_status = 'completed' AND o.kind = 'takeaway' AND p.created_at >= $2`,
+    [businessId, start.openedAt],
+  );
+  return { ...rest, takeaway: Number(takeawayRows[0]?.n ?? 0), openedAt: start.openedAt, label: await labelOf(db, firstPaidAt, start.openedAt) };
 }
 
 // `label` is a date column, which the driver turns into a JS Date at local midnight: read it as text.

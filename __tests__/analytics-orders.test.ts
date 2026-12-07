@@ -108,6 +108,19 @@ describe("analytics order reads", () => {
     expect(combos.combinations).toHaveLength(1);
   });
 
+  it("counts the take away orders among the orders, and reads the order's kind", async () => {
+    state.orders = [
+      { ...order([{ id: "tea", name: "Tea", qty: 1, subtotal: 50 }]), kind: "takeaway" },
+      { ...order([{ id: "tea", name: "Tea", qty: 1, subtotal: 50 }]), kind: "table" },
+      order([{ id: "tea", name: "Tea", qty: 1, subtotal: 50 }]), // no kind: counts as dine in
+    ];
+    const { analytics } = await getRevenueAnalytics(range);
+
+    expect(analytics?.current_period_orders).toBe(3);
+    expect(analytics?.current_period_takeaway_orders).toBe(1);
+    expect(state.orderSelects[0]).toContain("kind");
+  });
+
   it("reads pairs by default, and triples when asked for size 3", async () => {
     state.orders = [
       order([
