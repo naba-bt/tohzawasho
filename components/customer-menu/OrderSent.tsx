@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import type { RoundView } from "@/lib/sessions/table-order";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
 import { STATUS_WORDS, groupByPerson, shortName } from "./tableSessionApi";
@@ -95,6 +96,7 @@ export function SentRounds({
                       {(dish?.sized ?? true) && line.sizeName && <span>{line.sizeName} · </span>}
                       <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
                     </p>
+                    {line.toGo && <ToGoBadge className="mt-1" />}
                     {line.note && <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>}
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <span className="flex items-center gap-2.5">

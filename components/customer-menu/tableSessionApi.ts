@@ -83,6 +83,7 @@ const WORDS: Record<string, string> = {
   bad_quantity: "Please pick between 1 and 20.",
   note_too_long: "That note is too long.",
   dish_unavailable: "That dish is not available right now.",
+  takeaway_off: "Taking food away is not available right now. Please ask your server.",
   list_full: "The list is full. Please remove a dish first.",
   not_allowed: "Only the person who added a dish can change it.",
   not_found: "That is already gone from the list.",

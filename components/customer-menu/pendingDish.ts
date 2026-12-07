@@ -9,7 +9,7 @@
 import { outcomeKnown } from "./addFlow";
 import type { ApiResult } from "./tableSessionApi";
 
-export type PendingDish = { itemId: string; size: string | null; qty: number; note: string | null; key: string; at: number };
+export type PendingDish = { itemId: string; size: string | null; qty: number; note: string | null; key: string; at: number; toGo?: true };
 
 export type DishStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -57,6 +57,7 @@ export function loadPending(store: DishStore | null, tableId: string, now: numbe
       typeof dish.qty === "number" &&
       Number.isFinite(dish.qty) &&
       (dish.note === null || typeof dish.note === "string") &&
+      (dish.toGo === undefined || dish.toGo === true) &&
       typeof dish.key === "string" &&
       typeof dish.at === "number";
     if (!valid) return clearPending(store ?? null, tableId), null;

@@ -9,7 +9,14 @@ import { MenuItem } from "@/lib/types/menu";
 // How often an open menu asks which dishes are sold out.
 const AVAILABILITY_POLL_MS = 20_000;
 
-export type LiveOrdering = { enabled: boolean; paused: boolean; /** Guests may call a waiter. */ waiterCall: boolean };
+export type LiveOrdering = {
+  enabled: boolean;
+  paused: boolean;
+  /** Guests may call a waiter. */
+  waiterCall: boolean;
+  /** Guests may mark a dish to take away. */
+  toGo: boolean;
+};
 
 /**
  * What an open menu learns from `/api/t/<token>/availability`: the sold-out ids, and whether ordering from the
@@ -36,11 +43,16 @@ export function useLiveMenu(token?: string, businessId?: string): { soldOutIds: 
       try {
         const response = await fetch(url, { cache: "no-store" });
         if (!response.ok) return;
-        const body = (await response.json()) as { soldOut?: unknown; ordering?: { enabled?: unknown; paused?: unknown; waiterCall?: unknown } };
+        const body = (await response.json()) as { soldOut?: unknown; ordering?: { enabled?: unknown; paused?: unknown; waiterCall?: unknown; toGo?: unknown } };
         if (cancelled) return;
         if (Array.isArray(body.soldOut)) setSoldOutIds(new Set(body.soldOut.map(String)));
         if (body.ordering && typeof body.ordering.enabled === "boolean") {
-          setOrdering({ enabled: body.ordering.enabled, paused: body.ordering.paused === true, waiterCall: body.ordering.waiterCall === true });
+          setOrdering({
+            enabled: body.ordering.enabled,
+            paused: body.ordering.paused === true,
+            waiterCall: body.ordering.waiterCall === true,
+            toGo: body.ordering.toGo === true,
+          });
         }
       } catch {
         // Keep what is already on screen.

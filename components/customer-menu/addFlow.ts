@@ -8,7 +8,7 @@
 
 import type { ApiResult } from "@/components/customer-menu/tableSessionApi";
 
-export type AddBody = { menuItemId: string; sizeId: string; quantity: number; note: string | null };
+export type AddBody = { menuItemId: string; sizeId: string; quantity: number; note: string | null; toGo?: true };
 
 export const newRequestKey = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto

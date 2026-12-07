@@ -4,6 +4,7 @@
 
 import { pool, withTransaction } from "@/lib/db";
 import { ratesFor, type Rates } from "@/lib/sessions/rates";
+import { takeawayEnabled } from "@/lib/billing/switches";
 import { totalWithCharges as chargesTotal } from "@/lib/billing/money";
 import { resolveMember, audit, groupBill, type Db } from "@/lib/sessions/service";
 
@@ -17,6 +18,7 @@ export type BasketError =
   | "bad_quantity"
   | "note_too_long"
   | "dish_unavailable"
+  | "takeaway_off"
   | "list_full"
   | "not_found"
   | "not_allowed"
@@ -57,8 +59,12 @@ export async function addToBasket(input: {
   quantity: number;
   note?: string | null;
   requestKey?: string | null;
+  /** The dish is to be packed to take away. Refused while takeaway is switched off. */
+  toGo?: boolean;
 }): Promise<Result<{ rowId: string; replayed: boolean }>> {
   if (!validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
+  const toGo = input.toGo === true;
+  if (toGo && !takeawayEnabled()) return { ok: false, reason: "takeaway_off" };
   const note = cleanNote(input.note);
   if (note && note.length > MAX_NOTE_LENGTH) return { ok: false, reason: "note_too_long" };
   const requestKey = input.requestKey ?? null;
@@ -90,11 +96,11 @@ export async function addToBasket(input: {
     );
     if (count.rows[0].n >= MAX_ROWS_IN_LIST) return { ok: false, reason: "list_full" } as const;
 
-    // Two portions of the same dish are two rows on purpose (plan 8.2).
+    // Two portions of the same dish are two rows on purpose (plan 8.2). A dish to go is a row of its own too.
     const row = await db.query<{ id: string }>(
-      `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity, note)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-      [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note],
+      `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity, note, to_go)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [member.session.businessId, member.session.id, member.device.id, input.menuItemId, input.sizeId, input.quantity, note, toGo],
     );
     if (requestKey !== null) {
       await db.query(`INSERT INTO public.basket_add_requests (device_id, client_request_id, row_id) VALUES ($1, $2, $3)`, [
@@ -133,7 +139,11 @@ export async function updateBasketRow(input: {
   quantity?: number;
   delta?: number;
   note?: string | null;
+  /** Mark the row to take away (true) or to eat here (false). Marking it is refused while takeaway is switched off;
+   *  taking the mark off is always allowed. The row stays a row of its own: it is not merged with a twin. */
+  toGo?: boolean;
 }): Promise<Result<{ version: number; quantity: number; removed: boolean }>> {
+  if (input.toGo === true && !takeawayEnabled()) return { ok: false, reason: "takeaway_off" };
   if (input.quantity !== undefined && !validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
   if (input.delta !== undefined && (!Number.isInteger(input.delta) || input.delta === 0 || Math.abs(input.delta) > MAX_QUANTITY)) {
     return { ok: false, reason: "bad_quantity" };
@@ -159,9 +169,10 @@ export async function updateBasketRow(input: {
       `UPDATE public.basket_items
           SET quantity = $2,
               note = CASE WHEN $3::boolean THEN $4 ELSE note END,
+              to_go = CASE WHEN $5::boolean THEN $6::boolean ELSE to_go END,
               version = version + 1, updated_at = now()
         WHERE id = $1 RETURNING version`,
-      [input.rowId, next, note !== undefined, note ?? null],
+      [input.rowId, next, note !== undefined, note ?? null, input.toGo !== undefined, input.toGo ?? false],
     );
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
     return { ok: true, version: updated.rows[0].version, quantity: next, removed: false } as const;
@@ -189,6 +200,8 @@ export type BasketRow = {
   unitPrice: number;
   quantity: number;
   note: string | null;
+  /** To be packed to take away. Absent = eaten here. */
+  toGo?: true;
   // who added it: the number for everyone, the name only because the reader is at the table
   addedBy: { guestNumber: number; nickname: string | null };
   mine: boolean;
@@ -219,11 +232,11 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
   if (!member) return null;
   const { rows } = await pool.query<{
     id: string; version: number; menu_item_id: string; size_id: string; item_name: string; size_name: string;
-    unit_price: number; quantity: number; note: string | null; guest_number: number; nickname: string | null;
+    unit_price: number; quantity: number; note: string | null; to_go: boolean; guest_number: number; nickname: string | null;
     device_id: string; role: string; available: boolean;
   }>(
     `SELECT b.id, b.version, b.menu_item_id, b.size_id, coalesce(mi.name, '?') AS item_name,
-            coalesce(sz.size_name, '?') AS size_name, coalesce(sz.price, 0) AS unit_price, b.quantity, b.note,
+            coalesce(sz.size_name, '?') AS size_name, coalesce(sz.price, 0) AS unit_price, b.quantity, b.note, b.to_go,
             d.guest_number, d.nickname, b.device_id, d.role,
             (mi.id IS NOT NULL AND sz.id IS NOT NULL AND coalesce(mi.is_available, true) AND NOT coalesce(mi.is_hidden, false) AND coalesce(mc.is_active, true)) AS available
        FROM public.basket_items b
@@ -253,6 +266,7 @@ export async function readBasket(cookieToken: string | undefined): Promise<Baske
       unitPrice: Number(r.unit_price),
       quantity: r.quantity,
       note: r.note,
+      ...(r.to_go ? { toGo: true as const } : {}),
       // left: that phone is no longer at the table (removed), so the screen says "Sonam (left the table)"
       addedBy: { guestNumber: r.guest_number, nickname: r.nickname, left: r.role !== "captain" && r.role !== "member" },
       mine: r.device_id === member.device.id,

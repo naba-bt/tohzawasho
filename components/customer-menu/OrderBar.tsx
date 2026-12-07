@@ -7,8 +7,10 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { ChevronRight, Pencil, Plus, X } from "lucide-react";
+import { Check, ChevronRight, Pencil, Plus, ShoppingBag, X } from "lucide-react";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { useState } from "react";
+import { cn } from "@/lib/utils";
 import { computeReceiptTotals } from "@/lib/utils/receipt";
 import { Stepper } from "./AddControl";
 import { DishImage } from "./DishCard";
@@ -131,10 +133,13 @@ export function OrderSheet({
   open,
   onOpenChange,
   afterPicksNote,
+  canToGo = false,
 }: {
   order: OrderList;
   tableNumber: string;
   orderingEnabled?: boolean;
+  /** Takeaway is on and the table can mark a dish: a dish on the list can be switched to takeaway. */
+  canToGo?: boolean;
   /** Under "show this list to your waiter" on a phone's own list: the Call a waiter button, when calls are on. */
   afterPicksNote?: React.ReactNode;
   /** The restaurant's rates in percent; a charge at 0 isn't shown. */
@@ -203,7 +208,7 @@ export function OrderSheet({
   // A plain function (not a component): it uses this sheet's note editing state, and a component made
   // inside another would start over on every keystroke.
   const renderLine = (line: PricedLine) => {
-    const label = [line.item.name, line.size, line.note].filter(Boolean).join(", ");
+    const label = [line.item.name, line.size, line.toGo ? "takeaway" : null, line.note].filter(Boolean).join(", ");
     // On the table's list a friend's dish is read-only, except that the captain may remove it.
     const editable = line.editable !== false;
     const friend = order.shared && !line.mine && line.addedBy ? shortName(line.addedBy) : null;
@@ -221,6 +226,37 @@ export function OrderSheet({
               </span>
             )}
           </div>
+          {/* Your own dish on the table's list: a toggle, so a dish added with + (which skips the dish sheet) can still be
+              marked before it is sent. Taking the mark off is always possible; putting it on only while takeaway is on. */}
+          {(line.mine ?? true) && !line.soldOut && order.setToGo && (canToGo || line.toGo) ? (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={line.toGo === true}
+              aria-label={`Takeaway, ${line.item.name}${line.size ? `, ${line.size}` : ""}`}
+              onClick={() => order.setToGo?.(line.key, !line.toGo)}
+              className={cn(
+                "mt-1.5 inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[0.8125rem] font-semibold ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700",
+                line.toGo
+                  ? "bg-copper-100 text-copper-900 ring-copper-500"
+                  : "bg-white text-stone-600 ring-stone-300 hover:bg-copper-50 hover:text-copper-900",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-4 shrink-0 items-center justify-center rounded ring-2",
+                  line.toGo ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
+                )}
+              >
+                {line.toGo && <Check className="size-3 text-white" strokeWidth={3} />}
+              </span>
+              <ShoppingBag className="size-3.5" aria-hidden />
+              Takeaway
+            </button>
+          ) : (
+            line.toGo && <ToGoBadge className="mt-1" />
+          )}
           <p className="mt-0.5 text-[0.8125rem] text-stone-500">
             {line.size && <span>{line.size} · </span>}
             {line.soldOut ? (

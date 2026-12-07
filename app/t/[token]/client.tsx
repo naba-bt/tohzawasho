@@ -109,6 +109,9 @@ export default function CustomerMenuClient({
   const orderingPaused = orderingEnabled && liveOrdering?.paused === true;
   // "Call a waiter": the owner's switch, learned from the live poll (the cached page does not carry it).
   const waiterCallOn = !viewOnly && liveOrdering?.waiterCall === true;
+  // A dish can be marked to take away only on the table's shared list, and only where takeaway is switched on (learned
+  // from the live poll: the cached page does not carry it).
+  const canToGo = orderingEnabled && !orderingPaused && liveOrdering?.toGo === true;
   const waiter = useWaiterCall(token ?? "", waiterCallOn && !!token);
   const ownList = useOrderList(token, menuItems);
   const tableList = useSharedOrder(token, menuItems, orderingEnabled, menuData.table.id);
@@ -936,6 +939,7 @@ export default function CustomerMenuClient({
             serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
             open={orderOpen}
             onOpenChange={setOrderOpen}
+            canToGo={canToGo}
             afterPicksNote={waiterCallOn ? <CallWaiterButton waiter={waiter} /> : null}
           />
         </>
@@ -966,7 +970,8 @@ export default function CustomerMenuClient({
         returnFocusRef={openerRef}
         ordering={orderingEnabled}
         viewOnly={viewOnly}
-        onAdd={(item, size, qty, note) => order.add(item.id, size, qty, note)}
+        canToGo={canToGo}
+        onAdd={(item, size, qty, note, toGo) => order.add(item.id, size, qty, note, toGo)}
       />
     </div>
   );

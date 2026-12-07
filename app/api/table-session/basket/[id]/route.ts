@@ -9,9 +9,15 @@ export const dynamic = "force-dynamic";
 
 // `delta` is a step ("one more" is 1, "one less" is -1); `quantity` is an absolute total, kept for a page from before steps.
 const updateSchema = z
-  .object({ quantity: z.number().optional(), delta: z.number().int().optional(), note: z.string().max(1000).nullable().optional() })
+  .object({
+    quantity: z.number().optional(),
+    delta: z.number().int().optional(),
+    note: z.string().max(1000).nullable().optional(),
+    // mark the row to take away (true) or to eat here (false)
+    toGo: z.boolean().optional(),
+  })
   .strict()
-  .refine((v) => v.quantity !== undefined || v.delta !== undefined || v.note !== undefined)
+  .refine((v) => v.quantity !== undefined || v.delta !== undefined || v.note !== undefined || v.toGo !== undefined)
   .refine((v) => v.quantity === undefined || v.delta === undefined);
 
 type Ctx = { params: Promise<{ id: string }> };
