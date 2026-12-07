@@ -1,6 +1,6 @@
 # Plan: the business day, closed by hand from the Revenue card
 
-Status: **proposed (2026-12-06), nothing built; revised after review (naba-bt, #232).** Asked for by the owner. Three pull requests, each shipping alone (section 7). One migration (063: 061 and 062 are taken by #230 and #231, so the number is checked again on `development` when PR 1 starts), expand-only, behind a switch that is off until the owner is ready.
+Status: **proposed (2026-12-06), nothing built; revised after review (naba-bt, #232).** Asked for by the owner. Three pull requests, each shipping alone (section 7). One migration (064: 061 and 062 are taken by #230 and #231 and 063 by #233, so PR 1 uses 064), expand-only, behind a switch that is off until the owner is ready.
 Checked against: `development` at `239cfa4` (the dashboard Revenue card with the Cash and Bank app split, #229).
 
 ## 1. Goal
@@ -101,7 +101,7 @@ Closing and reopening are staff-made, so both are audited (`docs/plans/audit-log
 
 ## 5. Data model and migration
 
-### 5.1 Migration 063: business days (PR 1, expand)
+### 5.1 Migration 064: business days (PR 1, expand)
 
 ```sql
 ALTER TABLE public.business_settings
@@ -176,7 +176,7 @@ CREATE INDEX business_day_reopens_idx ON public.business_day_reopens (business_i
 
 | PR | Content | Ships alone because |
 |---|---|---|
-| 1 | Migration 063 (both tables), `lib/day/*`, permissions, audit entries, the payment lock, tests. No screen. | Nothing calls it. |
+| 1 | Migration 064 (both tables), `lib/day/*`, permissions, audit entries, the payment lock, tests. No screen. | Nothing calls it. |
 | 2 | The Close day button, dialog, last-closed line, Reopen, Past days, Reopened days. The card's number is the open day. | Behind `DAY_CLOSE_ENABLED`; the grouping by day is still calendar days. |
 | 3 | Weekly, monthly, yearly, custom and the hourly chart group by business day. | Behind the same switch. |
 

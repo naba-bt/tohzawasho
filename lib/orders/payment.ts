@@ -26,6 +26,7 @@ import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import type { AuditContext } from "@/lib/audit/envelope";
 import { recordAudit } from "@/lib/audit/record";
 import { lockOrderRow, reconcileOrderForChange } from "@/lib/orders/service";
+import { lockOpenDayShared } from "@/lib/day/service";
 import { payerProblem, splitProblem, type BillableLine } from "@/lib/orders/split-validation";
 import { parseDiscountInput, type CheckedDiscount } from "@/lib/billing/discount";
 import { checkoutDiscountsEnabled } from "@/lib/billing/switches";
@@ -144,6 +145,9 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
       if (!(await lockOrderRow(client, input.businessId, input.orderId))) {
         return { ok: false, code: "not_found", error: "Order not found" };
       }
+      // The business day (plan 4.4): after the order lock, the settings row shared, so a close that is running waits for this
+      // payment and a payment that waited for a close is stamped after it (created_at below is clock_timestamp()).
+      await lockOpenDayShared(client, input.businessId);
       const recorded = await findCheckoutRequest(client, input.businessId, requestId);
       if (recorded) return answerFromRecorded(client, input.businessId, recorded, fingerprint);
 
@@ -299,10 +303,10 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
               participants_json, phone_number, journal_number, bank_name,
               calc_policy_version, subtotal_before_discount, discount_amount, gst_base, service_charge_base,
               gst_amount, service_charge_amount, net_due,
-              discount_type, discount_entered_value, discount_reason, discount_by, packaging_amount)
+              discount_type, discount_entered_value, discount_reason, discount_by, packaging_amount, created_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10,
                    $11, $12, $13, $14, $15, $16, $17, $18,
-                   $19, $20, $21, $22, $23)
+                   $19, $20, $21, $22, $23, clock_timestamp())
            RETURNING *`,
           [
             input.orderId,

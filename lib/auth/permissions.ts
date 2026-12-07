@@ -100,6 +100,8 @@ export const PERMISSION_ROLES = {
   "payment:combine": OWNER_ADMIN, // take one payment for several tables together (billing 4/5). Never delegable
   "payment:discount": OWNER_ADMIN, // give an occasional discount at checkout (billing 5/5). Never delegable
   "payment:history": OWNER_ADMIN,
+  "day:close": OWNER_ADMIN, // close the business day from the Revenue card (the counter admin does it). Never delegable
+  "day:reopen": ["restaurant-owner"], // reopen the latest closed day, and read the Reopened days list. Never delegable
   "receipt:view": FRONT_OF_HOUSE, // kitchen and bar never see bills
   "push:receive": ALL_BUSINESS,
 } as const satisfies Record<string, readonly Role[]>;

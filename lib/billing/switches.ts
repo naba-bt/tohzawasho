@@ -18,3 +18,10 @@ export const takeawayEnabled = (): boolean => process.env.TAKEAWAY_ENABLED === "
 
 /** New discounted checkouts. A combined payment WITH a discount needs both switches. */
 export const checkoutDiscountsEnabled = (): boolean => process.env.CHECKOUT_DISCOUNTS_ENABLED === "true";
+
+/**
+ * The business day closed by hand from the Revenue card (docs/plans/business-day-close.md). OFF by default: while it is off nobody can
+ * close a day, so merging the code changes nothing anyone sees. Off blocks only NEW closes: reading the days and reopening the latest
+ * one keep working.
+ */
+export const dayCloseEnabled = (): boolean => process.env.DAY_CLOSE_ENABLED === "true";
