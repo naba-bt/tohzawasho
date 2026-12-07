@@ -139,7 +139,11 @@ export async function updateBasketRow(input: {
   quantity?: number;
   delta?: number;
   note?: string | null;
+  /** Mark the row to take away (true) or to eat here (false). Marking it is refused while takeaway is switched off;
+   *  taking the mark off is always allowed. The row stays a row of its own: it is not merged with a twin. */
+  toGo?: boolean;
 }): Promise<Result<{ version: number; quantity: number; removed: boolean }>> {
+  if (input.toGo === true && !takeawayEnabled()) return { ok: false, reason: "takeaway_off" };
   if (input.quantity !== undefined && !validQuantity(input.quantity)) return { ok: false, reason: "bad_quantity" };
   if (input.delta !== undefined && (!Number.isInteger(input.delta) || input.delta === 0 || Math.abs(input.delta) > MAX_QUANTITY)) {
     return { ok: false, reason: "bad_quantity" };
@@ -165,9 +169,10 @@ export async function updateBasketRow(input: {
       `UPDATE public.basket_items
           SET quantity = $2,
               note = CASE WHEN $3::boolean THEN $4 ELSE note END,
+              to_go = CASE WHEN $5::boolean THEN $6::boolean ELSE to_go END,
               version = version + 1, updated_at = now()
         WHERE id = $1 RETURNING version`,
-      [input.rowId, next, note !== undefined, note ?? null],
+      [input.rowId, next, note !== undefined, note ?? null, input.toGo !== undefined, input.toGo ?? false],
     );
     await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
     return { ok: true, version: updated.rows[0].version, quantity: next, removed: false } as const;

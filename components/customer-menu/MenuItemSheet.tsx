@@ -158,6 +158,33 @@ function SheetBody({
             )}
           </div>
 
+          {canAdd && canToGo && (
+            // Right under the price, where the choice is made: one switch read as "eat here" or "takeaway". The dish goes to
+            // the kitchen as it is, only marked.
+            <label
+              className={cn(
+                "mt-5 flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-copper-700",
+                toGo ? "bg-copper-50 ring-copper-500" : "bg-white/80 ring-stone-200",
+              )}
+            >
+              <input type="checkbox" checked={toGo} onChange={(e) => setToGo(e.target.checked)} className="sr-only" />
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-5 shrink-0 items-center justify-center rounded-md ring-2",
+                  toGo ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
+                )}
+              >
+                {toGo && <Check className="size-3 text-white" strokeWidth={3} />}
+              </span>
+              <ShoppingBag aria-hidden className="size-4 shrink-0 text-copper-800" />
+              <span className="flex-1 text-[0.9375rem] text-text">
+                <span className="font-bold">Takeaway</span>
+                <span className="block text-[0.8125rem] text-stone-500">Packed for you to take with you. Packaging may be added to the bill.</span>
+              </span>
+            </label>
+          )}
+
           {sizeCount > 1 && (
             <fieldset className="mt-6">
               <legend className="text-[0.9375rem] font-bold text-text">Size</legend>
@@ -215,32 +242,6 @@ function SheetBody({
                 className="h-11 bg-copper-50 px-0.5 shadow-none ring-0"
               />
             </div>
-          )}
-
-          {canAdd && canToGo && (
-            // One switch, read as "eat here" or "takeaway": the dish goes to the kitchen as it is, only marked.
-            <label
-              className={cn(
-                "mt-6 flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-copper-700",
-                toGo ? "bg-copper-50 ring-copper-500" : "bg-white/80 ring-stone-200",
-              )}
-            >
-              <input type="checkbox" checked={toGo} onChange={(e) => setToGo(e.target.checked)} className="sr-only" />
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-5 shrink-0 items-center justify-center rounded-md ring-2",
-                  toGo ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
-                )}
-              >
-                {toGo && <Check className="size-3 text-white" strokeWidth={3} />}
-              </span>
-              <ShoppingBag aria-hidden className="size-4 shrink-0 text-copper-800" />
-              <span className="flex-1 text-[0.9375rem] text-text">
-                <span className="font-bold">Takeaway</span>
-                <span className="block text-[0.8125rem] text-stone-500">Packed for you to take with you. Packaging may be added to the bill.</span>
-              </span>
-            </label>
           )}
 
           {canAdd && (

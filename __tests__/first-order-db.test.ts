@@ -671,6 +671,49 @@ suite("shared list and first order (real database)", () => {
       expect((await basket.addToBasket({ cookieToken: token, menuItemId: MOMO, sizeId: MOMO_R, quantity: 1 })).ok).toBe(true);
     });
 
+    it("a dish already on the list is marked to go and unmarked, and the mark reaches the order's line", async () => {
+      const captain = await captainStarts();
+      const row = await add(captain.token, MOMO, MOMO_R, 1);
+      const before = (await basket.readBasket(captain.token))!.rows[0];
+      expect(before.toGo).toBeUndefined();
+
+      const on = await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, toGo: true });
+      expect(on).toMatchObject({ ok: true, quantity: 1, removed: false });
+      const marked = (await basket.readBasket(captain.token))!.rows[0];
+      expect(marked.toGo).toBe(true);
+      expect(marked.version).toBeGreaterThan(before.version); // a send that reviewed the old row is refused
+
+      const off = await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, toGo: false });
+      expect(off).toMatchObject({ ok: true });
+      expect((await basket.readBasket(captain.token))!.rows[0].toGo).toBeUndefined();
+
+      await basket.updateBasketRow({ cookieToken: captain.token, rowId: row, toGo: true });
+      const sent = await send(captain.token, await rowsOf(captain.token));
+      if (!sent.ok) throw new Error(sent.reason);
+      expect(await accept(sent.requestId)).toMatchObject({ ok: true });
+      expect((await db.query(`SELECT quantity, to_go FROM public.order_items ORDER BY seq`)).rows).toEqual([{ quantity: 1, to_go: true }]);
+    });
+
+    it("marking a row is refused while takeaway is off, taking the mark off is not, and nothing else about the row changes", async () => {
+      const { token } = await captainStarts();
+      const row = await addToGo(token, MOMO, MOMO_R, 2);
+      delete process.env.TAKEAWAY_ENABLED;
+      const eaten = await add(token, MOMO, MOMO_R, 1);
+      const version = (await basket.readBasket(token))!.rows.find((r) => r.id === eaten)!.version;
+      expect(await basket.updateBasketRow({ cookieToken: token, rowId: eaten, toGo: true })).toEqual({ ok: false, reason: "takeaway_off" });
+      const unchanged = (await basket.readBasket(token))!.rows.find((r) => r.id === eaten)!;
+      expect([unchanged.toGo, unchanged.version]).toEqual([undefined, version]);
+      expect(await basket.updateBasketRow({ cookieToken: token, rowId: row, toGo: false })).toMatchObject({ ok: true, quantity: 2 });
+      expect((await basket.readBasket(token))!.rows.find((r) => r.id === row)!.toGo).toBeUndefined();
+    });
+
+    it("only the guest who added a row, or the captain, can mark it", async () => {
+      const captain = await captainStarts();
+      const row = await add(captain.token, MOMO, MOMO_R, 1);
+      const other = await guestJoins(captain.token, "Karma");
+      expect(await basket.updateBasketRow({ cookieToken: other.token, rowId: row, toGo: true })).toEqual({ ok: false, reason: "not_allowed" });
+    });
+
     it("is a row of its own on the shared list, marked, beside the same dish eaten here", async () => {
       const { token } = await captainStarts();
       await add(token, MOMO, MOMO_R, 1);

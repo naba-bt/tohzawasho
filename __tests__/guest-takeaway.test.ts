@@ -13,7 +13,7 @@ vi.mock("@/lib/db", () => ({
 }));
 
 import { payloadHash } from "@/lib/sessions/first-order";
-import { addToBasket } from "@/lib/sessions/basket";
+import { addToBasket, updateBasketRow } from "@/lib/sessions/basket";
 import { clearPending, loadPending, savePending, type DishStore, type PendingDish } from "@/components/customer-menu/pendingDish";
 import { addDish, type AddBody } from "@/components/customer-menu/addFlow";
 
@@ -43,6 +43,28 @@ describe("adding a dish to go to the shared list", () => {
   it("is refused before anything is read while takeaway is switched off", async () => {
     vi.stubEnv("TAKEAWAY_ENABLED", "false");
     expect(await addToBasket({ cookieToken: "x", menuItemId: "m", sizeId: "s", quantity: 1, toGo: true })).toEqual({ ok: false, reason: "takeaway_off" });
+  });
+});
+
+describe("marking a dish already on the list to go", () => {
+  it("is refused before anything is read while takeaway is switched off", async () => {
+    vi.stubEnv("TAKEAWAY_ENABLED", "false");
+    expect(await updateBasketRow({ cookieToken: "x", rowId: "r", toGo: true })).toEqual({ ok: false, reason: "takeaway_off" });
+  });
+});
+
+describe("the change a row takes in the PATCH body", () => {
+  // the same shape as app/api/table-session/basket/[id]/route.ts, kept in step by hand
+  it("accepts a takeaway change on its own, either way, and nothing else beside a bad type", async () => {
+    const { z } = await import("zod");
+    const schema = z
+      .object({ quantity: z.number().optional(), delta: z.number().int().optional(), note: z.string().max(1000).nullable().optional(), toGo: z.boolean().optional() })
+      .strict()
+      .refine((v) => v.quantity !== undefined || v.delta !== undefined || v.note !== undefined || v.toGo !== undefined);
+    expect(schema.safeParse({ toGo: true }).success).toBe(true);
+    expect(schema.safeParse({ toGo: false }).success).toBe(true);
+    expect(schema.safeParse({ toGo: "yes" }).success).toBe(false);
+    expect(schema.safeParse({}).success).toBe(false);
   });
 });
 

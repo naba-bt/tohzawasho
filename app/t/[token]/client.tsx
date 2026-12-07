@@ -939,6 +939,7 @@ export default function CustomerMenuClient({
             serviceChargeRate={order.rates?.service ?? menuData.restaurant.service_charge_rate}
             open={orderOpen}
             onOpenChange={setOrderOpen}
+            canToGo={canToGo}
             afterPicksNote={waiterCallOn ? <CallWaiterButton waiter={waiter} /> : null}
           />
         </>

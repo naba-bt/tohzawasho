@@ -237,6 +237,31 @@ export function useSharedOrder(
     return true;
   };
 
+  // Marks a dish already on the list to take away, or back to eat here (the `+` on the menu skips the dish sheet, so this
+  // is where such a dish gets its mark). The row stays a row of its own. Turning it on is refused up front while takeaway
+  // is off, as the server would refuse it; turning it off is always allowed.
+  const changeToGo = (id: string, toGo: boolean) => {
+    if (refused()) return;
+    const rowsNow = currentRows();
+    const row = rowsNow.find((r) => r.id === id);
+    if (!row || (row.toGo === true) === toGo) return;
+    showRows(
+      rowsNow.map((r) => {
+        if (r.id !== id) return r;
+        const next: BasketRow = { ...r };
+        if (toGo) next.toGo = true;
+        else delete next.toGo;
+        return next;
+      }),
+    );
+    void run(async () => {
+      const real = realIds.current.get(id) ?? id;
+      if (real.startsWith("tmp-")) return; // its own add did not go through
+      const result = await callApi(`/api/table-session/basket/${real}`, "PATCH", { toGo });
+      if (!result.ok) tell(result.reason);
+    });
+  };
+
   // `handOff`: a dish kept from before the guest was let in. It is always added with its own key (never turned into "one
   // more" on a line that is already there), so that repeating it after a reload or a lost answer cannot add it twice.
   const addNow = (p: Pending, handOff = false) => {
@@ -553,6 +578,7 @@ export function useSharedOrder(
     add,
     setQty: changeQty,
     setNote: changeNote,
+    setToGo: changeToGo,
     clear,
     shared: member
       ? {

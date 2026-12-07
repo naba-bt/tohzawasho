@@ -218,6 +218,8 @@ export interface OrderList {
   setQty: (key: string, qty: number) => void;
   /** False when the note could not be saved here (a join of same-dish lines past the limit). */
   setNote: (key: string, note: string | null) => boolean;
+  /** Mark a line already on the list to take away, or back to eat here. The table's shared list only. */
+  setToGo?: (key: string, toGo: boolean) => void;
   clear: () => void;
   /** Set only for the table's shared list ("Our order"). */
   shared?: {
