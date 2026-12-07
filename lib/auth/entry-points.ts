@@ -138,6 +138,13 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/takeaway/actions.ts#updatePackaging`]: P("menu:edit"),
   [`${A}/takeaway/actions.ts#deletePackaging`]: P("menu:edit"),
 
+  // --- business day ---
+  [`${A}/day/actions.ts#getOpenDay`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getPastDays`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getReopenedDays`]: P("day:reopen"),
+  [`${A}/day/actions.ts#closeDay`]: P("day:close"),
+  [`${A}/day/actions.ts#reopenDay`]: P("day:reopen"),
+
   // --- payments ---
   [`${A}/permissions/actions.ts#getRoleGrants`]: P("permissions:delegate"),
   [`${A}/permissions/actions.ts#setRoleGrant`]: P("permissions:delegate"),

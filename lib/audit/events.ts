@@ -107,6 +107,16 @@ export const AUDIT_EVENTS = {
     changes: ["amount", "method", "status", "payment_mode", "split_strategy"], detail: ["table", "order_id"],
     template: "corrected a payment for {target}",
   }),
+  "day.close": def({
+    category: "audit", group: "money", target: "business_day", adminSeeWith: "day:close",
+    detail: ["label", "opened_at", "closed_at", "revenue", "cash", "bank", "orders", "closed_by", "counted_cash", "difference"],
+    template: "closed {target}: revenue {detail.revenue} (cash {detail.cash}, bank {detail.bank})",
+  }),
+  "day.reopen": def({
+    category: "audit", group: "money", target: "business_day",
+    detail: ["label", "opened_at", "closed_at", "revenue", "cash", "bank", "orders", "closed_by"],
+    template: "reopened {target}, closed by {detail.closed_by} with revenue {detail.revenue}",
+  }),
   "payment.participant.update": def({
     category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
     changes: ["amount", "method", "status"], detail: ["table", "participant", "fields"],

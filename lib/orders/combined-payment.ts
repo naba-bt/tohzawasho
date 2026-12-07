@@ -32,6 +32,7 @@ import { fromCents, toCents, CALC_POLICY_VERSION } from "@/lib/billing/money";
 import { checkoutDiscountsEnabled, combinedBillingEnabled } from "@/lib/billing/switches";
 import { parseDiscountInput, type CheckedDiscount } from "@/lib/billing/discount";
 import { lockOrderRow, reconcileOrderForChange } from "@/lib/orders/service";
+import { lockOpenDayShared } from "@/lib/day/service";
 import { payerProblem } from "@/lib/orders/split-validation";
 import {
   buildQuote,
@@ -466,6 +467,10 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
         }
       }
 
+      // 1b. The business day (plan 4.4): the settings row shared, after every order lock, so a close that is running waits for this
+      // payment and a payment that waited for a close is stamped after it.
+      await lockOpenDayShared(client, input.businessId);
+
       // 2. The request id: a completed request is answered from its recorded group (also when the switch is off).
       const recorded = await findCheckoutRequest(client, input.businessId, requestId);
       if (recorded) return answerFromRecorded(client, input.businessId, recorded, fingerprint);
@@ -521,7 +526,7 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
       }
 
       // 8. Write it all. One payment time for the group and every row.
-      const { rows: clock } = await client.query<{ t: Date }>(`SELECT now() AS t`);
+      const { rows: clock } = await client.query<{ t: Date }>(`SELECT clock_timestamp() AS t`);
       const paidAt = clock[0].t;
       const lines = await readLines(client, input.businessId, orderIds);
       const snapshot = {

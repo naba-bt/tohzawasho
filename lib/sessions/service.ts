@@ -249,6 +249,8 @@ export async function liveSession(db: Db, tableId: string, lock = false): Promis
 // then the session. Payment (an UPDATE of the order, whose trigger then updates the session) and the
 // table-move trigger already work in that order, so any code that locked the session first could
 // deadlock with a payment at the same moment. The helpers below are how session code takes the order.
+// The business day adds one more lock, always LAST: a payment takes the restaurant's settings row (shared) after its order lock
+// (lockOpenDayShared, lib/day/service.ts), and a day's close takes only that row (exclusive). Never take an order lock while holding it.
 
 // Lock the table's open order, if it has one.
 export async function lockTableOrders(db: Db, tableId: string): Promise<Array<{ id: string; business_id: string }>> {
