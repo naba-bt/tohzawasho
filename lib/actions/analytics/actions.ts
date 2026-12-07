@@ -34,7 +34,7 @@ import { readKindSince, readMenuDishes } from "@/lib/analytics/dish-catalog";
 import { bestDishes, DISH_RANKING_SIZE, rankDishes } from "@/lib/analytics/dish-ranking";
 import { salesByKind } from "@/lib/analytics/dish-sales";
 
-// The business day is read at call time; a cache entry made with it on is never served with it off (the switch is read at boot).
+// Read once at load, while resolveDayWindow reads the switch on every call. They agree because the env never changes while the server runs (it is set in .env and the app restarted); a cache entry made with it on is never served with it off.
 const dayKey = dayCloseEnabled() ? "-days" : "";
 
 // ---------------------------------------------------------------------------
@@ -175,7 +175,9 @@ export async function getRevenueAnalytics(
     const getCachedStats = unstable_cache(
       async () => {
         const days = await resolveDayWindow(businessId, timeRange);
-        const { startDate, endDate } = days ?? getDateRange(timeRange);
+        // The chart runs to the period's own end, not to where payments are read until (a night may run past it).
+        const { startDate } = days ?? getDateRange(timeRange);
+        const endDate = days ? days.periodEnd : getDateRange(timeRange).endDate;
         // Where a payment's bar is: by hour for the open day, else by the business day's label (its month for the year).
         const bucketOf = (paidAt: Date): string => {
           if (!days) return revenueBucketKey(paidAt, timeRange.period);
@@ -284,7 +286,7 @@ export async function getRevenueAnalytics(
     // For custom date ranges, current period is the same as the selected range
     if (timeRange.period && timeRange.period !== "custom") {
       // By business day the list already holds exactly the period's payments.
-      const { startDate: currentStart, endDate: currentEnd } = days ?? getCurrentPeriodDateRange(timeRange);
+      const { startDate: currentStart, endDate: currentEnd } = getCurrentPeriodDateRange(timeRange);
 
       ordersList.forEach((order) => {
         const paymentDate = getPaymentDate(order);

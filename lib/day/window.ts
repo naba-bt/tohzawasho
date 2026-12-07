@@ -20,9 +20,11 @@ export interface DaySpan {
 }
 
 export interface DayWindow {
-  /** Between these instants payments are read (a night that ends after the range's last midnight is included whole). */
+  /** Between these instants payments are read: `endDate` runs past the period's end when a night labelled inside it does. */
   startDate: Date;
   endDate: Date;
+  /** The period's own end (the calendar end, or now for Today): what the chart and the "current period" run to. */
+  periodEnd: Date;
   /** True for "Today": the open day, with its hourly chart starting at the hour the day opened. */
   openDayOnly: boolean;
   /** The label a payment is listed under. */
@@ -54,6 +56,7 @@ export function buildDayWindow(
     return {
       startDate: open.openedAt,
       endDate: new Date(Math.max(now.getTime(), open.openedAt.getTime())),
+      periodEnd: new Date(Math.max(now.getTime(), open.openedAt.getTime())),
       openDayOnly: true,
       labelOf,
       includes: (paidAt) => paidAt.getTime() >= open.openedAt.getTime(),
@@ -71,6 +74,7 @@ export function buildDayWindow(
   return {
     startDate: calendar.startDate,
     endDate: new Date(endMs),
+    periodEnd: calendar.endDate,
     openDayOnly: false,
     labelOf,
     includes: (paidAt) => {

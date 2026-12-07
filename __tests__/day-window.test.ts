@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildDayWindow, type DaySpan } from "@/lib/day/window";
-import { fillHourlyRevenue } from "@/lib/utils/analytics-dates";
+import { fillDailyRevenue, fillHourlyRevenue } from "@/lib/utils/analytics-dates";
 
 // Bhutan is UTC+6, so 17:00 Bhutan is 11:00Z. Dates below are written in UTC instants.
 const at = (iso: string) => new Date(iso);
@@ -41,6 +41,12 @@ describe("buildDayWindow", () => {
     const w = buildDayWindow({ start_date: "2026-12-07", end_date: "2026-12-07" }, { trackingFrom, closed, open }, now);
     expect(w.endDate.getTime()).toBeGreaterThanOrEqual(closed[0].closedAt!.getTime());
     expect(w.includes(at("2026-12-07T19:00:00Z"))).toBe(true);
+  });
+
+  it("keeps the chart to the period when a night runs past its last midnight", () => {
+    const w = buildDayWindow({ start_date: "2026-12-07", end_date: "2026-12-07" }, { trackingFrom, closed, open }, now);
+    expect(w.endDate.getTime()).toBeGreaterThan(w.periodEnd.getTime()); // the read runs on to finish the night
+    expect(fillDailyRevenue(new Map(), w.startDate, w.periodEnd)).toHaveLength(1); // the chart does not gain 8 Dec
   });
 
   it("payments before day tracking began keep their calendar day", () => {
