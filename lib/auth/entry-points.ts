@@ -140,6 +140,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
 
   // --- business day ---
   [`${A}/day/actions.ts#getOpenDay`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getDayCard`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getUnpaidTables`]: P("day:close"),
   [`${A}/day/actions.ts#getPastDays`]: P("analytics:view"),
   [`${A}/day/actions.ts#getReopenedDays`]: P("day:reopen"),
   [`${A}/day/actions.ts#closeDay`]: P("day:close"),

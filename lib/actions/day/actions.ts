@@ -1,7 +1,6 @@
 "use server";
 // lib/actions/day/actions.ts
-// Close, reopen and read the business day (docs/plans/business-day-close.md). The screens come in the next pull request; these
-// are the guarded entry points they will call.
+// Close, reopen and read the business day (docs/plans/business-day-close.md): the guarded entry points the Revenue card calls.
 
 import { revalidatePath, revalidateTag } from "next/cache";
 import { requirePermission } from "@/lib/auth/roles";
@@ -10,8 +9,10 @@ import { recordAudit } from "@/lib/audit/record";
 import { dayCloseEnabled } from "@/lib/billing/switches";
 import { pool } from "@/lib/db";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import { closeDay as closeDayService, listDays, listReopens, readOpenDay, reopenLatestDay } from "@/lib/day/service";
-import type { ClosedDay, OpenDay, ReopenedDay } from "@/lib/day/service";
+import { can } from "@/lib/auth/permissions";
+import { getEffectivePermissions } from "@/lib/auth/roles";
+import { closeDay as closeDayService, listDays, listReopens, listUnpaidTables, readOpenDay, reopenLatestDay } from "@/lib/day/service";
+import type { ClosedDay, OpenDay, ReopenedDay, UnpaidTable } from "@/lib/day/service";
 
 // The same tags a payment drops, so the Revenue card and everything built on it are right on the next read.
 function invalidateAnalyticsCache(businessId: string) {
@@ -41,6 +42,51 @@ export async function getOpenDay(): Promise<{ success: boolean; day?: OpenDay | 
   } catch (error) {
     console.error("Error reading the open day:", error);
     return { success: false, error: "Could not read the open day" };
+  }
+}
+
+/** What the Revenue card needs in one read: the switch, who may close and reopen, the open day and the last closed one. */
+export interface DayCard {
+  enabled: boolean;
+  canClose: boolean;
+  canReopen: boolean;
+  openDay: OpenDay | null;
+  lastClosed: ClosedDay | null;
+}
+
+export async function getDayCard(): Promise<{ success: boolean; card?: DayCard; error?: string }> {
+  try {
+    const access = await requirePermission("analytics:view");
+    if (!access.ok) return { success: false, error: access.error };
+    const effective = await getEffectivePermissions();
+    const role = effective?.role ?? null;
+    const enabled = dayCloseEnabled();
+    const [openDay, last] = await Promise.all([readOpenDay(pool, access.businessId), listDays(pool, access.businessId, 1)]);
+    return {
+      success: true,
+      card: {
+        enabled,
+        canClose: enabled && can(role, "day:close"),
+        canReopen: can(role, "day:reopen"),
+        openDay,
+        lastClosed: last[0] ?? null,
+      },
+    };
+  } catch (error) {
+    console.error("Error reading the day card:", error);
+    return { success: false, error: "Could not read the day" };
+  }
+}
+
+/** The tables with an unpaid bill, for the close's warning. Read by whoever may close. */
+export async function getUnpaidTables(): Promise<{ success: boolean; tables?: UnpaidTable[]; error?: string }> {
+  try {
+    const access = await requirePermission("day:close");
+    if (!access.ok) return { success: false, error: access.error };
+    return { success: true, tables: await listUnpaidTables(pool, access.businessId) };
+  } catch (error) {
+    console.error("Error reading the unpaid tables:", error);
+    return { success: false, error: "Could not read the unpaid tables" };
   }
 }
 

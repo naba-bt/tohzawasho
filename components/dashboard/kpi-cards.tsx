@@ -9,6 +9,7 @@ import { formatCurrency, formatHour12, formatWholeNumber } from "./format";
 import { MotionCard, fadeUp } from "./motion";
 import { RollingNumber } from "./rolling-number";
 import type { LoadedAnalytics } from "./types";
+import type { OpenDay } from "@/lib/day/service";
 
 function Kpi({
   label,
@@ -82,14 +83,23 @@ function Kpi({
 // it was busiest. The previous period's figures are not part of the analytics response, so no comparison is
 // shown. GST and service charge sit in their own quieter row, because they are collected for the tax office
 // and staff, not earned.
-export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodLabel: string }) {
-  const revenue = data.revenue.current_period_revenue ?? 0;
-  const orders = data.revenue.current_period_orders ?? 0;
+export function KpiCards({
+  data,
+  periodLabel,
+  openDay = null,
+}: {
+  data: LoadedAnalytics;
+  periodLabel: string;
+  /** When the business day is on and "Today" is chosen, the card shows the open day (since the last close) instead of the calendar day. */
+  openDay?: OpenDay | null;
+}) {
+  const revenue = openDay ? openDay.revenue : (data.revenue.current_period_revenue ?? 0);
+  const orders = openDay ? openDay.orders : (data.revenue.current_period_orders ?? 0);
   const average = orders > 0 ? revenue / orders : 0;
-  const gst = data.revenue.current_period_gst ?? 0;
-  const service = data.revenue.current_period_service_charge ?? 0;
-  const cash = data.revenue.current_period_cash ?? 0;
-  const bank = data.revenue.current_period_bank ?? 0;
+  const gst = openDay ? openDay.gst : (data.revenue.current_period_gst ?? 0);
+  const service = openDay ? openDay.service : (data.revenue.current_period_service_charge ?? 0);
+  const cash = openDay ? openDay.cash : (data.revenue.current_period_cash ?? 0);
+  const bank = openDay ? openDay.bank : (data.revenue.current_period_bank ?? 0);
 
   const busiest = [...data.peakHours]
     .filter((h) => h.order_count > 0)
@@ -105,7 +115,7 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
           wide
           label="Revenue"
           icon={<Banknote className="h-4 w-4" />}
-          caption={periodLabel}
+          caption={openDay ? "Open day" : periodLabel}
           extra={
             <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 border-t border-white/20 pt-2 text-sm text-white/85">
               <div className="flex items-baseline gap-1.5">
