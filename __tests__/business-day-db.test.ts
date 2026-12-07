@@ -436,4 +436,22 @@ suite("the business day (real database)", () => {
       }
     });
   });
+
+  describe("the unpaid tables (the close's warning)", () => {
+    it("lists tables with an unpaid bill, counts bills, and ignores paid bills and other restaurants", async () => {
+      await db.query(
+        `INSERT INTO public.orders (id, business_id, table_id, items, subtotal, total, payment_status, gst_rate, service_charge_rate)
+         VALUES ($1, $2, $3, '[]'::jsonb, 10, 10, 'pending', 0, 0), ($4, $2, $3, '[]'::jsonb, 20, 20, 'pending', 0, 0),
+                ($5, $2, $3, '[]'::jsonb, 30, 30, 'completed', 0, 0), ($6, $7, $8, '[]'::jsonb, 40, 40, 'pending', 0, 0)`,
+        [randomUUID(), BIZ_A, T1, randomUUID(), randomUUID(), randomUUID(), BIZ_B, T2],
+      );
+      expect(await day.listUnpaidTables(pool, BIZ_A)).toEqual([{ table: "T1", bills: 2 }]);
+      expect(await day.listUnpaidTables(pool, BIZ_B)).toEqual([{ table: "B1", bills: 1 }]);
+    });
+
+    it("is empty when every bill is paid", async () => {
+      await paid(100);
+      expect(await day.listUnpaidTables(pool, BIZ_A)).toEqual([]);
+    });
+  });
 });

@@ -284,3 +284,21 @@ export async function listReopens(db: Db, businessId: string, limit = 60): Promi
     reopenedByLabel: String(r.reopened_by_label),
   }));
 }
+
+/** Tables that still hold an unpaid bill, with how many bills and what they come to: the close's warning. Their bills count in the next day. */
+export interface UnpaidTable {
+  table: string;
+  bills: number;
+}
+
+export async function listUnpaidTables(db: Db, businessId: string): Promise<UnpaidTable[]> {
+  const { rows } = await db.query(
+    `SELECT CASE WHEN o.kind = 'table' THEN coalesce(t.table_number, '?') ELSE 'Takeaway' END AS label, count(*)::int AS bills
+       FROM public.orders o
+       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id AND t.business_id = o.business_id
+      WHERE o.business_id = $1 AND o.payment_status = 'pending' AND coalesce(o.is_test, false) = false
+      GROUP BY 1 ORDER BY 1`,
+    [businessId],
+  );
+  return rows.map((r) => ({ table: String(r.label), bills: Number(r.bills) }));
+}

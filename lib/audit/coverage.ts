@@ -114,6 +114,8 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/permissions/actions.ts#getPlatformGrants`]: readOnly(),
   [`${A}/permissions/actions.ts#setPlatformGrant`]: audited("legacy", "lib/auth/grants.ts#setGrant", "permission.grant", "permission.revoke"),
   [`${A}/day/actions.ts#getOpenDay`]: readOnly(),
+  [`${A}/day/actions.ts#getDayCard`]: readOnly(),
+  [`${A}/day/actions.ts#getUnpaidTables`]: readOnly(),
   [`${A}/day/actions.ts#getPastDays`]: readOnly(),
   [`${A}/day/actions.ts#getReopenedDays`]: readOnly(),
   [`${A}/day/actions.ts#closeDay`]: audited("direct", "lib/actions/day/actions.ts#closeDay", "day.close"),
