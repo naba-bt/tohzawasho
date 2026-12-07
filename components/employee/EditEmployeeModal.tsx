@@ -79,7 +79,7 @@ export default function EditEmployeeModal({
   const [isPending, startTransition] = useTransition();
   // A Google confirmation lasts a few minutes; if the server says it ran out, the dialog asks for it again.
   const [expired, setExpired] = useState(false);
-  const confirmation: Confirmation = expired ? { mode: initialConfirmation.mode, confirmed: false } : initialConfirmation;
+  const confirmation: Confirmation = expired ? { ...initialConfirmation, confirmed: false } : initialConfirmation;
   const needsPassword = confirmation.mode === "password";
 
   // Username tab state
