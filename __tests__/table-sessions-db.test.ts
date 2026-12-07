@@ -185,7 +185,7 @@ suite("table sessions (real database)", () => {
       expect([dorji.guestNumber, karma.guestNumber]).toEqual([2, 3]);
 
       // a phone that is not admitted learns nothing about the other guests, only the name of the person whose order it asked to join
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true, answer: "pending", nickname: "Dorji", captainName: "Pema", declinedBy: null });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: true, answer: "pending", newHere: false, nickname: "Dorji", captainName: "Pema", declinedBy: null });
 
       const view = await svc.readMemberView(captain.token);
       if (view.state !== "member") throw new Error("captain should be a member");
@@ -323,7 +323,7 @@ suite("table sessions (real database)", () => {
       const captain = await draft("Pema");
       const dorji = await joiner("Dorji");
       await svc.decideJoinRequest({ requestId: dorji.requestId, decision: "decline", by: { kind: "guest", cookieToken: captain.token } });
-      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: false, answer: "captain_declined", nickname: "Dorji", captainName: "Pema", declinedBy: "Pema" });
+      expect(await svc.readMemberView(dorji.token)).toEqual({ state: "visitor", guestNumber: 2, waiting: false, answer: "captain_declined", newHere: false, nickname: "Dorji", captainName: "Pema", declinedBy: "Pema" });
 
       // nothing waits for the captain any more, and the friend's second ask is a new one (new guest number, new cookie)
       const again = await join("Dorji", T1, dorji.token);
@@ -398,12 +398,15 @@ suite("table sessions (real database)", () => {
       expect(admitted.members.map((m) => m.nickname)).toEqual(["Pema", "Dorji"]);
     });
 
-    it("the owner giving the table to another phone still shuts the old captain out of this session", async () => {
+    it("the owner giving the table to another phone takes the old captain off the table, told so, and free to ask again", async () => {
+      // (it used to shut them out of the session for good; nothing was sent, so a mistake costs nothing, and the new
+      // captain or the owner answers if they come back: plan next-party 3.9, "give the table" for a left-behind draft)
       const captain = await draft("Squatter");
       const real = await joiner("Real");
       await svc.decideJoinRequest({ requestId: real.requestId, decision: "give_table", by: owner });
-      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
-      expect(await join("Squatter", T1, captain.token)).toEqual({ ok: false, reason: "blocked" });
+      expect(await svc.readMemberView(captain.token)).toMatchObject({ state: "visitor", waiting: false, answer: "table_given", captainName: "Real" });
+      const again = await join("Squatter", T1, captain.token);
+      expect(again.ok).toBe(true);
     });
 
     it("a phone told no at one table may start its own at another", async () => {
@@ -431,12 +434,12 @@ suite("table sessions (real database)", () => {
       await svc.decideJoinRequest({ requestId: karma.requestId, decision: "give_table", by: owner });
       const view = await svc.readMemberView(dorji.token);
       if (view.state !== "visitor") throw new Error("visitor");
-      // the retry goes to the new captain, but Karma never said no: the old captain's name went with the handoff, so
-      // the screen says "the person who started this order said no" and never "Karma said no"
-      expect(view).toMatchObject({ answer: "captain_declined", captainName: "Karma", declinedBy: null });
+      // the retry goes to the new captain, but Karma never said no: the screen names Pema, who did, and never "Karma said no"
+      // (the old captain keeps the name they gave until the table closes, like any removed guest)
+      expect(view).toMatchObject({ answer: "captain_declined", captainName: "Karma", declinedBy: "Pema" });
     });
 
-    it("the owner can give the table to a phone: it becomes captain and the old captain is removed and blocked", async () => {
+    it("the owner can give the table to a phone: it becomes captain and the old captain is taken off the table", async () => {
       const captain = await draft("Squatter");
       const real = await joiner("Real");
       const given = await svc.decideJoinRequest({ requestId: real.requestId, decision: "give_table", by: owner });
@@ -444,7 +447,7 @@ suite("table sessions (real database)", () => {
       const view = await svc.readMemberView(real.token);
       if (view.state !== "member") throw new Error("admitted");
       expect(view.you.isCaptain).toBe(true);
-      expect(await svc.readMemberView(captain.token)).toEqual({ state: "none" });
+      expect(await svc.readMemberView(captain.token)).toMatchObject({ state: "visitor", answer: "table_given" });
       expect((await db.query(`SELECT captain_device_id FROM public.table_sessions WHERE status = 'draft'`)).rows[0].captain_device_id).toBe(real.deviceId);
     });
   });

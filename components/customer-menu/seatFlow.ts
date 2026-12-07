@@ -15,11 +15,17 @@ export async function askForPlace(
   // The phone answered Yes to "New at Table 1?": start a group of its own beside the one that has finished eating
   // (the server decides again).
   newGroup = false,
+  // The phone answered "I'm new here" to a draft that looked left behind (the server decides again).
+  newHere = false,
 ): Promise<ApiResult> {
   const base = `/api/t/${encodeURIComponent(tableToken)}`;
   const ready = await api(`${base}/identity`, "POST", {});
   if (!ready.ok) return ready;
-  return api(`${base}/${kind}`, "POST", newGroup && kind === "draft" ? { nickname, newGroup: true } : { nickname });
+  return api(
+    `${base}/${kind}`,
+    "POST",
+    newGroup && kind === "draft" ? { nickname, newGroup: true } : newHere && kind === "join" ? { nickname, newHere: true } : { nickname },
+  );
 }
 
 /** The server says this phone already has what it asked for: an earlier try went through. */
