@@ -39,6 +39,8 @@ export type NewLine = LineSnapshot & {
   note?: string | null;
   // Absent = pending (not started). A dish added already preparing, ready or served is saved so and does not go to a queue.
   status?: "pending" | "preparing" | "ready" | "served";
+  /** To be packed for the guest to take away (a table's dish eaten later). Absent = eaten here. */
+  to_go?: boolean;
 };
 
 export type LineRow = LineSnapshot & {
@@ -48,6 +50,8 @@ export type LineRow = LineSnapshot & {
   status: "pending" | "preparing" | "ready" | "served";
   note: string | null;
   station: Station;
+  /** Absent = eaten here. */
+  to_go?: boolean;
 };
 
 export type Station = "kitchen" | "bar";
@@ -59,6 +63,8 @@ export type RequestedQuantity = {
   menu_item_id: string;
   size_id: string;
   quantity: number;
+  /** The same dish to go is a line of its own. */
+  to_go?: boolean;
 };
 
 export type ServiceError = {
@@ -80,9 +86,27 @@ export type TakeawayInput = {
   packaging: Array<{ optionId: string; quantity: number }>;
 };
 
-export const lineKey = (menuItemId: string, sizeId: string) => `${menuItemId}::${sizeId}`;
+/** One key per dish, size and way of eating: the same dish to go and eaten here are two lines, never merged. */
+export const lineKey = (menuItemId: string, sizeId: string, toGo = false) => `${menuItemId}::${sizeId}${toGo ? "::go" : ""}`;
 
-const STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
+export function parseLineKey(key: string): { menu_item_id: string; size_id: string; to_go: boolean } {
+  const [menu_item_id, size_id, mark] = key.split("::");
+  return { menu_item_id, size_id, to_go: mark === "go" };
+}
+
+/**
+ * True when an edit marks a dish to go that the order does not already hold to go (same dish and size). A line already to go
+ * may stay and be changed; a new dish to go is a new mark. Pure.
+ */
+export function marksNewToGo(
+  requested: Array<{ menu_item_id: string; size_id: string; quantity: number; to_go?: boolean }>,
+  held: Array<{ menu_item_id: string; size_id: string; to_go?: boolean }>,
+): boolean {
+  const have = new Set(held.filter((l) => l.to_go).map((l) => lineKey(l.menu_item_id, l.size_id)));
+  return requested.some((r) => r.to_go === true && r.quantity > 0 && !have.has(lineKey(r.menu_item_id, r.size_id)));
+}
+
+const STATUSES: ItemStatus[] =["pending", "preparing", "ready", "served"];
 const MAX_NOTE_LENGTH = 200;
 
 // ---------------------------------------------------------------------------
@@ -128,7 +152,15 @@ export function hashPlacement(input: {
     n: input.specialNote ?? null,
     // The status joins the fingerprint only when it is not "pending", so a request made before dishes could start with a
     // status still hashes the same.
-    l: input.lines.map((l) => [l.menu_item_id, l.size_id, l.quantity, l.note ?? null, ...(l.status && l.status !== "pending" ? [l.status] : [])]),
+    // "to go" joins it the same way, only when set.
+    l: input.lines.map((l) => [
+      l.menu_item_id,
+      l.size_id,
+      l.quantity,
+      l.note ?? null,
+      ...(l.status && l.status !== "pending" ? [l.status] : []),
+      ...(l.to_go ? ["to_go"] : []),
+    ]),
   });
   return createHash("sha256").update(canonical).digest("hex");
 }
@@ -219,13 +251,13 @@ export function planLineEdit(
 
   const lockedQty = new Map<string, number>();
   for (const l of locked) {
-    const key = lineKey(l.menu_item_id, l.size_id);
+    const key = lineKey(l.menu_item_id, l.size_id, l.to_go);
     lockedQty.set(key, (lockedQty.get(key) ?? 0) + l.quantity);
   }
   const wanted = new Map<string, number>();
   const order: string[] = [];
   for (const r of requested) {
-    const key = lineKey(r.menu_item_id, r.size_id);
+    const key = lineKey(r.menu_item_id, r.size_id, r.to_go);
     wanted.set(key, r.quantity);
     order.push(key);
   }
@@ -241,9 +273,10 @@ export function planLineEdit(
 
   const pendingByKey = new Map<string, LineRow[]>();
   for (const l of pending) {
-    const key = lineKey(l.menu_item_id, l.size_id);
+    const key = lineKey(l.menu_item_id, l.size_id, l.to_go);
     pendingByKey.set(key, [...(pendingByKey.get(key) ?? []), l]);
   }
+  // The name and price of a dish do not depend on how it is eaten, so these are kept by dish and size only.
   const knownSnapshot = new Map<string, LineSnapshot>();
   for (const l of current) {
     const key = lineKey(l.menu_item_id, l.size_id);
@@ -262,11 +295,12 @@ export function planLineEdit(
       plan.cancelIds.push(...existing.map((l) => l.id));
       continue;
     }
-    const snap = freshSnapshots.get(key) ?? knownSnapshot.get(key);
+    const { menu_item_id, size_id, to_go } = parseLineKey(key);
+    const dish = lineKey(menu_item_id, size_id);
+    const snap = freshSnapshots.get(dish) ?? knownSnapshot.get(dish);
     if (!snap) {
       return { ok: false, error: "One or more selected items are no longer available." };
     }
-    const [menu_item_id, size_id] = key.split("::");
     const snapshot: LineSnapshot = {
       menu_item_id,
       size_id,
@@ -305,7 +339,7 @@ export function planLineEdit(
         plan.updates.push({ id: line.id, quantity: quantities[i], ...snapshot });
       }
     });
-    if (extra > 0) plan.inserts.push({ ...snapshot, quantity: extra });
+    if (extra > 0) plan.inserts.push({ ...snapshot, quantity: extra, ...(to_go ? { to_go: true } : {}) });
   }
 
   // Pending lines for dishes that are no longer in the request are removed.
@@ -320,7 +354,7 @@ export function planLineEdit(
 // ---------------------------------------------------------------------------
 
 const LINE_COLUMNS = `i.id, i.legacy_line_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-  i.unit_price, i.quantity, i.status, i.note, i.station`;
+  i.unit_price, i.quantity, i.status, i.note, i.station, i.to_go`;
 
 async function readLines(
   client: Pick<PoolClient, "query">,
@@ -451,6 +485,8 @@ export async function refreshOrder(
                     'subtotal', i.subtotal,
                     'status', i.status,
                     'kind_at_order', i.kind_at_order,
+                    -- Only a line to go carries the key (the nulls are stripped), so an order without any reads as it always did.
+                    'to_go', CASE WHEN i.to_go THEN true END,
                     'preparing_started_at', i.preparing_started_at,
                     'ready_at', i.ready_at,
                     'served_at', i.served_at,
@@ -590,7 +626,7 @@ async function insertLines(
   if (args.lines.length === 0) return;
   const values: unknown[] = [];
   const tuples = args.lines.map((l, i) => {
-    const base = i * 12;
+    const base = i * 13;
     values.push(
       args.businessId,
       args.orderId,
@@ -604,6 +640,7 @@ async function insertLines(
       l.note ?? null,
       l.addedByDeviceId ?? null,
       l.status ?? "pending",
+      l.to_go === true,
     );
     const slots = Array.from({ length: 11 }, (_, k) => `$${base + k + 1}`);
     const status = `$${base + 12}::text`;
@@ -612,13 +649,13 @@ async function insertLines(
     // (plan 12) and never rewrites what was sold (Best sellers' Food and Drinks).
     // A line added already preparing, ready or served has those times stamped now, as if it had been moved by hand.
     // Only a pending line joins a batch and is announced (the triggers look at status = 'pending').
-    return `(${slots.join(", ")}, ${status}, public.effective_station($${base + 1}, $${base + 4}), public.effective_kind($${base + 1}, $${base + 4}), CASE WHEN ${status} IN ('preparing', 'ready', 'served') THEN now() END, CASE WHEN ${status} IN ('ready', 'served') THEN now() END, CASE WHEN ${status} = 'served' THEN now() END)`;
+    return `(${slots.join(", ")}, ${status}, public.effective_station($${base + 1}, $${base + 4}), public.effective_kind($${base + 1}, $${base + 4}), CASE WHEN ${status} IN ('preparing', 'ready', 'served') THEN now() END, CASE WHEN ${status} IN ('ready', 'served') THEN now() END, CASE WHEN ${status} = 'served' THEN now() END, $${base + 13}::boolean)`;
   });
   await client.query(
     `INSERT INTO public.order_items
        (business_id, order_id, submission_id, menu_item_id, size_id, item_name, size_name,
         unit_price, quantity, note, added_by_device_id, status, station, kind_at_order,
-        preparing_started_at, ready_at, served_at)
+        preparing_started_at, ready_at, served_at, to_go)
      VALUES ${tuples.join(", ")}`,
     values,
   );
@@ -1087,11 +1124,11 @@ export async function editStaffOrder(input: {
         // Any dish asked for in a larger quantity than the order holds now must have been checked.
         const heldQty = new Map<string, number>();
         for (const l of current) {
-          const key = lineKey(l.menu_item_id, l.size_id);
+          const key = lineKey(l.menu_item_id, l.size_id, l.to_go);
           heldQty.set(key, (heldQty.get(key) ?? 0) + l.quantity);
         }
         for (const r of input.requested) {
-          const key = lineKey(r.menu_item_id, r.size_id);
+          const key = lineKey(r.menu_item_id, r.size_id, r.to_go);
           if (r.quantity > (heldQty.get(key) ?? 0) && !input.verifiedDemandKeys?.has(key)) {
             return {
               ok: false as const,
@@ -1301,6 +1338,8 @@ export type StationTicketLine = {
   size_name: string;
   quantity: number;
   note: string | null;
+  /** To be packed for the guest to take away: the kitchen and bar pack it and the waiter hands it over. Absent = eaten here. */
+  to_go?: boolean;
   status: "pending" | "preparing" | "ready";
   placed_at: string;
   // When Start was pressed for the line.
@@ -1370,7 +1409,7 @@ export async function readStationQueue(
     }
   >(
     `SELECT i.id, i.order_id, i.menu_item_id, i.size_id, i.item_name, i.size_name,
-            i.quantity, i.note, i.status, i.placed_at, i.preparing_started_at, i.preparation_group_id, i.ready_at,
+            i.quantity, i.note, i.to_go, i.status, i.placed_at, i.preparing_started_at, i.preparation_group_id, i.ready_at,
             o.table_id, o.special_note, o.kind,
             CASE WHEN o.kind = 'takeaway' THEN 'Takeaway · ' || coalesce(o.customer_name, '') ELSE coalesce(t.table_number, '?') END AS table_number,
             (SELECT min(x.placed_at) FROM public.order_items x
@@ -1409,6 +1448,7 @@ export async function readStationQueue(
       size_name: row.size_name,
       quantity: row.quantity,
       note: row.note,
+      ...(row.to_go ? { to_go: true } : {}),
       status: row.status,
       placed_at: isoOf(row.placed_at),
       preparing_started_at: row.preparing_started_at ? isoOf(row.preparing_started_at) : null,
@@ -1787,6 +1827,8 @@ export type ReadyTable = {
     quantity: number;
     note: string | null;
     station: Station;
+    /** Absent = eaten here. */
+    to_go?: boolean;
   }>;
 };
 
@@ -1803,9 +1845,10 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
     quantity: number;
     note: string | null;
     station: Station;
+    to_go: boolean;
     ready_at: string | Date | null;
   }>(
-    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station, i.ready_at,
+    `SELECT i.id, i.order_id, i.item_name, i.size_name, i.quantity, i.note, i.station, i.to_go, i.ready_at,
             o.table_id, o.kind, CASE WHEN o.kind = 'takeaway' THEN 'Takeaway · ' || coalesce(o.customer_name, '') ELSE coalesce(t.table_number, '?') END AS table_number
        FROM public.order_items i
        JOIN public.orders o ON o.id = i.order_id AND o.business_id = i.business_id
@@ -1837,6 +1880,7 @@ export async function readReadyLines(businessId: string): Promise<ReadyTable[]> 
       quantity: row.quantity,
       note: row.note,
       station: row.station,
+      ...(row.to_go ? { to_go: true } : {}),
     });
   }
   return tables;

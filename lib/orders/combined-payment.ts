@@ -233,6 +233,10 @@ async function readiness(
   if (leftover) {
     return { ready: false, code: "not_pending", reason: `${table} has a payment on record from an older version. Finish it on its own first` };
   }
+  // Packaging is on a table's own payment only: the group's record has no place for it, so such a table is paid on its own.
+  if (quote.packaging > 0) {
+    return { ready: false, code: "invalid", reason: `${table} has packaging on its bill. Pay it on its own, or waive the packaging first` };
+  }
   const block = await largeOrderBlock(db, businessId, quote.order_id);
   if (block.blocked) {
     return { ready: false, code: "large_order", reason: `A large order at table ${block.tableNumber} is waiting for your answer` };

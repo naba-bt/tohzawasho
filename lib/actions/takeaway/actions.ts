@@ -15,16 +15,21 @@ import {
   archivePackagingOption,
   cancelTakeaway as cancelTakeawayService,
   cleanPackaging,
+  cleanPackagingChoices,
   cleanTakeawayInput,
   createPackagingOption,
   handOverTakeaway as handOverTakeawayService,
   listPackagingOptions,
+  packagingOnlyShrinks,
+  readTablePackaging,
   readTakeawayRates,
   readTakeaways,
+  setTablePackaging,
   updatePackagingOption,
   updateTakeawayDetails,
   type OpenTakeaway,
   type PackagingOptionRow,
+  type TablePackaging,
 } from "@/lib/orders/takeaway";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,6 +108,61 @@ export async function updateTakeaway(data: {
   } catch (error) {
     console.error("Error updating takeaway:", error);
     return { success: false, error: "Failed to update the takeaway" };
+  }
+}
+
+/** The packaging on a table's open bill (food packed to take away from a dine-in order). */
+export async function getTablePackaging(
+  orderId: string,
+): Promise<{ success: true; packaging: TablePackaging } | { success: false; error: string }> {
+  try {
+    const access = await requirePermission("order:view");
+    if (!access.ok) return { success: false, error: access.error };
+    if (typeof orderId !== "string" || !UUID.test(orderId)) return { success: false, error: "That is not a valid request" };
+    const packaging = await readTablePackaging(access.businessId, orderId);
+    if (!packaging) return { success: false, error: "Order not found" };
+    return { success: true, packaging };
+  } catch (error) {
+    console.error("Error reading table packaging:", error);
+    return { success: false, error: "Failed to load the packaging" };
+  }
+}
+
+/** Pack leftovers, or food to take away, on a table's open bill: the packaging is added to that bill (waivable). */
+export async function updateTablePackaging(data: {
+  order_id: string;
+  packaging?: Array<{ optionId: string; quantity: number }>;
+  packaging_waived?: boolean;
+}): Promise<{ success: true } | { success: false; error: string }> {
+  try {
+    const access = await requirePermission("order:edit");
+    if (!access.ok) return { success: false, error: access.error };
+    if (typeof data?.order_id !== "string" || !UUID.test(data.order_id)) return { success: false, error: "That is not a valid request" };
+    const choices = cleanPackagingChoices(data.packaging);
+    if (!choices.ok) return { success: false, error: choices.error };
+    if (!takeawayEnabled()) {
+      // Switched off: packaging may still be reduced, taken off or waived (so a mistaken charge can be undone), never added or raised.
+      const now = await readTablePackaging(access.businessId, data.order_id);
+      const raisesCharge =
+        !now ||
+        !packagingOnlyShrinks(now.lines, choices.value) ||
+        (choices.value.length > 0 && now.waived && data.packaging_waived !== true);
+      if (raisesCharge) return { success: false, error: "Takeaway orders are switched off." };
+    }
+    const done = await setTablePackaging({
+      businessId: access.businessId,
+      userId: access.userId,
+      orderId: data.order_id,
+      packaging: choices.value,
+      waived: data.packaging_waived === true,
+      audit: await auditContextFrom(access),
+    });
+    if (!done.ok) return { success: false, error: done.error };
+    invalidate(access.businessId);
+    return { success: true };
+  } catch (error) {
+    console.error("Error updating table packaging:", error);
+    return { success: false, error: "Failed to update the packaging" };
   }
 }
 

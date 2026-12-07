@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowLeftRight, MoreHorizontal, Plus, Receipt, UserPlus, X } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, MoreHorizontal, PackageOpen, Plus, Receipt, UserPlus, X } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -56,6 +56,8 @@ interface TableGridViewProps {
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
+  /** Takeaway is switched on: food can be packed to take away from a table's bill. */
+  takeawayEnabled?: boolean;
 }
 
 export type Group = "serve" | "kitchen" | "pay" | "empty";
@@ -105,6 +107,7 @@ export default function TableGridView({
   onEditOrder,
   onTablePaid,
   onTableSwitched,
+  takeawayEnabled = false,
 }: TableGridViewProps) {
   const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
   const canWriteOff = useCan("session:write-off"); // closing a bill that will not be paid: the same permission as in OrderSummary
@@ -123,6 +126,9 @@ export default function TableGridView({
   // The pop-up's write-off step: its header then reads "← Write off Table 4's bill?", Back at the top left where a
   // pop-up's way back is looked for. Another card (or a closed pop-up) starts on the bill again.
   const [writingOff, setWritingOff] = useState(false);
+  // The "Pack for takeaway" dialog, opened from the ⋯ menu.
+  const [packing, setPacking] = useState(false);
+  const canEditOrder = useCan("order:edit");
   // Back from the write-off step puts the focus on the ⋯ menu it was opened from.
   const moreButton = useRef<HTMLButtonElement>(null);
   const wasWritingOff = useRef(false);
@@ -405,6 +411,12 @@ export default function TableGridView({
                           <UserPlus className="size-4 text-muted-foreground" aria-hidden="true" />
                           New group (new bill)
                         </DropdownMenuItem>
+                        {takeawayEnabled && canEditOrder && (
+                          <DropdownMenuItem className="min-h-11 gap-2.5 md:min-h-9 coarse:min-h-11" onSelect={() => setPacking(true)}>
+                            <PackageOpen className="size-4 text-muted-foreground" aria-hidden="true" />
+                            Pack for takeaway
+                          </DropdownMenuItem>
+                        )}
                         {canWriteOff && (
                           <>
                             <DropdownMenuSeparator />
@@ -448,6 +460,9 @@ export default function TableGridView({
                 onPaid={onTablePaid}
                 writingOff={writingOff}
                 onWritingOffChange={setWritingOff}
+                takeawayEnabled={takeawayEnabled}
+                packing={packing}
+                onPackingChange={setPacking}
               />
             </>
           )}

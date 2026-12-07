@@ -32,6 +32,8 @@ interface TableAccordionListProps {
   onEditOrder: (tableId: string, tableNumber: string, order: Order) => void;
   onTablePaid: () => void;
   onTableSwitched?: (orderId: string) => void;
+  /** Takeaway is switched on: food can be packed to take away from a table's bill. */
+  takeawayEnabled?: boolean;
 }
 
 // A dish that has waited this long to be carried out is going cold (the same as the Ready to serve list).
@@ -56,6 +58,7 @@ export default function TableAccordionList({
   onEditOrder,
   onTablePaid,
   onTableSwitched,
+  takeawayEnabled = false,
 }: TableAccordionListProps) {
   const canAddTable = useCan("table:manage"); // the owner and a restaurant admin, or a waiter the owner has allowed
   const [openTable, setOpenTable] = useState<string | undefined>(undefined);
@@ -229,6 +232,7 @@ export default function TableAccordionList({
                     onEdit={() => onEditOrder(table.id, table.table_number, bill!)}
                     onNewGroup={() => onAddOrder(table.id, table.table_number, true)}
                     onPaid={onTablePaid}
+                    takeawayEnabled={takeawayEnabled}
                   />
                   {/* Moving the bill to another table is a real button in the open card, not one hidden inside the
                       card's header (a button inside a button, which screen readers skip). When it cannot be done the

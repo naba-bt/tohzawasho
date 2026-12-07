@@ -21,6 +21,7 @@ import {
   lineKey,
   lookupStaffReplay,
   placeStaffOrder,
+  marksNewToGo,
   readOrderLines,
   setLineStatus,
   type LineSnapshot,
@@ -46,17 +47,17 @@ type OrderUpdateItemInput = {
   menu_item_id: string;
   size_id: string;
   quantity: number;
+  to_go?: boolean;
 };
+
+const TAKEAWAY_OFF = "Takeaway orders are switched off.";
 
 type GroupedQuantity = {
   menu_item_id: string;
   size_id: string;
   quantity: number;
+  to_go?: boolean;
 };
-
-function makeOrderItemKey(menuItemId: string, sizeId: string): string {
-  return `${menuItemId}::${sizeId}`;
-}
 
 // The screen sends a key with each place-order press so a retry after a lost answer returns the first
 // order instead of failing or creating a second one. Without a usable key the server makes one.
@@ -104,7 +105,7 @@ function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] 
 
   for (const item of items) {
     if (!item.quantity || item.quantity <= 0) continue;
-    const key = makeOrderItemKey(item.menu_item_id, item.size_id);
+    const key = lineKey(item.menu_item_id, item.size_id, item.to_go === true);
     const existing = grouped.get(key);
     if (existing) {
       existing.quantity += item.quantity;
@@ -114,6 +115,7 @@ function groupInputQuantities(items: OrderUpdateItemInput[]): GroupedQuantity[] 
       menu_item_id: item.menu_item_id,
       size_id: item.size_id,
       quantity: item.quantity,
+      ...(item.to_go === true ? { to_go: true } : {}),
     });
   }
 
@@ -384,6 +386,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
     // A dish may be added already preparing, ready or served (a wrong plate eaten at another table): the owner only.
     const startError = await checkStartStatuses(data.items.map((item) => item.status));
     if (startError) return { success: false, error: startError };
+    if (data.items.some((item) => item.to_go) && !takeawayEnabled()) return { success: false, error: TAKEAWAY_OFF };
 
     // A retry of a request that already succeeded (the answer was lost) gets the first order back.
     // This comes before every other check: the table now has an active order (this one), and a dish
@@ -402,6 +405,7 @@ export async function createOrder(data: CreateOrderDTO): Promise<{
             quantity: item.quantity,
             note: (noteChecks[i] as { ok: true; note: string | null }).note,
             status: item.status,
+            ...(item.to_go ? { to_go: true } : {}),
             item_name: "",
             size_name: "",
             unit_price: 0,
@@ -511,7 +515,7 @@ export async function createTakeaway(data: {
   try {
     const access = await requirePermission("order:create");
     if (!access.ok) return { success: false, error: access.error };
-    if (!takeawayEnabled()) return { success: false, error: "Takeaway orders are switched off." };
+    if (!takeawayEnabled()) return { success: false, error: TAKEAWAY_OFF };
     const businessId = access.businessId;
 
     const details = cleanTakeawayInput({
@@ -610,6 +614,10 @@ export async function updateOrder(
     const startedItems = data.started_items ?? [];
     const startError = await checkStartStatuses(startedItems.map((item) => item.status));
     if (startError) return { success: false, error: startError };
+    // Lines already marked to go may stay (and be changed) while the switch is off; a dish not yet to go on this order may not be marked.
+    if (data.items?.some((item) => item.to_go) && !takeawayEnabled()) {
+      if (marksNewToGo(data.items, await readOrderLines(businessId, orderId))) return { success: false, error: TAKEAWAY_OFF };
+    }
     if (startedItems.some((item) => (item.status as string) === "pending" || !(item.quantity > 0))) {
       return { success: false, error: "Each dish added with a status needs a quantity and a status other than not started" };
     }
@@ -659,12 +667,12 @@ export async function updateOrder(
       // item that sold out after it was ordered does not block editing the rest.
       const heldQty = new Map<string, number>();
       for (const line of await readOrderLines(businessId, orderId)) {
-        const key = lineKey(line.menu_item_id, line.size_id);
+        const key = lineKey(line.menu_item_id, line.size_id, line.to_go);
         heldQty.set(key, (heldQty.get(key) ?? 0) + line.quantity);
       }
       const newDemand = requested.filter(
         (req) =>
-          req.quantity > (heldQty.get(lineKey(req.menu_item_id, req.size_id)) ?? 0),
+          req.quantity > (heldQty.get(lineKey(req.menu_item_id, req.size_id, req.to_go)) ?? 0),
       );
       const orderable = await checkItemsOrderable(
         supabase,
@@ -673,7 +681,7 @@ export async function updateOrder(
       );
       if (!orderable.ok) return { success: false, error: orderable.error };
       verifiedDemandKeys = new Set(
-        newDemand.map((req) => lineKey(req.menu_item_id, req.size_id)),
+        newDemand.map((req) => lineKey(req.menu_item_id, req.size_id, req.to_go)),
       );
 
       // Current menu snapshots for the requested dishes, so new pending lines use up-to-date
@@ -918,6 +926,7 @@ async function buildOrderItems(
     size_id: string;
     quantity: number;
     note?: string | null;
+    to_go?: boolean;
   }>,
 ): Promise<{ success: boolean; lines?: NewLine[]; error?: string }> {
   // Every item must be on this business's own menu and not sold out; sizes are looked up by id
@@ -958,6 +967,7 @@ async function buildOrderItems(
       unit_price: Number(sizeData.price),
       quantity: item.quantity,
       note: note.note,
+      ...(item.to_go === true ? { to_go: true } : {}),
     });
   }
   return { success: true, lines: result };

@@ -818,6 +818,7 @@ export default function OrderClient({
               newBill={activePanel.newBill}
               canEditMenu={canEditMenu}
               canSetStatus={canSetStatus}
+              canToGo={takeawayEnabled}
               onBack={() => setActivePanel(null)}
               onOrderPlaced={handleOrderPlaced}
               onOrderSubmitting={handleOrderSubmitting}
@@ -899,6 +900,7 @@ export default function OrderClient({
                   }
                   onTablePaid={handleTablePaid}
                   onTableSwitched={handleTableSwitched}
+                  takeawayEnabled={takeawayEnabled}
                 />
                 {/* On a phone the takeaways come after the tables, so the tables that need serving are on the first
                     screen; a couple show, with a way to the rest (the Takeaway tab shows them all). */}
@@ -965,6 +967,7 @@ export default function OrderClient({
                   }
                   onTablePaid={handleTablePaid}
                   onTableSwitched={handleTableSwitched}
+                  takeawayEnabled={takeawayEnabled}
                 />
               </div>
               </>

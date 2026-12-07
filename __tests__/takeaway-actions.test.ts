@@ -34,6 +34,20 @@ vi.mock("@/lib/supabase/server", () => {
   return { createSupabaseServerClient: async () => ({ from: () => chain }), supabaseAdmin: { from: () => chain } };
 });
 
+const packagingNow = vi.hoisted(() => ({ value: { lines: [{ id: "11111111-1111-1111-1111-111111111111", name: "Box", price: 10, count: 2 }], waived: false } as { lines: Array<{ id: string; name: string; price: number; count: number }>; waived: boolean } | null }));
+const settled = vi.hoisted(() => ({ calls: [] as unknown[] }));
+vi.mock("@/lib/orders/takeaway", async (original) => {
+  const real = await original<typeof import("@/lib/orders/takeaway")>();
+  return {
+    ...real,
+    readTablePackaging: async () => packagingNow.value,
+    setTablePackaging: async (input: unknown) => {
+      settled.calls.push(input);
+      return { ok: true as const };
+    },
+  };
+});
+
 const INPUT = { items: [{ menu_item_id: "m", size_id: "s", quantity: 1 }], name: "Karma", phone: "17123456", handover: "pickup" as const };
 
 describe("takeaway actions without a database", () => {
@@ -65,6 +79,40 @@ describe("takeaway actions without a database", () => {
       expect(await createPackaging({ name: "Box", price: 10 })).toEqual(off);
       expect(await updatePackaging({ id, name: "Box", price: 10 })).toEqual(off);
       expect(await deletePackaging({ id })).toEqual(off);
+    });
+  });
+
+  describe("packaging on a table's bill while it is off", () => {
+    const ORDER = "22222222-2222-2222-2222-222222222222";
+    const BOX = "11111111-1111-1111-1111-111111111111";
+    const off = { success: false, error: "Takeaway orders are switched off." };
+    beforeEach(() => {
+      settled.calls.length = 0;
+      packagingNow.value = { lines: [{ id: BOX, name: "Box", price: 10, count: 2 }], waived: false };
+    });
+
+    it("can be taken off, reduced or waived, so a mistaken charge is not stuck", async () => {
+      const { updateTablePackaging } = await import("@/lib/actions/takeaway/actions");
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [] })).toEqual({ success: true });
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [{ optionId: BOX, quantity: 1 }] })).toEqual({ success: true });
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [{ optionId: BOX, quantity: 2 }], packaging_waived: true })).toEqual({ success: true });
+      expect(settled.calls).toHaveLength(3);
+    });
+
+    it("cannot be added to, raised, or un-waived", async () => {
+      const { updateTablePackaging } = await import("@/lib/actions/takeaway/actions");
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [{ optionId: BOX, quantity: 3 }] })).toEqual(off);
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [{ optionId: "33333333-3333-3333-3333-333333333333", quantity: 1 }] })).toEqual(off);
+      packagingNow.value = { lines: [{ id: BOX, name: "Box", price: 10, count: 2 }], waived: true };
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [{ optionId: BOX, quantity: 2 }], packaging_waived: false })).toEqual(off);
+      packagingNow.value = null;
+      expect(await updateTablePackaging({ order_id: ORDER, packaging: [{ optionId: BOX, quantity: 1 }] })).toEqual(off);
+      expect(settled.calls).toHaveLength(0);
+    });
+
+    it("is still a plain refusal for a request that is not valid, switched off or not", async () => {
+      const { updateTablePackaging } = await import("@/lib/actions/takeaway/actions");
+      expect(await updateTablePackaging({ order_id: "nope" })).toEqual({ success: false, error: "That is not a valid request" });
     });
   });
 

@@ -16,6 +16,7 @@ import { useWakeLock } from "@/lib/hooks/useWakeLock";
 import { Elapsed } from "@/components/ui/elapsed";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import CancelledPanel from "./CancelledPanel";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
 import { browserNoticeStorage, loadDismissed, saveDismissed } from "@/lib/client/station-notices";
@@ -262,6 +263,7 @@ export default function StationScreen({
         <Qty n={row.quantity} />
         {dishName(row.first)}
       </p>
+      {row.first.to_go && <ToGoBadge loud className="mt-1" />}
       {note(row.first.note, "text-sm text-primary-ink")}
       {note(row.special_note, "mt-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <button
@@ -292,6 +294,7 @@ export default function StationScreen({
         <Qty n={group.quantity} />
         {dishName(group.first)}
       </p>
+      {group.first.to_go && <ToGoBadge loud className="mt-1" />}
       {note(group.first.note, "text-sm text-primary-ink")}
       {group.tables.some((t) => t.notes.length > 0) ? (
         // A table's own instruction ("no chilli for this table") must stay next to that table's quantity.
@@ -346,6 +349,7 @@ export default function StationScreen({
                 <Qty n={row.quantity} />
                 {dishName(row.first)}
               </p>
+              {row.first.to_go && <ToGoBadge loud className="mt-1" />}
               {note(row.first.note, "text-sm text-primary-ink")}
             </div>
             {status === "preparing" && (
