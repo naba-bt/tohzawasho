@@ -39,7 +39,7 @@ A day is therefore **whatever the restaurant says it is**: it starts when the la
 ### 4.1 What a day is
 
 - **The open day** is everything paid since the last close. It has no row of its own: its start is `closed_at` of the latest closed day, or, before the first close, `business_settings.day_tracking_from`, which the migration sets to the start of that Bhutan day so existing payments count as they do now.
-- **A closed day** is one row in a new table `business_days`, written once, when it is closed: `opened_at`, `closed_at`, `closed_by`, the **frozen figures** (revenue, cash, bank, GST, service charge, orders), the optional counted cash and a note.
+- **A closed day** is one row in a new table `business_days`, written once, when it is closed: `opened_at`, `closed_at`, `closed_by` and `closed_by_label` (the closer's username or email at that moment), the **frozen figures** (revenue, cash, bank, GST, service charge, orders), the optional counted cash and a note.
 - **Frozen**, because those are the figures that were read out and sent. A later correction of a payment's bank (`payment:correct`) does not rewrite a day already closed; it shows in live analytics only. The Past days list shows the frozen figures.
 - **Reopening** the latest closed day deletes its row, and in the same transaction writes one row to `business_day_reopens` (section 5.1) that keeps what was closed, who closed it, who reopened it and when. That row is never deleted, so the reopen stays visible after the day's own row is gone. The open day's start then falls back to the day before, so the two days merge. Nothing else moves. The same call drops the cache tags a payment drops (`invalidateAnalyticsCache` in `lib/actions/payment/actions.ts`), so the card and the Past days list (which no longer shows that day) are right on the next read.
 - **A correction inside a closed day** (`payment:correct` on a payment the day already holds) is allowed and changes only the live analytics; the closed day's frozen figures stay as they were. This is the same rule as above, written here so nobody expects the day to change.
@@ -73,7 +73,7 @@ Day open since 6 Dec, 5:42 PM
 | Permission | Roles | Notes |
 |---|---|---|
 | `day:close` | restaurant owner, restaurant admin | Not delegable: the point is that a counter person closes it. |
-| `day:reopen` | restaurant owner | Never delegable. The latest closed day only. |
+| `day:reopen` | restaurant owner | Never delegable. The latest closed day only. It also covers reading the **Reopened days** list, so the list shows only to the owner and no separate read permission exists. |
 
 **Dashboard access (decided, D8):** the card lives on the Dashboard, which an admin sees only with the owner's `analytics:view` grant. The owner grants it to the counter admin in Settings, as today; `day:close` is checked on top. A restaurant admin without that grant has no card, so cannot close the day: the owner gives the grant when he sets the counter admin up. The grant also shows him every revenue and menu number, which the owner accepted.
 
@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS public.business_days (
   opened_at     timestamptz NOT NULL,
   closed_at     timestamptz NOT NULL,
   closed_by     uuid NOT NULL,
+  closed_by_label text NOT NULL,
   label         date NOT NULL,
   revenue       numeric NOT NULL,
   cash          numeric NOT NULL,
@@ -140,16 +141,19 @@ CREATE TABLE IF NOT EXISTS public.business_day_reopens (
   opened_at     timestamptz NOT NULL,
   closed_at     timestamptz NOT NULL,
   closed_by     uuid NOT NULL,
+  closed_by_label text NOT NULL,
   revenue       numeric NOT NULL,
   cash          numeric NOT NULL,
   bank          numeric NOT NULL,
   counted_cash  numeric,
   reopened_at   timestamptz NOT NULL DEFAULT now(),
-  reopened_by   uuid NOT NULL
+  reopened_by   uuid NOT NULL,
+  reopened_by_label text NOT NULL
 );
 CREATE INDEX business_day_reopens_idx ON public.business_day_reopens (business_id, reopened_at DESC);
 ```
 
+- **Names are stored, not only ids** (`closed_by_label`, `reopened_by_label`), filled when the row is written, the same way `audit_log` keeps `actor_label`. Staff accounts can be removed (`removeRestaurantAdmin`); the screen and Past days must still read "closed by Tashi" afterwards, which is when a permanent record matters most. The screen shows the label; the id is kept for lookup.
 - `business_day_reopens` is append-only: a trigger refuses any update or delete (same idea as `audit_log`). It copies the closed day's key figures, since the day's own row is deleted by the reopen.
 
 - A trigger refuses an update, and a delete by anyone but the reopen path (the same append-only idea as `audit_log`, `db/local/057_audit_log.sql`): a closed day is changed only by reopening the latest one.
