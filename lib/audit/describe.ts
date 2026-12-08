@@ -70,11 +70,19 @@ const ROLE_KEYS = new Set(["role"]);
 
 const formatNu = (n: number) => `Nu. ${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
-/** A value as the person would read it. Objects and lists are summarised, never printed as JSON. */
-export function formatValue(key: string, value: unknown): string {
+// Day-close figures are money too, but they have always been exported as bare numbers; only the screen shows them as money.
+const SCREEN_MONEY_KEYS = new Set(["revenue", "cash", "bank", "counted_cash", "difference"]);
+
+/**
+ * A value as the person would read it. Objects and lists are summarised, never printed as JSON.
+ * `screen` is for the Activity screens: money always has two decimals ("Nu. 50.00") and the day-close figures read as money.
+ * The CSV and the sentences keep the plain form.
+ */
+export function formatValue(key: string, value: unknown, screen = false): string {
   if (value === null || value === undefined || value === "") return "not set";
   if (typeof value === "boolean") return value ? "on" : "off";
   if (typeof value === "number") {
+    if (screen && (MONEY_KEYS.has(key) || SCREEN_MONEY_KEYS.has(key))) return formatMoney(value);
     if (MONEY_KEYS.has(key)) return formatNu(value);
     if (PERCENT_KEYS.has(key)) return `${value}%`;
     return String(value);
@@ -84,7 +92,7 @@ export function formatValue(key: string, value: unknown): string {
     // A permission with no friendly title (one nobody can be granted) is shown as its own name, not re-cased.
     if (key === "permission") return PERMISSION_LABELS[value as DelegablePermission]?.title ?? value;
     // A moment (when a lockout lifts) reads as a date in the restaurants' time zone, not as an ISO string.
-    if (key === "until" && !Number.isNaN(Date.parse(value))) {
+    if ((key === "until" || (screen && key.endsWith("_at"))) && !Number.isNaN(Date.parse(value))) {
       return new Date(value).toLocaleString("en-GB", { timeZone: APP_TIME_ZONE, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     }
     if (key === "method" || key === "payment_mode" || key === "split_strategy" || key === "reason") return value.replace(/[_-]+/g, " ");
@@ -159,15 +167,15 @@ export interface ChangeLine {
 }
 
 /** The before and after lines of the expanded row. Only registry-allowed keys. */
-export function changeLines(row: DescribableRow): ChangeLine[] {
+export function changeLines(row: DescribableRow, screen = false): ChangeLine[] {
   const allowed = eventDef(row.action)?.changes ?? [];
   const out: ChangeLine[] = [];
   for (const key of allowed) {
     if (!Object.hasOwn(row.changes, key)) continue;
     const raw = row.changes[key];
-    if (isFromTo(raw)) out.push({ field: fieldLabel(key), from: formatValue(key, raw.from), to: formatValue(key, raw.to) });
+    if (isFromTo(raw)) out.push({ field: fieldLabel(key), from: formatValue(key, raw.from, screen), to: formatValue(key, raw.to, screen) });
     else if (key === "changed") continue; // "changed: true" adds nothing the sentence does not say
-    else out.push({ field: fieldLabel(key), from: null, to: formatValue(key, raw) });
+    else out.push({ field: fieldLabel(key), from: null, to: formatValue(key, raw, screen) });
   }
   return out;
 }
@@ -178,13 +186,13 @@ export interface DetailLine {
 }
 
 /** The allowed detail facts. A key the sentence already prints is still listed: the expanded row is where one looks for it. */
-export function detailLines(row: DescribableRow): DetailLine[] {
+export function detailLines(row: DescribableRow, screen = false): DetailLine[] {
   const allowed = eventDef(row.action)?.detail ?? [];
   const out: DetailLine[] = [];
   for (const key of allowed) {
     if (!Object.hasOwn(row.detail, key)) continue;
     if (key === "session_id" || key === "order_id" || key === "invite") continue; // identifiers: not for reading
-    out.push({ field: fieldLabel(key), value: formatValue(key, row.detail[key]) });
+    out.push({ field: fieldLabel(key), value: formatValue(key, row.detail[key], screen) });
   }
   return out;
 }
@@ -208,4 +216,111 @@ export function securityResult(action: string, outcome?: string): "Signed in" | 
 /** The "reason" column of a security row: the allowed detail facts in one line, or nothing. */
 export function securityReason(row: DescribableRow): string {
   return detailLines(row).map((d) => `${d.field}: ${d.value}`).join("; ");
+}
+
+// ===== The timeline row (the Activity screens) ==========================================================================
+// A short title, the figure that matters on the right, and one quiet note. The CSV keeps the full sentence above; this is only
+// for reading on a screen, and every action not named here falls back to that same sentence, so nothing is ever left blank.
+
+export type AmountTone = "in" | "out" | "warn" | "plain" | "muted";
+
+export interface RowHeadline {
+  title: string;
+  /** The figure to show on the right ("+ Nu. 274.50"), or null. */
+  amount: { text: string; tone: AmountTone } | null;
+  /** A short line after the actor and time ("Mixed methods"), or "". */
+  note: string;
+}
+
+/** Money for a headline: always two decimals, so a column of amounts lines up. */
+export const formatMoney = (n: number): string =>
+  `Nu. ${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+const sentenceCase = (text: string): string => (text ? text.charAt(0).toUpperCase() + text.slice(1) : text);
+
+function numberOf(row: DescribableRow, bucket: "changes" | "detail", key: string, side: "from" | "to" = "to"): number | null {
+  const raw = row[bucket][key];
+  const value = isFromTo(raw) ? raw[side] : raw;
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : Number.NaN;
+  return Number.isFinite(n) ? n : null;
+}
+
+/** "Table T1", or "Takeaway" for the label "a takeaway"; "" when the row has no target. */
+function subjectOf(row: DescribableRow): string {
+  const label = row.targetLabel?.trim();
+  return label ? sentenceCase(label.replace(/^an? /i, "")) : "";
+}
+
+/** "the day of 2026-12-07" reads as "7 Dec 2026"; anything else is shown as it is. */
+function dayLabel(row: DescribableRow): string {
+  const label = row.targetLabel?.trim() ?? "";
+  const iso = /\d{4}-\d{2}-\d{2}/.exec(label)?.[0];
+  if (!iso) return sentenceCase(label);
+  const at = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) ? sentenceCase(label) : at.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+}
+
+function methodNote(row: DescribableRow): string {
+  const raw = row.changes.method;
+  const method = isFromTo(raw) ? raw.to : raw;
+  if (typeof method !== "string" || !method.trim()) return "";
+  return method.toLowerCase() === "mixed" ? "Mixed methods" : sentenceCase(method.replace(/[_-]+/g, " "));
+}
+
+function dishNote(row: DescribableRow): string {
+  const parts: string[] = [];
+  for (const [key, verb] of [["lines_added", "Added"], ["lines_removed", "Removed"]] as const) {
+    const raw = row.changes[key];
+    const list = isFromTo(raw) ? raw.to : raw;
+    if (Array.isArray(list) && list.length > 0) parts.push(`${verb} ${formatValue(key, list)}`);
+  }
+  return parts.join(", ");
+}
+
+const withSubject = (title: string, subject: string) => (subject ? `${title} · ${subject}` : title);
+
+export function describeRow(row: DescribableRow): RowHeadline {
+  const def = eventDef(row.action);
+  // A refused or failed attempt says so first, then what was tried: it must never read like something that happened.
+  if (!def || (row.outcome && row.outcome !== "success")) {
+    if (!def || !row.outcome) return { title: "Made a change", amount: null, note: "" };
+    const tried = sentenceCase(describeEvent({ ...row, outcome: "success" }));
+    return { title: `${row.outcome === "denied" ? "Refused" : "Failed"}: ${tried}`, amount: null, note: "" };
+  }
+  const subject = subjectOf(row);
+  const amount = numberOf(row, "changes", "amount");
+  switch (row.action) {
+    case "payment.record":
+    case "payment.combined.record":
+      return {
+        title: withSubject(row.action === "payment.record" ? "Payment recorded" : "Combined payment recorded", subject),
+        amount: amount === null ? null : { text: `+ ${formatMoney(amount)}`, tone: "in" },
+        note: methodNote(row),
+      };
+    case "payment.update":
+      return { title: withSubject("Payment corrected", subject), amount: amount === null ? null : { text: formatMoney(amount), tone: "plain" }, note: methodNote(row) };
+    case "payment.discount.apply":
+      return { title: withSubject("Discount given", subject), amount: amount === null ? null : { text: `− ${formatMoney(amount)}`, tone: "warn" }, note: "" };
+    case "payment.refund":
+      return { title: withSubject("Refund given", subject), amount: amount === null ? null : { text: `− ${formatMoney(amount)}`, tone: "out" }, note: "" };
+    case "session.write-off":
+      return { title: withSubject("Bill written off", subject), amount: amount === null ? null : { text: `− ${formatMoney(amount)}`, tone: "out" }, note: "" };
+    case "day.close": {
+      const revenue = numberOf(row, "detail", "revenue");
+      return { title: withSubject("Day closed", dayLabel(row)), amount: revenue === null ? null : { text: formatMoney(revenue), tone: "plain" }, note: "" };
+    }
+    case "day.reopen":
+      return { title: withSubject("Day reopened", dayLabel(row)), amount: null, note: "" };
+    case "order.update": {
+      const before = numberOf(row, "changes", "total", "from");
+      const after = numberOf(row, "changes", "total", "to");
+      return {
+        title: withSubject("Order edited", subject),
+        amount: before !== null && after !== null && before !== after ? { text: `${formatMoney(before)} → ${formatMoney(after).replace("Nu. ", "")}`, tone: "muted" } : null,
+        note: dishNote(row),
+      };
+    }
+    default:
+      return { title: sentenceCase(describeEvent(row)), amount: null, note: "" };
+  }
 }

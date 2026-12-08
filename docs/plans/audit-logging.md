@@ -357,7 +357,7 @@ Built the way the existing admin pages are: server-rendered, state in the URL, n
 | Tables and QR | `table.*`, `qr-card.*` |
 | Settings | `settings.*` |
 | Accounts and access | `account.*`, `invite.*`, `permission.*` |
-| Service overrides | `session.*`, `order.*`, `station.*` |
+| Orders and service | `session.*`, `order.*`, `station.*` |
 | Platform decisions | `signup.*`, `restaurant.*`, `audit.*` |
 
 Security events are not a group; they live on their own tab.

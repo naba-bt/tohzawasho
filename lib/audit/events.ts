@@ -23,7 +23,7 @@ export const AUDIT_GROUPS = {
   tables: "Tables and QR",
   settings: "Settings",
   accounts: "Accounts and access",
-  service: "Service overrides",
+  service: "Orders and service",
   platform: "Platform decisions",
 } as const;
 export type AuditGroup = keyof typeof AUDIT_GROUPS;
