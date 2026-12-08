@@ -34,7 +34,7 @@ vi.mock("@/lib/auth/google/oidc", async (importOriginal) => {
   return {
     ...real,
     exchangeCode: vi.fn(async () => state.idToken),
-    verifyIdToken: (token: string, expected: { clientId: string; nonce: string; maxAgeSeconds?: number }) => real.verifyIdToken(token, expected, state.keys as never),
+    verifyIdToken: (token: string, expected: { clientId: string; nonce: string }) => real.verifyIdToken(token, expected, state.keys as never),
   };
 });
 vi.mock("@/lib/auth/roles", async (original) => {
@@ -166,7 +166,7 @@ suite("confirm with Google (real database)", () => {
     await signedInAs(OWNER);
     expect(await rename()).toMatchObject({ success: false, needsGoogle: true });
     expect(await resetPw()).toMatchObject({ success: false, needsGoogle: true });
-    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false });
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false, linked: true });
     expect((await db.query(`SELECT username FROM public.user_profiles WHERE id = $1`, [WAITER])).rows[0].username).toBe("waiter_a");
   });
 
@@ -177,7 +177,7 @@ suite("confirm with Google (real database)", () => {
     expect(url.searchParams.get("prompt")).toBe("login"); // Google asks the person to sign in again
     expect(url.searchParams.get("max_age")).toBe("0"); // and cannot reuse a session it already held, even if prompt is dropped
     expect(await reauthedAt()).not.toBeNull();
-    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: true });
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: true, linked: true });
     expect(await resetPw()).toMatchObject({ success: true });
     expect(await rename()).toMatchObject({ success: true });
 
@@ -185,14 +185,25 @@ suite("confirm with Google (real database)", () => {
     expect(await rename()).toMatchObject({ success: false, needsGoogle: true });
   });
 
-  it("a sign-in at Google that is not recent confirms nothing, whether it is old or has no auth_time (prompt=login dropped from the URL)", async () => {
+  it("confirms whether or not Google says when the person last signed in (it leaves auth_time out by default and cannot force a fresh sign-in)", async () => {
     await signedInAs(OWNER);
-    for (const authAgo of [3600, 600, null]) {
+    for (const authAgo of [null, 5, 3600]) {
       const { response } = await confirmAs("owner-sub", authAgo);
-      expect(where(response), String(authAgo)).toContain("/login?error=google_failed");
-      expect(await reauthedAt()).toBeNull();
-      expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false });
+      expect(where(response), String(authAgo)).toBe("/owner-dashboard/employee?confirmed=ok");
+      expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: true, linked: true });
+      await db.query(`UPDATE public.sessions SET reauthed_at = NULL`);
     }
+  });
+
+  it("a token Google sends that cannot be trusted confirms nothing, and the person goes back to the page that asked, not to the login page", async () => {
+    await signedInAs(OWNER);
+    const started = await start();
+    const url = new URL(((await started.clone().json()) as { url: string }).url);
+    await googleSays("not-the-nonce", "owner-sub"); // a token for another flow
+    const response = await callback(url.searchParams.get("state")!, setCookies(started).find((c) => c.startsWith("tzs_oauth_") && !c.endsWith("=")));
+    expect(where(response)).toBe("/owner-dashboard/employee?confirmed=failed");
+    expect(await reauthedAt()).toBeNull();
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false, linked: true });
   });
 
   it("a confirmation runs out after ten minutes", async () => {
@@ -245,11 +256,28 @@ suite("confirm with Google (real database)", () => {
     expect(where(await callback(url.searchParams.get("state")!, cookie))).toBe("/login?error=google_expired");
   });
 
-  it("a role that still has a password can use it, or a Google confirmation", async () => {
+  it("where Google is on for the role, an owner who also has a password is still asked for Google, and a correct password does not stand in", async () => {
     process.env.PASSWORD_LOGIN_ROLES = ""; // everyone has a password again
     await db.query(`UPDATE public.users SET password_hash = $2 WHERE id = $1`, [OWNER, hash]);
     await signedInAs(OWNER);
-    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "password", confirmed: false });
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false, linked: true });
+    expect(await employee.updateWaiterUsername(WAITER, "waiter_b", PASSWORD)).toMatchObject({ success: false, needsGoogle: true });
+    expect((await db.query(`SELECT username FROM public.user_profiles WHERE id = $1`, [WAITER])).rows[0].username).toBe("waiter_a");
+  });
+
+  it("an owner who has not linked Google yet is told so (state says linked: false) and cannot start the confirmation", async () => {
+    await db.query(`DELETE FROM public.user_identities WHERE user_id = $1`, [OWNER]);
+    await signedInAs(OWNER);
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false, linked: false });
+    expect((await start()).status).toBe(409);
+  });
+
+  it("where Google is off for the role (or off altogether), a password is how it is confirmed", async () => {
+    process.env.PASSWORD_LOGIN_ROLES = ""; // everyone has a password
+    process.env.GOOGLE_LOGIN_ROLES = "super-admin"; // owners are not on Google
+    await db.query(`UPDATE public.users SET password_hash = $2 WHERE id = $1`, [OWNER, hash]);
+    await signedInAs(OWNER);
+    expect(await reauth.confirmationState(OWNER)).toMatchObject({ mode: "password", confirmed: false });
     expect(await employee.updateWaiterUsername(WAITER, "waiter_b", "wrong")).toMatchObject({ success: false, error: "Incorrect password" });
     expect(await employee.updateWaiterUsername(WAITER, "waiter_b", PASSWORD)).toMatchObject({ success: true });
   });
@@ -258,7 +286,7 @@ suite("confirm with Google (real database)", () => {
     process.env.PASSWORD_LOGIN_ROLES = ""; // every role takes a password
     await db.query(`UPDATE public.users SET password_hash = NULL WHERE id = $1`, [OWNER]);
     await signedInAs(OWNER);
-    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false });
+    expect(await reauth.confirmationState(OWNER)).toEqual({ mode: "google", confirmed: false, linked: true });
     expect(await employee.updateWaiterUsername(WAITER, "waiter_b", "anything")).toMatchObject({ success: false, needsGoogle: true });
   });
 
