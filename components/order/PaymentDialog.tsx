@@ -430,6 +430,9 @@ export default function PaymentDialog({
     });
   }, [effectiveParticipantCount, uniqueItems]);
 
+  // The shares typed so far; the amounts below are worked out from them, so they must be worked out again when one changes.
+  const percentageKey = participants.map((participant) => Number(participant.percentage || 0)).join("|");
+
   useEffect(() => {
     setParticipants((prev) => {
       const next = prev.map((participant) => ({ ...participant }));
@@ -455,7 +458,7 @@ export default function PaymentDialog({
       }
       return next;
     });
-  }, [paymentMode, splitStrategy, splitByItemAmounts, payableTotal]);
+  }, [paymentMode, splitStrategy, splitByItemAmounts, payableTotal, percentageKey]);
 
   const setParticipantField = <K extends keyof ParticipantForm>(
     index: number,
@@ -1089,11 +1092,20 @@ export default function PaymentDialog({
             </div>
           )}
 
-          {errors.items && <p className="text-xs text-red-500">{errors.items}</p>}
-          {errors.percentage_total && <p className="text-xs text-red-500">{errors.percentage_total}</p>}
         </div>
 
         <div className="border-t px-6 pb-5 pt-3">
+          {/* Shown here, next to Confirm, so a refused Confirm is never silent when the people are scrolled out of view. */}
+          {errors.items && (
+            <p className="mb-2 text-sm text-red-600" role="alert">
+              {errors.items}
+            </p>
+          )}
+          {errors.percentage_total && (
+            <p className="mb-2 text-sm text-red-600" role="alert">
+              {errors.percentage_total}
+            </p>
+          )}
           {splitting && (
             <p className="mb-2 text-xs text-muted-foreground" data-testid="ready-count">
               {readyCount} of {participants.length} ready
