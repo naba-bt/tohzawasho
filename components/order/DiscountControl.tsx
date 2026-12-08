@@ -40,9 +40,11 @@ type Props = {
   onRemove: () => Promise<void> | void;
   /** `combined` words the helper text for a bill of several tables. */
   combined?: boolean;
+  /** Just the button, with no helper text, for a row of small actions. */
+  compact?: boolean;
 };
 
-export default function DiscountControl({ applied, amountOff, error, busy, disabled, onApply, onRemove, combined }: Props) {
+export default function DiscountControl({ applied, amountOff, error, busy, disabled, onApply, onRemove, combined, compact }: Props) {
   const [open, setOpen] = useState(false);
   const [type, setType] = useState<"fixed" | "percent">(applied?.type ?? "percent");
   const [valueText, setValueText] = useState(applied ? String(applied.value) : "");
@@ -70,7 +72,7 @@ export default function DiscountControl({ applied, amountOff, error, busy, disab
   if (open) {
     const shown = problem ?? error;
     return (
-      <div className="space-y-3 rounded-lg border p-3" data-testid="discount-form">
+      <div className={`space-y-3 rounded-lg border p-3 ${compact ? "w-full" : ""}`} data-testid="discount-form">
         <div className="flex items-end gap-2">
           <div role="group" aria-label="Discount type" className="flex shrink-0 overflow-hidden rounded-md border">
             {(["percent", "fixed"] as const).map((option) => (
@@ -173,9 +175,11 @@ export default function DiscountControl({ applied, amountOff, error, busy, disab
         <Tag className="mr-1.5 size-3.5" aria-hidden />
         Add discount
       </Button>
-      <span className="text-xs text-muted-foreground">
-        {combined ? "Take something off the whole bill, with a reason." : "Take something off this bill, with a reason."}
-      </span>
+      {!compact && (
+        <span className="text-xs text-muted-foreground">
+          {combined ? "Take something off the whole bill, with a reason." : "Take something off this bill, with a reason."}
+        </span>
+      )}
       {error && (
         <p className="w-full text-xs text-red-500" role="alert">
           {error}
