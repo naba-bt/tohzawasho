@@ -75,6 +75,8 @@ function getCurrentPeriodDateRange(timeRange: AnalyticsTimeRange): {
  * timestamps) is no longer downloaded.
  */
 interface CompletedOrderRow {
+  /** 'table' (dine in) or 'takeaway'; rows from before the column existed, or test rows without it, count as dine in. */
+  kind?: string | null;
   total: number;
   subtotal: number;
   gst_rate: number | null;
@@ -137,7 +139,7 @@ function fetchCompletedOrders(
     const { data, error } = await supabaseAdmin
       .from("orders")
       .select(
-        "total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, bank_name, participants_json, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
+        "kind, total, subtotal, gst_rate, service_charge_rate, items, payments!inner(created_at, bank_name, participants_json, total_amount, calc_policy_version, subtotal_before_discount, discount_amount, gst_amount, service_charge_amount, net_due, packaging_amount)",
       )
       .eq("business_id", businessId)
       .eq("payment_status", "completed")
@@ -222,6 +224,7 @@ export async function getRevenueAnalytics(
           daily_revenue: dailyRevenueForEmpty,
           current_period_revenue: 0,
           current_period_orders: 0,
+          current_period_takeaway_orders: 0,
           current_period_gst: 0,
           current_period_service_charge: 0,
           current_period_cash: 0,
@@ -279,6 +282,7 @@ export async function getRevenueAnalytics(
     // Calculate current period revenue (today/this week/this month/this year)
     let currentPeriodRevenue = 0;
     let currentPeriodOrders = 0;
+    let currentPeriodTakeaway = 0;
     let currentPeriodGst = 0;
     let currentPeriodServiceCharge = 0;
     let currentPeriodCash = 0;
@@ -298,6 +302,7 @@ export async function getRevenueAnalytics(
 
             currentPeriodRevenue += figures.net;
             currentPeriodOrders += 1;
+            if (order.kind === "takeaway") currentPeriodTakeaway += 1;
             currentPeriodGst += figures.gst;
             currentPeriodServiceCharge += figures.service_charge;
             currentPeriodCash += cashOf(order, figures.net);
@@ -308,6 +313,7 @@ export async function getRevenueAnalytics(
       // For custom ranges, current period is the same as total
       currentPeriodRevenue = totalRevenue;
       currentPeriodOrders = ordersList.length;
+      currentPeriodTakeaway = ordersList.filter((order) => order.kind === "takeaway").length;
       currentPeriodGst = totalGst;
       currentPeriodServiceCharge = totalServiceCharge;
       currentPeriodCash = ordersList.reduce((sum, order) => sum + cashOf(order, figuresOf(order).net), 0);
@@ -327,6 +333,7 @@ export async function getRevenueAnalytics(
       daily_revenue: dailyRevenue,
       current_period_revenue: currentPeriodRevenue,
       current_period_orders: currentPeriodOrders,
+      current_period_takeaway_orders: currentPeriodTakeaway,
       current_period_gst: currentPeriodGst,
       current_period_service_charge: currentPeriodServiceCharge,
       current_period_cash: currentPeriodCash,

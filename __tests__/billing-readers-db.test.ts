@@ -237,6 +237,34 @@ suite("billing readers (real database)", () => {
       expect((await page({ type: "written_off" })).total).toBe(0);
     });
 
+    it("tells take away payments apart: a Take away filter, the order's kind on the row, and a count in the analytics", async () => {
+      const orderId = randomUUID();
+      await db.query(
+        `INSERT INTO public.orders (id, business_id, kind, customer_name, customer_phone, handover, items, subtotal, gst_rate, service_charge_rate, total, payment_status)
+         VALUES ($1, $2, 'takeaway', 'Pema', '17444444', 'pickup', '[]'::jsonb, 100, 5, 10, 115, 'completed')`,
+        [orderId, BIZ_A],
+      );
+      const takeawayPayment = await pay(orderId, BIZ_A, "2026-12-03T04:00:00Z", 115, { bank: "Cash", journal: null, phone: "17444444" });
+      try {
+        const only = await page({ type: "takeaway" });
+        expect(only.rows.map((r) => r.id)).toEqual([takeawayPayment]); // not the table payments, not the combined one
+        expect(only.received).toBe(115);
+        expect((await page({ type: "payments" })).total).toBe(5); // it is still a payment
+        expect((await page({ type: "written_off" })).total).toBe(0);
+
+        const rows = await transactions.readPaymentsByIds(BIZ_A, [takeawayPayment, ids.old1]); // in no particular order
+        expect(rows.find((r) => r.id === takeawayPayment)?.order).toMatchObject({ kind: "takeaway" });
+        expect((await transactions.readPaymentsByIds(BIZ_A, [ids.old1]))[0].order).toMatchObject({ kind: "table" });
+
+        const { analytics: a } = await analytics.getRevenueAnalytics({ start_date: "2026-12-01", end_date: "2026-12-03" });
+        expect(a?.current_period_orders).toBe(6);
+        expect(a?.current_period_takeaway_orders).toBe(1);
+      } finally {
+        await db.query(`DELETE FROM public.payments WHERE id = $1`, [takeawayPayment]);
+        await db.query(`DELETE FROM public.orders WHERE id = $1`, [orderId]);
+      }
+    });
+
     it("lists each table's share inside the combined entry, and another restaurant's group is not found", async () => {
       const [group] = await transactions.readGroupsByIds(BIZ_A, [ids.groupA]);
 

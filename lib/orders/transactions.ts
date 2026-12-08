@@ -45,7 +45,7 @@ const LISTED_WRITE_OFF = `o.payment_status = 'written_off'
   AND (o.write_off_reason IN ('owner', 'new_party') OR coalesce(o.written_off_amount, 0) > 0)`;
 
 // $1 restaurant, $2 bank or null, $3 ILIKE pattern or null, $4 and $5 the day's first and last instant or null,
-// $6 'all' | 'payments' | 'written_off'.
+// $6 'all' | 'payments' | 'takeaway' (payments of take away orders) | 'written_off'.
 const ENTRIES = `
   WITH entries AS (
     SELECT 'payment'::text AS kind, p.id, p.created_at AS at,
@@ -62,7 +62,8 @@ const ENTRIES = `
       LEFT JOIN public.restaurant_tables t ON t.id = o.table_id AND t.business_id = p.business_id
      WHERE p.business_id = $1
        AND p.payment_group_id IS NULL
-       AND $6::text IN ('all', 'payments')
+       AND $6::text IN ('all', 'payments', 'takeaway')
+       AND ($6::text <> 'takeaway' OR o.kind = 'takeaway')
        AND ($2::text IS NULL OR p.participants_json @> jsonb_build_array(jsonb_build_object('bank_name', $2::text)))
     UNION ALL
     -- A combined payment is ONE entry (its rows are not listed on their own), counted once here, before paging, so it
@@ -151,7 +152,7 @@ export async function readTransactionsPage(
 export async function readPaymentsByIds(businessId: string, ids: string[]): Promise<Array<Payment & Record<string, unknown>>> {
   if (ids.length === 0) return [];
   return query<Payment & Record<string, unknown>>(
-    `SELECT p.*, CASE WHEN o.id IS NULL THEN NULL ELSE jsonb_build_object('total', o.total) END AS "order"
+    `SELECT p.*, CASE WHEN o.id IS NULL THEN NULL ELSE jsonb_build_object('total', o.total, 'kind', o.kind) END AS "order"
        FROM public.payments p
        LEFT JOIN public.orders o ON o.id = p.order_id AND o.business_id = p.business_id
       WHERE p.business_id = $1 AND p.id = ANY($2::uuid[])`,
