@@ -110,6 +110,18 @@ describe("ActivityView", () => {
     expect(html(page())).not.toContain("Clear filters");
   });
 
+  it("shows a removable chip for each active filter, and none when nothing is filtered", () => {
+    const out = html(page({}, { group: "menu", from: "2026-03-01", to: "2026-03-05" }));
+    expect(out).toContain('aria-label="Active filters"');
+    expect(out).toContain('aria-label="Remove filter What: Menu"');
+    expect(out).toContain('aria-label="Remove filter When: 1 Mar – 5 Mar"');
+    // Removing the What chip keeps the dates.
+    expect(out).toMatch(/aria-label="Remove filter What: Menu"[^>]*href="\/x\/activity\?from=2026-03-01&amp;to=2026-03-05"/);
+    // Removing the When chip keeps the group.
+    expect(out).toMatch(/aria-label="Remove filter When: 1 Mar – 5 Mar"[^>]*href="\/x\/activity\?group=menu"/);
+    expect(html(page())).not.toContain("Active filters");
+  });
+
   it("pages with an Older link carrying the cursor, and a way back", () => {
     const out = html(page({ nextCursor: "abc" }, {}));
     expect(out).toContain("Older");

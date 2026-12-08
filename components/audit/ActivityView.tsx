@@ -7,11 +7,11 @@
 // right, and (when there is more to say) opens into labelled lines. The words come from lib/audit/describe.ts.
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ActivityPage } from "@/lib/actions/audit/actions";
-import { DEFAULT_RANGE_DAYS, activityChips, activityQueryString, type ActivityQuery } from "@/lib/audit/activity-query";
+import { DEFAULT_RANGE_DAYS, activityChips, activityQueryString, type ActivityChip, type ActivityQuery } from "@/lib/audit/activity-query";
 import {
   changeLines,
   describeActor,
@@ -221,26 +221,54 @@ function Filters({
         <span className="mb-1 block font-medium">To</span>
         <input type="date" name="to" defaultValue={query.to} className={`${field} w-full`} />
       </label>
-      <button type="submit" className="rounded-md bg-foreground px-3 py-2 text-sm font-medium text-background hover:bg-foreground/90">
+      <button type="submit" className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90">
         Show these dates
       </button>
     </form>
   );
 
+  // One removable chip per active filter, worded like its pill; the link drops just that filter.
+  const chipLabel: Record<ActivityChip["key"], string> = {
+    where: `Where: ${whereValue}`,
+    by: `Done by: ${byValue}`,
+    group: `What: ${groupValue}`,
+    outcome: `Result: ${resultValue}`,
+    range: `When: ${whenValue}`,
+  };
+  const chips = activityChips(query, platform ? { where: names } : { by: names });
+
   return (
-    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter activity">
-      {security ? (
-        <MenuFilter label="Result" value={resultValue} items={resultItems} changed={query.outcome !== ""} />
-      ) : (
-        <MenuFilter label="What" value={groupValue} items={groupItems} changed={query.group !== ""} />
-      )}
-      <MenuFilter label="When" value={whenValue} items={ranges} footer={dateForm} changed={!isThirty} wide />
-      {platform ? <MenuFilter label="Where" value={whereValue} items={whereItems} changed={query.where !== "all"} /> : null}
-      <MenuFilter label="Done by" value={byValue} items={byItems} changed={query.by !== ""} />
+    <div className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter activity">
+        {security ? (
+          <MenuFilter label="Result" value={resultValue} items={resultItems} changed={query.outcome !== ""} />
+        ) : (
+          <MenuFilter label="What" value={groupValue} items={groupItems} changed={query.group !== ""} />
+        )}
+        <MenuFilter label="When" value={whenValue} items={ranges} footer={dateForm} changed={!isThirty} wide />
+        {platform ? <MenuFilter label="Where" value={whereValue} items={whereItems} changed={query.where !== "all"} /> : null}
+        <MenuFilter label="Done by" value={byValue} items={byItems} changed={query.by !== ""} />
+      </div>
       {filtered ? (
-        <Link href={basePath} className="ml-1 text-sm underline">
-          Clear filters
-        </Link>
+        <ul className="flex flex-wrap items-center gap-2" aria-label="Active filters">
+          {chips.map((chip) => (
+            <li key={chip.key}>
+              <Link
+                href={`${basePath}${chip.without ? `?${chip.without}` : ""}`}
+                aria-label={`Remove filter ${chipLabel[chip.key]}`}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-xs hover:bg-muted/70"
+              >
+                <span className="truncate">{chipLabel[chip.key]}</span>
+                <X className="size-3 shrink-0" aria-hidden />
+              </Link>
+            </li>
+          ))}
+          <li>
+            <Link href={basePath} className="text-sm underline">
+              Clear filters
+            </Link>
+          </li>
+        </ul>
       ) : null}
     </div>
   );
@@ -272,7 +300,9 @@ function MenuFilter({
         <span className="max-w-[10rem] truncate font-medium">{value}</span>
         <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" aria-hidden />
       </summary>
-      <div className={`absolute left-0 z-20 mt-1.5 max-w-[calc(100vw-3rem)] overflow-hidden rounded-xl border bg-background shadow-lg ${wide ? "w-72" : "min-w-[14rem]"}`}>
+      {/* On a phone the panel is a sheet across the screen under the pill (a pill in the right half would push it off the edge);
+          from sm up it drops down under its own pill. */}
+      <div className={`fixed inset-x-3 z-20 mt-1.5 overflow-hidden rounded-xl border bg-background shadow-lg sm:absolute sm:inset-x-auto sm:left-0 sm:max-w-[calc(100vw-3rem)] ${wide ? "sm:w-72" : "sm:min-w-[14rem]"}`}>
         <ul className="max-h-72 overflow-y-auto p-1">
           {items.map((item) => (
             <li key={item.label}>
