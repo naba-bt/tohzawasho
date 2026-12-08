@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { Button } from "@/components/ui/shadcn-button";
+import { Check, Layers, Minus, Plus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -10,13 +11,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { abandonCheckout, canCombineTables, getCheckoutQuote, lookupCheckout, recordPayment } from "@/lib/actions/payment/actions";
 import CombinedPaymentDialog from "@/components/order/CombinedPaymentDialog";
 import DiscountControl from "@/components/order/DiscountControl";
@@ -63,6 +57,23 @@ interface PaymentDialogProps {
 }
 
 const MIN_SPLIT_PARTICIPANTS = 2;
+const MAX_SPLIT_PARTICIPANTS = 20;
+
+/**
+ * What a payer still needs, in a few words, or null when they are ready: an amount to pay, a method and, for a bank,
+ * the journal number and phone.
+ */
+function pendingStep(participant: ParticipantForm, strategy: Exclude<SplitStrategy, "none">, splitting: boolean): string | null {
+  if (!(participant.amount > 0)) {
+    if (!splitting) return "Nothing to pay";
+    return strategy === "by_item" ? "Pick their items" : strategy === "percentage" ? "Set their share" : "Nothing to pay";
+  }
+  if (!participant.bank_name) return "Choose how they pay";
+  if (participant.bank_name === "Cash") return null;
+  if (!participant.journal_number.trim()) return "Add the journal number";
+  if (!participant.phone_number.trim()) return "Add the phone number";
+  return null;
+}
 
 function createParticipant(index: number): ParticipantForm {
   const random = Math.random().toString(36).slice(2, 8);
@@ -90,7 +101,8 @@ export default function PaymentDialog({
   const [splitStrategy, setSplitStrategy] =
     useState<Exclude<SplitStrategy, "none">>("equal");
   const [participantCount, setParticipantCount] = useState(2);
-  const [participantCountInput, setParticipantCountInput] = useState("2");
+  // Which person's details are open in a split (a single payer is always open).
+  const [openPerson, setOpenPerson] = useState(0);
   const [participants, setParticipants] = useState<ParticipantForm[]>([
     createParticipant(0),
   ]);
@@ -397,20 +409,6 @@ export default function PaymentDialog({
     });
   }, [effectiveParticipantCount]);
 
-  // Keep the text input synchronized when participant count is changed by logic.
-  useEffect(() => {
-    setParticipantCountInput(String(participantCount));
-  }, [participantCount]);
-
-  const commitParticipantCountInput = () => {
-    const parsed = Number(participantCountInput);
-    const clamped = Number.isFinite(parsed)
-      ? Math.max(MIN_SPLIT_PARTICIPANTS, Math.floor(parsed))
-      : MIN_SPLIT_PARTICIPANTS;
-    setParticipantCount(clamped);
-    setParticipantCountInput(String(clamped));
-  };
-
   useEffect(() => {
     setItemAllocations((prev) => {
       const next: Record<number, Record<string, number>> = {};
@@ -431,6 +429,9 @@ export default function PaymentDialog({
       return next;
     });
   }, [effectiveParticipantCount, uniqueItems]);
+
+  // The shares typed so far; the amounts below are worked out from them, so they must be worked out again when one changes.
+  const percentageKey = participants.map((participant) => Number(participant.percentage || 0)).join("|");
 
   useEffect(() => {
     setParticipants((prev) => {
@@ -457,13 +458,30 @@ export default function PaymentDialog({
       }
       return next;
     });
-  }, [paymentMode, splitStrategy, splitByItemAmounts, payableTotal]);
+  }, [paymentMode, splitStrategy, splitByItemAmounts, payableTotal, percentageKey]);
 
   const setParticipantField = <K extends keyof ParticipantForm>(
     index: number,
     key: K,
     value: ParticipantForm[K],
   ) => {
+    // A field that is being fixed stops showing its old error at once, instead of waiting for the next Confirm.
+    const errorNames: Record<string, string> = {
+      phone_number: "phone",
+      journal_number: "journal",
+      bank_name: "bank",
+      percentage: "percentage",
+    };
+    const errorName = errorNames[key as string];
+    if (errorName) {
+      setErrors((prev) => {
+        const field = `participant-${index}-${errorName}`;
+        if (!(field in prev)) return prev;
+        const rest = { ...prev };
+        delete rest[field];
+        return rest;
+      });
+    }
     setParticipants((prev) => {
       const next = [...prev];
       next[index] = { ...next[index], [key]: value };
@@ -510,15 +528,14 @@ export default function PaymentDialog({
     const e: Record<string, string> = {};
 
     participants.forEach((participant, index) => {
-      if (participant.bank_name !== "Cash" && !participant.phone_number.trim())
-        e[`participant-${index}-phone`] = "Phone number is required";
+      // No method yet: only that is asked for. The phone and journal fields appear once a bank is chosen.
       if (!participant.bank_name)
         e[`participant-${index}-bank`] = "Payment method is required";
-      if (
-        participant.bank_name !== "Cash" &&
-        !participant.journal_number.trim()
-      ) {
-        e[`participant-${index}-journal`] = "Journal number is required";
+      if (participant.bank_name && participant.bank_name !== "Cash") {
+        if (!participant.phone_number.trim())
+          e[`participant-${index}-phone`] = "Phone number is required";
+        if (!participant.journal_number.trim())
+          e[`participant-${index}-journal`] = "Journal number is required";
       }
       if (participant.amount <= 0)
         e[`participant-${index}-amount`] = "Amount must be greater than 0";
@@ -561,6 +578,13 @@ export default function PaymentDialog({
     }
 
     setErrors(e);
+    // Open the first person who still needs something, so the missing field is on screen.
+    const firstBad = Object.keys(e)
+      .map((key) => /^participant-(\d+)-/.exec(key))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => Number(m[1]))
+      .sort((a, b) => a - b)[0];
+    if (firstBad !== undefined) setOpenPerson(firstBad);
     return Object.keys(e).length === 0;
   };
 
@@ -657,397 +681,199 @@ export default function PaymentDialog({
     );
   }
 
-  return (
-    <Dialog open onOpenChange={(open) => !open && !isPending && onClose()}>
-      <DialogContent
-        className="max-w-4xl max-h-[90vh] gap-0 overflow-y-auto p-0"
-        onInteractOutside={(e) => e.preventDefault()}
-      >
-        <div className="px-6 pt-6 pb-4 border-b">
-          <DialogTitle className="text-base font-semibold">
-            Record Payment
-          </DialogTitle>
-          <DialogDescription className="mt-0.5">
-            Total:{" "}
-            {discount && (
-              <span className="mr-1.5 text-muted-foreground line-through" data-testid="total-before-discount">
-                Nu. {totalAmount.toFixed(2)}
-              </span>
-            )}
-            <span className="font-bold text-foreground" data-testid="payable-total">
-              Nu. {payableTotal.toFixed(2)}
-            </span>
-          </DialogDescription>
-        </div>
+  const splitting = paymentMode === "split_bill";
+  const activeIndex = Math.min(openPerson, Math.max(participants.length - 1, 0));
+  const pendingOf = (participant: ParticipantForm) => pendingStep(participant, splitStrategy, splitting);
+  const readyCount = participants.filter((participant) => pendingOf(participant) === null).length;
+  const percentTotal = round2(
+    participants.reduce((sum, participant) => sum + Number(participant.percentage || 0), 0),
+  );
 
-        <div className="px-6 py-4 space-y-4">
-          <div className="space-y-2">
-            <Label id="pay-type-label">Payment Type</Label>
-            <div
-              role="group"
-              aria-labelledby="pay-type-label"
-              className="grid grid-cols-2 gap-2"
-            >
-              <Button
-                type="button"
-                size="touch"
-                variant={paymentMode === "pay_all" ? "default" : "outline"}
-                onClick={() => setPaymentMode("pay_all")}
-              >
-                One Person Pays All
-              </Button>
-              <Button
-                type="button"
-                size="touch"
-                variant={paymentMode === "split_bill" ? "default" : "outline"}
-                onClick={() => setPaymentMode("split_bill")}
-              >
-                Split Bill
-              </Button>
-            </div>
-            {discountsAllowed && (
-              <div className="pt-1">
-                <DiscountControl
-                  applied={discount}
-                  amountOff={quote?.discount ?? 0}
-                  error={discountError}
-                  busy={discountBusy}
-                  disabled={isPending || checking || !!unresolved || !quote}
-                  onApply={askDiscount}
-                  onRemove={async () => void (await askDiscount(null))}
-                />
-              </div>
-            )}
-            {canCombine && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setCombining(true)}
-                  disabled={isPending || checking || !!unresolved}
-                >
-                  Combine tables
-                </Button>
-                <span className="text-xs text-muted-foreground">Pay several tables in one payment, with one payer.</span>
-              </div>
-            )}
-          </div>
+  // Everything one payer fills in: what they pay with, then (for a bank) the QR, journal number and phone.
+  const renderDetails = (participant: ParticipantForm, index: number) => {
+    const isCash = participant.bank_name === "Cash";
+    const chosen = participant.bank_name !== "";
+    const methodError = errors[`participant-${index}-bank`];
+    const phoneError = errors[`participant-${index}-phone`];
+    const journalError = errors[`participant-${index}-journal`];
 
-          {paymentMode === "split_bill" && (
-            <>
-              <div className="space-y-1.5">
-                <Label htmlFor="pay-persons">Number of Persons</Label>
-                <Input
-                  id="pay-persons"
-                  type="number"
-                  min={MIN_SPLIT_PARTICIPANTS}
-                  step={1}
-                  value={participantCountInput}
-                  onChange={(e) => {
-                    const raw = e.target.value;
-                    setParticipantCountInput(raw);
+    const phoneField = (
+      <div className="space-y-1.5">
+        <Label htmlFor={`pay-${index}-phone`}>
+          Phone number{isCash && <span className="font-normal text-muted-foreground"> (optional)</span>}
+        </Label>
+        <Input
+          id={`pay-${index}-phone`}
+          type="tel"
+          placeholder="17xxxxxx"
+          value={participant.phone_number}
+          onChange={(e) => setParticipantField(index, "phone_number", e.target.value)}
+          className={phoneError ? "border-red-500" : ""}
+        />
+        {phoneError && <p className="text-xs text-red-500">{phoneError}</p>}
+      </div>
+    );
 
-                    // Update live only when input is a valid number and already
-                    // at/above minimum, so users can type naturally.
-                    const parsed = Number(raw);
-                    if (
-                      Number.isFinite(parsed) &&
-                      parsed >= MIN_SPLIT_PARTICIPANTS
-                    ) {
-                      setParticipantCount(Math.floor(parsed));
-                    }
-                  }}
-                  onBlur={commitParticipantCountInput}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      commitParticipantCountInput();
-                    }
-                  }}
-                  className="max-w-[200px]"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="pay-split-strategy">Split Strategy</Label>
-                <Select
-                  value={splitStrategy}
-                  onValueChange={(value) =>
-                    setSplitStrategy(value as Exclude<SplitStrategy, "none">)
-                  }
-                >
-                  <SelectTrigger id="pay-split-strategy">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-white">
-                    <SelectItem value="equal">Equal Split</SelectItem>
-                    <SelectItem value="by_item">By Item</SelectItem>
-                    <SelectItem value="percentage">Percentage</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </>
-          )}
-
-          {paymentMode === "split_bill" && splitStrategy === "by_item" && (
-            <div className="sticky top-2 z-20 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
-              <p className="text-xs font-semibold text-amber-900 mb-2">
-                Remaining Items to Allocate ({unassignedTotalCount})
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {uniqueItems.map((item) => (
-                  <span
-                    key={item.item_key}
-                    className={`rounded-full px-2.5 py-1 text-xs border ${
-                      remainingByItem[item.item_key] > 0
-                        ? "bg-white border-amber-300 text-amber-900"
-                        : "bg-emerald-100 border-emerald-300 text-emerald-800"
-                    }`}
-                  >
-                    {item.item_name}
-                    {item.size_name !== "Regular" ? ` (${item.size_name})` : ""}
-                    {" x "}
-                    {remainingByItem[item.item_key]}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {participants.map((participant, index) => {
-              const isCash = participant.bank_name === "Cash";
+    return (
+      <div className="space-y-4">
+        {splitting && splitStrategy === "by_item" && (
+          <div role="group" aria-labelledby={`pay-${index}-items-label`} className="space-y-2">
+            <Label id={`pay-${index}-items-label`}>What did they have?</Label>
+            {uniqueItems.map((item) => {
+              const personQty = Number(itemAllocations[index]?.[item.item_key] || 0);
+              const itemsLeft = Number(remainingByItem[item.item_key] || 0);
+              const canAdd = itemsLeft > 0;
               return (
                 <div
-                  key={participant.participant_id}
-                  className="rounded-lg border p-3 space-y-3"
+                  key={`${participant.participant_id}-${item.item_key}`}
+                  className="flex items-center justify-between rounded-lg border px-3 py-2"
                 >
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-semibold">
-                      {paymentMode === "pay_all"
-                        ? "Payer"
-                        : `Person ${index + 1}`}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium">
+                      {item.item_name}
+                      {item.size_name !== "Regular" ? ` (${item.size_name})` : ""}
                     </p>
-                    <span className="text-xs font-medium rounded-full bg-emerald-50 text-emerald-700 px-2 py-0.5">
-                      Nu. {Number(participant.amount || 0).toFixed(2)}
-                    </span>
+                    <p className="text-xs text-muted-foreground">
+                      Nu. {item.unit_price.toFixed(2)} each
+                      {" · "}
+                      <span className={itemsLeft > 0 ? "font-medium text-amber-700" : "text-emerald-700"}>
+                        {itemsLeft > 0 ? `${itemsLeft} left to give` : "all given out"}
+                      </span>
+                    </p>
                   </div>
-
-                  {paymentMode === "split_bill" &&
-                    splitStrategy === "by_item" && (
-                      <div
-                        role="group"
-                        aria-labelledby={`pay-${index}-items-label`}
-                        className="space-y-2"
-                      >
-                        <Label id={`pay-${index}-items-label`}>Items</Label>
-                        {uniqueItems.map((item) => {
-                          const personQty = Number(
-                            itemAllocations[index]?.[item.item_key] || 0,
-                          );
-                          const remainingIfNotOwned =
-                            Number(remainingByItem[item.item_key] || 0) +
-                            personQty;
-                          const canAdd = remainingIfNotOwned > personQty;
-                          return (
-                            <div
-                              key={`${participant.participant_id}-${item.item_key}`}
-                              className="rounded-md border px-2 py-1.5 flex items-center justify-between"
-                            >
-                              <div className="min-w-0">
-                                <p className="text-xs font-medium truncate">
-                                  {item.item_name}
-                                  {item.size_name !== "Regular"
-                                    ? ` (${item.size_name})`
-                                    : ""}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground">
-                                  Nu. {item.unit_price.toFixed(2)} each
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-1">
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className="h-7 w-7 p-0"
-                                  onClick={() =>
-                                    adjustItemQuantity(index, item.item_key, -1)
-                                  }
-                                  disabled={personQty <= 0}
-                                >
-                                  -
-                                </Button>
-                                <span className="w-6 text-center text-sm tabular-nums">
-                                  {personQty}
-                                </span>
-                                <Button
-                                  type="button"
-                                  variant="outline"
-                                  className="h-7 w-7 p-0"
-                                  onClick={() =>
-                                    adjustItemQuantity(index, item.item_key, 1)
-                                  }
-                                  disabled={!canAdd}
-                                >
-                                  +
-                                </Button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                  {paymentMode === "split_bill" &&
-                    splitStrategy === "percentage" && (
-                      <div className="space-y-1.5">
-                        <Label htmlFor={`pay-${index}-percentage`}>Percentage</Label>
-                        <Input
-                          id={`pay-${index}-percentage`}
-                          type="number"
-                          min={0}
-                          max={100}
-                          step={0.01}
-                          value={participant.percentage}
-                          onChange={(e) =>
-                            setParticipantField(
-                              index,
-                              "percentage",
-                              Number(e.target.value || 0),
-                            )
-                          }
-                          className={
-                            errors[`participant-${index}-percentage`]
-                              ? "border-red-500"
-                              : ""
-                          }
-                        />
-                        {errors[`participant-${index}-percentage`] && (
-                          <p className="text-xs text-red-500">
-                            {errors[`participant-${index}-percentage`]}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor={`pay-${index}-phone`}>Customer Phone Number</Label>
-                    <Input
-                      id={`pay-${index}-phone`}
-                      type="tel"
-                      placeholder="e.g. 17xxxxxx"
-                      value={participant.phone_number}
-                      onChange={(e) =>
-                        setParticipantField(
-                          index,
-                          "phone_number",
-                          e.target.value,
-                        )
-                      }
-                      className={
-                        errors[`participant-${index}-phone`]
-                          ? "border-red-500"
-                          : ""
-                      }
-                    />
-                    {errors[`participant-${index}-phone`] && (
-                      <p className="text-xs text-red-500">
-                        {errors[`participant-${index}-phone`]}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor={`pay-${index}-method`}>Payment Method</Label>
-                    <Select
-                      value={participant.bank_name}
-                      onValueChange={(value) =>
-                        setParticipantField(
-                          index,
-                          "bank_name",
-                          value as BankName,
-                        )
-                      }
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-8 w-8 p-0"
+                      aria-label={`One less ${item.item_name}`}
+                      onClick={() => adjustItemQuantity(index, item.item_key, -1)}
+                      disabled={personQty <= 0}
                     >
-                      <SelectTrigger
-                        id={`pay-${index}-method`}
-                        className={
-                          errors[`participant-${index}-bank`]
-                            ? "border-red-500"
-                            : ""
-                        }
-                      >
-                        <SelectValue placeholder="Select method..." />
-                      </SelectTrigger>
-                      <SelectContent className="bg-white">
-                        {BANK_OPTIONS.map((bank) => (
-                          <SelectItem key={bank} value={bank}>
-                            {bank}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    {errors[`participant-${index}-bank`] && (
-                      <p className="text-xs text-red-500">
-                        {errors[`participant-${index}-bank`]}
-                      </p>
-                    )}
+                      <Minus className="size-3.5" aria-hidden />
+                    </Button>
+                    <span className="w-6 text-center text-sm tabular-nums">{personQty}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="h-8 w-8 p-0"
+                      aria-label={`One more ${item.item_name}`}
+                      onClick={() => adjustItemQuantity(index, item.item_key, 1)}
+                      disabled={!canAdd}
+                    >
+                      <Plus className="size-3.5" aria-hidden />
+                    </Button>
                   </div>
-
-                  {!isCash && paymentQr && (
-                    <PaymentQr
-                      payload={paymentQr}
-                      amount={participant.amount}
-                    />
-                  )}
-
-                  {!isCash && (
-                    <div className="space-y-1.5">
-                      <Label htmlFor={`pay-${index}-journal`}>Transaction / Journal Number</Label>
-                      <Input
-                        id={`pay-${index}-journal`}
-                        placeholder="e.g. TXN123456"
-                        value={participant.journal_number}
-                        onChange={(e) =>
-                          setParticipantField(
-                            index,
-                            "journal_number",
-                            e.target.value,
-                          )
-                        }
-                        className={
-                          errors[`participant-${index}-journal`]
-                            ? "border-red-500"
-                            : ""
-                        }
-                      />
-                      {errors[`participant-${index}-journal`] && (
-                        <p className="text-xs text-red-500">
-                          {errors[`participant-${index}-journal`]}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  {errors[`participant-${index}-amount`] && (
-                    <p className="text-xs text-red-500">
-                      {errors[`participant-${index}-amount`]}
-                    </p>
-                  )}
                 </div>
               );
             })}
           </div>
+        )}
 
-          {errors.items && (
-            <p className="text-xs text-red-500">{errors.items}</p>
-          )}
-          {errors.percentage_total && (
-            <p className="text-xs text-red-500">{errors.percentage_total}</p>
-          )}
-          {errors.total && (
-            <p className="text-xs text-red-500">{errors.total}</p>
-          )}
+        {splitting && splitStrategy === "percentage" && (
+          <div className="space-y-1.5">
+            <Label htmlFor={`pay-${index}-percentage`}>Share of the bill (%)</Label>
+            <Input
+              id={`pay-${index}-percentage`}
+              type="number"
+              min={0}
+              max={100}
+              step={0.01}
+              value={participant.percentage}
+              onChange={(e) => setParticipantField(index, "percentage", Number(e.target.value || 0))}
+              className={`max-w-[160px] ${errors[`participant-${index}-percentage`] ? "border-red-500" : ""}`}
+            />
+            {errors[`participant-${index}-percentage`] && (
+              <p className="text-xs text-red-500">{errors[`participant-${index}-percentage`]}</p>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <Label id={`pay-${index}-method-label`}>How are they paying?</Label>
+          <div
+            id={`pay-${index}-method`}
+            role="group"
+            aria-labelledby={`pay-${index}-method-label`}
+            className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+          >
+            {BANK_OPTIONS.map((bank) => {
+              const selected = participant.bank_name === bank;
+              return (
+                <button
+                  key={bank}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => setParticipantField(index, "bank_name", bank)}
+                  className={`min-h-11 rounded-lg border px-2 text-sm transition-colors ${
+                    selected
+                      ? "border-2 border-primary bg-primary/10 font-medium text-primary"
+                      : methodError
+                        ? "border-red-300 hover:bg-muted"
+                        : "hover:bg-muted"
+                  }`}
+                >
+                  {bank}
+                </button>
+              );
+            })}
+          </div>
+          {methodError && <p className="text-xs text-red-500">{methodError}</p>}
+        </div>
+
+        {chosen && isCash && phoneField}
+
+        {chosen && !isCash && (
+          <div className={`grid items-start gap-4 ${paymentQr ? "sm:grid-cols-[auto_minmax(0,1fr)]" : ""}`}>
+            {paymentQr && <PaymentQr payload={paymentQr} amount={participant.amount} compact />}
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor={`pay-${index}-journal`}>Journal number</Label>
+                <Input
+                  id={`pay-${index}-journal`}
+                  placeholder="TXN123456"
+                  value={participant.journal_number}
+                  onChange={(e) => setParticipantField(index, "journal_number", e.target.value)}
+                  className={journalError ? "border-red-500" : ""}
+                />
+                {journalError && <p className="text-xs text-red-500">{journalError}</p>}
+              </div>
+              {phoneField}
+            </div>
+          </div>
+        )}
+
+        {errors[`participant-${index}-amount`] && (
+          <p className="text-xs text-red-500">{errors[`participant-${index}-amount`]}</p>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !isPending && onClose()}>
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] max-w-2xl flex-col gap-0 overflow-hidden p-0"
+        onInteractOutside={(e) => e.preventDefault()}
+      >
+        <div className="border-b px-6 pb-4 pt-5 pr-14">
+          <DialogTitle className="text-sm font-medium text-muted-foreground">Record payment</DialogTitle>
+          <DialogDescription asChild>
+            <div className="mt-0.5 flex flex-wrap items-baseline gap-x-2">
+              {discount && (
+                <span className="text-base text-muted-foreground line-through" data-testid="total-before-discount">
+                  Nu. {totalAmount.toFixed(2)}
+                </span>
+              )}
+              <span className="text-3xl font-semibold tracking-tight text-foreground" data-testid="payable-total">
+                Nu. {payableTotal.toFixed(2)}
+              </span>
+            </div>
+          </DialogDescription>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+          {errors.total && <p className="text-xs text-red-500">{errors.total}</p>}
           {quoteError && <p className="text-xs text-red-500">{quoteError}</p>}
           {billMismatch && (
             <p className="text-xs text-red-500">
@@ -1055,7 +881,7 @@ export default function PaymentDialog({
             </p>
           )}
           {unresolved && (
-            <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 space-y-2" role="alert">
+            <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900" role="alert">
               <p>{unresolved.note}</p>
               <p className="text-xs">
                 Check what happened first. Abandoning returns no money: if money was already collected, record that same
@@ -1071,26 +897,233 @@ export default function PaymentDialog({
               </div>
             </div>
           )}
+
+          {(discountsAllowed || canCombine) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {discountsAllowed && (
+                <DiscountControl
+                  compact
+                  applied={discount}
+                  amountOff={quote?.discount ?? 0}
+                  error={discountError}
+                  busy={discountBusy}
+                  disabled={isPending || checking || !!unresolved || !quote}
+                  onApply={askDiscount}
+                  onRemove={async () => void (await askDiscount(null))}
+                />
+              )}
+              {canCombine && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCombining(true)}
+                  disabled={isPending || checking || !!unresolved}
+                  title="Pay several tables in one payment, with one payer."
+                >
+                  <Layers className="mr-1.5 size-3.5" aria-hidden />
+                  Combine tables
+                </Button>
+              )}
+            </div>
+          )}
+
+          <div
+            role="group"
+            aria-label="Payment type"
+            className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"
+          >
+            {(
+              [
+                ["pay_all", "One person pays"],
+                ["split_bill", "Split bill"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={paymentMode === mode}
+                onClick={() => setPaymentMode(mode)}
+                className={`min-h-10 rounded-lg px-3 text-sm transition-colors ${
+                  paymentMode === mode
+                    ? "bg-background font-medium text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {splitting && (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="group"
+                aria-label="How to split"
+                className="flex gap-1 rounded-xl bg-muted p-1"
+              >
+                {(
+                  [
+                    ["equal", "Equal"],
+                    ["by_item", "By item"],
+                    ["percentage", "Percentage"],
+                  ] as const
+                ).map(([strategy, label]) => (
+                  <button
+                    key={strategy}
+                    type="button"
+                    aria-pressed={splitStrategy === strategy}
+                    onClick={() => setSplitStrategy(strategy)}
+                    className={`min-h-9 rounded-lg px-3 text-sm transition-colors ${
+                      splitStrategy === strategy
+                        ? "bg-background font-medium text-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-9 w-9 p-0"
+                  aria-label="One person less"
+                  onClick={() => setParticipantCount((n) => Math.max(MIN_SPLIT_PARTICIPANTS, n - 1))}
+                  disabled={participantCount <= MIN_SPLIT_PARTICIPANTS}
+                >
+                  <Minus className="size-4" aria-hidden />
+                </Button>
+                <span className="min-w-[4.5rem] text-center text-sm tabular-nums" data-testid="person-count">
+                  {effectiveParticipantCount} people
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-9 w-9 p-0"
+                  aria-label="One person more"
+                  onClick={() => setParticipantCount((n) => Math.min(MAX_SPLIT_PARTICIPANTS, n + 1))}
+                  disabled={participantCount >= MAX_SPLIT_PARTICIPANTS}
+                >
+                  <Plus className="size-4" aria-hidden />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {splitting && splitStrategy === "by_item" && (
+            <p
+              className={`text-sm ${unassignedTotalCount > 0 ? "text-amber-700" : "text-emerald-700"}`}
+              data-testid="items-left"
+            >
+              {unassignedTotalCount > 0
+                ? `${unassignedTotalCount} ${unassignedTotalCount === 1 ? "item is" : "items are"} still to give to someone`
+                : "All items are given out"}
+            </p>
+          )}
+
+          {splitting && splitStrategy === "percentage" && (
+            <p className={`text-xs ${Math.abs(percentTotal - 100) > 0.01 ? "text-amber-700" : "text-emerald-700"}`}>
+              {percentTotal}% of 100% given out
+            </p>
+          )}
+
+          {!splitting && participants[0] && renderDetails(participants[0], 0)}
+
+          {splitting && (
+            <div className="space-y-2">
+              {participants.map((participant, index) => {
+                const open = index === activeIndex;
+                const pending = pendingOf(participant);
+                const isLast = index === participants.length - 1;
+                return (
+                  <div
+                    key={participant.participant_id}
+                    className={`overflow-hidden rounded-xl border ${open ? "border-2 border-primary" : ""}`}
+                  >
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => setOpenPerson(index)}
+                      className={`flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left ${
+                        open ? "bg-primary/5" : "hover:bg-muted/50"
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <span
+                          className={`flex size-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+                            pending === null ? "bg-emerald-100 text-emerald-700" : "bg-primary/10 text-primary"
+                          }`}
+                        >
+                          {pending === null ? <Check className="size-4" aria-hidden /> : index + 1}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-base font-semibold leading-tight">Person {index + 1}</span>
+                          <span
+                            className={`block truncate text-sm ${pending === null ? "text-emerald-700" : "text-amber-700"}`}
+                          >
+                            {pending === null ? `Ready · ${participant.bank_name}` : pending}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-lg font-semibold tabular-nums">
+                        Nu. {Number(participant.amount || 0).toFixed(2)}
+                      </span>
+                    </button>
+                    {open && (
+                      <div className="space-y-4 px-4 pb-4 pt-2">
+                        {renderDetails(participant, index)}
+                        {pending === null && !isLast && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="w-full"
+                            onClick={() => setOpenPerson(index + 1)}
+                          >
+                            Next: Person {index + 2}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
         </div>
 
-        <div className="px-6 pb-6 flex gap-3">
-          <Button
-            size="touch"
-            variant="outline"
-            className="flex-1"
-            onClick={onClose}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button
-            size="touch"
-            className="flex-1"
-            onClick={handleConfirm}
-            disabled={isPending || !quote || !userId || !!unresolved || checking || billMismatch}
-          >
-            {isPending ? "Processing..." : "Confirm Payment"}
-          </Button>
+        <div className="border-t px-6 pb-5 pt-3">
+          {/* Shown here, next to Confirm, so a refused Confirm is never silent when the people are scrolled out of view. */}
+          {errors.items && (
+            <p className="mb-2 text-sm text-red-600" role="alert">
+              {errors.items}
+            </p>
+          )}
+          {errors.percentage_total && (
+            <p className="mb-2 text-sm text-red-600" role="alert">
+              {errors.percentage_total}
+            </p>
+          )}
+          {splitting && (
+            <p className="mb-2 text-xs text-muted-foreground" data-testid="ready-count">
+              {readyCount} of {participants.length} ready
+            </p>
+          )}
+          <div className="flex gap-3">
+            <Button size="touch" variant="outline" onClick={onClose} disabled={isPending}>
+              Cancel
+            </Button>
+            <Button
+              size="touch"
+              className="flex-1"
+              onClick={handleConfirm}
+              disabled={isPending || !quote || !userId || !!unresolved || checking || billMismatch}
+            >
+              {isPending ? "Processing..." : `Confirm Nu. ${payableTotal.toFixed(2)}`}
+            </Button>
+          </div>
         </div>
       </DialogContent>
     </Dialog>
