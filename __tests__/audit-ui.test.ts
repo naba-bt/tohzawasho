@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { activityChips, activityQueryString, parseActivityQuery, visibleGroups } from "@/lib/audit/activity-query";
-import { changeLines, describeActor, describeEvent, detailLines, formatValue, groupLabel, restaurantLabel, securityResult } from "@/lib/audit/describe";
+import { changeLines, describeActor, describeEvent, describeRow, detailLines, formatValue, groupLabel, restaurantLabel, securityResult } from "@/lib/audit/describe";
 import { AUDIT_ACTIONS, AUDIT_EVENTS, type EventDef } from "@/lib/audit/events";
 import { encodeCursor } from "@/lib/audit/query-cursor";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
@@ -168,6 +168,57 @@ describe("describeEvent", () => {
     expect(describeActor({ actorLabel: " Kinley ", actorRole: "waiter" })).toBe("Kinley");
     expect(describeActor({ actorLabel: null, actorRole: "restaurant-owner" })).toBe("Owner");
     expect(describeActor({ actorLabel: null, actorRole: null })).toBe("Someone");
+  });
+
+  it("gives every registered action a readable timeline title, never a code, id or placeholder", () => {
+    for (const action of AUDIT_ACTIONS) {
+      const head = describeRow(fixtureFor(action));
+      expect(head.title.length, action).toBeGreaterThan(3);
+      expect(`${head.title} ${head.amount?.text ?? ""} ${head.note}`, action).not.toMatch(/[{}]|undefined|null|NaN|\[object|22222222/);
+      expect(head.title, action).not.toContain(action);
+    }
+  });
+
+  it("puts the figure that matters beside a short title for payments, discounts, day close and order edits", () => {
+    expect(describeRow({ action: "payment.record", targetLabel: "Table T1", changes: { amount: { to: 274.5 }, method: { to: "mixed" } }, detail: {} })).toEqual({
+      title: "Payment recorded · Table T1",
+      amount: { text: "+ Nu. 274.50", tone: "in" },
+      note: "Mixed methods",
+    });
+    expect(describeRow({ action: "payment.record", targetLabel: "a takeaway", changes: { amount: { to: 245 }, method: { to: "Cash" } }, detail: {} })).toMatchObject({
+      title: "Payment recorded · Takeaway",
+      note: "Cash",
+    });
+    expect(describeRow({ action: "payment.discount.apply", targetLabel: "Table T1", changes: { amount: { to: 50 } }, detail: { reason: "Regular guest" } })).toMatchObject({
+      title: "Discount given · Table T1",
+      amount: { text: "− Nu. 50.00", tone: "warn" },
+    });
+    expect(describeRow({ action: "day.close", targetLabel: "the day of 2026-12-07", changes: {}, detail: { revenue: 417.5 } })).toMatchObject({
+      title: "Day closed · 7 Dec 2026",
+      amount: { text: "Nu. 417.50", tone: "plain" },
+    });
+    expect(describeRow({ action: "order.update", targetLabel: "Table T1", changes: { total: { from: 92, to: 322 }, lines_added: ["Ema Datshi"] }, detail: {} })).toMatchObject({
+      title: "Order edited · Table T1",
+      amount: { text: "Nu. 92.00 → 322.00", tone: "muted" },
+      note: "Added Ema Datshi",
+    });
+  });
+
+  it("says first that an attempt was refused or failed, so it never reads like something that happened", () => {
+    expect(describeRow({ action: "menu.item.delete", targetLabel: "Momo", outcome: "denied", changes: {}, detail: {} }).title).toBe("Refused: Removed Momo from the menu");
+    expect(describeRow({ action: "auth.login.failure", outcome: "failed", changes: {}, detail: { reason: "wrong password" } }).title).toBe("Failed: Could not sign in (wrong password)");
+    expect(describeRow({ action: "totally.unknown", changes: {}, detail: {} }).title).toBe("Made a change");
+  });
+
+  it("shows money with two decimals and day-close figures as money on screen, and leaves the export plain", () => {
+    expect(changeLines({ action: "payment.discount.apply", changes: { amount: { from: null, to: 50 } }, detail: {} }, true)).toEqual([{ field: "Amount", from: "not set", to: "Nu. 50.00" }]);
+    expect(changeLines({ action: "payment.discount.apply", changes: { amount: { from: null, to: 50 } }, detail: {} })).toEqual([{ field: "Amount", from: "not set", to: "Nu. 50" }]);
+    expect(detailLines({ action: "day.close", changes: {}, detail: { revenue: 417.5, cash: 417.5, bank: 0 } }, true)).toEqual([
+      { field: "Revenue", value: "Nu. 417.50" },
+      { field: "Cash", value: "Nu. 417.50" },
+      { field: "Bank", value: "Nu. 0.00" },
+    ]);
+    expect(detailLines({ action: "day.close", changes: {}, detail: { revenue: 417.5 } })).toEqual([{ field: "Revenue", value: "417.5" }]);
   });
 
   it("shows only registry keys in the expanded lists", () => {

@@ -5,6 +5,7 @@ import { ActivityView } from "@/components/audit/ActivityView";
 import type { ActivityPage } from "@/lib/actions/audit/actions";
 import { parseActivityQuery } from "@/lib/audit/activity-query";
 import type { ActivityRow } from "@/lib/audit/query";
+import { zonedDayKey } from "@/lib/utils/timezone";
 
 // The Activity list as markup (docs/plans/audit-logging.md, section 9): what a viewer is shown, and not shown.
 
@@ -29,20 +30,53 @@ describe("ActivityView", () => {
     expect(html(page({}, {}))).not.toContain("Showing the last");
   });
 
-  it("shows a row as a sentence with its restaurant, group and time, and expands to before and after", () => {
+  it("shows a row as a short title with who, where and when, under its day, and expands to before and after", () => {
     const out = html(page());
     expect(out).toContain("Kinley");
-    expect(out).toContain("changed Momo");
+    expect(out).toContain("Changed Momo");
     expect(out).toContain("Momo House");
+    expect(out).toContain("Sunday · 1 Mar 2026");
     expect(out).toContain("<details");
-    expect(out).toContain("Nu. 120 → Nu. 140");
+    expect(out).toContain("<del");
+    expect(out).toContain("Nu. 120.00");
+    expect(out).toContain("Nu. 140.00");
+    expect(out).toContain("req-12345678");
     expect(out).not.toContain("menu.item.update");
     expect(out).not.toContain("{");
   });
 
-  it("labels every filter control", () => {
+  it("shows the figure that matters on the right of a payment row", () => {
+    const pay = row({ action: "payment.record", targetLabel: "Table T1", changes: { amount: { to: 274.5 }, method: { to: "mixed" } }, requestId: null });
+    const out = html(page({ rows: [pay] }));
+    expect(out).toContain("Payment recorded · Table T1");
+    expect(out).toContain("+ Nu. 274.50");
+    expect(out).toContain("Mixed methods");
+  });
+
+  it("groups rows under a heading for each day", () => {
+    const rows = [row({ feedId: "a:3", at: "2026-03-02T10:00:00.000Z" }), row({ feedId: "a:2", at: "2026-03-02T08:00:00.000Z" }), row({ feedId: "a:1", at: "2026-03-01T10:00:00.000Z" })];
+    const out = html(page({ rows }));
+    expect(out.match(/<h2/g)).toHaveLength(2);
+    expect(out).toContain("Monday · 2 Mar 2026");
+    expect(out).toContain("Sunday · 1 Mar 2026");
+  });
+
+  it("offers quick date ranges, a date picker, what to show, and who did it", () => {
     const out = html(page());
-    for (const label of ["Where", "Done by", "What", "From", "To"]) expect(out).toContain(`>${label}</span>`);
+    for (const label of ["Today", "Last 7 days", "Last 30 days", "Pick dates", "Everything", "Money", "Menu", "Done by:", "Where:"]) expect(out).toContain(label);
+    expect(out).toContain("Show these dates");
+    expect(html(page(), "restaurant")).not.toContain("Where:");
+  });
+
+  it("marks the chosen range, group and person so the page says what it is showing", () => {
+    const out = html(page({}, { group: "menu" }));
+    expect(out).toMatch(/aria-current="true"[^>]*>Menu</);
+    expect(out).toMatch(/aria-current="true"[^>]*>Last 30 days</);
+    // The view reads the real clock for "today", so the test does too.
+    const day = zonedDayKey(new Date());
+    const today = html(page({}, { from: day, to: day }));
+    expect(today).toMatch(/aria-current="true"[^>]*>Today</);
+    expect(today).not.toMatch(/aria-current="true"[^>]*>Last 30 days</);
   });
 
   it("offers the security tab, the export and the platform-only filters only when allowed", () => {
@@ -69,11 +103,11 @@ describe("ActivityView", () => {
     expect(html(page({ rows: [] }, { group: "menu" }))).toContain("Nothing matches these filters");
   });
 
-  it("shows removable chips and a Clear filters link when filtered", () => {
+  it("shows a Clear filters link only when something is filtered", () => {
     const out = html(page({}, { group: "menu", from: "2026-03-01", to: "2026-03-05" }));
-    expect(out).toContain("Active filters");
     expect(out).toContain("Clear filters");
-    expect(out).toContain("What: Menu");
+    expect(out).toContain("1 Mar – 5 Mar");
+    expect(html(page())).not.toContain("Clear filters");
   });
 
   it("pages with an Older link carrying the cursor, and a way back", () => {
