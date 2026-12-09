@@ -217,7 +217,7 @@ export default function TableRequests({
     const watch = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { rootMargin: "-64px 0px 0px 0px" });
     watch.observe(el);
     return () => watch.disconnect();
-  }, [column, visible]);
+  }, [column, visible, wide]);
   const showPill = column && wide && arrived && !inView && waiting > 0;
   const goToRequests = useCallback(() => {
     setArrived(false);
@@ -633,7 +633,10 @@ export default function TableRequests({
           <>
             <button
               type="button"
-              onClick={() => setSheet(true)}
+              onClick={() => {
+                setArrived(false);
+                setSheet(true);
+              }}
               aria-haspopup="dialog"
               className="mb-4 flex min-h-12 w-full items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
