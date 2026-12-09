@@ -2,8 +2,8 @@
 // accepts the request for that long plus a grace period for the request to travel, and refuses it after that. Before
 // this the limit existed only in the browser, so an Undo request sent minutes later still worked.
 
-/** How long a station or serve screen offers Undo. */
-export const UNDO_MS = 10_000;
+/** How long a station or serve screen offers Undo: long enough to catch a wrong tap, short enough not to pile up. */
+export const UNDO_MS = 5_000;
 /** Extra time the server allows for the request to reach it (a slow phone connection). */
 export const UNDO_GRACE_MS = 5_000;
 export const UNDO_SERVER_SECONDS = (UNDO_MS + UNDO_GRACE_MS) / 1000;

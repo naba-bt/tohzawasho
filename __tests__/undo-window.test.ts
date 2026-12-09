@@ -5,7 +5,7 @@ import { PRESS_STAMP, UNDO_GRACE_MS, UNDO_MS, UNDO_SERVER_SECONDS } from "@/lib/
 
 describe("the undo window", () => {
   it("is what the screen offers plus a grace period for the request to travel", () => {
-    expect(UNDO_MS).toBe(10_000);
+    expect(UNDO_MS).toBe(5_000);
     expect(UNDO_GRACE_MS).toBeGreaterThan(0);
     expect(UNDO_SERVER_SECONDS).toBe((UNDO_MS + UNDO_GRACE_MS) / 1000);
     expect(UNDO_SERVER_SECONDS * 1000).toBeGreaterThan(UNDO_MS); // never shorter than the button
