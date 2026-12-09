@@ -40,6 +40,11 @@ export const MAX_NAME_LENGTH = 20;
 // How long after the first order is accepted the owner may still say "nobody is here" (plan 7.5).
 export const NOBODY_THERE_MINUTES = 2;
 const JOIN_OWNER_AFTER_SECONDS = 60;
+// A draft (nothing sent yet) that nobody at the table has added to, changed or answered for this long is probably left
+// behind: the phone that scans the table is then asked "are you with them, or new here?" and "new here" reaches the owner
+// at once, who may give the table to it. An ask to join does not count as activity (requestJoin), so a left-behind draft
+// can still run out by itself.
+export const STALE_DRAFT_MINUTES = 5;
 const MAX_DRAFTS_PER_TABLE = 5;
 // asks to join a table that were not let in, per TABLE_WINDOW_MINUTES (requestJoin); a resume counts every request
 export const MAX_REQUESTS_PER_TABLE = 5;
@@ -249,6 +254,8 @@ export async function liveSession(db: Db, tableId: string, lock = false): Promis
 // then the session. Payment (an UPDATE of the order, whose trigger then updates the session) and the
 // table-move trigger already work in that order, so any code that locked the session first could
 // deadlock with a payment at the same moment. The helpers below are how session code takes the order.
+// The business day adds one more lock, always LAST: a payment takes the restaurant's settings row (shared) after its order lock
+// (lockOpenDayShared, lib/day/service.ts), and a day's close takes only that row (exclusive). Never take an order lock while holding it.
 
 // Lock the table's open order, if it has one.
 export async function lockTableOrders(db: Db, tableId: string): Promise<Array<{ id: string; business_id: string }>> {
@@ -621,8 +628,13 @@ export async function resolveMember(db: Db, cookieToken: string | undefined, opt
     await closeExpiredSession(db, session.id);
     return null;
   }
+  // The role read above may be out of date: this call waited for the session's lock, and in that time the phone may have
+  // been taken off the table (removed, or the table given to someone else). Read it again now that nothing can change it,
+  // so a phone that was just taken off cannot put one more dish on a list that is no longer its table's.
+  const current = await deviceByToken(db, cookieToken);
+  if (!current || current.session_id !== device.session_id || current.blocked || (current.role !== "captain" && current.role !== "member")) return null;
   return {
-    device: { id: device.id, role: device.role, guestNumber: device.guest_number ?? 0 },
+    device: { id: current.id, role: current.role, guestNumber: current.guest_number ?? 0 },
     session: {
       id: session.id,
       businessId: session.business_id,
@@ -644,6 +656,18 @@ async function captainNameOf(db: Db, captainDeviceId: string | null): Promise<st
   return rows[0]?.nickname ?? null;
 }
 
+// How many whole minutes this DRAFT has been left alone, when that is at least STALE_DRAFT_MINUTES; null for a fresh
+// draft and for any group that is not a draft (a group that has sent its order is not "left behind": it is eating).
+async function staleDraftMinutes(db: Db, sessionId: string): Promise<number | null> {
+  const { rows } = await db.query<{ idle: number | null }>(
+    `SELECT floor(extract(epoch FROM (now() - last_activity_at)) / 60)::int AS idle
+       FROM public.table_sessions WHERE id = $1 AND status = 'draft'`,
+    [sessionId],
+  );
+  const idle = rows[0]?.idle;
+  return idle !== undefined && idle !== null && idle >= STALE_DRAFT_MINUTES ? idle : null;
+}
+
 export type StartDraftResult =
   | { ok: true; token: string; sessionId: string; deviceId: string; guestNumber: 1 }
   | {
@@ -663,6 +687,9 @@ export type StartDraftResult =
       // 3.2)? The phone then asks "New at Table 1?" and, on Yes, starts again with `newGroup: true`. Nothing else about
       // the group is told (no dishes, no amount).
       allServed?: boolean;
+      // with "session_exists" over a DRAFT nobody has touched for STALE_DRAFT_MINUTES or more: for how many minutes. The
+      // phone then asks "are you with them, or new here?". Absent for a fresh draft and for any other group.
+      staleMinutes?: number;
     };
 
 export async function startDraft(input: {
@@ -720,7 +747,13 @@ export async function startDraft(input: {
       // A group is starting: a newcomer joins it. Only when nobody is starting and the group ordering has finished
       // eating, and the phone said Yes, does it start a group of its own beside it (plan 3.2, D24).
       if (starting) {
-        return { ok: false, reason: "session_exists", captainName: await captainNameOf(db, starting.captain_device_id) } as const;
+        const staleMinutes = starting.status === "draft" ? await staleDraftMinutes(db, starting.id) : null;
+        return {
+          ok: false,
+          reason: "session_exists",
+          captainName: await captainNameOf(db, starting.captain_device_id),
+          ...(staleMinutes !== null ? { staleMinutes } : {}),
+        } as const;
       }
       const allServed = await groupAllServed(db, ordering!);
       if (!(input.newGroup && allServed)) {
@@ -795,6 +828,12 @@ export async function requestJoin(input: {
   nickname: string;
   /** Which words the name screen showed (lib/sessions/name-notice.ts); null for an older page. */
   nameNotice?: number | null;
+  /**
+   * The phone said "I'm new here" (it is not with the person who started the order). Honoured only for a draft that
+   * has been left alone for STALE_DRAFT_MINUTES or more, decided here and not by the phone; for any other table it is
+   * an ordinary ask. It reaches the owner at once instead of after JOIN_OWNER_AFTER_SECONDS.
+   */
+  newHere?: boolean;
   cookieToken?: string;
   issuedTokens?: string[];
 }): Promise<RequestJoinResult> {
@@ -885,16 +924,21 @@ export async function requestJoin(input: {
         detail: { previous_device_id: ended.id },
       });
     }
+    const newHere = input.newHere === true && session.status === "draft" && (await staleDraftMinutes(db, session.id)) !== null;
     const request = await db.query<{ id: string; expires_at: string }>(
       `INSERT INTO public.table_access_requests
-         (business_id, table_id, session_id, device_id, kind, payload_hash, status, expires_at)
+         (business_id, table_id, session_id, device_id, kind, payload_hash, status, expires_at, new_here)
        VALUES ($1, $2, $3::uuid, $4::uuid, 'join', md5($3::text || ':' || $4::text), 'pending',
                now() + make_interval(mins => coalesce(
-                 (SELECT request_expiry_minutes FROM public.business_settings WHERE business_id = $1), 5)))
+                 (SELECT request_expiry_minutes FROM public.business_settings WHERE business_id = $1), 5)),
+               $5)
        RETURNING id, expires_at`,
-      [input.businessId, input.tableId, session.id, device.rows[0].id],
+      [input.businessId, input.tableId, session.id, device.rows[0].id, newHere],
     );
-    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [session.id]);
+    // An ask is not the table's own activity: it must not keep a left-behind DRAFT alive (each one used to restart its
+    // idle time, so a draft nobody had touched for an hour could outlive its owner). A group that is ordering keeps
+    // counting it: someone has just arrived at a table that is in use.
+    if (session.status !== "draft") await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [session.id]);
     await audit(db, { businessId: input.businessId, sessionId: session.id, deviceId: device.rows[0].id, kind: "join_requested" });
     return {
       ok: true,
@@ -994,6 +1038,10 @@ export async function decideJoinRequest(input: {
       );
       if (starting.rowCount) return { ok: false, reason: "not_allowed" } as const;
     }
+    // "Give the table" is for a DRAFT only: nothing has been sent, so handing it over costs nobody an order. A group that
+    // has sent its order (waiting for the owner, ordering or paying) has people and dishes at stake: Seat as a new
+    // group is the owner's answer for that.
+    if (input.decision === "give_table" && live.status !== "draft") return { ok: false, reason: "not_allowed" } as const;
 
     // First answer wins.
     const status = input.decision === "decline" ? "declined" : "approved";
@@ -1040,24 +1088,48 @@ export async function decideJoinRequest(input: {
       await db.query(`SELECT public.cancel_table_resume_requests($1)`, [live.table_id]);
       await audit(db, { businessId: request.business_id, sessionId: seatedIn, deviceId: request.device_id, userId, kind: "draft_started", detail: { seated_new_group: true, after: live.id } });
     } else if (input.decision === "give_table") {
-      // The owner gives the table to this phone: it becomes the captain, the old captain is removed
-      // and blocked (it is the squatter in the case this answer exists for).
-      if (live.captain_device_id) {
-        await db.query(
-          `UPDATE public.table_session_devices
-              SET role = 'removed', nickname = NULL
-            WHERE id = $1`,
-          [live.captain_device_id],
-        );
+      // The owner gives the table to this phone, for a draft whose people have left. It starts again for the phone:
+      //   - it becomes the captain;
+      //   - everyone who was at the table (the captain and any friends they let in) is out. They are visitors again, not
+      //     shut out: nothing was sent, so a mistake costs nothing, and the new captain (or the owner) answers if they come
+      //     back and ask. Each is told "the table was given to someone else" (readMemberView, by the detail below);
+      //   - the list nobody sent is cleared, so the new captain does not send dishes they never chose and cannot
+      //     tell from whom they came. Nothing was sent, so no order, bill or kitchen queue changes.
+      // Other phones still waiting to be let in stay waiting: the new captain answers them like anyone's.
+      const out = await db.query<{ id: string }>(
+        `UPDATE public.table_session_devices
+            SET role = 'visitor', admitted_at = NULL
+          WHERE session_id = $1 AND role IN ('captain','member') AND id <> $2
+          RETURNING id`,
+        [live.id, request.device_id],
+      );
+      for (const { id } of out.rows) {
+        await audit(db, { businessId: request.business_id, sessionId: live.id, deviceId: id, userId, kind: "removed", detail: { table_given: true } });
       }
+      const cleared = await db.query<{ n: number }>(
+        `WITH gone AS (
+           DELETE FROM public.basket_items WHERE session_id = $1 AND consumed_by_submission_id IS NULL RETURNING quantity)
+         SELECT coalesce(sum(quantity), 0)::int AS n FROM gone`,
+        [live.id],
+      );
       await db.query(
         `UPDATE public.table_session_devices SET role = 'captain', verified_by = 'owner', admitted_at = now() WHERE id = $1`,
         [request.device_id],
       );
       await db.query(`UPDATE public.table_sessions SET captain_device_id = $2 WHERE id = $1`, [live.id, request.device_id]);
-      await audit(db, { businessId: request.business_id, sessionId: live.id, userId, kind: "captain_changed" });
+      await audit(db, {
+        businessId: request.business_id,
+        sessionId: live.id,
+        userId,
+        kind: "captain_changed",
+        detail: { people_out: out.rows.length, dishes_cleared: cleared.rows[0]?.n ?? 0 },
+      });
     }
-    if (input.decision !== "seat_new") await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [live.id]);
+    // Someone at the table answering is the table's own activity, and so is the owner letting someone in or handing the
+    // table over. The owner's No on a draft is not: it must not keep a left-behind draft alive.
+    if (input.decision !== "seat_new" && !(live.status === "draft" && input.decision === "decline" && input.by.kind === "owner")) {
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [live.id]);
+    }
     await audit(db, {
       businessId: request.business_id,
       sessionId: live.id,
@@ -1206,7 +1278,11 @@ export type MemberView =
       guestNumber: number;
       waiting: boolean;
       // How the last ask ended, so the phone can say so and offer to ask again (its own name, to fill the box).
-      answer: "pending" | "captain_declined" | "owner_declined" | "removed" | "expired";
+      // "table_given": the owner gave the table to someone else (its draft was left behind): the list was cleared and
+      // this phone may ask again.
+      answer: "pending" | "captain_declined" | "owner_declined" | "removed" | "table_given" | "expired";
+      // this phone's open ask said "I'm new here" (a draft left alone for a while): the waiting screen says the owner was told
+      newHere: boolean;
       nickname: string | null;
       // the person who started the order this phone asked to join, so the screens can name them (the person it
       // would ask next: after the owner gives the table to someone else this is the new captain)
@@ -1230,7 +1306,8 @@ export type MemberView =
       // canRemove: this phone may remove that guest (it joined after this phone, and is not the captain)
       members: Array<{ guestNumber: number; nickname: string | null; isCaptain: boolean; canRemove: boolean }>;
       // join requests every phone at the table sees and may answer (plan next-party 3.9; names are for the people at the table)
-      joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string }>;
+      // `newHere`: the phone said it is not with the group (a draft left alone for a while), so the table can say so
+      joinRequests: Array<{ requestId: string; guestNumber: number; nickname: string | null; askedAt: string; newHere: boolean }>;
       // While the table is a draft again: why its last first order did not go ahead (the owner declined it, or
       // nobody answered in time), so every phone can say so until the next Send. Null otherwise.
       lastFirstOrder: "declined" | "expired" | null;
@@ -1290,29 +1367,40 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   if (!session || session.status === "closed" || session.expired) return { state: "none" };
 
   if (device.role === "visitor") {
-    const last = await pool.query<{ status: string; decided_by_device: string | null; open: boolean; decider_name: string | null }>(
-      `SELECT r.status, r.decided_by_device, (r.status = 'pending' AND r.expires_at > now()) AS open,
+    const last = await pool.query<{ status: string; decided_by_device: string | null; open: boolean; decider_name: string | null; new_here: boolean }>(
+      `SELECT r.status, r.decided_by_device, (r.status = 'pending' AND r.expires_at > now()) AS open, r.new_here,
               (SELECT d.nickname FROM public.table_session_devices d WHERE d.id = r.decided_by_device) AS decider_name
          FROM public.table_access_requests r
         WHERE r.device_id = $1 AND r.kind = 'join' ORDER BY r.created_at DESC LIMIT 1`,
       [device.id],
     );
     const ask = last.rows[0];
+    // Taken out when the owner gave the table to someone else (the audit row says so): told so, and nothing else.
+    const given = !ask?.open
+      ? await pool.query(
+          `SELECT 1 FROM public.table_session_events
+            WHERE device_id = $1 AND kind = 'removed' AND (detail->>'table_given') = 'true' LIMIT 1`,
+          [device.id],
+        )
+      : null;
     // A visitor whose last ask was approved (or cancelled, for one waiting when it was removed) was taken out of the table.
     const answer = ask?.open
       ? "pending"
-      : ask?.status === "declined"
-        ? ask.decided_by_device
-          ? "captain_declined"
-          : "owner_declined"
-        : ask?.status === "approved" || ask?.status === "cancelled"
-          ? "removed"
-          : "expired";
+      : given?.rowCount
+        ? "table_given"
+        : ask?.status === "declined"
+          ? ask.decided_by_device
+            ? "captain_declined"
+            : "owner_declined"
+          : ask?.status === "approved" || ask?.status === "cancelled"
+            ? "removed"
+            : "expired";
     return {
       state: "visitor",
       guestNumber: device.guest_number ?? 0,
       waiting: answer === "pending",
       answer,
+      newHere: ask?.open === true && ask.new_here,
       nickname: device.nickname,
       captainName: await captainNameOf(pool, session.captain_device_id),
       declinedBy: answer === "captain_declined" ? (ask?.decider_name ?? null) : null,
@@ -1333,8 +1421,8 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
   );
   const sendsNow = canSend({ status: session.status, isCaptain, whoCanSend: chosen.rows[0]?.who_can_send ?? "anyone" });
   const joinRequests = device.role === "captain" || device.role === "member"
-    ? await pool.query<{ id: string; guest_number: number; nickname: string | null; created_at: string }>(
-        `SELECT r.id, d.guest_number, d.nickname, r.created_at
+    ? await pool.query<{ id: string; guest_number: number; nickname: string | null; created_at: string; new_here: boolean }>(
+        `SELECT r.id, d.guest_number, d.nickname, r.created_at, r.new_here
            FROM public.table_access_requests r
            JOIN public.table_session_devices d ON d.id = r.device_id
           WHERE r.session_id = $1 AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
@@ -1373,6 +1461,7 @@ export async function readMemberView(cookieToken: string | undefined): Promise<M
       guestNumber: r.guest_number,
       nickname: r.nickname,
       askedAt: r.created_at,
+      newHere: r.new_here,
     })),
     lastFirstOrder: lastStatus === "declined" || lastStatus === "expired" ? lastStatus : null,
   };
@@ -1392,21 +1481,34 @@ export type OwnerRequestCard = {
   guest_number: number;
   asked_at: string;
   expires_at: string;
+  /** The group asked of is a draft (nothing sent): only then may the owner give the table (decideJoinRequest). */
+  session_draft: boolean;
+  /** The phone said "I'm new here" about a draft left alone for a while: the card says so and came at once. */
+  new_here: boolean;
+  /** A draft's unsent list, in portions, and how many whole minutes it was left alone (null for a group that is not a draft). */
+  draft_dishes: number | null;
+  draft_idle_minutes: number | null;
 };
 
 // The owner's open questions. A join request reaches the owner only once the captain has been silent
-// for 60 seconds. Explicit columns: nothing here can carry a name (T24).
+// for 60 seconds, except one that says "I'm new here" about a left-behind draft: the table is empty, so nobody is
+// there to answer first. Explicit columns: nothing here can carry a name (T24).
 export async function listOwnerRequests(businessId: string): Promise<OwnerRequestCard[]> {
   const { rows } = await pool.query<OwnerRequestCard>(
     `SELECT r.id AS request_id, r.kind, r.session_id, r.table_id, coalesce(t.table_number, '?') AS table_number,
-            d.guest_number, r.created_at AS asked_at, r.expires_at
+            d.guest_number, r.created_at AS asked_at, r.expires_at,
+            (s.status = 'draft') AS session_draft, r.new_here,
+            CASE WHEN s.status = 'draft' THEN
+              (SELECT coalesce(sum(b.quantity), 0)::int FROM public.basket_items b
+                WHERE b.session_id = s.id AND b.consumed_by_submission_id IS NULL) END AS draft_dishes,
+            CASE WHEN s.status = 'draft' THEN floor(extract(epoch FROM (now() - s.last_activity_at)) / 60)::int END AS draft_idle_minutes
        FROM public.table_access_requests r
        JOIN public.table_session_devices d ON d.id = r.device_id
        JOIN public.table_sessions s ON s.id = r.session_id AND s.status <> 'closed'
        LEFT JOIN public.restaurant_tables t ON t.id = r.table_id
       WHERE r.business_id = $1 AND r.kind = 'join' AND r.status = 'pending' AND r.expires_at > now()
         AND NOT public.table_session_expired(s)
-        AND r.created_at <= now() - make_interval(secs => $2)
+        AND (r.created_at <= now() - make_interval(secs => $2) OR r.new_here)
       ORDER BY r.created_at`,
     [businessId, JOIN_OWNER_AFTER_SECONDS],
   );

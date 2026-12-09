@@ -8,6 +8,7 @@
 import { NextResponse } from "next/server";
 import { resolveTableToken } from "@/lib/actions/table/actions";
 import { getOrderingState, getSoldOutItemIds } from "@/lib/menu/availability";
+import { takeawayEnabled } from "@/lib/billing/switches";
 
 export const dynamic = "force-dynamic";
 
@@ -37,7 +38,8 @@ export async function GET(
     }
 
     const [soldOut, ordering] = await Promise.all([getSoldOutItemIds(ids.businessId), getOrderingState(ids.businessId)]);
-    return NextResponse.json({ soldOut, ordering }, { headers: NO_STORE });
+    // `toGo`: a guest may mark a dish to take away (takeaway is switched on). A mirror only: the add checks it again.
+    return NextResponse.json({ soldOut, ordering: { ...ordering, toGo: takeawayEnabled() } }, { headers: NO_STORE });
   } catch (error) {
     console.error("Error reading the live menu state:", error);
     // The screen keeps what it already shows when this fails.

@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import type { RoundView } from "@/lib/sessions/table-order";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
 import { STATUS_WORDS, groupByPerson, shortName } from "./tableSessionApi";
@@ -91,10 +92,13 @@ export function SentRounds({
                       <p className="min-w-0 text-[0.9375rem] font-semibold leading-snug text-text">{line.itemName}</p>
                       <span className="shrink-0 text-[0.9375rem] font-bold tabular-nums text-text">{formatPrice(line.subtotal)}</span>
                     </div>
-                    <p className="mt-0.5 text-[0.8125rem] text-stone-500">
-                      {(dish?.sized ?? true) && line.sizeName && <span>{line.sizeName} · </span>}
-                      <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
-                    </p>
+                    <div className="mt-0.5 flex items-center justify-between gap-3">
+                      <p className="min-w-0 text-[0.8125rem] text-stone-500">
+                        {(dish?.sized ?? true) && line.sizeName && <span>{line.sizeName} · </span>}
+                        <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
+                      </p>
+                      {line.toGo && <ToGoBadge className="shrink-0" />}
+                    </div>
                     {line.note && <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>}
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                       <span className="flex items-center gap-2.5">

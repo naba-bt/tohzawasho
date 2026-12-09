@@ -11,9 +11,9 @@ export const TRANSACTIONS_PAGE_SIZE = 10;
 
 export type SortDir = "asc" | "desc";
 
-/** Which rows the page lists: both (the default), payments only, or write-offs only. */
-export type TransactionsType = "all" | "payments" | "written_off";
-const TYPES: readonly TransactionsType[] = ["all", "payments", "written_off"];
+/** Which rows the page lists: both (the default), payments only, take away payments only, or write-offs only. */
+export type TransactionsType = "all" | "payments" | "takeaway" | "written_off";
+const TYPES: readonly TransactionsType[] = ["all", "payments", "takeaway", "written_off"];
 
 export interface TransactionsQuery {
   page: number;

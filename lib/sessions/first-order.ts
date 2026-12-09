@@ -49,12 +49,16 @@ export type SendResult =
       ratesChanged?: boolean;
     };
 
-export const payloadHash = (tableId: string, rows: Array<{ menu_item_id: string; size_id: string; quantity: number; note: string | null }>) =>
+// A row to go adds a marker to its entry, so the hash of a list with nothing to go is what it always was.
+export const payloadHash = (
+  tableId: string,
+  rows: Array<{ menu_item_id: string; size_id: string; quantity: number; note: string | null; to_go?: boolean }>,
+) =>
   createHash("sha256")
     .update(
       JSON.stringify({
         tableId,
-        rows: rows.map((r) => [r.menu_item_id, r.size_id, r.quantity, r.note ?? ""]).sort(),
+        rows: rows.map((r) => (r.to_go ? [r.menu_item_id, r.size_id, r.quantity, r.note ?? "", "go"] : [r.menu_item_id, r.size_id, r.quantity, r.note ?? ""])).sort(),
       }),
     )
     .digest("hex");
@@ -92,8 +96,8 @@ export async function sendFirstOrder(input: {
     if (member.session.status === "awaiting_staff" && !previous.rows[0]) return { ok: false, reason: "already_waiting" };
     if (member.session.status === "open" && !previous.rows[0]) return { ok: false, reason: "table_open" };
 
-    const named = await db.query<{ id: string; version: number; menu_item_id: string; size_id: string; quantity: number; note: string | null; consumed: boolean }>(
-      `SELECT id, version, menu_item_id, size_id, quantity, note, (consumed_by_submission_id IS NOT NULL) AS consumed
+    const named = await db.query<{ id: string; version: number; menu_item_id: string; size_id: string; quantity: number; note: string | null; to_go: boolean; consumed: boolean }>(
+      `SELECT id, version, menu_item_id, size_id, quantity, note, to_go, (consumed_by_submission_id IS NOT NULL) AS consumed
          FROM public.basket_items WHERE session_id = $1 AND id = ANY($2::uuid[]) FOR UPDATE`,
       [member.session.id, input.rows.map((r) => r.id)],
     );
@@ -182,7 +186,7 @@ export type FirstOrderCard = {
   table_number: string;
   asked_at: string;
   expires_at: string;
-  lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number }>;
+  lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number; to_go?: true }>;
   total: number;
   /**
    * The unpaid bills already at this table, oldest first (plan next-party 6.1, 6.3). Accept over one needs the owner's
@@ -250,9 +254,9 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
   );
   const cards: FirstOrderCard[] = [];
   for (const r of requests.rows) {
-    const lines = await pool.query<{ item_name: string; size_name: string; quantity: number; unit_price: number }>(
+    const lines = await pool.query<{ item_name: string; size_name: string; quantity: number; unit_price: number; to_go: boolean }>(
       `SELECT coalesce(mi.name, '?') AS item_name, coalesce(sz.size_name, '?') AS size_name, b.quantity,
-              coalesce(sz.price, 0) AS unit_price
+              coalesce(sz.price, 0) AS unit_price, b.to_go
          FROM public.basket_items b
          LEFT JOIN public.menu_items mi ON mi.id = b.menu_item_id
          LEFT JOIN public.menu_item_sizes sz ON sz.id = b.size_id
@@ -274,7 +278,7 @@ export async function listFirstOrderCards(businessId: string): Promise<FirstOrde
       table_number: r.table_number,
       asked_at: r.asked_at,
       expires_at: r.expires_at,
-      lines: lines.rows.map((l) => ({ ...l, unit_price: Number(l.unit_price) })),
+      lines: lines.rows.map(({ to_go, ...l }) => ({ ...l, unit_price: Number(l.unit_price), ...(to_go ? { to_go: true as const } : {}) })),
       total: totalWithCharges(subtotal, r.gst_rate, r.service_charge_rate),
       unpaid_bills: bills,
       unpaid_tab_total: bills[0]?.total ?? null,
@@ -400,8 +404,8 @@ export async function decideFirstOrder(
     }
 
     // Accept: the dishes must still be on the menu (a sold-out dish is named and nothing happens).
-    const held = await db.query<{ id: string; device_id: string; menu_item_id: string; size_id: string; quantity: number; note: string | null }>(
-      `SELECT id, device_id, menu_item_id, size_id, quantity, note FROM public.basket_items
+    const held = await db.query<{ id: string; device_id: string; menu_item_id: string; size_id: string; quantity: number; note: string | null; to_go: boolean }>(
+      `SELECT id, device_id, menu_item_id, size_id, quantity, note, to_go FROM public.basket_items
         WHERE session_id = $1 AND consumed_by_submission_id = $2 ORDER BY created_at, id`,
       [sessionId, submissionId],
     );
@@ -430,6 +434,7 @@ export async function decideFirstOrder(
         unit_price: Number(snap.rows[0].unit_price),
         quantity: row.quantity,
         note: row.note,
+        ...(row.to_go ? { to_go: true } : {}),
         addedByDeviceId: row.device_id,
       });
     }

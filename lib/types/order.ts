@@ -15,6 +15,7 @@ export interface OrderItemDetail {
   subtotal: number;
   status: ItemStatus; // tracks preparation state
   kind_at_order?: "food" | "drink"; // the dish's category kind when the line was placed; missing = unknown (older lines)
+  to_go?: true; // to be packed for the guest to take away; missing = eaten here
   preparing_started_at?: string; // timestamp when status changed to "preparing"
   ready_at?: string; // timestamp when status changed to "ready"
   served_at?: string; // timestamp when status changed to "served"
@@ -35,6 +36,8 @@ export interface Order {
   gst_rate: number;
   service_charge_rate: number;
   total: number;
+  /** Packaging on the bill (food packed to take away), outside GST and the service charge. 0 when none, or when it is waived. */
+  packaging_amount?: number;
   payment_status: "pending" | "completed" | "written_off";
   created_at: string;
   updated_at: string;
@@ -73,6 +76,7 @@ export interface CreateOrderDTO {
     quantity: number;
     note?: string; // optional per-line note, at most 200 characters
     status?: StartStatus; // owner only; absent = not started
+    to_go?: boolean; // to take away; absent = eaten here
   }>;
   special_note?: string;
   // A bill for a group of its own at a table that already has one (plan next-party 3.4, D30: "A new group: new bill").
@@ -90,6 +94,7 @@ export interface UpdateOrderDTO {
     menu_item_id: string;
     size_id: string;
     quantity: number;
+    to_go?: boolean; // the same dish to go is counted on its own
   }>;
   // Dishes added with a status other than not started (owner only). They are separate from `items`, which says how
   // many of each dish are still to be made: these are saved as they are and are never part of that count.
@@ -246,7 +251,7 @@ export interface Payment {
   participants_json?: PaymentParticipant[];
   participants?: PaymentParticipant[];
   // joined from orders via getPaymentHistory
-  order?: { total: number };
+  order?: { total: number; /** 'table' or 'takeaway' */ kind?: string | null };
   // Billing (migration 043): the group a combined payment's rows share, and the snapshot of how this payment's
   // amount was worked out. All null on a payment without them; see lib/billing/payment-figures.ts.
   payment_group_id?: string | null;
@@ -411,6 +416,8 @@ export interface RevenueAnalytics {
   }>;
   current_period_revenue?: number;
   current_period_orders?: number;
+  /** How many of those orders were take away (the rest were dine in). */
+  current_period_takeaway_orders?: number;
   current_period_gst?: number;
   current_period_service_charge?: number;
   /** Revenue of the period paid in cash, and the rest (paid through a bank app). */

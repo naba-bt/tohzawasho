@@ -115,3 +115,8 @@ export function describeLoaded(data: LoadedAnalytics): string {
   if (data.period === "yearly") return `${name}, ${parseKey(keys.last).year}`;
   return `${name}, ${formatRange(keys.first, keys.last)}`;
 }
+
+/** Whole hours a business day has been open: the card says so in amber once a day has passed. */
+export function hoursOpen(openedAt: string, now: number = Date.now()): number {
+  return Math.max(0, Math.floor((now - new Date(openedAt).getTime()) / 3_600_000));
+}

@@ -63,3 +63,20 @@ describe("starting a group beside the one that has finished eating (plan next-pa
     expect(join.calls[1]).toEqual(["/api/t/abc/join", "POST", { nickname: "Karma" }]);
   });
 });
+
+describe("saying 'I'm new here' to a draft that was left behind", () => {
+  it("sends newHere only with a join, and only when the guest chose it", async () => {
+    const here = api();
+    await askForPlace(here.post, "abc", "join", "Tashi", false, true);
+    expect(here.calls[1]).toEqual(["/api/t/abc/join", "POST", { nickname: "Tashi", newHere: true }]);
+
+    const plain = api();
+    await askForPlace(plain.post, "abc", "join", "Tashi");
+    expect(plain.calls[1]).toEqual(["/api/t/abc/join", "POST", { nickname: "Tashi" }]);
+
+    // starting a table never carries it, and the "new group" answer is not mixed up with it
+    const start = api();
+    await askForPlace(start.post, "abc", "draft", "Tashi", false, true);
+    expect(start.calls[1]).toEqual(["/api/t/abc/draft", "POST", { nickname: "Tashi" }]);
+  });
+});

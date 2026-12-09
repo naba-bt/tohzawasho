@@ -36,10 +36,12 @@ interface AddOrderPanelProps {
   canEditMenu?: boolean;
   /** May add a dish already preparing, ready or served (order:add-with-status). */
   canSetStatus?: boolean;
+  /** Takeaway is switched on: a dish can be marked to go (packed for the guest to take away). */
+  canToGo?: boolean;
 }
 
-function makeItemKey(menuItemId: string, sizeId: string): string {
-  return `${menuItemId}::${sizeId}`;
+function makeItemKey(menuItemId: string, sizeId: string, toGo = false): string {
+  return toGo ? `${menuItemId}::${sizeId}::go` : `${menuItemId}::${sizeId}`;
 }
 
 function makeLineId(prefix: string): string {
@@ -63,15 +65,15 @@ function buildStartedItems(
 
 function buildRequestItems(
   cartItems: CartItem[],
-): Array<{ menu_item_id: string; size_id: string; quantity: number }> {
+): Array<{ menu_item_id: string; size_id: string; quantity: number; to_go?: true }> {
   const grouped = new Map<
     string,
-    { menu_item_id: string; size_id: string; quantity: number }
+    { menu_item_id: string; size_id: string; quantity: number; to_go?: true }
   >();
 
   for (const item of cartItems) {
     if (item.quantity <= 0 || item.startAs) continue;
-    const key = makeItemKey(item.menu_item_id, item.size_id);
+    const key = makeItemKey(item.menu_item_id, item.size_id, item.to_go === true);
     const existing = grouped.get(key);
     if (existing) {
       existing.quantity += item.quantity;
@@ -81,6 +83,7 @@ function buildRequestItems(
       menu_item_id: item.menu_item_id,
       size_id: item.size_id,
       quantity: item.quantity,
+      ...(item.to_go ? { to_go: true as const } : {}),
     });
   }
 
@@ -101,6 +104,7 @@ export default function AddOrderPanel({
   onOrderFailed,
   canEditMenu = false,
   canSetStatus = false,
+  canToGo = false,
 }: AddOrderPanelProps) {
   // A new order that was started and not sent (the page was reloaded, for instance by the "An update is ready"
   // banner) is given back. An edit always starts again from the order as the server has it.
@@ -119,6 +123,7 @@ export default function AddOrderPanel({
           unit_price: i.unit_price,
           quantity: i.quantity,
           status: i.status,
+          ...(i.to_go ? { to_go: true as const } : {}),
         }))
       : (restored?.items ?? []),
   );
@@ -142,12 +147,12 @@ export default function AddOrderPanel({
   // What the cart looked like when the panel opened, to tell whether leaving would lose anything.
   const [initialSignature] = useState(() =>
     JSON.stringify([
-      (existingOrder?.items ?? []).map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}`),
+      (existingOrder?.items ?? []).map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}${i.to_go ? ":go" : ""}`),
       existingOrder?.special_note ?? "",
     ]),
   );
   const currentSignature = JSON.stringify([
-    cartItems.map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}${i.startAs ? `:${i.startAs}` : ""}`),
+    cartItems.map((i) => `${i.menu_item_id}:${i.size_id}:${i.status}:${i.quantity}${i.to_go ? ":go" : ""}${i.startAs ? `:${i.startAs}` : ""}`),
     specialNote,
   ]);
   const hasUnsavedChanges = currentSignature !== initialSignature;
@@ -248,7 +253,7 @@ export default function AddOrderPanel({
         (c) =>
           c.status === "pending" &&
           !c.startAs &&
-          makeItemKey(c.menu_item_id, c.size_id) === key,
+          makeItemKey(c.menu_item_id, c.size_id, c.to_go === true) === key,
       );
 
       if (editableLine) {
@@ -292,8 +297,39 @@ export default function AddOrderPanel({
     );
   };
 
+  // A dish saved already preparing, ready or served is not packed to go (it is being eaten now), so choosing a status clears the mark.
   const handleStartAs = (lineId: string, status: CartItem["startAs"]) => {
-    setCartItems((prev) => prev.map((c) => (c.line_id === lineId ? { ...c, startAs: status } : c)));
+    setCartItems((prev) =>
+      prev.map((c) => {
+        if (c.line_id !== lineId) return c;
+        return { ...c, ...(status ? { to_go: undefined } : {}), startAs: status };
+      }),
+    );
+  };
+
+  // Marks a whole line to go, or not. A line that then matches another not-started line of the same dish and size is
+  // joined to it, so a dish never sits in the order twice with the same meaning.
+  const handleToGo = (lineId: string, on: boolean) => {
+    setCartItems((prev) => {
+      const line = prev.find((c) => c.line_id === lineId);
+      if (!line || line.status !== "pending" || line.startAs) return prev;
+      const twin = prev.find(
+        (c) =>
+          c.line_id !== lineId &&
+          c.status === "pending" &&
+          !c.startAs &&
+          makeItemKey(c.menu_item_id, c.size_id, c.to_go === true) === makeItemKey(line.menu_item_id, line.size_id, on),
+      );
+      if (twin) {
+        return prev
+          .filter((c) => c.line_id !== lineId)
+          .map((c) => (c.line_id === twin.line_id ? { ...c, quantity: c.quantity + line.quantity } : c));
+      }
+      return prev.map((c) => {
+        if (c.line_id !== lineId) return c;
+        return { ...c, to_go: on ? (true as const) : undefined };
+      });
+    });
   };
 
   const handleDelete = (lineId: string) => {
@@ -504,7 +540,13 @@ export default function AddOrderPanel({
                 <div className="divide-y">
                   {editableItems.map((item) => (
                     <div key={item.line_id} data-line-id={item.line_id}>
-                      <OrderItemRow item={item} onQuantityChange={handleQuantityChange} onDelete={handleDelete} onStartAs={canSetStatus ? handleStartAs : undefined} />
+                      <OrderItemRow
+                        item={item}
+                        onQuantityChange={handleQuantityChange}
+                        onDelete={handleDelete}
+                        onToGo={canToGo ? handleToGo : undefined}
+                        onStartAs={canSetStatus ? handleStartAs : undefined}
+                      />
                     </div>
                   ))}
                 </div>

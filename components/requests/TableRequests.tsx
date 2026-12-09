@@ -32,9 +32,11 @@ import {
   type getSessionBoard,
 } from "@/lib/actions/session/actions";
 import { setOrderingPaused } from "@/lib/actions/settings/actions";
+import type { OwnerRequestCard } from "@/lib/sessions/service";
 import { CANT_REFRESH, noteIfStale } from "@/lib/client/stale-build";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { groupLines, receiptLineKey } from "@/lib/utils/group-lines";
+import ToGoBadge from "@/components/order/ToGoBadge";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { primeAudioContext } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "@/components/staff/StaffAlerts";
@@ -64,7 +66,7 @@ function useWide(): boolean {
   );
 }
 
-type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
+type Line = { item_name: string; size_name: string; quantity: number; unit_price: number; to_go?: boolean };
 
 // `visible`: the request column is shown. `reachable`: the full Guest ordering view is (always true when `visible` is).
 export type RequestsState = { count: number; visible: boolean; reachable: boolean };
@@ -512,7 +514,7 @@ export default function TableRequests({
             const seatable = (board?.sessions ?? []).find((g) => g.session_id === card.session_id && g.status === "open") ?? null;
             return (
               <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" who={joiner(asking(card.request_id), card.guest_number)} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
-                <JoinAsk who={asking(card.request_id)} />
+                <JoinAsk who={asking(card.request_id)} card={card} />
                 <Buttons>
                   <Primary
                     disabled={busy === card.request_id}
@@ -537,6 +539,24 @@ export default function TableRequests({
                       }
                     >
                       Seat as a new group
+                    </Secondary>
+                  )}
+                  {/* For a draft nobody has sent: its people have left, so this phone gets the table, the earlier guests are out
+                      (they may ask again) and the unsent list is cleared. Never offered for a group that has sent its order. */}
+                  {card.session_draft && (
+                    <Secondary
+                      disabled={busy === card.request_id}
+                      onClick={() =>
+                        setConfirm({
+                          title: `Give Table ${card.table_number} to ${asking(card.request_id)?.name ?? `guest ${card.guest_number}`}?`,
+                          description: `Whoever started this list is taken off the table and ${unsentList(card.draft_dishes)} is cleared. Nothing was sent, so no order, bill or kitchen queue changes. Use this when they have left.`,
+                          label: "Give the table",
+                          cancel: "Keep it",
+                          run: () => answer(card.request_id, () => answerJoin({ requestId: card.request_id, decision: "give_table" }), `Table ${card.table_number}: given to guest ${card.guest_number}`),
+                        })
+                      }
+                    >
+                      Give the table
                     </Secondary>
                   )}
                 </Buttons>
@@ -1146,26 +1166,42 @@ function PeopleSection({ label, people, muted = false }: { label: string; people
 
 // What a join request asks, under the line that names the guest: "Asked to join Pema's table. Nobody there has answered."
 // With no captain's name to show, "the table".
-function JoinAsk({ who }: { who: { captain_name: string | null } | undefined }) {
+function JoinAsk({ who, card }: { who: { captain_name: string | null } | undefined; card: OwnerRequestCard }) {
   const captain = who?.captain_name;
   return (
-    <p className="mb-2 w-full text-sm text-muted-foreground">
-      Asked to join{" "}
-      {captain ? (
-        <>
-          <span className="font-medium text-foreground">{captain}</span>&rsquo;s table
-        </>
-      ) : (
-        "the table"
+    <>
+      <p className="mb-2 w-full text-sm text-muted-foreground">
+        {card.new_here ? "Says they are new here, not with the group at the table. " : <>Asked to join{" "}</>}
+        {card.new_here ? null : captain ? (
+          <>
+            <span className="font-medium text-foreground">{captain}</span>&rsquo;s table
+          </>
+        ) : (
+          "the table"
+        )}
+        {card.new_here ? null : ". Nobody there has answered."}
+      </p>
+      {/* A draft is shown to the owner nowhere else: how long it has been quiet and what is in it, so "Give the table" is an
+          informed choice. Never the dishes' names, only how many. */}
+      {card.session_draft && card.draft_idle_minutes !== null && (
+        <p className="mb-2 w-full text-sm text-muted-foreground">
+          Unsent list, nobody has touched it for {card.draft_idle_minutes < 1 ? "under a minute" : `${card.draft_idle_minutes} min`}. {card.draft_dishes ? `${dishCount(card.draft_dishes)} in it.` : "Nothing in it."}
+        </p>
       )}
-      . Nobody there has answered.
-    </p>
+    </>
   );
 }
 
+const dishCount = (n: number): string => `${n} ${n === 1 ? "dish" : "dishes"}`;
+
+// The list a draft holds, for the confirmation: "the unsent list (2 dishes)", or "the empty list".
+const unsentList = (dishes: number | null): string => (dishes ? `the unsent list (${dishCount(dishes)})` : "the empty list");
+
 // The same dish at the same price is one row with a count, however many guests added it (like the receipt).
 function Lines({ lines, total, inline = false }: { lines: Line[]; total?: number; inline?: boolean }) {
-  const grouped = groupLines(lines, receiptLineKey);
+  // A dish to go is not counted with the same dish eaten here.
+  const lineKeyOf = (l: Line) => `${receiptLineKey(l)}${l.to_go ? "|go" : ""}`;
+  const grouped = groupLines(lines, lineKeyOf);
   // On a card in the Orders page panel: one dish a line, the size in grey, and under them the total, as on the bill, just
   // above the button that accepts it.
   if (inline) {
@@ -1175,6 +1211,7 @@ function Lines({ lines, total, inline = false }: { lines: Line[]; total?: number
           <li key={i} className="truncate">
             <span className="font-medium tabular-nums">{quantity} ×</span> {l.item_name}
             {l.size_name !== "Regular" && <span className="text-muted-foreground"> ({l.size_name.replace(/\s*\(.*\)$/, "")})</span>}
+            {l.to_go && <ToGoBadge className="ml-1.5 align-middle" />}
           </li>
         ))}
         {total !== undefined && (
@@ -1190,10 +1227,11 @@ function Lines({ lines, total, inline = false }: { lines: Line[]; total?: number
     // The dishes as a quiet block under the table's heading: what was ordered, without a price per line, and the total the
     // owner decides on at the end.
     <ul className="w-full space-y-1.5 rounded-lg bg-muted/50 px-3 py-2.5">
-      {groupLines(lines, receiptLineKey).map(({ line: l, quantity }, i) => (
+      {groupLines(lines, lineKeyOf).map(({ line: l, quantity }, i) => (
         <li key={i} className="text-sm">
           <span className="font-medium tabular-nums">{quantity} ×</span> {l.item_name}
           {l.size_name !== "Regular" && <span className="text-muted-foreground"> · {l.size_name}</span>}
+          {l.to_go && <ToGoBadge className="ml-1.5 align-middle" />}
         </li>
       ))}
       {total !== undefined && (

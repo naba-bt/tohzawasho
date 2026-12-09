@@ -96,6 +96,7 @@ function writeOffReason(w: WriteOffRecord) {
 const TYPE_LABELS: Record<TransactionsType, string> = {
   all: "All",
   payments: "Payments",
+  takeaway: "Take away",
   written_off: "Write-offs",
 };
 
@@ -1051,23 +1052,33 @@ export default function TransactionsTable({
         </div>
       </div>
 
-      {/* What came in and what was written off, for the rows that match. Write-offs are never revenue. */}
-      <p className="text-sm text-muted-foreground">
-        {isFiltered && <>Showing {total} of {allTotal} &middot; </>}
+      {/* What came in and what was written off, for the rows that match. Write-offs are never revenue. A card is left
+          out where it can only be zero: no Received for write-offs, no Written off for payments. */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {query.type !== "written_off" && (
-          <>
-            Received{" "}
-            <span className="whitespace-nowrap font-medium text-foreground tabular-nums">{formatNu(received)}</span>
-          </>
+          <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3">
+            <p className="text-sm font-medium text-green-800">Received</p>
+            <p className="mt-1 whitespace-nowrap font-heading text-2xl font-semibold tabular-nums text-green-900">
+              {formatNu(received)}
+            </p>
+            <p className="mt-0.5 text-xs text-green-800/80">Payments taken</p>
+          </div>
         )}
-        {query.type !== "written_off" && writtenOff > 0 && <> &middot; </>}
-        {(writtenOff > 0 || query.type === "written_off") && (
-          <>
-            Written off{" "}
-            <span className="whitespace-nowrap font-medium text-red-700 tabular-nums">{formatNu(writtenOff)}</span>
-          </>
+        {(query.type === "all" || query.type === "written_off") && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3">
+            <p className="text-sm font-medium text-red-800">Written off</p>
+            <p className="mt-1 whitespace-nowrap font-heading text-2xl font-semibold tabular-nums text-red-900">
+              {formatNu(writtenOff)}
+            </p>
+            <p className="mt-0.5 text-xs text-red-800/80">Not received, never counted as revenue</p>
+          </div>
         )}
-      </p>
+        <div className="rounded-xl border bg-card px-4 py-3">
+          <p className="text-sm font-medium text-muted-foreground">Transactions</p>
+          <p className="mt-1 font-heading text-2xl font-semibold tabular-nums text-foreground">{total}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">{isFiltered ? `Showing ${total} of ${allTotal}` : "All transactions"}</p>
+        </div>
+      </div>
 
       {entries.length === 0 ? (
         <div className="rounded-xl border border-dashed py-12 text-center text-sm text-muted-foreground">
@@ -1124,6 +1135,7 @@ export default function TransactionsTable({
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
+                    {p.order?.kind === "takeaway" && <>Take away &middot; </>}
                     {getSplitSummary(p)} &middot;{" "}
                     {peopleLabel(
                       participants.length || p.participant_count || 0,
@@ -1237,6 +1249,11 @@ export default function TransactionsTable({
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
                               {getSplitSummary(p)}
                             </span>
+                            {p.order?.kind === "takeaway" && (
+                              <span className="ml-1.5 inline-flex items-center rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">
+                                Take away
+                              </span>
+                            )}
                           </TableCell>
                           <TableCell>
                             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary-ink whitespace-nowrap">

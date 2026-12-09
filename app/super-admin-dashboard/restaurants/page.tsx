@@ -468,7 +468,7 @@ export default function RestaurantsPage() {
                     )}
                     {/* Changing a restaurant's status is the platform owner's alone; the server refuses anyone else too. */}
                     {canSuspend && (
-                    <DropdownMenu>
+                    <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
                         <Button variant="outline" size="sm">
                           <MoreHorizontal className="h-4 w-4" />

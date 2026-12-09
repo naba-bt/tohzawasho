@@ -131,12 +131,23 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   // --- takeaway (orders with no table) and the owner's packaging list ---
   [`${A}/takeaway/actions.ts#getTakeaways`]: P("order:view"),
   [`${A}/takeaway/actions.ts#updateTakeaway`]: P("order:edit"),
+  [`${A}/takeaway/actions.ts#getTablePackaging`]: P("order:view"),
+  [`${A}/takeaway/actions.ts#updateTablePackaging`]: P("order:edit"),
   [`${A}/takeaway/actions.ts#handOverTakeaway`]: P("order:serve"),
   [`${A}/takeaway/actions.ts#cancelTakeaway`]: P("session:write-off"),
   [`${A}/takeaway/actions.ts#getPackagingOptions`]: P("order:view"),
   [`${A}/takeaway/actions.ts#createPackaging`]: P("menu:edit"),
   [`${A}/takeaway/actions.ts#updatePackaging`]: P("menu:edit"),
   [`${A}/takeaway/actions.ts#deletePackaging`]: P("menu:edit"),
+
+  // --- business day ---
+  [`${A}/day/actions.ts#getOpenDay`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getDayCard`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getUnpaidTables`]: P("day:close"),
+  [`${A}/day/actions.ts#getPastDays`]: P("analytics:view"),
+  [`${A}/day/actions.ts#getReopenedDays`]: P("day:reopen"),
+  [`${A}/day/actions.ts#closeDay`]: P("day:close"),
+  [`${A}/day/actions.ts#reopenDay`]: P("day:reopen"),
 
   // --- payments ---
   [`${A}/permissions/actions.ts#getRoleGrants`]: P("permissions:delegate"),

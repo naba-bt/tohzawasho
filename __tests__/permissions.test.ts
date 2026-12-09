@@ -10,6 +10,8 @@ vi.mock("@/lib/auth/business", () => ({
 
 import {
   can,
+  canWith,
+  DELEGABLE,
   canManageRole,
   isDelegable,
   creatableRolesFor,
@@ -92,11 +94,11 @@ describe("permission map", () => {
 });
 
 describe("sub admins", () => {
-  it("restaurant admin holds every owner permission except managing admins, billing, finance settings, the account history, the activity and access logs the dashboard (analytics) and delegating permissions", () => {
+  it("restaurant admin holds every owner permission except managing admins, billing, finance settings, the account history, the activity and access logs reopening a closed day, the dashboard (analytics) and delegating permissions", () => {
     const owner = new Set(permissionsOf("restaurant-owner"));
     const admin = new Set(permissionsOf("restaurant-admin"));
     const missing = [...owner].filter((p) => !admin.has(p)).sort();
-    expect(missing).toEqual(["access-log:view", "account-audit:view", "analytics:view", "audit:view", "billing:manage", "finance-settings:manage", "permissions:delegate", "restaurant-admin:manage"]);
+    expect(missing).toEqual(["access-log:view", "account-audit:view", "analytics:view", "audit:view", "billing:manage", "day:reopen", "finance-settings:manage", "permissions:delegate", "restaurant-admin:manage"]);
     expect([...admin].filter((p) => !owner.has(p))).toEqual([]);
   });
 
@@ -198,5 +200,24 @@ describe("requirePermission", () => {
     state.ctx = { userId: "a1", role: "platform-admin", businessId: "biz-9" };
     expect(await requirePermission("signup:review")).toEqual({ ok: true, userId: "a1", businessId: "", role: "platform-admin" });
     expect(await requirePermission("menu:edit")).toEqual({ ok: false, error: FORBIDDEN_MESSAGE });
+  });
+});
+
+describe("the business day", () => {
+  it("the owner and the restaurant admin close the day; only the owner reopens it; nobody else does either", () => {
+    for (const role of ["restaurant-owner", "restaurant-admin"] as const) expect(can(role, "day:close")).toBe(true);
+    for (const role of ["waiter", "kitchen", "bar", "super-admin", "platform-admin"] as const) {
+      expect(can(role, "day:close")).toBe(false);
+      expect(can(role, "day:reopen")).toBe(false);
+    }
+    expect(can("restaurant-owner", "day:reopen")).toBe(true);
+    expect(can("restaurant-admin", "day:reopen")).toBe(false);
+  });
+
+  it("neither can be delegated: a grant never gives a waiter or an admin what the map withholds", () => {
+    expect(Object.hasOwn(DELEGABLE, "day:close")).toBe(false);
+    expect(Object.hasOwn(DELEGABLE, "day:reopen")).toBe(false);
+    expect(canWith("waiter", "day:close", ["day:close", "analytics:view"])).toBe(false);
+    expect(canWith("restaurant-admin", "day:reopen", ["day:reopen"])).toBe(false);
   });
 });

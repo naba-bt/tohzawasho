@@ -1015,7 +1015,8 @@ export default function CategoryCard({
                   <span className="hidden sm:inline">Add dish</span>
                 </Button>
               )}
-              <DropdownMenu>
+              {/* modal={false}: Delete category opens a confirm dialog from this menu; a modal menu can leave the page unclickable after Cancel. */}
+              <DropdownMenu modal={false}>
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"

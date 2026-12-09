@@ -23,7 +23,7 @@ export const AUDIT_GROUPS = {
   tables: "Tables and QR",
   settings: "Settings",
   accounts: "Accounts and access",
-  service: "Service overrides",
+  service: "Orders and service",
   platform: "Platform decisions",
 } as const;
 export type AuditGroup = keyof typeof AUDIT_GROUPS;
@@ -106,6 +106,16 @@ export const AUDIT_EVENTS = {
     category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
     changes: ["amount", "method", "status", "payment_mode", "split_strategy"], detail: ["table", "order_id"],
     template: "corrected a payment for {target}",
+  }),
+  "day.close": def({
+    category: "audit", group: "money", target: "business_day", adminSeeWith: "day:close",
+    detail: ["label", "opened_at", "closed_at", "revenue", "cash", "bank", "orders", "closed_by", "counted_cash", "difference"],
+    template: "closed {target}: revenue {detail.revenue} (cash {detail.cash}, bank {detail.bank})",
+  }),
+  "day.reopen": def({
+    category: "audit", group: "money", target: "business_day",
+    detail: ["label", "opened_at", "closed_at", "revenue", "cash", "bank", "orders", "closed_by"],
+    template: "reopened {target}, closed by {detail.closed_by} with revenue {detail.revenue}",
   }),
   "payment.participant.update": def({
     category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
@@ -316,7 +326,7 @@ export const AUDIT_EVENTS = {
   }),
   "order.update": def({
     category: "audit", group: "service", target: "order", adminSeeWith: "order:edit",
-    changes: ["total", "table", "lines_added", "lines_removed", "packaging_waived"], detail: ["added", "removed", "table", "added_with_status"],
+    changes: ["total", "table", "lines_added", "lines_removed", "packaging_waived", "packaging_amount"], detail: ["added", "removed", "table", "added_with_status"],
     template: "edited an order at {target}",
   }),
   "order.packaging.waive": def({

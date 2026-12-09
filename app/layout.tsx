@@ -4,6 +4,7 @@ import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { Toaster } from "react-hot-toast";
 import { AuthProvider } from "@/components/AuthProvider";
 import { QuietScrollbars } from "@/components/ui/quiet-scrollbars";
+import { PageUnlockGuard } from "@/components/ui/page-unlock-guard";
 
 const appUrl =
   process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ||
@@ -61,6 +62,7 @@ export default function RootLayout({
         <AuthProvider>
           {children} <Toaster position="top-right" containerClassName="print:hidden" />
           <QuietScrollbars />
+          <PageUnlockGuard />
         </AuthProvider>
       </body>
     </html>

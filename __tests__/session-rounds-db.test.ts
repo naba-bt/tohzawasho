@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import pg from "pg";
@@ -1345,6 +1345,43 @@ suite("later rounds, large orders and the customer's undo (real database)", () =
       await settings("ordering_paused = true");
       expect((await rounds.decideLargeOrder({ audit: ownerAudit(), requestId: big.requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
       expect((await rounds.undoRound({ cookieToken: captain.token, submissionId: big.submissionId })).ok).toBe(true);
+    });
+  });
+
+  describe("dishes to take away (migration 062)", () => {
+    beforeEach(() => {
+      process.env.TAKEAWAY_ENABLED = "true";
+    });
+    afterEach(() => {
+      delete process.env.TAKEAWAY_ENABLED;
+    });
+    const addToGo = async (token: string, menuItemId = MOMO, sizeId = MOMO_R) => {
+      const r = await basket.addToBasket({ cookieToken: token, menuItemId, sizeId, quantity: 1, toGo: true });
+      if (!r.ok) throw new Error(r.reason);
+      return r.rowId;
+    };
+    const goFlags = async () => (await db.query(`SELECT to_go FROM public.order_items ORDER BY seq`)).rows.map((r) => r.to_go);
+
+    it("a later round puts the dish on the order marked to go, beside the same dish eaten here", async () => {
+      const { captain } = await openTable();
+      await add(captain.token, MOMO, MOMO_R, 1);
+      await addToGo(captain.token);
+      expect(await sendAll(captain.token)).toMatchObject({ ok: true, status: "placed" });
+      // the first order's momo, then the two of this round
+      expect(await goFlags()).toEqual([false, false, true]);
+    });
+
+    it("a large order held for the owner keeps the mark on its card and on the order once accepted", async () => {
+      const { captain } = await openTable();
+      for (let i = 0; i < 15; i++) await add(captain.token, TEA, TEA_R, 1);
+      await addToGo(captain.token);
+      const result = await sendAll(captain.token);
+      expect(result).toMatchObject({ ok: true, status: "waiting" });
+      const { requestId } = result as { requestId: string };
+      const card = (await rounds.listLargeOrderCards(BIZ_A))[0];
+      expect(card.lines.filter((l) => l.to_go)).toHaveLength(1);
+      expect((await rounds.decideLargeOrder({ audit: ownerAudit(), requestId, ...owner, decision: "accept", expectedTotal: card.total })).ok).toBe(true);
+      expect((await goFlags()).filter(Boolean)).toHaveLength(1);
     });
   });
 });

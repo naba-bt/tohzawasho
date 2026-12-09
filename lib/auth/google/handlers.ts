@@ -38,9 +38,6 @@ import { completeRecovery, findOpenRecovery } from "@/lib/auth/recovery";
 import { isAdminRolesEnabled } from "@/lib/auth/permissions";
 import { confirmSignupWithGoogle, DRAFT_COOKIE, DRAFT_COOKIE_PATH, findDraft, googleSignupAvailable, parseDraftCookie } from "@/lib/auth/signup-drafts";
 
-/** How old Google's own sign-in may be for a re-confirmation: the person has just signed in (the time to type a password). */
-const REAUTH_MAX_AGE_SECONDS = 120;
-
 interface Settings {
   clientId: string;
   clientSecret: string;
@@ -262,13 +259,12 @@ export async function handleGoogleCallback(request: NextRequest): Promise<NextRe
       clientSecret: config.clientSecret,
       redirectUri: googleRedirectUri(),
     });
-    claims = await verifyIdToken(idToken, {
-      clientId: config.clientId,
-      nonce: flow.nonce,
-      ...(flow.purpose === "reauth" ? { maxAgeSeconds: REAUTH_MAX_AGE_SECONDS } : {}),
-    });
+    claims = await verifyIdToken(idToken, { clientId: config.clientId, nonce: flow.nonce });
   } catch (error) {
     console.error("[google] sign-in refused:", (error as Error).message);
+    // Someone already signed in who was only confirming it is them goes back to the page they were on, with a message,
+    // not to the login page (they are signed in; nothing is wrong with their sign-in).
+    if (flow.purpose === "reauth") return finish(await reauthFailed(request, flow.userId));
     return failed("google_failed");
   }
 
@@ -344,6 +340,15 @@ async function completeReauth(request: NextRequest, flowUserId: string | null, c
   const marked = await markSessionConfirmed(user.id);
   await recordReauth(request.headers, user.id, marked ? { method: "google", ok: true } : { method: "google", ok: false, reason: "failed" });
   return back(marked ? "ok" : "failed");
+}
+
+/** Google's answer could not be used (not recent enough, no auth_time, a bad token): back to the page, "could not confirm". */
+async function reauthFailed(request: NextRequest, flowUserId: string | null): Promise<NextResponse> {
+  const user = await getSessionUser();
+  if (!user || !flowUserId || user.id !== flowUserId) return loginError(request, "google_session");
+  const profile = await queryOne<{ role: string }>("SELECT role FROM user_profiles WHERE id = $1", [user.id]);
+  await recordReauth(request.headers, user.id, { method: "google", ok: false, reason: "failed" });
+  return NextResponse.redirect(appUrl(request, `${returnPath(profile?.role ?? "")}?confirmed=failed`));
 }
 
 /** Where "confirm with Google" returns to: the page that asked for it. */

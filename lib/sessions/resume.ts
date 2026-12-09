@@ -266,7 +266,7 @@ export type ResumeCard = {
   asked_at: string;
   expires_at: string;
   idle_since: string;
-  lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number }>;
+  lines: Array<{ item_name: string; size_name: string; quantity: number; unit_price: number; to_go?: true }>;
   tab_total: number;
 };
 
@@ -294,8 +294,8 @@ export async function listResumeCards(businessId: string): Promise<ResumeCard[]>
   );
   const cards: ResumeCard[] = [];
   for (const r of requests.rows) {
-    const lines = await pool.query<{ item_name: string; size_name: string; quantity: number; unit_price: number }>(
-      `SELECT item_name, size_name, quantity, unit_price::float8 AS unit_price
+    const lines = await pool.query<{ item_name: string; size_name: string; quantity: number; unit_price: number; to_go: boolean }>(
+      `SELECT item_name, size_name, quantity, unit_price::float8 AS unit_price, to_go
          FROM public.order_items WHERE order_id = $1 AND status <> 'cancelled' ORDER BY seq`,
       [r.order_id],
     );
@@ -307,7 +307,7 @@ export async function listResumeCards(businessId: string): Promise<ResumeCard[]>
       asked_at: r.asked_at,
       expires_at: r.expires_at,
       idle_since: r.idle_since,
-      lines: lines.rows,
+      lines: lines.rows.map(({ to_go, ...l }) => ({ ...l, ...(to_go ? { to_go: true as const } : {}) })),
       tab_total: Number(r.tab_total),
     });
   }

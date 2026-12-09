@@ -70,7 +70,9 @@ export function SuperAdminNavUser({
       />
       <SidebarMenu>
         <SidebarMenuItem>
-          <DropdownMenu>
+          {/* modal={false}: the Log out item opens a dialog, and a modal menu closing at the same moment can leave the page unclickable
+              (pointer-events: none on the body), most often after Cancel. Same fix as TableRequests. */}
+          <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
               <SidebarMenuButton
                 size="lg"

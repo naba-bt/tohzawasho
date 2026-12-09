@@ -437,7 +437,7 @@ A settling group (3.3) is still at the table: its visit ends when its bill is pa
 
 **Found while testing, also in PR 8.**
 - The join button says **"Ask to join Pema's table"**: the name tells a newcomer which group it is (a friend recognises it); it does not mean Pema decides.
-- **No "Give the table" on the owner's join card** any more. It was for a squatter holding the table; the owner has Close and "Nobody here?" for a table where nobody really is. The server still accepts the answer for one release (an owner screen of the previous build may send it).
+- **No "Give the table" on the owner's join card** any more. It was for a squatter holding the table; the owner has Close and "Nobody here?" for a table where nobody really is. The server still accepts the answer for one release (an owner screen of the previous build may send it). **Reversed 2026-12-06 for a draft nobody has sent: see section 11 (D36 to D41).**
 - **A removed guest's dishes keep their name.** A phone's retired record keeps its name until the table closes, and dishes from someone no longer at the table read "Sonam (left the table)", never "Guest 3", so nobody can say an anonymous guest ordered them. The owner's table card lists them under **Left the table** ("Sonam · Guest 3 · removed 3:30 pm"; a phone that asks again is under Waiting to join instead). Names are still deleted when the table closes, for privacy.
 - After being removed, the button reads **"Ask to join Pema's table again"**.
 
@@ -756,6 +756,25 @@ None are open. Revision 1's questions became D8 to D11, D13 and D14; revision 2'
 
 ---
 
+## 11. Giving the table, for a draft that was left behind (2026-12-06)
+
+**The case.** Walker scans the table, adds dishes and never sends them, then leaves. Tashi scans the same table: the table "already has an order", and nobody is there to let him in. Until now Tashi saw "ask to join Walker's table", the owner heard of it after 60 seconds, had no way to hand the table over, and could not even see a draft (the tables list shows only orders that were sent). Every ask also restarted the draft's idle time, so a dead draft could live for the full hour.
+
+| # | Decision | Why |
+|---|---|---|
+| D36 | **"Give the table" is back on the owner's join card, for a draft only.** The server refuses it for a group waiting for the owner, ordering or paying (`not_allowed`, the ask stays open). For a group that has sent its order, "Seat as a new group" is the answer. | Nothing was sent, so handing a draft over costs nobody an order. A group that has sent has people and dishes at stake. |
+| D37 | **Giving the table starts again for the new captain.** The phone becomes captain; everyone who was at the table (the captain and any friends they let in) is taken off, **and the list nobody sent is cleared**. Other phones still waiting to be let in stay waiting and now ask the new captain. | Dishes the new captain never chose must not be sent as theirs, and a friend of the old captain must not keep adding to the list. |
+| D38 | **Those taken off may ask again** (they are visitors, not shut out of the session) and are told "The table was given to someone else". This replaces the earlier rule that shut the old captain out for good. | Nothing was sent, so a mistake costs nothing; the new captain or the owner answers if they come back. |
+| D39 | **An ask to join does not count as a draft's activity.** The idle time of a draft runs from the last dish added, changed or removed, or the last answer by someone at the table (or the owner letting someone in or giving the table). The owner's No does not count. A group that is ordering still counts an ask. | Otherwise a left-behind draft is kept alive by the very people it blocks (up to the hour cap). |
+| D40 | **A draft quiet for 5 minutes (`STALE_DRAFT_MINUTES`) is "left behind".** The scanning phone is asked "Walker started a list here, but nobody has touched it for N minutes and nothing was sent. Are you with them?" with **I'm with Walker** (the ordinary ask) and **I'm new here**. A fresh draft keeps the ordinary screen. The phone is told only the minutes, never the dishes. | The one question the owner cannot answer from the counter is whether this phone belongs to the group. |
+| D41 | **"I'm new here" reaches the owner at once** (migration 063, `table_access_requests.new_here`, set by the server only for a draft that really is quiet). The card says so, shows how long the list was left and how many dishes (never their names), and offers Allow, Give the table, Decline. The table's phones see "says they are new here" and may say No first. An ordinary ask still waits 60 seconds. | With nobody at the table there is nobody to answer for 60 seconds; a friend of the group still gets the table's chance first. |
+
+**Found while building.** `resolveMember` read a phone's role before waiting for the session lock, so a phone taken off the table at that moment (removed, or the table given away) could still add one dish. It now reads the role again after the lock. This also closes the same gap for an ordinary removal.
+
+**Not changed.** The automatic hand-over when a captain goes quiet stays dropped (D22 note); a draft still ends by itself after `draft_idle_minutes` (30) of quiet or `draft_max_minutes` (60) from opening; the owner still cannot see a draft on the tables list; "Seat the next group" and "New at Table X?" are untouched.
+
+**Checked.** `__tests__/give-table-draft-db.test.ts` (29 situations, real Postgres): left-behind detection, an ask not restarting the clock, "new here" honoured only for a quiet draft, the owner card at once, the full reset with several people, asking again, the refusals for every other status, two taps at once, a dish added at the same moment as the hand-over, a second table untouched. Two phones in the browser: the new question, the instant owner card, the confirmation, and the new captain's empty list.
+
 ## Appendix A. The local simulation of 2026-12-01
 
 Script: a Playwright run against the dev server with the seed restaurant (phone ordering on, undo 10 s, request expiry 5 min). Table P162; group 1's captain "Pema", group 2's "Karma"; dish Ema Datshi (Nu. 200, Nu. 230 with charges). The kitchen and the waiter were stood in for by setting the dishes to served in SQL (rows and JSON together).
@@ -799,6 +818,7 @@ Two points were read from the code, not simulated: P4 (payment closing the other
 | 2026-12-02 | Owner | D19 to D23, the shared table (3.9), found while testing PR 6; the automatic hand-over of the captain and the owner's "Give the table" next to a guest were considered and dropped |
 | 2026-12-03 | Owner | D24 to D31, from the walk-through of the next-group screens |
 | 2026-12-03 | Owner | D32 to D35, from testing PR 3b: a waiting group shown twice, "Close" read as "cancel", an unstarted order written off as a loss |
+| 2026-12-06 | Owner | D36 to D41, from simulating the walked-away draft (section 11): "Give the table" is back for a draft only; removed guests may ask again; an ask no longer keeps a draft alive; "I'm new here" |
 
 ## Appendix C. Review of revision 1 (dnamgyal00, changes requested)
 

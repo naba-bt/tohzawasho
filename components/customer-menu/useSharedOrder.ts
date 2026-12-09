@@ -33,11 +33,12 @@ import { MAX_QTY, cleanNote, type OrderList, type PricedLine } from "./useOrderL
 
 // `key` is the add request's key, made when the dish is tapped and kept with it: a repeat of the same add after a
 // reload or a lost answer cannot put the dish on the list twice.
-type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string };
+type Pending = { itemId: string; size: string | null; qty: number; note: string | null; key: string; toGo?: true };
 
 /** The question the screen is asking this guest, or null. */
 // "newGroup": the group at the table has finished eating, so the phone is asked whether it is a new group (plan next-party 3.2).
-export type Gate = "name" | "join" | "newGroup" | "waiting" | "declined" | null;
+// "stale": the order there is a draft nobody has touched for a while, so the phone is asked whether it is with them or new here.
+export type Gate = "name" | "join" | "newGroup" | "stale" | "waiting" | "declined" | null;
 
 export type SharedOrder = OrderList & {
   /** The guest's place at the table: none yet, waiting to be let in, or at the table. */
@@ -46,6 +47,8 @@ export type SharedOrder = OrderList & {
   gateError: string | null;
   /** The name of the person who started the order at this table, for the join screens (null when not known). */
   captainName: string | null;
+  /** With the "stale" screen: how many minutes the draft there has been left alone. */
+  staleMinutes: number | null;
   busy: boolean;
   /** The closed table this browser could continue, when the owner may be asked. */
   canResume: boolean;
@@ -53,8 +56,9 @@ export type SharedOrder = OrderList & {
   resumeWaiting: boolean;
   /** The visit this tab was in ended (paid, written off, closed): the screen thanks the guests and leaves the table. */
   visitEnded: RecordedVisitAnswer | null;
-  /** `choice`: on the "New at Table X?" screen, Yes starts a group of its own and No asks to join the group there. */
-  submitName: (name: string, choice?: "newGroup" | "join") => Promise<void>;
+  /** `choice`: on the "New at Table X?" screen, Yes starts a group of its own and No asks to join the group there; on the
+   *  left-behind-draft screen "newHere" asks the owner to give this phone the table, and "join" asks to join the group. */
+  submitName: (name: string, choice?: "newGroup" | "join" | "newHere") => Promise<void>;
   closeGate: () => void;
   reopenWaiting: () => void;
   respondToJoin: (requestId: string, decision: "allow" | "decline") => Promise<void>;
@@ -85,6 +89,8 @@ export function useSharedOrder(
   const [gateError, setGateError] = useState<string | null>(null);
   // Who started the order this phone is about to ask to join: told with "already has an order", then by the visitor view.
   const [joinCaptain, setJoinCaptain] = useState<string | null>(null);
+  // How long the draft this phone is about to ask to join has been left alone (null: it is not left behind).
+  const [joinStale, setJoinStale] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [ackDeclined, setAckDeclined] = useState(false);
   // The rows as this phone shows them, until the server's answer replaces them.
@@ -112,7 +118,9 @@ export function useSharedOrder(
   useEffect(() => {
     // Restored once per table when the page opens. The first answer from the server then decides what becomes of it.
     const kept = loadPending(browserDishStore(), tableId, Date.now());
-    if (kept && !pending.current) pending.current = { itemId: kept.itemId, size: kept.size, qty: kept.qty, note: kept.note, key: kept.key };
+    if (kept && !pending.current) {
+      pending.current = { itemId: kept.itemId, size: kept.size, qty: kept.qty, note: kept.note, key: kept.key, ...(kept.toGo ? { toGo: true as const } : {}) };
+    }
   }, [tableId]);
   const tmpCount = useRef(0);
   // Rows shown before the server gave them an id, and the id it gave.
@@ -235,6 +243,54 @@ export function useSharedOrder(
     return true;
   };
 
+  // Moves `pieces` of a row to take away (`toGo` true) or back to eat here. They join a row of the same dish, size and note
+  // on that side when this guest has one (so the list never shows two identical Takeaway rows), else they become a row of
+  // their own, shown at once under a temporary id that takes its real one from the answer. The server does it in one step;
+  // the snapshot that follows is what stays.
+  const movePieces = (id: string, toGo: boolean, pieces: number) => {
+    if (refused()) return;
+    const rowsNow = currentRows();
+    const row = rowsNow.find((r) => r.id === id);
+    const n = Math.floor(pieces);
+    if (!row || n < 1 || n > row.quantity || (row.toGo === true) === toGo) return;
+    const twin = rowsNow.find(
+      (r) =>
+        r.id !== id &&
+        r.mine &&
+        r.menuItemId === row.menuItemId &&
+        r.sizeId === row.sizeId &&
+        r.note === row.note &&
+        (r.toGo === true) === toGo &&
+        r.quantity + n <= MAX_QTY,
+    );
+    const whole = n === row.quantity;
+    if (!twin && !whole && rowsNow.length >= 30) return void tell("list_full");
+    const made = !twin && !whole ? `tmp-${++tmpCount.current}` : null;
+    const mark = (r: BasketRow): BasketRow => {
+      const next: BasketRow = { ...r };
+      if (toGo) next.toGo = true;
+      else delete next.toGo;
+      return next;
+    };
+    showRows(
+      rowsNow.flatMap((r): BasketRow[] => {
+        if (r.id === id) {
+          if (twin) return whole ? [] : [{ ...r, quantity: r.quantity - n }];
+          if (whole) return [mark(r)];
+          return [{ ...r, quantity: r.quantity - n }, mark({ ...r, id: made!, version: 0, quantity: n })];
+        }
+        return twin && r.id === twin.id ? [{ ...r, quantity: r.quantity + n }] : [r];
+      }),
+    );
+    void run(async () => {
+      const real = realIds.current.get(id) ?? id;
+      if (real.startsWith("tmp-")) return; // its own add did not go through
+      const result = await callApi(`/api/table-session/basket/${real}`, "PATCH", { move: { toGo, pieces: n } });
+      if (!result.ok) return tell(result.reason);
+      if (made && typeof result.movedRowId === "string") realIds.current.set(made, result.movedRowId);
+    });
+  };
+
   // `handOff`: a dish kept from before the guest was let in. It is always added with its own key (never turned into "one
   // more" on a line that is already there), so that repeating it after a reload or a lost answer cannot add it twice.
   const addNow = (p: Pending, handOff = false) => {
@@ -251,8 +307,12 @@ export function useSharedOrder(
     if (!item || !sizeName || !sizeId) return refuse("dish_unavailable");
     const note = cleanNote(p.note);
     const rowsNow = currentRows();
-    // The same dish, size and note again is one more on the guest's own line, not a new row.
-    const same = handOff ? undefined : rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note);
+    // The same dish, size and note again is one more on the guest's own line, not a new row. A dish to go and the same dish
+    // eaten here are two lines, so each keeps its own count.
+    const toGo = p.toGo === true;
+    const same = handOff
+      ? undefined
+      : rowsNow.find((r) => r.mine && r.menuItemId === item.id && r.sizeId === sizeId && r.note === note && (r.toGo === true) === toGo);
     if (same) return changeQty(same.id, same.quantity + p.qty);
     if (rowsNow.length >= 30) return refuse("list_full");
     const quantity = Math.max(1, Math.min(MAX_QTY, Math.floor(p.qty)));
@@ -269,6 +329,7 @@ export function useSharedOrder(
         unitPrice: item.price[sizeName.toLowerCase()] ?? priceSummary(item).from,
         quantity,
         note,
+        ...(toGo ? { toGo: true as const } : {}),
         addedBy: { guestNumber: now.view.you.guestNumber, nickname: now.view.you.nickname },
         mine: true,
         canEdit: true,
@@ -280,7 +341,7 @@ export function useSharedOrder(
       const result = await addDish({
         post: (body) => callApi("/api/table-session/basket", "POST", body),
         wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-        body: { menuItemId: item.id, sizeId, quantity, note },
+        body: { menuItemId: item.id, sizeId, quantity, note, ...(toGo ? { toGo: true as const } : {}) },
         requestKey: p.key,
       });
       if (handOff) settleAfterAdd(browserDishStore(), tableId, p.key, result, Date.now());
@@ -293,11 +354,13 @@ export function useSharedOrder(
   });
 
   const add = useCallback(
-    (itemId: string, size: string | null, qty = 1, note: string | null = null) => {
-      const p = { itemId, size, qty, note, key: newRequestKey() };
+    (itemId: string, size: string | null, qty = 1, note: string | null = null, toGo = false) => {
+      const p: Pending = { itemId, size, qty, note, key: newRequestKey(), ...(toGo ? { toGo: true as const } : {}) };
       // The guest adds this dish again themselves: a kept copy of the same dish, whose answer was never known, is not repeated too.
       const kept = loadPending(browserDishStore(), tableId, Date.now());
-      if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null)) clearPending(browserDishStore(), tableId);
+      if (kept && kept.itemId === itemId && kept.size === size && (kept.note ?? null) === (note ?? null) && (kept.toGo === true) === toGo) {
+        clearPending(browserDishStore(), tableId);
+      }
       const go = (now: SessionSnapshot | null) => {
         if (isAtTable(now?.view, tableId)) {
           // Their group is paying: nothing more goes on the list; the staff add it to the bill (plan next-party 3.3, D31).
@@ -422,6 +485,7 @@ export function useSharedOrder(
       size: item.sizes.length > 1 ? row.sizeName : null,
       qty: row.quantity,
       note: row.note,
+      ...(row.toGo ? { toGo: true as const } : {}),
       item,
       unitPrice: row.unitPrice,
       soldOut,
@@ -455,7 +519,7 @@ export function useSharedOrder(
           ? "waiting"
           : "none";
 
-  const submitName = async (rawName: string, choice?: "newGroup" | "join") => {
+  const submitName = async (rawName: string, choice?: "newGroup" | "join" | "newHere") => {
     const nickname = rawName.trim();
     if (!token || !nickname) return setGateError(explain("bad_name"));
     setBusy(true);
@@ -464,8 +528,8 @@ export function useSharedOrder(
     const start = () => askForPlace(callApi, token, "draft", nickname, choice === "newGroup");
     let result = canResume
       ? await callApi("/api/table-session/resume", "POST", { nickname, tableId })
-      : gate === "join" || choice === "join" || access === "declined"
-        ? await askForPlace(callApi, token, "join", nickname)
+      : gate === "join" || gate === "stale" || choice === "join" || choice === "newHere" || access === "declined"
+        ? await askForPlace(callApi, token, "join", nickname, false, choice === "newHere")
         : await start();
     // If the session ended since the guest was told no, start a new draft instead of asking to join.
     if (!result.ok && result.reason === "no_session") result = await start();
@@ -473,8 +537,11 @@ export function useSharedOrder(
       // Someone is already ordering here: the same name is used to ask to join.
       setBusy(false);
       setJoinCaptain(typeof result.captainName === "string" ? result.captainName : null);
+      // The draft there was left alone for a while (decided on the server): ask "with them, or new here?".
+      const stale = typeof result.staleMinutes === "number" ? result.staleMinutes : null;
+      setJoinStale(stale);
       // The group there has finished eating (decided on the server): ask "New at Table X?" instead of "ask to join".
-      setGate(result.allServed === true && choice !== "newGroup" ? "newGroup" : "join");
+      setGate(result.allServed === true && choice !== "newGroup" ? "newGroup" : stale !== null ? "stale" : "join");
       return;
     }
     if (!result.ok && alreadyAsked(result.reason)) {
@@ -543,6 +610,7 @@ export function useSharedOrder(
     add,
     setQty: changeQty,
     setNote: changeNote,
+    movePieces,
     clear,
     shared: member
       ? {
@@ -576,6 +644,7 @@ export function useSharedOrder(
     gate: shownGate,
     gateError,
     captainName: (snapshot?.view.state === "visitor" ? snapshot.view.captainName : null) ?? joinCaptain,
+    staleMinutes: joinStale,
     busy,
     canResume: resumeHere(snapshot?.resume, tableId)?.state === "can_resume",
     resumeWaiting: resumeHere(snapshot?.resume, tableId)?.state === "waiting",

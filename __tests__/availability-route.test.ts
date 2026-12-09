@@ -109,7 +109,7 @@ describe("GET /api/t/[token]/availability", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
-    expect(await response.json()).toEqual({ soldOut: ["thukpa", "winter-soup"], ordering: { enabled: true, paused: false, waiterCall: false } });
+    expect(await response.json()).toEqual({ soldOut: ["thukpa", "winter-soup"], ordering: { enabled: true, paused: false, waiterCall: false, toGo: false } });
   });
 
   it("answers 404 for a table that does not exist, and 503 (not 404) when the lookup itself cannot be answered", async () => {
@@ -139,6 +139,17 @@ describe("GET /api/t/[token]/availability", () => {
     expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { waiterCall: false } });
   });
 
+  it("says whether a guest may mark a dish to take away: only where takeaway is switched on", async () => {
+    vi.stubEnv("TAKEAWAY_ENABLED", "true");
+    try {
+      expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { toGo: true } });
+      vi.stubEnv("TAKEAWAY_ENABLED", "yes");
+      expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { toGo: false } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("says whether ordering from the phone is on and whether the owner paused it", async () => {
     state.ordering["biz-1"] = { enabled: true, paused: true };
     expect(await (await call("tok123456789")).json()).toMatchObject({ ordering: { enabled: true, paused: true } });
@@ -149,7 +160,7 @@ describe("GET /api/t/[token]/availability", () => {
   it("says off when the restaurant has no settings row, and carries nothing else about the restaurant", async () => {
     state.ordering = {};
     const body = await (await call("tok123456789")).json();
-    expect(body.ordering).toEqual({ enabled: false, paused: false, waiterCall: false });
+    expect(body.ordering).toEqual({ enabled: false, paused: false, waiterCall: false, toGo: false });
     expect(Object.keys(body).sort()).toEqual(["ordering", "soldOut"]);
   });
 

@@ -7,6 +7,7 @@ import { DEFAULT_COMBINATION_SIZE, type CombinationSize } from "@/lib/analytics/
 import { BestSellersCard, LowPerformersCard } from "@/components/dashboard/dish-lists";
 import { describeLoaded, periodName } from "@/components/dashboard/format";
 import { BusiestHoursCard, CombinationsCard } from "@/components/dashboard/insight-cards";
+import { DayControls } from "@/components/dashboard/close-day";
 import { KpiCards } from "@/components/dashboard/kpi-cards";
 import { DashboardMotion, MotionCard, fadeUp, stagger } from "@/components/dashboard/motion";
 import { PageHeader } from "@/components/owner-nav/page-header";
@@ -22,6 +23,8 @@ import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/shadcn-button";
 import type { DashboardAnalytics } from "@/lib/analytics/dashboard-data";
+import { getDayCard } from "@/lib/actions/day/actions";
+import type { DayCard } from "@/lib/actions/day/actions";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { cn } from "@/lib/utils";
 
@@ -49,11 +52,20 @@ function fromServer(data: DashboardAnalytics): LoadedAnalytics {
 export default function DashboardClient({
   businessId,
   initialData,
+  initialDay,
 }: {
   businessId: string | null;
   /** Today's numbers, rendered on the server. Null makes the page fetch them. */
   initialData: DashboardAnalytics | null;
+  /** The business day (open day, last close, who may close), rendered on the server. Null reads it in the browser. */
+  initialDay: DayCard | null;
 }) {
+  const [dayCard, setDayCard] = useState<DayCard | null>(initialDay);
+  const refreshDay = useCallback(async () => {
+    const result = await getDayCard();
+    if (result.success && result.card) setDayCard(result.card);
+  }, []);
+
   // What the owner has chosen. The data on screen is `loaded`, which carries its own period.
   const [period, setPeriod] = useState<TimePeriod>("daily");
   const [appliedRange, setAppliedRange] = useState<DateRange | null>(null);
@@ -123,6 +135,8 @@ export default function DashboardClient({
       loadedSizeRef.current = size;
       setLoading(false);
       setError(null);
+      // A payment moves the open day too, so the card's day figures reload with the analytics.
+      void refreshDay();
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       console.error("Error fetching analytics:", err);
@@ -133,13 +147,16 @@ export default function DashboardClient({
         setError("We could not load these numbers. Check your connection and try again.");
       }
     }
-  }, []);
+  }, [refreshDay]);
 
   // The numbers are fetched when the owner changes the choice (in the handlers below), and once on load
   // when the server did not supply today's numbers.
   useEffect(() => {
     if (loadedKeyRef.current === null) void fetchAnalytics(false);
   }, [fetchAnalytics]);
+  useEffect(() => {
+    if (initialDay === null) void refreshDay();
+  }, [initialDay, refreshDay]);
 
   // Applies a new choice. Custom without both dates has nothing to fetch yet: the previous numbers stay on
   // screen and the panel asks for the dates.
@@ -320,7 +337,17 @@ export default function DashboardClient({
           <KpiCards
             data={loaded}
             periodLabel={periodName(loaded.period, loaded.range)}
+            openDay={dayCard?.enabled && loaded.period === "daily" ? dayCard.openDay : null}
           />
+          {dayCard && (
+            <DayControls
+              card={dayCard}
+              onChanged={() => {
+                void refreshDay();
+                void fetchAnalytics(true);
+              }}
+            />
+          )}
 
           {/* From 1280px the revenue chart takes two thirds of the first row with Best sellers beside it, and the
               other three cards share the row below. Narrower, it is the same one-then-two-columns layout as before. */}

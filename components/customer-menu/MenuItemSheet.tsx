@@ -24,7 +24,9 @@ interface MenuItemSheetProps {
   /** True where guests can send orders from their phones; false where the dish only goes on their picks list. */
   ordering: boolean;
   /** Adds the dish to the order (or the picks list); size is null for a dish with one size, note null when empty. */
-  onAdd: (item: MenuItem, size: string | null, qty: number, note: string | null) => void;
+  onAdd: (item: MenuItem, size: string | null, qty: number, note: string | null, toGo: boolean) => void;
+  /** The guest may mark the dish to take away (takeaway is on, and this is the table's order). */
+  canToGo?: boolean;
   /** The restaurant's menu without a table (plan next-party 3.8): the dish and its prices only, nothing to add. */
   viewOnly?: boolean;
 }
@@ -35,6 +37,7 @@ export default function MenuItemSheet({
   returnFocusRef,
   ordering,
   onAdd,
+  canToGo = false,
   viewOnly = false,
 }: MenuItemSheetProps) {
   return (
@@ -47,9 +50,10 @@ export default function MenuItemSheet({
             item={item}
             ordering={ordering}
             viewOnly={viewOnly}
+            canToGo={canToGo}
             onClose={onClose}
-            onAdd={(size, qty, note) => {
-              onAdd(item, size, qty, note);
+            onAdd={(size, qty, note, toGo) => {
+              onAdd(item, size, qty, note, toGo);
               onClose();
             }}
             onCloseAutoFocus={(event) => {
@@ -69,6 +73,7 @@ function SheetBody({
   item,
   ordering,
   viewOnly,
+  canToGo,
   onClose,
   onAdd,
   onCloseAutoFocus,
@@ -76,8 +81,9 @@ function SheetBody({
   item: MenuItem;
   ordering: boolean;
   viewOnly: boolean;
+  canToGo: boolean;
   onClose: () => void;
-  onAdd: (size: string | null, qty: number, note: string | null) => void;
+  onAdd: (size: string | null, qty: number, note: string | null, toGo: boolean) => void;
   onCloseAutoFocus: (event: Event) => void;
 }) {
   const { from, sizeCount } = priceSummary(item);
@@ -90,6 +96,7 @@ function SheetBody({
   const [size, setSize] = useState<string | null>(sizeCount > 1 ? cheapest : null);
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState("");
+  const [toGo, setToGo] = useState(false);
   const unit = (size ? sizePrice(item, size) : undefined) ?? from;
   const noteId = `note-${item.id}`;
   const dragRef = useDragToClose(onClose);
@@ -150,6 +157,32 @@ function SheetBody({
               </p>
             )}
           </div>
+
+          {canAdd && canToGo && (
+            // Right under the price, where the choice is made: one switch read as "eat here" or "takeaway". The dish goes to
+            // the kitchen as it is, only marked.
+            <label
+              className={cn(
+                "mt-5 flex min-h-12 cursor-pointer items-center gap-3 rounded-2xl px-4 py-3 ring-1 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-copper-700",
+                toGo ? "bg-copper-50 ring-copper-500" : "bg-white/80 ring-stone-200",
+              )}
+            >
+              <input type="checkbox" checked={toGo} onChange={(e) => setToGo(e.target.checked)} className="sr-only" />
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-5 shrink-0 items-center justify-center rounded-md ring-2",
+                  toGo ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
+                )}
+              >
+                {toGo && <Check className="size-3 text-white" strokeWidth={3} />}
+              </span>
+              <span className="flex-1 text-[0.9375rem] text-text">
+                <span className="font-bold">Takeaway</span>
+                <span className="block text-[0.8125rem] text-stone-500">Packed for you to take with you. Packaging may be added to the bill.</span>
+              </span>
+            </label>
+          )}
 
           {sizeCount > 1 && (
             <fieldset className="mt-6">
@@ -242,7 +275,7 @@ function SheetBody({
         {viewOnly && available ? null : available ? (
           <button
             type="button"
-            onClick={() => onAdd(size, qty, cleanNote(note))}
+            onClick={() => onAdd(size, qty, cleanNote(note), canToGo && toGo)}
             className="pointer-events-auto flex h-[3.25rem] w-full items-center justify-between gap-3 rounded-full bg-copper-700 px-6 text-white shadow-[0_6px_20px_-6px_rgba(94,59,30,0.55)] transition-[background-color,transform] hover:bg-copper-800 active:scale-[0.985] active:bg-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
           >
             <span className="flex items-center gap-2 text-[0.9375rem]">

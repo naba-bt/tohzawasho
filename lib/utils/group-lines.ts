@@ -34,9 +34,9 @@ export function groupLines<T extends { quantity: number }>(lines: T[], keyOf: (l
 
 const key = (...parts: Array<string | number | null | undefined>) => parts.map((p) => p ?? "").join("\u0000");
 
-/** A station ticket: the same dish, size and note in the same state (a started line never merges with a waiting one). */
-export const stationLineKey = (l: { menu_item_id: string; size_id: string; note: string | null; status: string }) =>
-  key(l.menu_item_id, l.size_id, l.note, l.status);
+/** A station ticket: the same dish, size and note in the same state (a started line never merges with a waiting one, nor a dish to go with one eaten here). */
+export const stationLineKey = (l: { menu_item_id: string; size_id: string; note: string | null; status: string; to_go?: boolean }) =>
+  key(l.menu_item_id, l.size_id, l.note, l.status, l.to_go ? "go" : "");
 
 /** The owner's order summary: same dish, size, price, note and state. A line without an id (an old order) is never merged. */
 export const orderLineKey = (l: {
@@ -46,7 +46,8 @@ export const orderLineKey = (l: {
   unit_price: number;
   note?: string;
   status: string;
-}) => (l.line_id ? key(l.menu_item_id, l.size_id, l.unit_price, l.note, l.status) : null);
+  to_go?: boolean;
+}) => (l.line_id ? key(l.menu_item_id, l.size_id, l.unit_price, l.note, l.status, l.to_go ? "go" : "") : null);
 
 /** The receipt names no ids, so the same name, size and price. */
 export const receiptLineKey = (l: { item_name: string; size_name: string; unit_price: number }) =>

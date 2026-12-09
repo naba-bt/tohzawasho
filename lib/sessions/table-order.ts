@@ -21,6 +21,8 @@ export type OrderLineView = {
   sizeName: string;
   quantity: number;
   note: string | null;
+  /** To be packed to take away. Absent = eaten here. */
+  toGo?: true;
   unitPrice: number;
   subtotal: number;
   status: LineStatus;
@@ -131,10 +133,10 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
   const held = submissions.rows.filter((s) => s.status === "held").map((s) => s.id);
 
   const placed = await db.query<{
-    id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
+    id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null; to_go: boolean;
     unit_price: number; status: string; added_by_device_id: string | null; guest_number: number | null; nickname: string | null; role: string | null;
   }>(
-    `SELECT i.id, i.submission_id, i.menu_item_id, i.item_name, i.size_name, i.quantity, i.note, i.unit_price::float8 AS unit_price,
+    `SELECT i.id, i.submission_id, i.menu_item_id, i.item_name, i.size_name, i.quantity, i.note, i.to_go, i.unit_price::float8 AS unit_price,
             i.status, i.added_by_device_id, d.guest_number, d.nickname, d.role
        FROM public.order_items i
        LEFT JOIN public.table_session_devices d ON d.id = i.added_by_device_id AND d.session_id = $2
@@ -143,11 +145,11 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
     [accepted, sessionId],
   );
   const waiting = await db.query<{
-    id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null;
+    id: string; submission_id: string; menu_item_id: string; item_name: string; size_name: string; quantity: number; note: string | null; to_go: boolean;
     unit_price: number; device_id: string; guest_number: number | null; nickname: string | null; role: string | null;
   }>(
     `SELECT b.id, b.consumed_by_submission_id AS submission_id, b.menu_item_id, coalesce(mi.name, '?') AS item_name,
-            coalesce(sz.size_name, '?') AS size_name, b.quantity, b.note, coalesce(sz.price, 0)::float8 AS unit_price,
+            coalesce(sz.size_name, '?') AS size_name, b.quantity, b.note, b.to_go, coalesce(sz.price, 0)::float8 AS unit_price,
             b.device_id, d.guest_number, d.nickname, d.role
        FROM public.basket_items b
        LEFT JOIN public.menu_items mi ON mi.id = b.menu_item_id
@@ -178,6 +180,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
                 sizeName: l.size_name,
                 quantity: l.quantity,
                 note: l.note,
+                ...(l.to_go ? { toGo: true as const } : {}),
                 unitPrice: l.unit_price,
                 subtotal: l.unit_price * l.quantity,
                 status: STATUS[l.status] ?? "sent",
@@ -195,6 +198,7 @@ async function readTableOrderIn(db: Db, cookieToken: string | undefined): Promis
               sizeName: l.size_name,
               quantity: l.quantity,
               note: l.note,
+              ...(l.to_go ? { toGo: true as const } : {}),
               unitPrice: l.unit_price,
               subtotal: l.unit_price * l.quantity,
               status: "waiting" as const,

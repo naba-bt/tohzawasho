@@ -1,14 +1,33 @@
 "use client";
 
 import { Banknote, Clock, Receipt, ShoppingCart } from "lucide-react";
-import { motion } from "framer-motion";
 import type { ReactNode } from "react";
 import { CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatHour12, formatWholeNumber } from "./format";
-import { MotionCard, fadeUp } from "./motion";
+import { MotionCard } from "./motion";
 import { RollingNumber } from "./rolling-number";
 import type { LoadedAnalytics } from "./types";
+import type { OpenDay } from "@/lib/day/service";
+
+/** Smaller labelled figures in a card (Cash / Bank app, Dine in / Take away), under a thin line. */
+function Breakdown({ rows, hero = false }: { rows: { label: string; value: ReactNode }[]; hero?: boolean }) {
+  return (
+    <dl
+      className={cn(
+        "mt-2 flex flex-wrap gap-x-6 gap-y-1 border-t pt-2 text-sm",
+        hero ? "border-white/20 text-white/85" : "border-border text-muted-foreground",
+      )}
+    >
+      {rows.map((row) => (
+        <div key={row.label} className="flex items-baseline gap-1.5">
+          <dt>{row.label}</dt>
+          <dd className={cn("font-semibold tabular-nums", hero ? "text-white" : "text-foreground")}>{row.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 function Kpi({
   label,
@@ -78,18 +97,28 @@ function Kpi({
   );
 }
 
-// The four numbers an owner checks first: how much came in, how many orders, what a bill averages, and when
-// it was busiest. The previous period's figures are not part of the analytics response, so no comparison is
-// shown. GST and service charge sit in their own quieter row, because they are collected for the tax office
-// and staff, not earned.
-export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodLabel: string }) {
-  const revenue = data.revenue.current_period_revenue ?? 0;
-  const orders = data.revenue.current_period_orders ?? 0;
-  const average = orders > 0 ? revenue / orders : 0;
-  const gst = data.revenue.current_period_gst ?? 0;
-  const service = data.revenue.current_period_service_charge ?? 0;
-  const cash = data.revenue.current_period_cash ?? 0;
-  const bank = data.revenue.current_period_bank ?? 0;
+// The four numbers an owner checks first: how much came in, how many orders (and how many of them were take
+// away), the GST and service charge added to those bills (not earnings: GST goes to the tax office, the service
+// charge to staff), and when it was busiest. The previous period's figures are not part of the analytics
+// response, so no comparison is shown.
+export function KpiCards({
+  data,
+  periodLabel,
+  openDay = null,
+}: {
+  data: LoadedAnalytics;
+  periodLabel: string;
+  /** When the business day is on and "Today" is chosen, the card shows the open day (since the last close) instead of the calendar day. */
+  openDay?: OpenDay | null;
+}) {
+  const revenue = openDay ? openDay.revenue : (data.revenue.current_period_revenue ?? 0);
+  const orders = openDay ? openDay.orders : (data.revenue.current_period_orders ?? 0);
+  const takeaway = Math.min(openDay ? (openDay.takeaway ?? 0) : (data.revenue.current_period_takeaway_orders ?? 0), orders);
+  const dineIn = orders - takeaway;
+  const gst = openDay ? openDay.gst : (data.revenue.current_period_gst ?? 0);
+  const service = openDay ? openDay.service : (data.revenue.current_period_service_charge ?? 0);
+  const cash = openDay ? openDay.cash : (data.revenue.current_period_cash ?? 0);
+  const bank = openDay ? openDay.bank : (data.revenue.current_period_bank ?? 0);
 
   const busiest = [...data.peakHours]
     .filter((h) => h.order_count > 0)
@@ -105,31 +134,50 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
           wide
           label="Revenue"
           icon={<Banknote className="h-4 w-4" />}
-          caption={periodLabel}
+          caption={openDay ? "Open day" : periodLabel}
           extra={
-            <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 border-t border-white/20 pt-2 text-sm text-white/85">
-              <div className="flex items-baseline gap-1.5">
-                <dt>Cash</dt>
-                <dd className="font-semibold tabular-nums text-white">
-                  <RollingNumber countUp value={cash} formatter={formatCurrency} />
-                </dd>
-              </div>
-              <div className="flex items-baseline gap-1.5">
-                <dt>Bank app</dt>
-                <dd className="font-semibold tabular-nums text-white">
-                  <RollingNumber countUp value={bank} formatter={formatCurrency} />
-                </dd>
-              </div>
-            </dl>
+            <Breakdown
+              hero
+              rows={[
+                { label: "Cash", value: <RollingNumber countUp value={cash} formatter={formatCurrency} /> },
+                { label: "Bank app", value: <RollingNumber countUp value={bank} formatter={formatCurrency} /> },
+              ]}
+            />
           }
         >
           <RollingNumber countUp value={revenue} formatter={formatCurrency} />
         </Kpi>
-        <Kpi label="Orders" icon={<ShoppingCart className="h-4 w-4" />} caption={periodLabel}>
+        <Kpi
+          label="Orders"
+          icon={<ShoppingCart className="h-4 w-4" />}
+          caption={periodLabel}
+          extra={
+            <Breakdown
+              rows={[
+                { label: "Dine in", value: <RollingNumber countUp value={dineIn} formatter={formatWholeNumber} /> },
+                { label: "Take away", value: <RollingNumber countUp value={takeaway} formatter={formatWholeNumber} /> },
+              ]}
+            />
+          }
+        >
           <RollingNumber countUp value={orders} formatter={formatWholeNumber} />
         </Kpi>
-        <Kpi label="Average bill" icon={<Receipt className="h-4 w-4" />} caption="Revenue per order">
-          <RollingNumber countUp value={average} formatter={formatCurrency} />
+        {/* GST and service charge are added on top of the bills: neither is the restaurant's earning, and only GST
+            is a tax, so the card is named for what it holds, not "collected for tax". */}
+        <Kpi
+          label="GST & service charge"
+          icon={<Receipt className="h-4 w-4" />}
+          caption="Added on top of bills"
+          extra={
+            <Breakdown
+              rows={[
+                { label: "GST", value: <RollingNumber countUp value={gst} formatter={formatCurrency} /> },
+                { label: "Service", value: <RollingNumber countUp value={service} formatter={formatCurrency} /> },
+              ]}
+            />
+          }
+        >
+          <RollingNumber countUp value={gst + service} formatter={formatCurrency} />
         </Kpi>
         <Kpi
           wide
@@ -140,22 +188,6 @@ export function KpiCards({ data, periodLabel }: { data: LoadedAnalytics; periodL
           {busiest ? formatHour12(busiest.hour) : "None yet"}
         </Kpi>
       </div>
-
-      <motion.div variants={fadeUp} className="flex flex-wrap items-baseline gap-x-6 gap-y-1 px-1 text-sm text-muted-foreground">
-        <p className="font-medium">Collected for tax</p>
-        <p>
-          GST{" "}
-          <span className="font-medium text-foreground">
-            <RollingNumber countUp value={gst} formatter={formatCurrency} />
-          </span>
-        </p>
-        <p>
-          Service charge{" "}
-          <span className="font-medium text-foreground">
-            <RollingNumber countUp value={service} formatter={formatCurrency} />
-          </span>
-        </p>
-      </motion.div>
     </section>
   );
 }

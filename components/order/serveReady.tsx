@@ -3,8 +3,7 @@
 import toast from "react-hot-toast";
 import { serveTable, undoServe } from "@/lib/actions/station/actions";
 import { attempt } from "@/lib/client/stale-build";
-import { UNDO_MS } from "@/lib/utils/undo-window";
-import { cn } from "@/lib/utils";
+import { showUndoToast } from "./UndoToast";
 
 /** A ready line as the screen showed it when Serve was tapped. */
 export type ShownLine = { line_id: string; quantity: number };
@@ -47,37 +46,17 @@ export async function serveReadyDishes(orderId: string, shown?: ShownLine[]): Pr
     toast.error(result.error);
     return null;
   }
-  toast.custom(
-    (t) => (
-      <div
-        className={cn(
-          "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
-          t.visible ? "animate-in fade-in" : "opacity-0",
-        )}
-      >
-        <span>{servedMessage(result.movedLineIds, shown)}</span>
-        <button
-          type="button"
-          onClick={async () => {
-            toast.dismiss(t.id);
-            // Like the serve itself: a dropped network or a deploy must not throw out of the click and lose the screen.
-            const undone = await attempt(() =>
-              undoServe({ order_id: orderId, line_ids: result.movedLineIds, at: result.at }),
-            );
-            if (!undone.ok) {
-              if (!undone.stale) toast.error("We could not confirm the Undo. Look at the table before you tap again.");
-              return;
-            }
-            if (!undone.value.success) toast.error(undone.value.error);
-          }}
-          className="min-h-9 rounded-full bg-white px-4 py-1 font-semibold text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Undo
-        </button>
-      </div>
-    ),
-    // At the bottom, as an undo bar: the top right holds the page's buttons and the alerts bell.
-    { duration: UNDO_MS, position: "bottom-center" },
-  );
+  showUndoToast({
+    message: servedMessage(result.movedLineIds, shown),
+    onUndo: async () => {
+      // Like the serve itself: a dropped network or a deploy must not throw out of the click and lose the screen.
+      const undone = await attempt(() => undoServe({ order_id: orderId, line_ids: result.movedLineIds, at: result.at }));
+      if (!undone.ok) {
+        if (!undone.stale) toast.error("We could not confirm the Undo. Look at the table before you tap again.");
+        return;
+      }
+      if (!undone.value.success) toast.error(undone.value.error);
+    },
+  });
   return result.movedLineIds;
 }

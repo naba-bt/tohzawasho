@@ -4,6 +4,8 @@
 // take over another account. The check shares the sign-in throttle, so it cannot be used to guess the password.
 import { authenticate, sessionRecentlyConfirmed } from "@/lib/auth/session";
 import { mayUsePassword } from "@/lib/auth/password-policy";
+import { mayUseGoogle } from "@/lib/auth/google/config";
+import { findIdentityForUser } from "@/lib/auth/google/flows";
 import { queryOne } from "@/lib/db";
 import { clearAttempts, clientIp, recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
 import { recordReauth } from "@/lib/audit/security";
@@ -53,14 +55,25 @@ export async function confirmSensitive(
   headers: Headers,
 ): Promise<SensitiveCheck> {
   if (await sessionRecentlyConfirmed(user.id)) return { ok: true };
-  if (!(await takesPassword(user.id))) return { ok: false, needsGoogle: true, error: "Confirm with Google to continue" };
+  // Wherever Google is on for the person's role, Google is the only way to prove it: a password, even a correct one, does not stand in.
+  if ((await confirmsWithGoogle(user.id)) || !(await takesPassword(user.id))) return { ok: false, needsGoogle: true, error: "Confirm with Google to continue" };
   const check = await confirmPassword(user, password, headers);
   return check.ok ? { ok: true } : { ok: false, error: check.error };
 }
 
-/** What the staff-credential screens need to ask: a password, or "confirm with Google" (and whether that was just done). */
-export async function confirmationState(userId: string): Promise<{ mode: "password" | "google"; confirmed: boolean }> {
-  return { mode: (await takesPassword(userId)) ? "password" : "google", confirmed: await sessionRecentlyConfirmed(userId) };
+/**
+ * What the staff-credential screens need to ask: "confirm with Google" (and whether that was just done, and whether the account has
+ * linked Google yet), or, only where Google is off for the person's role, a password.
+ */
+export async function confirmationState(userId: string): Promise<{ mode: "password" | "google"; confirmed: boolean; linked: boolean }> {
+  const google = (await confirmsWithGoogle(userId)) || !(await takesPassword(userId));
+  return { mode: google ? "google" : "password", confirmed: await sessionRecentlyConfirmed(userId), linked: (await findIdentityForUser(userId)) !== null };
+}
+
+/** Google is on for this person's role (switched on, and the role is in GOOGLE_LOGIN_ROLES). */
+async function confirmsWithGoogle(userId: string): Promise<boolean> {
+  const row = await queryOne<{ role: string }>("SELECT role FROM user_profiles WHERE id = $1", [userId]);
+  return !!row && mayUseGoogle(row.role);
 }
 
 /** Can this person prove themselves with a password: their role allows one AND the account has one. */
