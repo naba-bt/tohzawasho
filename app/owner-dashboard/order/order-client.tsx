@@ -768,7 +768,7 @@ export default function OrderClient({
       <div
         className={
           !activePanel && view === "tables" && showAside
-            ? "grid gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]"
+            ? "grid xl:gap-4 xl:grid-cols-[minmax(0,1fr)_20rem] 2xl:grid-cols-[minmax(0,1fr)_22rem]"
             : undefined
         }
       >

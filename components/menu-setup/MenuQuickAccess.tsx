@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, FolderPlus, Loader2, PackageCheck, PackageX } from "lucide-react";
 import { Button } from "@/components/ui/shadcn-button";
 import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
@@ -132,19 +132,16 @@ export function SoldOutToday({
   );
 }
 
-// The phone and tablet version: one slim line, like a notification, that opens the list in a sheet. With
+// The version for screens under 1280px wide: one slim line, like a notification, that opens the list in a sheet. With
 // nothing sold out it is not there at all, so it never pushes the menu down.
 export function SoldOutNotice({
   categories,
   togglingId,
   onToggle,
-  withCategoryRail = false,
 }: {
   categories: MenuCategoryData[];
   togglingId: string | null;
   onToggle: (categoryId: string, item: DatabaseMenuItem) => void;
-  /** The page has the categories on its left, so the Sold out column on the right only fits from 1440px. */
-  withCategoryRail?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const soldOut = soldOutEntries(categories);
@@ -161,7 +158,7 @@ export function SoldOutNotice({
         aria-haspopup="dialog"
         className={cn(
           "flex min-h-12 w-full items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-          withCategoryRail ? "min-[1440px]:hidden" : "xl:hidden",
+          "min-[1280px]:hidden",
         )}
       >
         <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary-ink">
@@ -203,6 +200,21 @@ export function CategoryChips({
   onSelect: (categoryId: string | null) => void;
 }) {
   const total = categories.reduce((sum, c) => sum + (counts[c.id] ?? 0), 0);
+  // One row that scrolls sideways at every width (sixteen categories wrapped onto three rows and pushed the dishes
+  // down). When more chips are off to the right the row fades out at that edge, so it reads as scrollable.
+  const row = useRef<HTMLDivElement | null>(null);
+  const [moreRight, setMoreRight] = useState(false);
+  const check = useCallback(() => {
+    const el = row.current;
+    setMoreRight(!!el && el.scrollWidth - el.scrollLeft - el.clientWidth > 8);
+  }, []);
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const watch = new ResizeObserver(check);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [check, categories.length]);
   const chip = (active: boolean) =>
     cn(
       "inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-sm font-medium transition-colors md:h-9",
@@ -211,11 +223,16 @@ export function CategoryChips({
 
   return (
     <div
+      ref={row}
       role="group"
       aria-label="Show one category"
-      className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible lg:hidden"
+      onScroll={check}
+      className={cn(
+        "-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:hidden",
+        moreRight && "[mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]",
+      )}
     >
-      <button type="button" aria-pressed={selectedId === null} onClick={() => onSelect(null)} className={chip(selectedId === null)}>
+      <button type="button" aria-pressed={selectedId === null} onClick={(e) => { onSelect(null); e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" }); }} className={chip(selectedId === null)}>
         All <span className="tabular-nums opacity-70">{total}</span>
       </button>
       {categories.map((c) => (
@@ -223,7 +240,10 @@ export function CategoryChips({
           key={c.id}
           type="button"
           aria-pressed={selectedId === c.id}
-          onClick={() => onSelect(selectedId === c.id ? null : c.id)}
+          onClick={(e) => {
+            onSelect(selectedId === c.id ? null : c.id);
+            e.currentTarget.scrollIntoView({ inline: "nearest", block: "nearest", behavior: "smooth" });
+          }}
           className={chip(selectedId === c.id)}
         >
           {c.title} <span className="tabular-nums opacity-70">{counts[c.id] ?? 0}</span>

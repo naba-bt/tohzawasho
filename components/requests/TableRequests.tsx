@@ -8,10 +8,11 @@
 // shows and asks; every rule is checked again on the server, and a refusal (the total changed, someone else answered
 // first) is shown in plain words and the board reloads.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import toast from "react-hot-toast";
-import { ArrowUp, BellOff, ChevronDown, Inbox, MoreHorizontal } from "lucide-react";
+import { ArrowUp, BellOff, ChevronDown, ChevronRight, Inbox, MoreHorizontal } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import CancelOrderDialog, { cancelOutcome } from "./CancelOrderDialog";
@@ -48,6 +49,21 @@ import { blockedLeftText, guestLabel, guestLines, leftLines, notServedSentence, 
 
 const REFRESH_MS = 15_000;
 
+// From 1280px the requests are a column beside the tables; below that they are one slim line that opens them in a sheet,
+// so a request arriving never pushes the tables down. (Rendered as the column on the server.)
+const WIDE = "(min-width: 1280px)";
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (notify) => {
+      const query = window.matchMedia(WIDE);
+      query.addEventListener("change", notify);
+      return () => query.removeEventListener("change", notify);
+    },
+    () => window.matchMedia(WIDE).matches,
+    () => true,
+  );
+}
+
 type Line = { item_name: string; size_name: string; quantity: number; unit_price: number };
 
 // `visible`: the request column is shown. `reachable`: the full Guest ordering view is (always true when `visible` is).
@@ -79,8 +95,9 @@ export default function TableRequests({
   const [board, setBoard] = useState<SessionBoard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  // Below 1280px the requests are not in a column beside the tables: they are one banner that opens in place.
-  const [expanded, setExpanded] = useState(false);
+  const wide = useWide();
+  // Below 1280px the requests are not in a column beside the tables: one slim line opens them in this sheet.
+  const [sheet, setSheet] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   // The group whose order the owner is about to cancel (the dialog says what is cancelled and what stays charged)
   const [cancelling, setCancelling] = useState<StaffSession | null>(null);
@@ -162,15 +179,14 @@ export default function TableRequests({
     onState?.({ count: waiting, visible, reachable });
   }, [waiting, visible, reachable, onState]);
 
-  // A new request: below 1280px the bar opens by itself (it starts closed only when there is nothing in it), screen
-  // readers hear it, and on a wide screen scrolled down the tables a pill points back up to it.
+  // A new request: screen readers hear it, and on a wide screen scrolled down the tables a pill points back up to it.
+  // Below 1280px the slim line shows it (and the alert centre rings); the sheet never opens by itself over the owner's work.
   const [seenCount, setSeenCount] = useState(0);
   const [announcement, setAnnouncement] = useState("");
   const [arrived, setArrived] = useState(false);
   if (waiting !== seenCount) {
     setSeenCount(waiting);
     if (waiting > seenCount) {
-      setExpanded(true);
       setArrived(true);
       setAnnouncement(waiting === 1 ? "1 request is waiting for your answer" : `${waiting} requests are waiting for your answer`);
     }
@@ -200,14 +216,17 @@ export default function TableRequests({
     watch.observe(el);
     return () => watch.disconnect();
   }, [column, visible]);
-  const showPill = column && arrived && !inView && waiting > 0;
+  const showPill = column && wide && arrived && !inView && waiting > 0;
   const goToRequests = useCallback(() => {
     setArrived(false);
-    setExpanded(true);
+    if (!wide) {
+      setSheet(true);
+      return;
+    }
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     sectionRef.current?.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" });
     sectionRef.current?.querySelector<HTMLElement>("article button:not(:disabled)")?.focus({ preventScroll: true });
-  }, []);
+  }, [wide]);
   // A request opened from the bell or a notification: once the column is on screen, go to it (once per opening).
   const focusedFor = useRef(0);
   useEffect(() => {
@@ -288,160 +307,8 @@ export default function TableRequests({
   // exists once the board says guest ordering is on.)
   useFillToBottom(sectionRef, column && active && visible && sorted.length === 0, { query: "(min-width: 1280px)", fromParent: true });
 
-  if (!active) return null;
-  // The column is only there when customers can order from their phones; otherwise there is nothing to answer.
-  if (column && !visible) return null;
-
-  return (
-    <div className={column ? "space-y-3 xl:flex xl:h-full xl:flex-col" : "space-y-6 p-3 sm:p-4"}>
-      {error && (
-        <p role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-copper-100 px-3 py-1.5 text-sm text-primary-ink">
-          <span>{error}</span>
-          <button
-            type="button"
-            onClick={() => void refresh()}
-            className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9 coarse:min-h-11"
-          >
-            Try again
-          </button>
-        </p>
-      )}
-      {!column && board?.orderingEnabled && (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
-            board.orderingPaused ? "border-copper-200 bg-copper-50" : "bg-white"
-          }`}
-        >
-          <span className="font-medium">
-            {board.orderingPaused
-              ? "Ordering from phones is paused. Guests can only look at the menu."
-              : "Ordering from phones is on."}
-          </span>
-          <button
-            disabled={busy === "pause"}
-            onClick={() =>
-              void answer(
-                "pause",
-                async () => {
-                  const result = await setOrderingPaused(!board.orderingPaused);
-                  return result.success
-                    ? { success: true as const, data: {} }
-                    : { success: false as const, error: result.error ?? "Failed to save" };
-                },
-                board.orderingPaused ? "Ordering from phones is back on" : "Ordering from phones is paused",
-              )
-            }
-            className={`h-12 shrink-0 rounded-lg px-4 text-sm font-semibold disabled:opacity-40 ${
-              board.orderingPaused ? "bg-primary-strong text-white active:bg-copper-800" : "border text-gray-700"
-            }`}
-          >
-            {board.orderingPaused ? "Resume ordering" : "Pause ordering"}
-          </button>
-        </div>
-      )}
-
-      <section
-        ref={sectionRef}
-        aria-label="Requests"
-        // Below 1280px the box stacks above the tables, and stays even when empty (a short "Nothing is waiting" line), so
-        // the place to look for requests never disappears at some screen sizes.
-        // In the full Guest ordering view the requests are answered in the column beside the tables, so an empty list
-        // is not shown here; one that arrives while this view is open still shows, so it is not missed.
-        className={
-          column
-            ? cn(
-                // From 1280px it is a plain column (a heading, then the cards, like the other sections of the page) that fills the
-                // height beside the tables. Below that it is a bar with a border that opens to show the cards.
-                // From 1280px one white panel that stays at the top of the screen while the tables scroll, and scrolls its
-                // own list when there are more requests than fit.
-                // A shade deeper than the warm page, so the white request cards on it stand out (and the empty
-                // column still reads as a panel).
-                // The column never spreads across the page when a request arrives: the tables beside it stay where they are.
-                "rounded-xl border bg-muted/40 xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
-                sorted.length > 0 && "max-xl:border-primary/40 max-xl:bg-primary/5",
-              )
-            : sorted.length === 0
-              ? "hidden"
-              : undefined
-        }
-      >
-        {column ? (
-          <h2 className="text-base font-semibold xl:flex xl:h-[2.375rem] xl:shrink-0 xl:items-center xl:px-4 xl:pt-2 xl:text-[1.0625rem] xl:font-bold">
-            {/* Below 1280px a button that opens and closes the bar; from 1280px a plain heading (the column is always
-                open, so there is nothing to toggle and nothing to reach with Tab). */}
-            {/* With nothing waiting, below 1280px the bar is a single line, so the tables stay near the top of a phone. */}
-            {sorted.length === 0 && (
-              <span className="flex min-h-11 w-full items-center gap-2 px-3 py-2.5 xl:hidden">
-                Requests
-                <span className="ml-auto text-sm font-normal text-muted-foreground">
-                  {board ? "None waiting" : error ? "" : "Loading…"}
-                </span>
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => setExpanded((v) => !v)}
-              aria-expanded={expanded}
-              className={cn(
-                "flex min-h-11 w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:hidden",
-                sorted.length === 0 && "hidden",
-              )}
-            >
-              Requests
-              {sorted.length > 0 && (
-                <span className="rounded-full bg-primary-strong px-2 py-0.5 text-xs font-semibold text-white">
-                  {sorted.length}
-                  <span className="sr-only"> waiting</span>
-                </span>
-              )}
-              <span className="ml-auto text-xs font-normal text-muted-foreground" aria-hidden="true">{expanded ? "Hide" : "Show"}</span>
-              <ChevronDown className={cn("size-4 text-muted-foreground transition-transform", expanded && "rotate-180")} aria-hidden="true" />
-            </button>
-            <span className="hidden items-center gap-2 xl:flex">
-              Requests
-              {sorted.length > 0 && (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                  {sorted.length}
-                  <span className="sr-only"> waiting</span>
-                </span>
-              )}
-            </span>
-          </h2>
-        ) : (
-          <h2 className="mb-2 text-lg font-semibold">Requests</h2>
-        )}
-        {!board && !error && (
-          <EmptyState column={column} icon={Inbox} title="Loading requests…" />
-        )}
-        {board && sorted.length === 0 && (
-          <EmptyState
-            column={column}
-            icon={board.orderingEnabled ? Inbox : BellOff}
-            title={board.orderingEnabled ? "No requests right now" : "Guest ordering is off"}
-            detail={
-              board.orderingEnabled
-                ? "First orders, friends asking to join and waiter calls will show up here."
-                : "Turn it on to get orders and join requests from guests' phones."
-            }
-          />
-        )}
-        {/* In the panel the requests are rows split by thin lines (boxes inside a box would be heavy); the list scrolls
-            on its own, never sideways, and fades out at the bottom when there is more below. */}
-        <div
-          className={
-            column
-              ? cn(
-                  "space-y-3 px-3 pb-3 xl:min-h-0 xl:overflow-y-auto xl:overflow-x-hidden xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-                  moreBelow && "xl:[mask-image:linear-gradient(to_bottom,black_calc(100%-4rem),transparent)]",
-                  !expanded && "max-xl:hidden",
-                  sorted.length === 0 && "hidden",
-                )
-              : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
-          }
-          ref={listRef}
-          onScroll={checkMore}
-        >
-          {sorted.map((item) => {
+  if (sheet && sorted.length === 0) setSheet(false);
+  const cards = sorted.map((item) => {
             if (item.kind === "call") {
               const call = item.call;
               return (
@@ -458,7 +325,7 @@ export default function TableRequests({
                   // A call has no end of its own; the colour of its wait runs to 15 minutes.
                   ends={new Date(Date.parse(call.at) + 15 * 60_000).toISOString()}
                   now={now}
-                  row={column}
+                  row={column && wide}
                 >
                   <button
                     type="button"
@@ -488,7 +355,7 @@ export default function TableRequests({
               };
               const accepted = (msg: string) => `Table ${card.table_number}: ${msg}`;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" who={fromGroup(asking(card.request_id))} age={card.asked_at} ends={card.expires_at} now={now} row={column}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" who={fromGroup(asking(card.request_id))} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                   <Lines inline={column} lines={card.lines} total={card.total} />
                   {waiterBill ? (
                     <>
@@ -584,7 +451,7 @@ export default function TableRequests({
             if (item.kind === "large") {
               const card = item.card;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Large order" who={asking(card.request_id)?.name ?? undefined} age={card.asked_at} ends={card.expires_at} now={now} row={column}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Large order" who={asking(card.request_id)?.name ?? undefined} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                   <Lines inline={column} lines={card.lines} total={card.total} />
                   <Buttons>
                     <Primary
@@ -613,7 +480,7 @@ export default function TableRequests({
             if (item.kind === "resume") {
               const card = item.card;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now} row={column}>
+                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                   <p className="w-full text-sm text-muted-foreground">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
                   <Lines inline={column} lines={card.lines} />
                   <p className="w-full text-sm font-medium">Tab so far {money(card.tab_total)}</p>
@@ -644,7 +511,7 @@ export default function TableRequests({
             // the group asked of, when it is still ordering from its phones (a paying group cannot be seated again)
             const seatable = (board?.sessions ?? []).find((g) => g.session_id === card.session_id && g.status === "open") ?? null;
             return (
-              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" who={joiner(asking(card.request_id), card.guest_number)} age={card.asked_at} ends={card.expires_at} now={now} row={column}>
+              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" who={joiner(asking(card.request_id), card.guest_number)} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                 <JoinAsk who={asking(card.request_id)} />
                 <Buttons>
                   <Primary
@@ -687,7 +554,170 @@ export default function TableRequests({
                 />
               </Card>
             );
-          })}
+          });
+
+  if (!active) return null;
+  // The column is only there when customers can order from their phones; otherwise there is nothing to answer.
+  if (column && !visible) return null;
+
+  return (
+    <div className={column ? "space-y-3 xl:flex xl:h-full xl:flex-col" : "space-y-6 p-3 sm:p-4"}>
+      {error && (
+        <p role="alert" className="flex items-center justify-between gap-3 rounded-lg bg-copper-100 px-3 py-1.5 text-sm text-primary-ink">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="min-h-11 shrink-0 font-semibold underline underline-offset-2 md:min-h-9 coarse:min-h-11"
+          >
+            Try again
+          </button>
+        </p>
+      )}
+      {!column && board?.orderingEnabled && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2 text-sm ${
+            board.orderingPaused ? "border-copper-200 bg-copper-50" : "bg-white"
+          }`}
+        >
+          <span className="font-medium">
+            {board.orderingPaused
+              ? "Ordering from phones is paused. Guests can only look at the menu."
+              : "Ordering from phones is on."}
+          </span>
+          <button
+            disabled={busy === "pause"}
+            onClick={() =>
+              void answer(
+                "pause",
+                async () => {
+                  const result = await setOrderingPaused(!board.orderingPaused);
+                  return result.success
+                    ? { success: true as const, data: {} }
+                    : { success: false as const, error: result.error ?? "Failed to save" };
+                },
+                board.orderingPaused ? "Ordering from phones is back on" : "Ordering from phones is paused",
+              )
+            }
+            className={`h-12 shrink-0 rounded-lg px-4 text-sm font-semibold disabled:opacity-40 ${
+              board.orderingPaused ? "bg-primary-strong text-white active:bg-copper-800" : "border text-gray-700"
+            }`}
+          >
+            {board.orderingPaused ? "Resume ordering" : "Pause ordering"}
+          </button>
+        </div>
+      )}
+
+      {column && !wide ? (
+        sorted.length > 0 && (
+          <>
+            <button
+              type="button"
+              onClick={() => setSheet(true)}
+              aria-haspopup="dialog"
+              className="mb-4 flex min-h-12 w-full items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary-ink">
+                <Inbox className="h-4 w-4" />
+              </span>
+              <span className="min-w-0 flex-1 text-sm">
+                <span className="font-semibold tabular-nums">{sorted.length}</span> {sorted.length === 1 ? "request is" : "requests are"} waiting
+              </span>
+              <span className="flex shrink-0 items-center gap-0.5 text-sm font-medium text-primary-ink">
+                View
+                <ChevronRight className="h-4 w-4" aria-hidden="true" />
+              </span>
+            </button>
+            <ResponsiveModal
+              open={sheet}
+              onOpenChange={setSheet}
+              title={`Requests (${sorted.length})`}
+              description="Answer each one. Guests are waiting at their tables."
+              className="sm:max-w-4xl"
+            >
+              {/* Orders on the left, calls and joins together on the right, side by side, so a call or a friend asking to
+                  join is seen without scrolling past the orders. With only one of them there is nothing to compare, so
+                  its cards run two across. On a phone the columns stack. */}
+              <SheetColumns
+                groups={SHEET_GROUPS.map(({ label, kinds }) => ({
+                  label,
+                  cards: sorted.flatMap((item, i) => ((kinds as readonly string[]).includes(item.kind) ? [cards[i]] : [])),
+                })).filter((g) => g.cards.length > 0)}
+              />
+            </ResponsiveModal>
+          </>
+        )
+      ) : (
+      <section
+        ref={sectionRef}
+        aria-label="Requests"
+        // Below 1280px the box stacks above the tables, and stays even when empty (a short "Nothing is waiting" line), so
+        // the place to look for requests never disappears at some screen sizes.
+        // In the full Guest ordering view the requests are answered in the column beside the tables, so an empty list
+        // is not shown here; one that arrives while this view is open still shows, so it is not missed.
+        className={
+          column
+            ? cn(
+                // From 1280px it is a plain column (a heading, then the cards, like the other sections of the page) that fills the
+                // height beside the tables. Below that it is a bar with a border that opens to show the cards.
+                // From 1280px one white panel that stays at the top of the screen while the tables scroll, and scrolls its
+                // own list when there are more requests than fit.
+                // A shade deeper than the warm page, so the white request cards on it stand out (and the empty
+                // column still reads as a panel).
+                // The column never spreads across the page when a request arrives: the tables beside it stay where they are.
+                "rounded-xl border bg-muted/40 xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col xl:overflow-hidden",
+              )
+            : sorted.length === 0
+              ? "hidden"
+              : undefined
+        }
+      >
+        {column ? (
+          <h2 className="text-base font-semibold xl:flex xl:h-[2.375rem] xl:shrink-0 xl:items-center xl:px-4 xl:pt-2 xl:text-[1.0625rem] xl:font-bold">
+            <span className="flex items-center gap-2">
+              Requests
+              {sorted.length > 0 && (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                  {sorted.length}
+                  <span className="sr-only"> waiting</span>
+                </span>
+              )}
+            </span>
+          </h2>
+        ) : (
+          <h2 className="mb-2 text-lg font-semibold">Requests</h2>
+        )}
+        {!board && !error && (
+          <EmptyState column={column} icon={Inbox} title="Loading requests…" />
+        )}
+        {board && sorted.length === 0 && (
+          <EmptyState
+            column={column}
+            icon={board.orderingEnabled ? Inbox : BellOff}
+            title={board.orderingEnabled ? "No requests right now" : "Guest ordering is off"}
+            detail={
+              board.orderingEnabled
+                ? "First orders, friends asking to join and waiter calls will show up here."
+                : "Turn it on to get orders and join requests from guests' phones."
+            }
+          />
+        )}
+        {/* In the panel the requests are rows split by thin lines (boxes inside a box would be heavy); the list scrolls
+            on its own, never sideways, and fades out at the bottom when there is more below. */}
+        <div
+          className={
+            column
+              ? cn(
+                  "space-y-3 px-3 pb-3 xl:min-h-0 xl:overflow-y-auto xl:overflow-x-hidden xl:overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+                  moreBelow && "xl:[mask-image:linear-gradient(to_bottom,black_calc(100%-4rem),transparent)]",
+                  sorted.length === 0 && "hidden",
+                )
+              : "grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+          }
+          ref={listRef}
+          onScroll={checkMore}
+        >
+          {cards}
         </div>
         {column && moreBelow && (
           <button
@@ -714,6 +744,7 @@ export default function TableRequests({
           </button>
         )}
       </section>
+      )}
 
       {!column && (
       <>
@@ -928,6 +959,34 @@ export default function TableRequests({
           void run?.();
         }}
       />
+    </div>
+  );
+}
+
+// The columns of the sheet below 1280px: what to accept on the left (a first order matters most), and the quick asks of
+// guests, a waiter's call and a friend asking to join, together on the right.
+const SHEET_GROUPS = [
+  { label: "Orders", kinds: ["first", "large", "resume"] },
+  { label: "Calls and joins", kinds: ["call", "join"] },
+] as const;
+
+function SheetColumns({ groups }: { groups: Array<{ label: string; cards: React.ReactNode[] }> }) {
+  const single = groups.length === 1;
+  const columns = groups.length;
+  return (
+    <div
+      style={{ "--columns": columns } as React.CSSProperties}
+      className={cn("grid items-start gap-x-4 gap-y-6", !single && "md:[grid-template-columns:repeat(var(--columns),minmax(0,1fr))]")}
+    >
+      {groups.map((g) => (
+        <section key={g.label} aria-label={g.label} className="min-w-0">
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">
+            {g.label}
+            <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{g.cards.length}</span>
+          </h3>
+          <div className={cn("grid items-start gap-3", single && "md:grid-cols-2")}>{g.cards}</div>
+        </section>
+      ))}
     </div>
   );
 }
