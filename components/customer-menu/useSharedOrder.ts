@@ -243,28 +243,51 @@ export function useSharedOrder(
     return true;
   };
 
-  // Marks a dish already on the list to take away, or back to eat here (the `+` on the menu skips the dish sheet, so this
-  // is where such a dish gets its mark). The row stays a row of its own. Turning it on is refused up front while takeaway
-  // is off, as the server would refuse it; turning it off is always allowed.
-  const changeToGo = (id: string, toGo: boolean) => {
+  // Moves `pieces` of a row to take away (`toGo` true) or back to eat here. They join a row of the same dish, size and note
+  // on that side when this guest has one (so the list never shows two identical Takeaway rows), else they become a row of
+  // their own, shown at once under a temporary id that takes its real one from the answer. The server does it in one step;
+  // the snapshot that follows is what stays.
+  const movePieces = (id: string, toGo: boolean, pieces: number) => {
     if (refused()) return;
     const rowsNow = currentRows();
     const row = rowsNow.find((r) => r.id === id);
-    if (!row || (row.toGo === true) === toGo) return;
+    const n = Math.floor(pieces);
+    if (!row || n < 1 || n > row.quantity || (row.toGo === true) === toGo) return;
+    const twin = rowsNow.find(
+      (r) =>
+        r.id !== id &&
+        r.mine &&
+        r.menuItemId === row.menuItemId &&
+        r.sizeId === row.sizeId &&
+        r.note === row.note &&
+        (r.toGo === true) === toGo &&
+        r.quantity + n <= MAX_QTY,
+    );
+    const whole = n === row.quantity;
+    if (!twin && !whole && rowsNow.length >= 30) return void tell("list_full");
+    const made = !twin && !whole ? `tmp-${++tmpCount.current}` : null;
+    const mark = (r: BasketRow): BasketRow => {
+      const next: BasketRow = { ...r };
+      if (toGo) next.toGo = true;
+      else delete next.toGo;
+      return next;
+    };
     showRows(
-      rowsNow.map((r) => {
-        if (r.id !== id) return r;
-        const next: BasketRow = { ...r };
-        if (toGo) next.toGo = true;
-        else delete next.toGo;
-        return next;
+      rowsNow.flatMap((r): BasketRow[] => {
+        if (r.id === id) {
+          if (twin) return whole ? [] : [{ ...r, quantity: r.quantity - n }];
+          if (whole) return [mark(r)];
+          return [{ ...r, quantity: r.quantity - n }, mark({ ...r, id: made!, version: 0, quantity: n })];
+        }
+        return twin && r.id === twin.id ? [{ ...r, quantity: r.quantity + n }] : [r];
       }),
     );
     void run(async () => {
       const real = realIds.current.get(id) ?? id;
       if (real.startsWith("tmp-")) return; // its own add did not go through
-      const result = await callApi(`/api/table-session/basket/${real}`, "PATCH", { toGo });
-      if (!result.ok) tell(result.reason);
+      const result = await callApi(`/api/table-session/basket/${real}`, "PATCH", { move: { toGo, pieces: n } });
+      if (!result.ok) return tell(result.reason);
+      if (made && typeof result.movedRowId === "string") realIds.current.set(made, result.movedRowId);
     });
   };
 
@@ -587,7 +610,7 @@ export function useSharedOrder(
     add,
     setQty: changeQty,
     setNote: changeNote,
-    setToGo: changeToGo,
+    movePieces,
     clear,
     shared: member
       ? {

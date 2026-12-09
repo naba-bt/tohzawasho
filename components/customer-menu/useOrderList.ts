@@ -218,8 +218,11 @@ export interface OrderList {
   setQty: (key: string, qty: number) => void;
   /** False when the note could not be saved here (a join of same-dish lines past the limit). */
   setNote: (key: string, note: string | null) => boolean;
-  /** Mark a line already on the list to take away, or back to eat here. The table's shared list only. */
-  setToGo?: (key: string, toGo: boolean) => void;
+  /**
+   * Move some pieces of a line to take away (`toGo` true) or back to eat here; they join the same dish on that side. The
+   * table's shared list only: it is also how a dish added with + (which skips the dish sheet) gets its mark.
+   */
+  movePieces?: (key: string, toGo: boolean, pieces: number) => void;
   clear: () => void;
   /** Set only for the table's shared list ("Our order"). */
   shared?: {

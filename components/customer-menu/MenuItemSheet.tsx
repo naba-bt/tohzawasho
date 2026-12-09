@@ -5,7 +5,7 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ShoppingBag, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { useState, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { Stepper } from "./AddControl";
@@ -177,7 +177,6 @@ function SheetBody({
               >
                 {toGo && <Check className="size-3 text-white" strokeWidth={3} />}
               </span>
-              <ShoppingBag aria-hidden className="size-4 shrink-0 text-copper-800" />
               <span className="flex-1 text-[0.9375rem] text-text">
                 <span className="font-bold">Takeaway</span>
                 <span className="block text-[0.8125rem] text-stone-500">Packed for you to take with you. Packaging may be added to the bill.</span>
