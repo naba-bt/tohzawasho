@@ -13,6 +13,7 @@ import { attempt } from "@/lib/client/stale-build";
 import { ItemStatus, OrderRole, isManagerRole } from "@/lib/types/order";
 import { cn } from "@/lib/utils";
 import toast from "react-hot-toast";
+import { showUndoToast } from "./UndoToast";
 import { Check } from "lucide-react";
 
 // ─── Style maps ──────────────────────────────────────────────────────────────
@@ -74,9 +75,6 @@ const NEXT_BTN_LABELS: Partial<Record<ItemStatus, string>> = {
 };
 
 const ALL_STATUSES: ItemStatus[] = ["pending", "preparing", "ready", "served"];
-
-// How long the Undo stays on the screen after the owner changes a status.
-const UNDO_MS = 10_000;
 
 // ─── Role-to-next-status logic ────────────────────────────────────────────────
 
@@ -167,35 +165,17 @@ export default function ItemStatusDropdown({
     return true;
   };
 
-  // The owner's Undo: put the dish back where it was, for 10 seconds after a change.
+  // The owner's Undo: put the dish back where it was, for a few seconds after a change.
   const offerUndo = (changedTo: ItemStatus, previous: ItemStatus) => {
-    toast.custom(
-      (t) => (
-        <div
-          className={cn(
-            "flex items-center gap-3 rounded-full bg-gray-900 py-2 pl-4 pr-2 text-sm text-white shadow-lg",
-            t.visible ? "animate-in fade-in" : "opacity-0",
-          )}
-        >
-          <span>{label ? `${label}: ${STATUS_LABELS[changedTo]}` : STATUS_LABELS[changedTo]}</span>
-          <button
-            type="button"
-            onClick={() => {
-              toast.dismiss(t.id);
-              setStatus(previous);
-              startTransition(async () => {
-                if (!(await apply(previous))) setStatus(changedTo);
-              });
-            }}
-            className="min-h-9 rounded-full bg-white px-4 py-1 font-semibold text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Undo
-          </button>
-        </div>
-      ),
-      // At the bottom, as an undo bar: the top right holds the page's buttons and the alerts bell.
-      { duration: UNDO_MS, position: "bottom-center" },
-    );
+    showUndoToast({
+      message: label ? `${label}: ${STATUS_LABELS[changedTo]}` : STATUS_LABELS[changedTo],
+      onUndo: () => {
+        setStatus(previous);
+        startTransition(async () => {
+          if (!(await apply(previous))) setStatus(changedTo);
+        });
+      },
+    });
   };
 
   const callUpdate = (newStatus: ItemStatus) => {

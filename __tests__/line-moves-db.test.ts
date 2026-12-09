@@ -465,10 +465,10 @@ suite("station line moves and batch bookkeeping (real database)", () => {
     it("allows a little time for the request to travel, and no more", async () => {
       const order = await place([momo(1)], T1);
       const started = await start([await dish(order)]);
-      const at = await makeOld(order.id, "preparing_started_at", 12); // 10 s on the screen, 5 s of grace
+      const at = await makeOld(order.id, "preparing_started_at", 7); // 5 s on the screen, 5 s of grace
       expect(await undo("preparing", [{ ...started.moves[0], at }])).toMatchObject({ ok: true });
       const again = await start([await dish(order)]);
-      const atLate = await makeOld(order.id, "preparing_started_at", 16);
+      const atLate = await makeOld(order.id, "preparing_started_at", 11);
       expect(await undo("preparing", [{ ...again.moves[0], at: atLate }])).toMatchObject({ ok: false, error: "It is too late to undo that." });
     });
 
