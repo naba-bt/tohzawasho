@@ -8,32 +8,8 @@ import { Check, Minus, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { DishImage } from "./DishCard";
 import { formatPrice } from "./price";
+import { groupLines, planMoves, type DishGroup } from "./takeaway-groups";
 import type { PricedLine } from "./useOrderList";
-
-/** One dish as the guest sees it: the eat-here and take-away rows of the same dish, size and note, joined. */
-interface DishGroup {
-  id: string;
-  eat: PricedLine | null;
-  go: PricedLine | null;
-  /** The row to read name, size and price from. */
-  line: PricedLine;
-  qty: number;
-  going: number;
-}
-
-function groupLines(lines: PricedLine[]): DishGroup[] {
-  const groups = new Map<string, DishGroup>();
-  for (const line of lines) {
-    const id = `${line.itemId}::${line.size ?? ""}::${line.note ?? ""}`;
-    const group = groups.get(id) ?? { id, eat: null, go: null, line, qty: 0, going: 0 };
-    if (line.toGo) group.go = line;
-    else group.eat = line;
-    group.qty += line.qty;
-    if (line.toGo) group.going += line.qty;
-    groups.set(id, group);
-  }
-  return [...groups.values()];
-}
 
 export function TakeawayPicker({
   lines,
@@ -51,12 +27,10 @@ export function TakeawayPicker({
   // "Select all" only where takeaway can be turned on; "Clear" is always there.
   const bulk = allGoing ? "Clear all" : canToGo ? "Select all" : null;
 
-  // Sets how many pieces of a dish go: the difference moves from one row to the other.
+  // Sets how many pieces of a dish go: the difference moves over, from as many rows as it takes.
   const setGoing = (group: DishGroup, target: number) => {
-    const next = Math.max(0, Math.min(group.qty, target));
-    if (next > group.going && !canToGo) return;
-    if (next > group.going && group.eat) movePieces(group.eat.key, true, next - group.going);
-    else if (next < group.going && group.go) movePieces(group.go.key, false, group.going - next);
+    if (target > group.going && !canToGo) return;
+    for (const move of planMoves(group, target)) movePieces(move.key, move.toGo, move.pieces);
   };
 
   return (
