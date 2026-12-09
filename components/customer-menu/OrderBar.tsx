@@ -7,7 +7,8 @@
 "use client";
 
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, ChevronRight, Pencil, Plus, ShoppingBag, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pencil, Plus, ShoppingBag, X } from "lucide-react";
+import { TakeawayPicker } from "./TakeawayPicker";
 import ToGoBadge from "@/components/order/ToGoBadge";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
@@ -162,6 +163,16 @@ export function OrderSheet({
   const awaiting = shared?.status === "awaiting_staff";
   // The unsent list: always on a phone's own list; on the table's list only while there are dishes on it.
   const showList = !shared || order.lines.length > 0;
+  // The "Takeaway" button beside the guest's own name opens its own view in the sheet (TakeawayPicker) to choose which of
+  // their dishes go. It is there while takeaway is on, or while a dish is already marked (taking the mark off is always
+  // possible).
+  const [picking, setPicking] = useState(false);
+  const ownLines = order.lines.filter((l) => (l.mine ?? true) && !l.soldOut);
+  const canPick = !!order.movePieces && ownLines.some((l) => canToGo || l.toGo);
+  const goingPieces = ownLines.reduce((n, l) => (l.toGo ? n + l.qty : n), 0);
+  const ownPieces = ownLines.reduce((n, l) => n + l.qty, 0);
+  // The view closes by itself if its dishes go (the last one removed, or takeaway turned off with nothing marked).
+  const pickingNow = picking && canPick && !!order.shared && showList;
   const captain = shared?.members.find((m) => m.isCaptain);
   const dragRef = useDragToClose(() => onOpenChange(false));
   // Same sums and rounding as the printed bill: both charges on the subtotal, to the chhertum.
@@ -177,7 +188,8 @@ export function OrderSheet({
   const [tab, setTab] = useState<"orders" | "guests">("orders");
   // The guest the captain is about to remove from the table (it takes one more tap).
   const [removingGuest, setRemovingGuest] = useState<number | null>(null);
-  const onOrders = !shared || tab === "orders";
+  // While the Takeaway view is open it stands in for everything the Orders tab shows.
+  const onOrders = (!shared || tab === "orders") && !pickingNow;
   // Each opening starts without the question showing (state adjusted during render).
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
@@ -185,6 +197,7 @@ export function OrderSheet({
     if (open) {
       setConfirmClear(false);
       setTab("orders");
+      setPicking(false);
     }
   }
   const [draft, setDraft] = useState("");
@@ -226,47 +239,21 @@ export function OrderSheet({
               </span>
             )}
           </div>
-          {/* Your own dish on the table's list: a toggle, so a dish added with + (which skips the dish sheet) can still be
-              marked before it is sent. Taking the mark off is always possible; putting it on only while takeaway is on. */}
-          {(line.mine ?? true) && !line.soldOut && order.setToGo && (canToGo || line.toGo) ? (
-            <button
-              type="button"
-              role="switch"
-              aria-checked={line.toGo === true}
-              aria-label={`Takeaway, ${line.item.name}${line.size ? `, ${line.size}` : ""}`}
-              onClick={() => order.setToGo?.(line.key, !line.toGo)}
-              className={cn(
-                "mt-1.5 inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[0.8125rem] font-semibold ring-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700",
-                line.toGo
-                  ? "bg-copper-100 text-copper-900 ring-copper-500"
-                  : "bg-white text-stone-600 ring-stone-300 hover:bg-copper-50 hover:text-copper-900",
+          {/* The size and price on the left; on the right, in the space that was empty, the Takeaway mark (choosing which
+              dishes go is done in the Takeaway view, opened from the button by the guest's name). */}
+          <div className="mt-0.5 flex items-center justify-between gap-3">
+            <p className="min-w-0 text-[0.8125rem] text-stone-500">
+              {line.size && <span>{line.size} · </span>}
+              {line.soldOut ? (
+                <span className="font-semibold text-red-700">
+                  {line.sizeGone ? "This size is no longer available, please remove" : "Sold out, please remove"}
+                </span>
+              ) : (
+                <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
               )}
-            >
-              <span
-                aria-hidden
-                className={cn(
-                  "flex size-4 shrink-0 items-center justify-center rounded ring-2",
-                  line.toGo ? "bg-copper-700 ring-copper-700" : "ring-stone-300",
-                )}
-              >
-                {line.toGo && <Check className="size-3 text-white" strokeWidth={3} />}
-              </span>
-              <ShoppingBag className="size-3.5" aria-hidden />
-              Takeaway
-            </button>
-          ) : (
-            line.toGo && <ToGoBadge className="mt-1" />
-          )}
-          <p className="mt-0.5 text-[0.8125rem] text-stone-500">
-            {line.size && <span>{line.size} · </span>}
-            {line.soldOut ? (
-              <span className="font-semibold text-red-700">
-                {line.sizeGone ? "This size is no longer available, please remove" : "Sold out, please remove"}
-              </span>
-            ) : (
-              <span className="tabular-nums">{formatPrice(line.unitPrice)} each</span>
-            )}
-          </p>
+            </p>
+            {line.toGo && <ToGoBadge className="shrink-0" />}
+          </div>
           {line.note && editing !== line.key && (
             <p className="mt-1 line-clamp-2 text-[0.8125rem] italic text-stone-600">&ldquo;{line.note}&rdquo;</p>
           )}
@@ -389,14 +376,32 @@ export function OrderSheet({
         >
           <span aria-hidden className={`${sheetHandleClass} mt-2 shrink-0 bg-stone-300`} />
           <div className="flex items-start justify-between gap-4 px-5 pb-2 pt-2">
-            <div>
+            <div className="min-w-0">
+              {pickingNow && (
+                <button
+                  type="button"
+                  onClick={() => setPicking(false)}
+                  className="-ml-2 mb-0.5 flex h-9 items-center gap-0.5 rounded-full pl-1 pr-2.5 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+                >
+                  <ChevronLeft className="size-4" strokeWidth={2.5} aria-hidden />
+                  Back to order
+                </button>
+              )}
               <Dialog.Title className="text-2xl font-extrabold tracking-[-0.02em] text-text">
-                {listTitle(orderingEnabled, !!order.shared)}
+                {pickingNow ? "Takeaway" : listTitle(orderingEnabled, !!order.shared)}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-sm text-stone-600">
-                Table {tableNumber}
-                {showList && ` · ${items}`}
-                {order.shared && ` · You are Guest ${order.shared.youGuestNumber}`}
+                {pickingNow ? (
+                  <>
+                    <span className="tabular-nums">{goingPieces}</span> of <span className="tabular-nums">{ownPieces}</span> to take away
+                  </>
+                ) : (
+                  <>
+                    Table {tableNumber}
+                    {showList && ` · ${items}`}
+                    {order.shared && ` · You are Guest ${order.shared.youGuestNumber}`}
+                  </>
+                )}
               </Dialog.Description>
             </div>
             <Dialog.Close
@@ -407,7 +412,7 @@ export function OrderSheet({
             </Dialog.Close>
           </div>
 
-          {shared && (
+          {shared && !pickingNow && (
             <div role="tablist" aria-label="Our order" className="mx-5 mb-1 grid grid-cols-2 rounded-full bg-stone-100 p-1">
               {(["orders", "guests"] as const).map((name) => (
                 <button
@@ -489,9 +494,30 @@ export function OrderSheet({
             {onOrders && showList && groupByPerson(order.lines, order.shared?.youGuestNumber ?? 0).map((group) => (
               <section key={group.person?.guestNumber ?? "own"} aria-label={group.person && order.shared ? personName(group.person, order.shared.youGuestNumber) : undefined}>
                 {order.shared && group.person && (
-                  <h3 className="pt-4 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
-                    <PersonHeading person={group.person} youGuestNumber={order.shared.youGuestNumber} />
-                  </h3>
+                  <div className="flex items-center justify-between gap-3 pt-3">
+                    <h3 className="min-w-0 text-[0.8125rem] font-bold uppercase tracking-wide text-stone-500">
+                      <PersonHeading person={group.person} youGuestNumber={order.shared.youGuestNumber} />
+                    </h3>
+                    {canPick && group.lines.some((l) => l.mine ?? true) && (
+                      <button
+                        type="button"
+                        onClick={() => setPicking(true)}
+                        className={cn(
+                          // Small to look at; the invisible ::before keeps a 44px touch target around it.
+                          "relative inline-flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs font-semibold normal-case tracking-normal ring-1 transition-colors before:absolute before:-inset-x-1 before:-inset-y-2 before:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700",
+                          "bg-white text-copper-800 ring-copper-500/50 hover:bg-copper-50 active:bg-copper-100",
+                        )}
+                      >
+                        <ShoppingBag className="size-3" aria-hidden />
+                        Takeaway
+                        {goingPieces > 0 && (
+                          <span className="ml-0.5 min-w-4 rounded-full bg-copper-700 px-1 text-center text-[0.6875rem] leading-4 tabular-nums text-white">
+                            {goingPieces}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                  </div>
                 )}
                 <ul className="divide-y divide-stone-100">
                   {group.lines.map(renderLine)}
@@ -555,7 +581,10 @@ export function OrderSheet({
               </section>
             )}
 
-            {shared && tab === "orders" && (
+            {pickingNow && order.movePieces && (
+              <TakeawayPicker lines={ownLines} canToGo={canToGo} movePieces={order.movePieces} />
+            )}
+            {shared && tab === "orders" && !pickingNow && (
               <SentRounds
                 rounds={shared.rounds}
                 youGuestNumber={shared.youGuestNumber}
@@ -592,8 +621,19 @@ export function OrderSheet({
             )}
           </div>
 
+          {pickingNow && (
+            <div className="border-t border-stone-100 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5">
+              <button
+                type="button"
+                onClick={() => setPicking(false)}
+                className="flex h-12 w-full items-center justify-center rounded-full bg-copper-700 px-6 text-base font-bold text-white transition-colors hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700 focus-visible:ring-offset-2"
+              >
+                Done
+              </button>
+            </div>
+          )}
           {/* Always in view: what the table will pay, and what to do with the list. */}
-          <div className="border-t border-stone-100 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5">
+          <div hidden={pickingNow} className="border-t border-stone-100 px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3.5">
             {shared && !showList ? (
               // Before the owner confirms the table nothing is on the bill yet, so there is no total to show.
               shared.sentTotal !== null && (

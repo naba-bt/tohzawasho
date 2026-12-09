@@ -714,6 +714,49 @@ suite("shared list and first order (real database)", () => {
       expect(await basket.updateBasketRow({ cookieToken: other.token, rowId: row, toGo: true })).toEqual({ ok: false, reason: "not_allowed" });
     });
 
+    it("moves some pieces of a row to go: they join the same dish on that side, so the list never shows two identical rows", async () => {
+      const { token } = await captainStarts();
+      const row = await add(token, MOMO, MOMO_R, 3);
+      const shape = async () => (await basket.readBasket(token))!.rows.map((r) => [r.quantity, r.toGo]);
+      const versionBefore = (await basket.readBasket(token))!.rows[0].version;
+
+      // one piece of three: the row keeps two, a row of its own takes the one, right after it
+      expect(await basket.moveRowPieces({ cookieToken: token, rowId: row, toGo: true, pieces: 1 })).toMatchObject({ ok: true });
+      expect(await shape()).toEqual([[2, undefined], [1, true]]);
+      expect((await basket.readBasket(token))!.rows[0].version).toBeGreaterThan(versionBefore); // a send that reviewed the old row is refused
+
+      // another piece joins the one already going
+      await basket.moveRowPieces({ cookieToken: token, rowId: row, toGo: true, pieces: 1 });
+      expect(await shape()).toEqual([[1, undefined], [2, true]]);
+
+      // the last piece joins too, and the row it left is gone
+      await basket.moveRowPieces({ cookieToken: token, rowId: row, toGo: true, pieces: 1 });
+      expect(await shape()).toEqual([[3, true]]);
+
+      // all of a row moving with nothing to join just changes its mark
+      const going = (await basket.readBasket(token))!.rows[0].id;
+      await basket.moveRowPieces({ cookieToken: token, rowId: going, toGo: false, pieces: 3 });
+      expect(await shape()).toEqual([[3, undefined]]);
+      expect((await basket.readBasket(token))!.rows[0].id).toBe(going);
+      expect(await count("basket_items")).toBe(1);
+    });
+
+    it("moving pieces is refused for more than the row has, for a guest who is not allowed, and to go while takeaway is off", async () => {
+      const captain = await captainStarts();
+      const row = await add(captain.token, MOMO, MOMO_R, 2);
+      expect(await basket.moveRowPieces({ cookieToken: captain.token, rowId: row, toGo: true, pieces: 3 })).toEqual({ ok: false, reason: "bad_quantity" });
+      expect(await basket.moveRowPieces({ cookieToken: captain.token, rowId: row, toGo: true, pieces: 0 })).toEqual({ ok: false, reason: "bad_quantity" });
+      const other = await guestJoins(captain.token, "Karma");
+      expect(await basket.moveRowPieces({ cookieToken: other.token, rowId: row, toGo: true, pieces: 1 })).toEqual({ ok: false, reason: "not_allowed" });
+      await basket.moveRowPieces({ cookieToken: captain.token, rowId: row, toGo: true, pieces: 1 });
+      delete process.env.TAKEAWAY_ENABLED;
+      expect(await basket.moveRowPieces({ cookieToken: captain.token, rowId: row, toGo: true, pieces: 1 })).toEqual({ ok: false, reason: "takeaway_off" });
+      // taking pieces off the takeaway row is always allowed
+      const going = (await basket.readBasket(captain.token))!.rows.find((r) => r.toGo)!.id;
+      expect(await basket.moveRowPieces({ cookieToken: captain.token, rowId: going, toGo: false, pieces: 1 })).toMatchObject({ ok: true });
+      expect((await basket.readBasket(captain.token))!.rows.map((r) => [r.quantity, r.toGo])).toEqual([[2, undefined]]);
+    });
+
     it("is a row of its own on the shared list, marked, beside the same dish eaten here", async () => {
       const { token } = await captainStarts();
       await add(token, MOMO, MOMO_R, 1);

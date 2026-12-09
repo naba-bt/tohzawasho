@@ -179,6 +179,81 @@ export async function updateBasketRow(input: {
   });
 }
 
+// "Move N pieces of this row to the other side": `pieces` of it go to take away (`toGo` true) or back to eat here
+// (`toGo` false). They join a row of the same dish, size and note on that side when the guest has one (so a table never
+// shows two identical Takeaway rows), else they become a row of their own. The whole row moving, with no row to join,
+// just changes its mark. All of it is one step, so a lost answer cannot lose a dish. Marking pieces to go is refused
+// while takeaway is off; moving them back is always allowed.
+export async function moveRowPieces(input: {
+  cookieToken: string | undefined;
+  rowId: string;
+  toGo: boolean;
+  pieces: number;
+}): Promise<Result<{ movedRowId: string | null }>> {
+  if (!Number.isInteger(input.pieces) || input.pieces < 1 || input.pieces > MAX_QUANTITY) return { ok: false, reason: "bad_quantity" };
+  if (input.toGo && !takeawayEnabled()) return { ok: false, reason: "takeaway_off" };
+  return withTransaction(async (db) => {
+    const found = await ownRowOrCaptain(db, input.cookieToken, input.rowId);
+    if (!found.ok) return { ok: false, reason: found.reason } as const;
+    const { rows: own } = await db.query<{
+      device_id: string; menu_item_id: string; size_id: string; note: string | null; to_go: boolean; quantity: number;
+    }>(
+      `SELECT device_id, menu_item_id, size_id, note, to_go, quantity FROM public.basket_items WHERE id = $1`,
+      [input.rowId],
+    );
+    const row = own[0];
+    if (input.pieces > row.quantity) return { ok: false, reason: "bad_quantity" } as const;
+    // Already on that side: nothing to move.
+    if (row.to_go === input.toGo) return { ok: true, movedRowId: null } as const;
+    const whole = input.pieces === row.quantity;
+    const twin = await db.query<{ id: string; quantity: number }>(
+      `SELECT id, quantity FROM public.basket_items
+        WHERE session_id = $1 AND consumed_by_submission_id IS NULL AND id <> $2 AND device_id = $3
+          AND menu_item_id = $4 AND size_id = $5 AND note IS NOT DISTINCT FROM $6 AND to_go = $7
+        ORDER BY created_at, id LIMIT 1 FOR UPDATE`,
+      [found.member.session.id, input.rowId, row.device_id, row.menu_item_id, row.size_id, row.note, input.toGo],
+    );
+    const join = twin.rows[0] && twin.rows[0].quantity + input.pieces <= MAX_QUANTITY ? twin.rows[0] : null;
+    let movedRowId: string | null;
+    if (join) {
+      // The version moves on every change, so a Send that reviewed the old row is refused (plan 14.3).
+      await db.query(`UPDATE public.basket_items SET quantity = quantity + $2, version = version + 1, updated_at = now() WHERE id = $1`, [
+        join.id,
+        input.pieces,
+      ]);
+      movedRowId = join.id;
+    } else if (whole) {
+      await db.query(`UPDATE public.basket_items SET to_go = $2, version = version + 1, updated_at = now() WHERE id = $1`, [input.rowId, input.toGo]);
+      await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
+      return { ok: true, movedRowId: input.rowId } as const;
+    } else {
+      const count = await db.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM public.basket_items WHERE session_id = $1 AND consumed_by_submission_id IS NULL`,
+        [found.member.session.id],
+      );
+      if (count.rows[0].n >= MAX_ROWS_IN_LIST) return { ok: false, reason: "list_full" } as const;
+      // Right after the row it came from in the list.
+      const made = await db.query<{ id: string }>(
+        `INSERT INTO public.basket_items (business_id, session_id, device_id, menu_item_id, size_id, quantity, note, to_go, created_at)
+         SELECT business_id, session_id, device_id, menu_item_id, size_id, $2, note, $3, created_at + interval '1 microsecond'
+           FROM public.basket_items WHERE id = $1
+         RETURNING id`,
+        [input.rowId, input.pieces, input.toGo],
+      );
+      movedRowId = made.rows[0].id;
+    }
+    if (whole) await db.query(`DELETE FROM public.basket_items WHERE id = $1`, [input.rowId]);
+    else {
+      await db.query(`UPDATE public.basket_items SET quantity = quantity - $2, version = version + 1, updated_at = now() WHERE id = $1`, [
+        input.rowId,
+        input.pieces,
+      ]);
+    }
+    await db.query(`UPDATE public.table_sessions SET last_activity_at = now() WHERE id = $1`, [found.member.session.id]);
+    return { ok: true, movedRowId } as const;
+  });
+}
+
 export async function removeBasketRow(input: { cookieToken: string | undefined; rowId: string }): Promise<Result> {
   return withTransaction(async (db) => {
     const found = await ownRowOrCaptain(db, input.cookieToken, input.rowId);
