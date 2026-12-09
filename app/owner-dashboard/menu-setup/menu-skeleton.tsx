@@ -2,8 +2,8 @@ import { PageShell } from "@/components/owner-nav/page-shell";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // The Menu page while it loads, laid out like the loaded page (menu-setup-client.tsx): the header and its three buttons;
-// from 1440px the categories on the left, the dishes in the middle and Sold out on the right (1280px: dishes and Sold
-// out, categories as chips; narrower: chips, then the dishes). Each category is a card with its icon, name and dishes.
+// from 1024px the categories on the left and the dishes beside them (from 1440px Sold out on the right too); narrower:
+// chips, then the dishes. Each category is a card with its icon, name and dishes.
 function CategoryCard() {
   return (
     <div className="flex items-center gap-3 rounded-xl border bg-background px-4 py-4 shadow-sm">
@@ -40,18 +40,18 @@ export function MenuSkeleton() {
 
       <div
         aria-busy="true"
-        className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] xl:items-start min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
+        className="grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start xl:grid-cols-[13rem_minmax(0,1fr)] min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
       >
         <span className="sr-only" role="status">
           Loading menu
         </span>
-        <div className="hidden space-y-3 rounded-lg border border-dashed p-4 xl:order-2 xl:block min-[1440px]:order-3">
+        <div className="hidden space-y-3 rounded-lg border border-dashed p-4 min-[1440px]:order-3 min-[1440px]:block">
           <Skeleton className="h-5 w-24" />
           <Skeleton className="h-3.5 w-full" />
           <Skeleton className="h-3.5 w-4/5" />
         </div>
 
-        <div className="hidden rounded-xl border bg-background p-2 min-[1440px]:order-1 min-[1440px]:block">
+        <div className="hidden rounded-xl border bg-background p-2 lg:order-1 lg:block">
           <div className="flex items-center justify-between px-3 py-2.5">
             <Skeleton className="h-5 w-24" />
             <Skeleton className="size-5 rounded" />
@@ -64,13 +64,13 @@ export function MenuSkeleton() {
           ))}
         </div>
 
-        <div className="flex min-w-0 flex-col gap-6 xl:order-1 min-[1440px]:order-2">
+        <div className="flex min-w-0 flex-col gap-6 lg:order-2">
           <div className="flex flex-wrap items-center gap-2">
             <Skeleton className="h-11 min-w-[12rem] flex-1 rounded-lg md:h-9" />
             <Skeleton className="h-11 w-44 rounded-lg md:h-9" />
           </div>
-          {/* The category chips, below 1440px */}
-          <div className="flex gap-2 overflow-hidden min-[1440px]:hidden">
+          {/* The category chips, below 1024px */}
+          <div className="flex gap-2 overflow-hidden lg:hidden">
             {["w-16", "w-20", "w-28", "w-24", "w-20", "w-24"].map((w, i) => (
               <Skeleton key={i} className={`h-11 shrink-0 rounded-full ${w}`} />
             ))}

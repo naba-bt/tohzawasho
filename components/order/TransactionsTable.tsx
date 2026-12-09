@@ -615,14 +615,14 @@ export default function TransactionsTable({
           <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
             {w.table_number ? `Table ${w.table_number}` : "No table"}
           </TableCell>
-          <TableCell className="truncate text-sm text-muted-foreground" title={writeOffReason(w)}>
+          <TableCell className="truncate text-sm text-muted-foreground max-xl:max-w-[8rem]" title={writeOffReason(w)}>
             {writeOffReason(w)}
           </TableCell>
           <TableCell className="text-right whitespace-nowrap">
             <span className="font-semibold tabular-nums text-red-700">{formatNu(w.amount)}</span>
             <span className="block text-xs text-muted-foreground">not received</span>
           </TableCell>
-          <TableCell className="whitespace-nowrap text-right">
+          <TableCell className="whitespace-nowrap text-right max-xl:sticky max-xl:right-0 max-xl:bg-background max-xl:shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]">
             <Button
               size="sm"
               variant="ghost"
@@ -633,11 +633,11 @@ export default function TransactionsTable({
             >
               {isExpanded ? (
                 <>
-                  <ChevronUp className="h-3.5 w-3.5 mr-1" /> Hide
+                  <ChevronUp className="h-3.5 w-3.5 mr-1" /> <span className="max-xl:sr-only">Hide</span>
                 </>
               ) : (
                 <>
-                  <ChevronDown className="h-3.5 w-3.5 mr-1" /> Details
+                  <ChevronDown className="h-3.5 w-3.5 mr-1" /> <span className="max-xl:sr-only">Details</span>
                 </>
               )}
             </Button>
@@ -884,14 +884,14 @@ export default function TransactionsTable({
               {combinedMethod(g)}
             </span>
           </TableCell>
-          <TableCell className="truncate text-sm text-muted-foreground" title={combinedTablesLabel(g)}>
+          <TableCell className="truncate text-sm text-muted-foreground max-xl:max-w-[8rem]" title={combinedTablesLabel(g)}>
             {combinedTablesLabel(g)}
           </TableCell>
           <TableCell className="text-right whitespace-nowrap">
             <span className="font-semibold tabular-nums">{formatNu(g.total_amount)}</span>
             {g.discount > 0 && <span className="block text-xs text-muted-foreground">after {formatNu(g.discount)} discount</span>}
           </TableCell>
-          <TableCell className="whitespace-nowrap text-right">
+          <TableCell className="whitespace-nowrap text-right max-xl:sticky max-xl:right-0 max-xl:bg-background max-xl:shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]">
             <div className="flex items-center justify-end gap-1">
               <Button size="sm" variant="outline" onClick={() => openReceipt(g.receipt_payment_id)} className="h-8 px-2">
                 <Printer className="mr-1 h-3.5 w-3.5" />
@@ -907,11 +907,11 @@ export default function TransactionsTable({
               >
                 {isExpanded ? (
                   <>
-                    <ChevronUp className="mr-1 h-3.5 w-3.5" /> Hide
+                    <ChevronUp className="mr-1 h-3.5 w-3.5" /> <span className="max-xl:sr-only">Hide</span>
                   </>
                 ) : (
                   <>
-                    <ChevronDown className="mr-1 h-3.5 w-3.5" /> Details
+                    <ChevronDown className="mr-1 h-3.5 w-3.5" /> <span className="max-xl:sr-only">Details</span>
                   </>
                 )}
               </Button>
@@ -1181,11 +1181,11 @@ export default function TransactionsTable({
           {/* sm and up: scrollable table */}
           <div className="hidden rounded-xl border shadow-sm overflow-hidden sm:block">
             <div className="overflow-x-auto overflow-y-auto max-h-[60vh]">
-              <Table className="min-w-[860px] table-fixed">
+              <Table className="min-w-0 table-auto max-xl:[&_td]:px-2 max-xl:[&_th]:px-2 xl:min-w-[860px] xl:table-fixed">
                 <TableHeader className="sticky top-0 z-10 bg-muted/80 backdrop-blur">
                   <TableRow>
                     <TableHead
-                      className="w-1/6 whitespace-nowrap"
+                      className="whitespace-nowrap xl:w-1/6"
                       aria-sort={
                         query.sortDir === "desc" ? "descending" : "ascending"
                       }
@@ -1210,14 +1210,15 @@ export default function TransactionsTable({
                         </span>
                       </button>
                     </TableHead>
-                    <TableHead className="w-1/6">Type</TableHead>
+                    <TableHead className="xl:w-1/6">Type</TableHead>
                     {/* a write-off row shows its table and its reason in these two columns */}
-                    <TableHead className="w-1/6">Method or table</TableHead>
-                    <TableHead className="w-1/6">Payers or reason</TableHead>
-                    <TableHead className="w-1/6 text-right whitespace-nowrap">
+                    <TableHead className="xl:w-1/6">Method or table</TableHead>
+                    <TableHead className="xl:w-1/6">Payers or reason</TableHead>
+                    <TableHead className="text-right whitespace-nowrap xl:w-1/6">
                       Amount
                     </TableHead>
-                    <TableHead className="w-[220px] whitespace-nowrap text-right">
+                    {/* Below 1280px the table scrolls sideways; the actions stay in view on the right. */}
+                    <TableHead className="whitespace-nowrap text-right xl:w-[220px] max-xl:sticky max-xl:right-0 max-xl:bg-muted max-xl:shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]">
                       <span className="sr-only">Actions</span>
                     </TableHead>
                   </TableRow>
@@ -1278,7 +1279,7 @@ export default function TransactionsTable({
                               </span>
                             )}
                           </TableCell>
-                          <TableCell className="whitespace-nowrap text-right">
+                          <TableCell className="whitespace-nowrap text-right max-xl:sticky max-xl:right-0 max-xl:bg-background max-xl:shadow-[-8px_0_8px_-8px_rgba(0,0,0,0.12)]">
                             <div className="flex items-center justify-end gap-1">
                               <Button
                                 size="sm"
@@ -1300,12 +1301,12 @@ export default function TransactionsTable({
                                 {isExpanded ? (
                                   <>
                                     <ChevronUp className="h-3.5 w-3.5 mr-1" />{" "}
-                                    Hide
+                                    <span className="max-xl:sr-only">Hide</span>
                                   </>
                                 ) : (
                                   <>
                                     <ChevronDown className="h-3.5 w-3.5 mr-1" />{" "}
-                                    Details
+                                    <span className="max-xl:sr-only">Details</span>
                                   </>
                                 )}
                               </Button>

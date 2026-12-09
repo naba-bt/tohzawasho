@@ -741,17 +741,26 @@ export default function MenuSetupClient({
             }
           />
 
-          {/* 1440px and up: categories on the left, dishes in the middle, sold out on the right.
-              1280px to 1439px: dishes on the left, sold out on the right, categories as chips.
-              Narrower: sold out on top, then the dishes. */}
+          {/* With four or more categories:
+              1440px and up: categories on the left, dishes in the middle, sold out on the right.
+              1024px to 1439px (a box-shaped POS screen or a small laptop): categories on the left, dishes beside them,
+              sold out as the slim notice on top of the dishes.
+              Narrower: sold out on top, then categories as chips, then the dishes.
+              With fewer categories there is no rail: dishes and sold out on the right from 1280px. */}
           <div
             className={
               namedCategories.length >= 4
-                ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] xl:items-start min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
+                ? "grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start xl:grid-cols-[13rem_minmax(0,1fr)] min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
                 : "grid gap-6 xl:grid-cols-[minmax(0,1fr)_19rem] xl:items-start"
             }
           >
-            <aside className="hidden xl:sticky xl:top-4 xl:order-2 xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto min-[1440px]:order-3">
+            <aside
+              className={
+                namedCategories.length >= 4
+                  ? "hidden min-[1440px]:sticky min-[1440px]:top-4 min-[1440px]:order-3 min-[1440px]:block min-[1440px]:max-h-[calc(100vh-6rem)] min-[1440px]:overflow-y-auto"
+                  : "hidden xl:sticky xl:top-4 xl:order-2 xl:block xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+              }
+            >
               <div className="space-y-6">
                 <SoldOutToday
                   categories={completeMenuData}
@@ -764,7 +773,7 @@ export default function MenuSetupClient({
             {namedCategories.length >= 4 && (
               <nav
                 aria-label="Categories"
-                className="hidden min-[1440px]:sticky min-[1440px]:top-4 min-[1440px]:order-1 min-[1440px]:block min-[1440px]:max-h-[calc(100vh-6rem)] min-[1440px]:overflow-y-auto"
+                className="hidden lg:sticky lg:top-4 lg:order-1 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto"
               >
                 <CategoryList
                   categories={navCategories}
@@ -777,13 +786,18 @@ export default function MenuSetupClient({
               </nav>
             )}
 
-            {/* A flex column with a gap, not space-y: the sold-out notice in here is display:none from 1280px, and
-                space-y would still put its 24px margin above the search row, below the tops of the side panels. */}
-            <div className="flex min-w-0 flex-col gap-6 xl:order-1 min-[1440px]:order-2">
+            {/* A flex column with a gap, not space-y: the sold-out notice in here is display:none once the side column
+                shows, and space-y would still put its 24px margin above the search row, below the tops of the side panels. */}
+            <div
+              className={
+                namedCategories.length >= 4 ? "flex min-w-0 flex-col gap-6 lg:order-2" : "flex min-w-0 flex-col gap-6 xl:order-1"
+              }
+            >
               <SoldOutNotice
                 categories={completeMenuData}
                 togglingId={togglingItemId}
                 onToggle={handleQuickToggleAvailability}
+                withCategoryRail={namedCategories.length >= 4}
               />
 
               <div className="flex flex-wrap items-center gap-2">

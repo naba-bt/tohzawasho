@@ -138,10 +138,13 @@ export function SoldOutNotice({
   categories,
   togglingId,
   onToggle,
+  withCategoryRail = false,
 }: {
   categories: MenuCategoryData[];
   togglingId: string | null;
   onToggle: (categoryId: string, item: DatabaseMenuItem) => void;
+  /** The page has the categories on its left, so the Sold out column on the right only fits from 1440px. */
+  withCategoryRail?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const soldOut = soldOutEntries(categories);
@@ -156,7 +159,10 @@ export function SoldOutNotice({
         type="button"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
-        className="flex min-h-12 w-full items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring xl:hidden"
+        className={cn(
+          "flex min-h-12 w-full items-center gap-3 rounded-xl border border-primary/40 bg-primary/5 px-3 py-2 text-left transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          withCategoryRail ? "min-[1440px]:hidden" : "xl:hidden",
+        )}
       >
         <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary-ink">
           <PackageX className="h-4 w-4" />
@@ -207,7 +213,7 @@ export function CategoryChips({
     <div
       role="group"
       aria-label="Show one category"
-      className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible min-[1440px]:hidden"
+      className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible lg:hidden"
     >
       <button type="button" aria-pressed={selectedId === null} onClick={() => onSelect(null)} className={chip(selectedId === null)}>
         All <span className="tabular-nums opacity-70">{total}</span>
