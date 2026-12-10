@@ -40,12 +40,12 @@ export function MenuSkeleton() {
 
       <div
         aria-busy="true"
-        className="grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start xl:grid-cols-[13rem_minmax(0,1fr)] min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
+        className="grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)] lg:items-start min-[1100px]:grid-cols-[13rem_minmax(0,1fr)] min-[1280px]:grid-cols-[13rem_minmax(0,1fr)_16rem] min-[1440px]:grid-cols-[13rem_minmax(0,1fr)_19rem]"
       >
         <span className="sr-only" role="status">
           Loading menu
         </span>
-        <div className="hidden space-y-3 rounded-lg border border-dashed p-4 min-[1440px]:order-3 min-[1440px]:block">
+        <div className="hidden space-y-3 rounded-lg border border-dashed p-4 min-[1280px]:order-3 min-[1280px]:block">
           <Skeleton className="h-5 w-24" />
           <Skeleton className="h-3.5 w-full" />
           <Skeleton className="h-3.5 w-4/5" />
