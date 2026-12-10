@@ -69,7 +69,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
             ? `${captain} started this order. Ask to join and someone at the table will let you in; your dishes go on the same list.`
             : "Ask to join. Someone at the table will let you in, and your dishes go on the same list."}
         </p>
-        <NameField name={name} setName={setName} error={order.gateError} />
+        <GivenName name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
           {/* the name says which group this is (a friend recognises it), not who decides: anyone there lets them in */}
           {captain ? `Ask to join ${captain}'s table` : "Ask to join"}
@@ -86,7 +86,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
         <p className="mt-1 text-sm text-stone-600">
           {captain ? `${captain} started a list here` : "Someone started a list here"}, but nobody has touched it for {staleWords(order.staleMinutes)} and nothing was sent. Are you with them?
         </p>
-        <NameField name={name} setName={setName} error={order.gateError} />
+        <GivenName name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
           {captain ? `I'm with ${captain}` : "I'm with them"}
         </button>
@@ -168,7 +168,7 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
                   ? "You were removed from this order. If that was a mistake, ask to join again."
                   : "Nobody answered in time. Ask to join again."}
         </p>
-        <NameField name={name} setName={setName} error={order.gateError} />
+        <GivenName name={name} setName={setName} error={order.gateError} />
         <button type="submit" disabled={order.busy} className={`${buttonClass} mt-4`}>
           {captain ? `Ask to join ${captain}'s table again` : "Ask to join again"}
         </button>
@@ -224,6 +224,30 @@ export function TableGate({ order, tableNumber }: { order: SharedOrder; tableNum
 function staleWords(minutes: number | null): string {
   if (minutes === null) return "a while";
   return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+}
+
+/**
+ * The name on the screens after the first one ("ask to join", "are you with them?", "ask again"). The guest already gave it
+ * (or it is the one this phone used before), so it is not asked for a second time: it is shown with a way to change it.
+ * The box comes back when there is no name yet, when the server refused the name, or when the guest taps Change.
+ */
+function GivenName({ name, setName, error }: { name: string; setName: (name: string) => void; error: string | null }) {
+  const [changing, setChanging] = useState(false);
+  if (changing || error || !name.trim()) return <NameField name={name} setName={setName} error={error} />;
+  return (
+    <p className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-stone-50 px-3.5 py-3 text-base text-text">
+      <span className="min-w-0 truncate">
+        Joining as <span className="font-semibold">{name.trim()}</span>
+      </span>
+      <button
+        type="button"
+        onClick={() => setChanging(true)}
+        className="-my-2 h-11 shrink-0 rounded-full px-2 text-sm font-semibold text-copper-800 hover:text-copper-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-copper-700"
+      >
+        Change
+      </button>
+    </p>
+  );
 }
 
 function NameField({ name, setName, error }: { name: string; setName: (name: string) => void; error: string | null }) {
