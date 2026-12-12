@@ -5,6 +5,7 @@ import {
   movesOf,
   newQueue,
   preparingQueue,
+  preparingItems,
   readyQueue,
   splitBulk,
   billLabel,
@@ -89,10 +90,41 @@ describe("bulk groups", () => {
     if (item.kind !== "bulk") return;
     expect(item.group.quantity).toBe(5);
     expect(item.group.tables).toEqual([
-      { order_id: "o1", table_number: "T1", bill_since: null, quantity: 2, notes: [] },
-      { order_id: "o2", table_number: "T2", bill_since: null, quantity: 3, notes: [] },
+      { order_id: "o1", table_number: "T1", bill_since: null, quantity: 2, go: 0, notes: [] },
+      { order_id: "o2", table_number: "T2", bill_since: null, quantity: 3, go: 0, notes: [] },
     ]);
+    expect(item.group.go).toBe(0);
     expect(item.group.since).toBe(ago(4 * MIN)); // as old as its oldest line
+  });
+
+  it("makes a dish to go and the same dish eaten here one batch, and counts the portions to go", () => {
+    const items = newQueue([
+      line({ order_id: "o1", table_number: "T1", quantity: 2, to_go: true, placed_at: ago(4 * MIN) }),
+      line({ order_id: "o2", table_number: "T2", quantity: 1, placed_at: ago(3 * MIN) }),
+      line({ order_id: "o3", table_number: "T3", quantity: 1, to_go: true, placed_at: ago(2 * MIN) }),
+    ]);
+    expect(items).toHaveLength(1);
+    const item = items[0];
+    if (item.kind !== "bulk") throw new Error("expected one bulk group");
+    expect(item.group.quantity).toBe(4);
+    expect(item.group.go).toBe(3);
+    expect(item.group.tables.map((t) => [t.table_number, t.quantity, t.go])).toEqual([
+      ["T1", 2, 2],
+      ["T2", 1, 0],
+      ["T3", 1, 1],
+    ]);
+    // one Start moves every line of the batch, to go or not
+    expect(movesOf(item.group.lines).flatMap((m) => m.lineIds)).toHaveLength(3);
+  });
+
+  it("keeps a table's own dish to go and dish eaten here as two rows once they are on its card", () => {
+    const started = (over: Partial<QueueLine>) => line({ status: "ready", ready_at: ago(MIN), ...over });
+    const cards = readyQueue([started({ quantity: 1 }), started({ quantity: 2, to_go: true })]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].rows.map((r) => [r.quantity, !!r.first.to_go])).toEqual([
+      [1, false],
+      [2, true],
+    ]);
   });
 
   it("is not bulk for one table, however many portions", () => {
@@ -173,6 +205,22 @@ describe("the Preparing column", () => {
     const { bulk, tables } = preparingQueue([line({ status: "pending" }), line({ status: "ready", ready_at: ago(MIN) })]);
     expect(bulk).toEqual([]);
     expect(tables).toEqual([]);
+  });
+});
+
+describe("the Preparing column, by dish (2026-12-12)", () => {
+  it("shows started dishes by dish, not by table: a bulk press stays one group, other dishes are their own rows, oldest first", () => {
+    const items = preparingItems([
+      line({ status: "preparing", order_id: "o1", table_number: "T1", quantity: 2, preparation_group_id: "p1", placed_at: ago(9 * MIN) }),
+      line({ status: "preparing", order_id: "o2", table_number: "T2", quantity: 3, preparation_group_id: "p1", placed_at: ago(8 * MIN) }),
+      line({ status: "preparing", order_id: "o3", table_number: "T3", menu_item_id: "salad", item_name: "Garden Salad", preparation_group_id: "p2", placed_at: ago(6 * MIN) }),
+      line({ status: "preparing", order_id: "o3", table_number: "T3", menu_item_id: "ema", item_name: "Ema Datshi", preparation_group_id: "p3", placed_at: ago(12 * MIN) }),
+    ]);
+    expect(items.map((i) => (i.kind === "bulk" ? `bulk ${i.group.quantity}` : `${i.row.table_number} ${i.row.first.item_name}`))).toEqual([
+      "T3 Ema Datshi",
+      "bulk 5",
+      "T3 Garden Salad",
+    ]);
   });
 });
 
@@ -311,8 +359,8 @@ describe("a table's own note on a bulk card", () => {
         column,
       );
       expect(group?.tables).toEqual([
-        { order_id: "o1", table_number: "T1", bill_since: null, quantity: 2, notes: ["No chilli for this table"] },
-        { order_id: "o2", table_number: "T2", bill_since: null, quantity: 3, notes: ["Extra chilli"] },
+        { order_id: "o1", table_number: "T1", bill_since: null, quantity: 2, go: 0, notes: ["No chilli for this table"] },
+        { order_id: "o2", table_number: "T2", bill_since: null, quantity: 3, go: 0, notes: ["Extra chilli"] },
       ]);
     });
 
@@ -337,9 +385,9 @@ describe("a table's own note on a bulk card", () => {
         column,
       );
       expect(group?.tables).toEqual([
-        { order_id: "o1", table_number: "T1", bill_since: null, quantity: 1, notes: [] },
-        { order_id: "o2", table_number: "T2", bill_since: null, quantity: 1, notes: ["Less salt"] },
-        { order_id: "o3", table_number: "T3", bill_since: null, quantity: 1, notes: [] },
+        { order_id: "o1", table_number: "T1", bill_since: null, quantity: 1, go: 0, notes: [] },
+        { order_id: "o2", table_number: "T2", bill_since: null, quantity: 1, go: 0, notes: ["Less salt"] },
+        { order_id: "o3", table_number: "T3", bill_since: null, quantity: 1, go: 0, notes: [] },
       ]);
     });
   }

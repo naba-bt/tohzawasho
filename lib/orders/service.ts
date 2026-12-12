@@ -1656,7 +1656,7 @@ const refusal = (c: { late: number }): ServiceError => ({
 async function recordLineChange(
   client: PoolClient,
   audit: AuditContext,
-  action: "station.lines.undo" | "order.serve.undo" | "order.line.cancel",
+  action: "station.lines.undo" | "station.lines.back" | "order.serve.undo" | "order.line.cancel",
   orderId: string,
   lineIds: string[],
 ): Promise<void> {
@@ -1736,6 +1736,61 @@ export async function undoStationTicket(input: {
       );
       await recordLineChange(client, input.audit, "station.lines.undo", input.orderId, checked.eligible);
       return { ok: true as const, order: await refreshOrder(client, input.businessId, input.orderId) };
+    });
+  } catch (error) {
+    const known = describeDbError(error);
+    if (known) return known;
+    throw error;
+  }
+}
+
+// A station's card dragged one column back, for a mistake found after the Undo has gone: Preparing to New, or Ready to
+// Preparing. Unlike the Undo it has no time limit, so it never trusts a stamp: it moves only the named lines of its own
+// station that still sit in `from`, on a bill that is still open, and leaves anything that moved on meanwhile alone.
+// Going back to New clears the start (the dish is not being made); going back to Preparing clears the finish and keeps
+// the start. The queue is ordered by when a dish was ordered, so a dish moved back takes its old place again.
+export async function moveStationLinesBack(input: {
+  businessId: string;
+  orderId: string;
+  role: ManagerRole | StationRole;
+  station: Station;
+  lineIds: string[];
+  from: "preparing" | "ready";
+  /** Who moved it back, for the audit record written in this transaction. */
+  audit: AuditContext;
+}): Promise<{ ok: true; movedLineIds: string[] } | ServiceError> {
+  if (!isManagerRole(input.role) && input.role !== input.station) {
+    return { ok: false, error: `This ticket belongs to the ${input.station}` };
+  }
+  if (input.lineIds.length === 0) return { ok: false, error: "Nothing to move back" };
+  const backTo = input.from === "preparing" ? "pending" : "preparing";
+  try {
+    return await withTransaction(async (client) => {
+      const order = await lockOrder(client, input.businessId, input.orderId);
+      if (!order) return { ok: false as const, code: "not_found" as const, error: "Order not found" };
+      if (order.payment_status !== "pending") {
+        return { ok: false as const, code: "not_pending" as const, error: "Cannot update items on a completed order" };
+      }
+      const notReady = await syncFromLegacyWriter(client, input.orderId);
+      if (notReady) return notReady;
+
+      const { rows } = await client.query<{ id: string }>(
+        `UPDATE public.order_items
+            SET status = $4,
+                preparing_started_at = CASE WHEN $4 = 'pending' THEN NULL ELSE preparing_started_at END,
+                preparation_group_id = CASE WHEN $4 = 'pending' THEN NULL ELSE preparation_group_id END,
+                ready_at = CASE WHEN $5 = 'ready' THEN NULL ELSE ready_at END
+          WHERE business_id = $1 AND order_id = $2 AND station = $3
+            AND id = ANY($6::uuid[]) AND status = $5
+          RETURNING id`,
+        [input.businessId, input.orderId, input.station, backTo, input.from, input.lineIds],
+      );
+      if (rows.length === 0) return { ok: false as const, code: "conflict" as const, error: ALREADY_MOVED_ON };
+      const moved = rows.map((r) => r.id);
+      await recordLineChange(client, input.audit, "station.lines.back", input.orderId, moved);
+      // the order's own copy of its dishes follows, like every other move (or the next sync would put them back)
+      await refreshOrder(client, input.businessId, input.orderId);
+      return { ok: true as const, movedLineIds: moved };
     });
   } catch (error) {
     const known = describeDbError(error);

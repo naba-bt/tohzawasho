@@ -50,6 +50,9 @@ export default {
           idle: { soft: "#EEF0F1", ink: "#4B5558", dot: "#9AA3A6" }, // not started, served
           late: { soft: "#F7E3DE", ink: "#8E2F1E", dot: "#B8432C" }, // waited too long: a warm red, like the copper
         },
+        // The kitchen and bar screens' "done" colour: a deep teal, which sits opposite the copper on the colour wheel, so a
+        // button that finishes a dish looks different from one that starts it. White on DEFAULT is 6.2:1, on strong 9:1.
+        serve: { DEFAULT: "#3A3330", strong: "#1F1A17", soft: "#EFEBE8" }, // espresso: finishing a dish (station screen)
         screen: "#FBFEF9",
         buttonText: "#FCFAF9",
         text: "#040403",

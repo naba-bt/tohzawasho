@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { AuditContext } from "@/lib/audit/envelope";
 import {
   advanceStationTicket,
+  moveStationLinesBack,
   type ManagerRole,
   undoStationTicket,
   type ServiceError,
@@ -61,6 +62,43 @@ export async function advanceLines(input: {
     }
   }
   if (moves.length === 0) return firstError ?? { ok: false, error: "Already done", code: "conflict" };
+  return { ok: true, moves, skipped };
+}
+
+// A card dragged back one column (a mistake found after the Undo has gone): each order's named lines that still sit in
+// `from` go back one step, any time. Fails only when nothing at all could move; the moves come back so the screen can
+// offer an Undo (moving them forward again) for exactly them.
+export async function moveLinesBack(input: {
+  businessId: string;
+  role: Role;
+  station: Station;
+  from: "preparing" | "ready";
+  moves: LineMove[];
+  audit: AuditContext;
+}): Promise<{ ok: true; moves: LineMove[]; skipped: number } | ServiceError> {
+  if (wrongStation(input.role, input.station)) return { ok: false, error: `These lines belong to the ${input.station}` };
+  const wanted = input.moves.filter((m) => m.lineIds.length > 0).sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0));
+  if (wanted.length === 0) return { ok: false, error: "Nothing to move back" };
+  const moves: LineMove[] = [];
+  let skipped = 0;
+  let firstError: ServiceError | null = null;
+  for (const { orderId, lineIds } of wanted) {
+    const moved = await moveStationLinesBack({
+      businessId: input.businessId,
+      orderId,
+      role: input.role,
+      station: input.station,
+      lineIds,
+      from: input.from,
+      audit: input.audit,
+    });
+    if (moved.ok) moves.push({ orderId, lineIds: moved.movedLineIds });
+    else {
+      skipped += 1;
+      firstError ??= moved;
+    }
+  }
+  if (moves.length === 0) return firstError ?? { ok: false, error: "Already moved on", code: "conflict" };
   return { ok: true, moves, skipped };
 }
 
