@@ -167,6 +167,7 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/station/actions.ts#getStationQueue`]: readOnly(),
   [`${A}/station/actions.ts#advanceLines`]: exempt(ROUTINE),
   [`${A}/station/actions.ts#undoLines`]: audited("service", "lib/orders/line-moves.ts#undoLineMoves>lib/orders/service.ts#undoStationTicket>lib/orders/service.ts#recordLineChange", "station.lines.undo"),
+  [`${A}/station/actions.ts#moveLinesBack`]: audited("service", "lib/orders/line-moves.ts#moveLinesBack>lib/orders/service.ts#moveStationLinesBack>lib/orders/service.ts#recordLineChange", "station.lines.back"),
   [`${A}/station/actions.ts#serveTable`]: exempt(ROUTINE),
   [`${A}/station/actions.ts#undoServe`]: audited("service", "lib/orders/service.ts#unserveLines>lib/orders/service.ts#recordLineChange", "order.serve.undo"),
   [`${A}/table/actions.ts#getTables`]: readOnly(),

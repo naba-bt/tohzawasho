@@ -213,6 +213,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/station/actions.ts#getStationQueue`]: P("station:view"),
   [`${A}/station/actions.ts#advanceLines`]: P("station:advance"),
   [`${A}/station/actions.ts#undoLines`]: P("station:advance"),
+  [`${A}/station/actions.ts#moveLinesBack`]: P("station:advance"),
   [`${A}/station/actions.ts#serveTable`]: P("order:serve"),
   [`${A}/station/actions.ts#undoServe`]: P("order:serve"),
 

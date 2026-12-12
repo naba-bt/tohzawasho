@@ -11,7 +11,7 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { requirePermission, type RoleCheck } from "@/lib/auth/roles";
 import { auditContextFrom } from "@/lib/audit/context";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import { advanceLines as advanceLinesService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
+import { advanceLines as advanceLinesService, moveLinesBack as moveLinesBackService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
 import { PRESS_STAMP } from "@/lib/utils/undo-window";
 import {
   readStationCancellations,
@@ -117,7 +117,37 @@ export async function advanceLines(data: {
   }
 }
 
-// The 10-second Undo of a press: exactly the lines it moved go back one step.
+// A card dragged back one column on the station screen (Preparing to New, Ready to Preparing): no time limit, only lines
+// still where the screen saw them. Audited, like the Undo.
+export async function moveLinesBack(data: {
+  moves: LineMove[];
+  from: "preparing" | "ready";
+  station?: Station;
+}): Promise<{ success: true; moves: LineMove[]; skipped: number } | { success: false; error: string }> {
+  try {
+    const access = await requirePermission("station:advance");
+    const caller = stationCaller(access, data.station);
+    if ("error" in caller || !access.ok) return { success: false, error: "error" in caller ? caller.error : "Not allowed" };
+    const moves = cleanMoves(data.moves);
+    if (!moves || (data.from !== "preparing" && data.from !== "ready")) return { success: false, error: "That is not a valid request" };
+    const moved = await moveLinesBackService({
+      businessId: caller.businessId,
+      role: caller.role,
+      station: caller.station,
+      from: data.from,
+      moves: moves.map(({ orderId, lineIds }) => ({ orderId, lineIds })),
+      audit: await auditContextFrom(access),
+    });
+    if (!moved.ok) return { success: false, error: moved.error };
+    invalidate(caller.businessId);
+    return { success: true, moves: moved.moves, skipped: moved.skipped };
+  } catch (error) {
+    console.error("Error moving lines back:", error);
+    return { success: false, error: "Failed to move the dish back" };
+  }
+}
+
+// The 5-second Undo of a press: exactly the lines it moved go back one step.
 export async function undoLines(data: {
   moves: LineMove[];
   undo_of: "preparing" | "ready" | "served";

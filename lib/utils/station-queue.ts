@@ -52,7 +52,9 @@ export type BulkGroup = {
   // grouping would otherwise hide. One entry per BILL, not per table: two groups' bills at one table are listed
   // separately and never share notes ("T1 · 3:30 pm ×1, T1 · 4:30 pm ×2"). A bill's notes are its distinct, nonempty
   // special notes.
-  tables: Array<{ order_id: string; table_number: string; bill_since: string | null; quantity: number; notes: string[] }>;
+  tables: Array<{ order_id: string; table_number: string; bill_since: string | null; quantity: number; go: number; notes: string[] }>;
+  /** How many of the group's portions are to take away (the rest are eaten here). */
+  go: number;
   since: string;
 };
 
@@ -131,8 +133,11 @@ function rowsOf(lines: QueueLine[]): DishRow[] {
   return rows;
 }
 
-// A dish to go is never made in one batch with the same dish eaten here: the pack-up is the difference.
-const dishKey = (l: QueueLine) => [l.menu_item_id, l.size_id, l.note ?? "", l.to_go ? "go" : ""].join("|");
+// A dish to go is cooked in the same batch as the same dish eaten here: only the pack-up differs. So a bulk group holds
+// both, and says how many of its portions are to go (`go`, and per table). The two are still separate rows on a table's
+// own card, because they are handed over differently.
+const dishKey = (l: QueueLine) => [l.menu_item_id, l.size_id, l.note ?? ""].join("|");
+const goOf = (lines: QueueLine[]) => lines.reduce((n, l) => n + (l.to_go ? l.quantity : 0), 0);
 
 // Only for lines started before preparation-group ids existed (migration 032): dishes started within this long of
 // each other are taken to be one press. Lines with an id never use this.
@@ -147,10 +152,11 @@ function toGroups(buckets: Array<[string, QueueLine[]]>): { bulk: BulkGroup[]; s
       single.push(...group);
       continue;
     }
-    const tables = new Map<string, { table_number: string; bill_since: string | null; quantity: number; notes: string[] }>();
+    const tables = new Map<string, { table_number: string; bill_since: string | null; quantity: number; go: number; notes: string[] }>();
     for (const l of group) {
-      const entry = tables.get(l.order_id) ?? { table_number: l.table_number, bill_since: l.bill_since, quantity: 0, notes: [] };
+      const entry = tables.get(l.order_id) ?? { table_number: l.table_number, bill_since: l.bill_since, quantity: 0, go: 0, notes: [] };
       entry.quantity += l.quantity;
+      if (l.to_go) entry.go += l.quantity;
       const note = l.special_note?.trim();
       if (note && !entry.notes.includes(note)) entry.notes.push(note);
       tables.set(l.order_id, entry);
@@ -160,6 +166,7 @@ function toGroups(buckets: Array<[string, QueueLine[]]>): { bulk: BulkGroup[]; s
       first: group[0],
       lines: group,
       quantity: group.reduce((n, l) => n + l.quantity, 0),
+      go: goOf(group),
       tables: [...tables].map(([order_id, entry]) => ({ order_id, ...entry })),
       since: oldest(group.map(sinceOf)),
     });
@@ -246,6 +253,19 @@ export function newQueue(lines: QueueLine[]): NewItem[] {
 export function preparingQueue(lines: QueueLine[]): { bulk: BulkGroup[]; tables: TableCard[] } {
   const { bulk, single } = splitBulkStarted(lines.filter((l) => l.status === "preparing"));
   return { bulk: bulk.sort(byAge), tables: cardsOf(single).sort((a, b) => (a.since < b.since ? -1 : a.since > b.since ? 1 : 0)) };
+}
+
+// Preparing as the cook sees it (decision of 2026-12-12): by DISH, like New, because dishes are cooked together, not by
+// table. A dish started for 2 or more tables in one press stays one bulk group; any other started dish is its own row
+// (one table's lines of that dish). Oldest first, so a dish keeps its place in the queue whichever way it got there.
+// Tables only come back in Ready, where dishes are handed over per table.
+export function preparingItems(lines: QueueLine[]): NewItem[] {
+  const { bulk, single } = splitBulkStarted(lines.filter((l) => l.status === "preparing"));
+  const items: Array<NewItem & { since: string; key: string }> = [
+    ...bulk.map((group) => ({ kind: "bulk" as const, group, since: group.since, key: group.key })),
+    ...rowsOf(single).map((row) => ({ kind: "row" as const, row, since: row.since, key: row.key })),
+  ];
+  return items.sort(byAge);
 }
 
 export function readyQueue(lines: QueueLine[]): TableCard[] {

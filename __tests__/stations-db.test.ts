@@ -370,6 +370,43 @@ suite("stations (real database)", () => {
       expect(after.find((l) => l.id === returns)).toMatchObject({ status: "pending", preparing_started_at: null });
     });
 
+    it("moves a dish dragged back one column at any time: only its station's lines still there, audited", async () => {
+      await separateBar(true);
+      const order = await placed([line(BEER, BEER_R, "Red Panda"), line(IRISH_COFFEE, IRISH_R, "Irish Coffee")]);
+      const started = await service.advanceStationTicket({ businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", to: "preparing" });
+      if (!started.ok) throw new Error(started.error);
+      const ready = await service.advanceStationTicket({ businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", to: "ready" });
+      if (!ready.ok) throw new Error(ready.error);
+      // long after the Undo window: the press's stamps are pushed into the past
+      await db.query(`UPDATE public.order_items SET preparing_started_at = now() - interval '20 minutes', ready_at = now() - interval '10 minutes' WHERE order_id = $1`, [order.id]);
+      const [first, second] = ready.movedLineIds;
+
+      // the kitchen cannot move the bar's dishes
+      const wrong = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "kitchen", station: "bar", lineIds: [first], from: "ready" });
+      expect(wrong.ok).toBe(false);
+
+      // Ready back to Preparing keeps the start and clears the finish
+      const back = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [first], from: "ready" });
+      expect(back).toMatchObject({ ok: true, movedLineIds: [first] });
+      let rows = (await db.query(`SELECT id, status, preparing_started_at, ready_at FROM public.order_items WHERE order_id = $1`, [order.id])).rows;
+      expect(rows.find((l) => l.id === first)).toMatchObject({ status: "preparing", ready_at: null });
+      expect(rows.find((l) => l.id === first).preparing_started_at).not.toBeNull();
+      expect(rows.find((l) => l.id === second)).toMatchObject({ status: "ready" });
+
+      // a line no longer where the screen saw it is left alone, and says so
+      const stale = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [first], from: "ready" });
+      expect(stale.ok).toBe(false);
+
+      // Preparing back to New clears the start
+      const toNew = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [first], from: "preparing" });
+      expect(toNew.ok).toBe(true);
+      rows = (await db.query(`SELECT id, status, preparing_started_at, preparation_group_id FROM public.order_items WHERE order_id = $1`, [order.id])).rows;
+      expect(rows.find((l) => l.id === first)).toMatchObject({ status: "pending", preparing_started_at: null, preparation_group_id: null });
+
+      const logged = (await db.query(`SELECT detail FROM public.audit_log WHERE action = 'station.lines.back' AND target_id = $1`, [order.id])).rows;
+      expect(logged).toHaveLength(2);
+    });
+
     it("cancels a pending line with a reason and rewrites the bill; a started line is refused", async () => {
       await separateBar(true);
       const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);

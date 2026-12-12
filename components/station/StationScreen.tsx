@@ -5,11 +5,13 @@
 // dish, oldest first, and the same dish still waiting from 2 or more tables, whenever it was ordered, is one BULK
 // group with one Start. Preparing shows bulk groups (one Ready for the whole group) and a card per table whose
 // dishes each have their own Ready. Ready is a card per table, waiting to be served. The layout lives in
-// lib/utils/station-queue.ts. A 10-second Undo instead of "Are you sure". Live updates come from the existing
-// per-business stream; a 10-second refresh runs regardless, so a dropped connection degrades to polling instead
-// of an error (rule 8).
+// lib/utils/station-queue.ts. A 5-second Undo instead of "Are you sure", and a card dragged back one column for a
+// mistake found later (it keeps its place in the queue: the queue is ordered by when it was ordered). Live updates come
+// from the existing per-business stream; a 10-second refresh runs regardless, so a dropped connection degrades to
+// polling instead of an error (rule 8).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, GripVertical, Undo2, Utensils, X } from "lucide-react";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
@@ -17,23 +19,25 @@ import { Elapsed } from "@/components/ui/elapsed";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import CancelledPanel from "./CancelledPanel";
 import ToGoBadge from "@/components/order/ToGoBadge";
-import { advanceLines, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
+import { advanceLines, moveLinesBack, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
+import { useCardDrag, type Column } from "./useCardDrag";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
 import { browserNoticeStorage, loadDismissed, saveDismissed } from "@/lib/client/station-notices";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { UNDO_MS } from "@/lib/utils/undo-window";
+import { billClock } from "@/lib/utils/table-bills";
 import type { LineMove } from "@/lib/orders/line-moves";
 import type { Station, StationCancellation } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import {
-  dishName,
   flattenTickets,
   movesOf,
   newQueue,
-  preparingQueue,
+  preparingItems,
   readyQueue,
   billLabel,
   splitCancellation,
+  tableLabel,
   type BulkGroup,
   type DishRow,
   type QueueLine,
@@ -42,8 +46,21 @@ import {
 
 const REFRESH_MS = 10_000;
 // The server enforces this window plus a grace period (lib/utils/undo-window.ts): the button is not just hidden.
-
-type UndoState = { moves: LineMove[]; undoOf: "preparing" | "ready" | "served"; label: string };
+// A press is undone by stepping its lines back; a card dragged back is undone by moving them forward again.
+// What a dragged card carries: its lines, the column they are in now, and what the Undo bar calls them.
+type Carried = { lines: QueueLine[]; status: "pending" | "preparing" | "ready"; label: string };
+const STEP = { pending: 0, preparing: 1, ready: 2, new: 0 } as const;
+// One column either way: New to Preparing (Start), Preparing to Ready (Ready) or back to New, Ready back to Preparing.
+const targetsOf = (status: Carried["status"]): Column[] =>
+  status === "pending" ? ["preparing"] : status === "preparing" ? ["new", "ready"] : ["preparing"];
+// What a column says while a card is carried over the screen: what dropping it there does.
+const dropAction = (column: Column, from: Carried["status"]) =>
+  STEP[column] > STEP[from]
+    ? { forward: true, title: column === "preparing" ? "Start" : "Ready", release: column === "preparing" ? "Let go to start" : "Let go: ready" }
+    : { forward: false, title: `Back to ${column === "new" ? "New" : "Preparing"}`, release: `Let go to move back to ${column === "new" ? "New" : "Preparing"}` };
+type UndoState =
+  | { kind: "press"; moves: LineMove[]; undoOf: "preparing" | "ready" | "served"; label: string }
+  | { kind: "back"; moves: LineMove[]; to: "preparing" | "ready"; label: string };
 
 // The alarm follows the waiting LINES, not the card: tapping a card acknowledges the lines it has now, so a
 // second round of the same dish is new to tap.
@@ -56,12 +73,13 @@ const noticeKey = (c: StationCancellation) => `${c.order_id}|${c.cancelled_at}`;
 // Only a notice with a dish that was being made rings: nothing else is on the stove (plan next-party section 10).
 const needsStop = (c: StationCancellation) => splitCancellation(c.lines).stop.length > 0;
 
-// How long a dish has waited sets how loud its card is: calm, then amber from 10 minutes, then red from 15, so the
-// cook sees what is oldest without reading a number.
+// How long a dish has waited colours its timer only: grey, then amber from 10 minutes, then red from 15, with a dot, so
+// the cook sees what is oldest without reading a number. Every card keeps the same plain grey edge: a coloured outline on
+// every late card turned a busy column into a wall of borders.
 const URGENCY = {
-  fresh: { edge: "border-l-gray-200", time: "text-gray-500" },
-  slow: { edge: "border-l-amber-500", time: "font-semibold text-amber-700" },
-  late: { edge: "border-l-red-600", time: "font-semibold text-red-700" },
+  fresh: { chip: "text-gray-500", dot: null },
+  slow: { chip: "font-semibold text-status-pay-ink", dot: "bg-status-pay-dot" },
+  late: { chip: "font-semibold text-status-late-ink", dot: "bg-status-late-dot" },
 } as const;
 const urgencyOf = (since: string, now: number) => {
   const minutes = (now - new Date(since).getTime()) / 60_000;
@@ -78,12 +96,69 @@ const AgeLabel = ({ status, since }: { status: "pending" | "preparing" | "ready"
       Waiting <Elapsed since={since} />
     </>
   );
-const tableBadge = "rounded-md bg-gray-100 px-2 py-0.5 text-sm font-bold text-gray-800";
+// One reading size for everything that is not the dish (15px, medium): only the dish name is large and bold.
+// In Preparing the big timer is still how long the guest has waited (the column is in that order, oldest first, and that
+// is what goes amber and red); under it, small, when the dish was started. "Started", not "cooking": tea and suja are
+// poured, not cooked.
+const StartedAgo = ({ at, now }: { at: string; now: number }) => {
+  const minutes = Math.max(0, Math.floor((now - Date.parse(at)) / 60_000));
+  return <span className="text-sm text-gray-500">{minutes < 1 ? "started just now" : `started ${minutes} min ago`}</span>;
+};
+// When the oldest of these lines was started (a line from before start times were kept counts from its order).
+const startedOf = (lines: QueueLine[]) =>
+  lines.map((l) => l.preparing_started_at ?? l.placed_at).reduce((a, b) => (a < b ? a : b));
+const tableBadge = "text-[0.9375rem] font-medium text-gray-700";
+const cardClass = "rounded-xl border border-gray-200 bg-white p-3.5";
+// The time a dish has waited: grey, then amber, then red.
+const Timer = ({ status, since, now, live = true }: { status: "pending" | "preparing" | "ready"; since: string; now: number; live?: boolean }) => {
+  const u = live ? urgencyOf(since, now) : URGENCY.fresh;
+  return (
+    <span className={`inline-flex shrink-0 items-center gap-1.5 text-[0.9375rem] font-medium tabular-nums ${u.chip}`}>
+      {u.dot && <span aria-hidden className={`size-2 rounded-full ${u.dot}`} />}
+      <AgeLabel status={status} since={since} />
+    </span>
+  );
+};
+// How a batch splits between plates here and packs to take away; nothing when it is all eaten here.
+const Split = ({ quantity, go }: { quantity: number; go: number }) => {
+  if (go === 0) return null;
+  if (go === quantity) return <ToGoBadge loud className="mt-2" />;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span className="inline-flex items-center gap-1.5 text-[0.9375rem] font-medium text-gray-600">
+        <Utensils className="size-4" aria-hidden />
+        {quantity - go} eat here
+      </span>
+      <ToGoBadge loud count={go} />
+    </div>
+  );
+};
+// Two colours for two meanings: copper starts a dish, espresso (warm near-black) finishes one (Ready, then Served). Amber and red only for a dish that
+// waited too long. Every button is solid, so none looks switched off; 44px high, so the dish name, not the button, is still
+// the biggest thing on a card.
+const button = "h-11 rounded-lg border text-base font-semibold disabled:opacity-40";
+const startButton = `${button} border-primary-strong bg-primary-strong text-white active:bg-copper-800`;
+const readyButton = `${button} border-serve bg-serve text-white active:bg-serve-strong`;
+const servedButton = `${button} border-serve-strong bg-serve-strong text-white active:bg-black`;
 
-// "2 x" in the brand colour ahead of the dish: the cook scans for what to make and how many.
-const Qty = ({ n }: { n: number }) => <span className="mr-2 tabular-nums text-primary-ink">{n} ×</span>;
-
-const tablesText = (group: BulkGroup) => group.tables.map((t) => `${billLabel(t.table_number, t.bill_since)} ×${t.quantity}`).join(", ");
+// A dish as the cook reads it: "5 × Cheese Momo", then the size smaller and lighter ("Full (10 pcs)"), never brackets in
+// brackets. The count in the brand colour, so the eye finds how many first. In the heading face, a little smaller than
+// before, with normal spacing: large enough to read across the kitchen, calm enough to read all day.
+// The six dots that say "this card can be picked up": a card in Preparing or Ready can be dragged back one column.
+// Always the first thing on a card's first line, top left, on every card in every column.
+const Grip = () => (
+  <GripVertical className="-ml-1 mr-1 inline-block size-4 shrink-0 align-[-0.125em] text-gray-400" aria-label="Can be dragged" />
+);
+type Named = Pick<QueueLine, "item_name" | "size_name">;
+const dishLabel = (l: Named) => (l.size_name === "Regular" ? l.item_name : `${l.item_name} · ${l.size_name}`);
+const Dish = ({ n, line, grip = false }: { n: number; line: Named; grip?: boolean }) => (
+  <p className="font-heading text-lg font-semibold leading-snug text-gray-900">
+    {grip && <Grip />}
+    <span className="mr-1.5 tabular-nums text-primary-ink">{n} ×</span>
+    {line.item_name}
+    {line.size_name !== "Regular" && <span className="ml-1.5 text-[0.8em] font-medium text-gray-500">{line.size_name}</span>}
+  </p>
+);
 
 // The kitchen's or the bar's own login shows this screen on its own, with the connection banner and the
 // notification switch (the owner works from the table cards on the Orders page instead).
@@ -149,7 +224,6 @@ export default function StationScreen({
   const waiting = useMemo(() => waitingIds(lines).map((id) => ({ id, kind: "order" as const })), [lines]);
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
   const unheard = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
-  const isUnheard = (ofLines: QueueLine[]) => waitingIds(ofLines).some((id) => unheard.has(id));
   const unheardTables = new Set(lines.filter((l) => l.status === "pending" && unheard.has(l.id)).map((l) => l.order_id)).size;
   useWakeLock();
   useEffect(() => {
@@ -216,14 +290,56 @@ export default function StationScreen({
         ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved just now (already moved on). Tap again for them.`
         : null,
     );
-    showUndo({ moves: result.moves, undoOf: to, label: `${label} ${to === "preparing" ? "started" : to === "ready" ? "ready" : "served"}` });
+    showUndo({ kind: "press", moves: result.moves, undoOf: to, label: `${label} ${to === "preparing" ? "started" : to === "ready" ? "ready" : "served"}` });
     refresh();
   };
+
+  const closeUndo = () => {
+    if (undoTimer.current) clearTimeout(undoTimer.current);
+    setUndo(null);
+  };
+
+  // A card dragged one column back (a dish started or finished by mistake): its lines go back one step, at any time, with
+  // an Undo that moves them forward again.
+  const moveBack = async (ofLines: QueueLine[], from: "preparing" | "ready", label: string) => {
+    setBusy(true);
+    const called = await attempt(() => moveLinesBack({ moves: movesOf(ofLines), from, station }), ACTION_WAIT_MS);
+    setBusy(false);
+    if (!called.ok) {
+      if (!called.stale) {
+        setError("We could not confirm that. The screen is checking; look before you try again.");
+        refresh();
+      }
+      return;
+    }
+    const result = called.value;
+    if (!result.success) {
+      setError(result.error);
+      refresh();
+      return;
+    }
+    setError(result.skipped > 0 ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved back (already moved on).` : null);
+    showUndo({ kind: "back", moves: result.moves, to: from, label: `${label} back to ${from === "preparing" ? "New" : "Preparing"}` });
+    refresh();
+  };
+
+  // A card dropped one column back: what it carries is decided while the screen draws, the move happens on the drop.
+  const { dropArea, draggable, ghost, dragging, drop } = useCardDrag<Carried>(!busy, (c, column) => {
+    if (STEP[column] > STEP[c.status]) press(c.lines, column === "preparing" ? "preparing" : "ready", c.label);
+    else if (c.status !== "pending") moveBack(c.lines, c.status, c.label);
+  });
 
   const onUndo = async () => {
     if (!undo) return;
     const current = undo;
-    setUndo(null);
+    closeUndo();
+    if (current.kind === "back") {
+      const again = await attempt(() => advanceLines({ moves: current.moves.map(({ orderId, lineIds }) => ({ orderId, lineIds })), to: current.to, station }), ACTION_WAIT_MS);
+      if (again.ok && !again.value.success) setError(again.value.error);
+      else if (!again.ok && !again.stale) setError("We could not confirm that. The screen is checking; look before you tap again.");
+      refresh();
+      return;
+    }
     const called = await attempt(() => undoLines({ moves: current.moves, undo_of: current.undoOf, station }), ACTION_WAIT_MS);
     if (!called.ok) {
       if (!called.stale) {
@@ -238,163 +354,160 @@ export default function StationScreen({
   };
 
   const newItems = useMemo(() => newQueue(lines), [lines]);
-  const preparing = useMemo(() => preparingQueue(lines), [lines]);
+  const preparing = useMemo(() => preparingItems(lines), [lines]);
   const ready = useMemo(() => readyQueue(lines), [lines]);
 
   const columns = [
-    { key: "new", title: "New", accent: "border-t-primary", count: newItems.length, empty: "No new orders" },
-    { key: "preparing", title: "Preparing", accent: "border-t-gray-400", count: preparing.bulk.length + preparing.tables.length, empty: "Nothing being made" },
-    { key: "ready", title: "Ready", accent: "border-t-copper-900", count: ready.length, empty: "Nothing waiting to be served" },
+    { key: "new", title: "New", accent: "border-t-gray-300", dot: "bg-gray-400", count: newItems.length, empty: "No new orders" },
+    { key: "preparing", title: "Preparing", accent: "border-t-primary", dot: "bg-primary", count: preparing.length, empty: "Nothing being made" },
+    { key: "ready", title: "Ready", accent: "border-t-serve", dot: "bg-serve", count: ready.length, empty: "Nothing waiting to be served" },
   ] as const;
 
   const note = (text: string | null, className: string) => (text ? <p className={className}>“{text}”</p> : null);
 
-  const dishCard = (row: DishRow) => (
+  // Every card can be dragged: no text selection or phone menu on a long press, and faded while it is carried.
+  const dragClass = (key: string) =>
+    `cursor-grab select-none [-webkit-touch-callout:none] active:cursor-grabbing ${dragging === key ? "opacity-40" : ""}`;
+  const carry = (key: string, lines: QueueLine[], status: Carried["status"], label: string, ghostLabel = label) =>
+    draggable(key, targetsOf(status), ghostLabel, { lines, status, label });
+
+  const rowLabel = (row: DishRow) => `${row.quantity} × ${dishLabel(row.first)} (${billLabel(row.table_number, row.bill_since)})`;
+  // One dish of one table: in New with Start, in Preparing with Ready.
+  const dishCard = (row: DishRow, status: "pending" | "preparing" = "pending") => (
     <article
       key={row.key}
+      {...carry(row.key, row.lines, status, `${row.quantity} × ${dishLabel(row.first)} (${billLabel(row.table_number, row.bill_since)})`, `${row.quantity} × ${dishLabel(row.first)}`)}
       onClick={() => alarm.acknowledge(...waitingIds(row.lines))}
-      className={`rounded-lg border border-l-4 bg-white p-3 shadow-sm ${urgencyOf(row.since, now).edge} ${isUnheard(row.lines) ? "ring-2 ring-primary" : ""}`}
+      className={`${cardClass} ${dragClass(row.key)}`}
     >
-      <header className="mb-2 flex items-center justify-between">
+      <Dish n={row.quantity} line={row.first} grip />
+      {row.first.to_go && <ToGoBadge loud className="mt-2" />}
+      {note(row.first.note, "mt-1 text-base text-primary-ink")}
+      {note(row.special_note, "mt-2 rounded-md bg-copper-50 px-2 py-1 text-base text-primary-ink")}
+      <div className="mt-2.5 flex items-center justify-between gap-2">
         <span className={tableBadge}>{row.kind === "takeaway" ? row.table_number : `Table ${row.table_number}`}</span>
-        <span className={`text-sm tabular-nums ${urgencyOf(row.since, now).time}`}><AgeLabel status="pending" since={row.since} /></span>
-      </header>
-      <p className="text-2xl font-bold leading-tight">
-        <Qty n={row.quantity} />
-        {dishName(row.first)}
-      </p>
-      {row.first.to_go && <ToGoBadge loud className="mt-1" />}
-      {note(row.first.note, "text-sm text-primary-ink")}
-      {note(row.special_note, "mt-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
-      <button
-        disabled={busy}
-        onClick={() => press(row.lines, "preparing", `${row.quantity} × ${dishName(row.first)} (${billLabel(row.table_number, row.bill_since)})`)}
-        className="mt-2 h-14 w-full rounded-lg bg-primary text-lg font-semibold text-text active:bg-copper-600 disabled:opacity-40"
-      >
-        Start
-      </button>
+        <span className="flex flex-col items-end">
+          <Timer status="pending" since={row.since} now={now} />
+          {status === "preparing" && <StartedAgo at={startedOf(row.lines)} now={now} />}
+        </span>
+      </div>
+      {status === "pending" ? (
+        <button disabled={busy} onClick={() => press(row.lines, "preparing", rowLabel(row))} className={`mt-3 w-full ${startButton}`}>
+          Start
+        </button>
+      ) : (
+        <button disabled={busy} onClick={() => press(row.lines, "ready", rowLabel(row))} className={`mt-3 w-full ${readyButton}`}>
+          Ready
+        </button>
+      )}
     </article>
   );
 
   const bulkCard = (group: BulkGroup, to: "preparing" | "ready") => (
     <article
       key={group.key}
+      {...carry(group.key, group.lines, to === "preparing" ? "pending" : "preparing", `${group.quantity} × ${dishLabel(group.first)}`)}
       onClick={() => alarm.acknowledge(...waitingIds(group.lines))}
-      className={`rounded-lg border-2 border-l-4 bg-white p-3 shadow-sm ${
-        isUnheard(group.lines) ? "ring-2 ring-primary " : ""
-      }${to === "preparing" ? "border-copper-200" : "border-copper-900/40"} ${urgencyOf(group.since, now).edge}`}
+      className={`${cardClass} ${dragClass(group.key)}`}
     >
-      <header className="mb-1 flex items-center justify-between">
-        <span className="rounded bg-copper-100 px-2 py-0.5 text-xs font-bold uppercase tracking-wide text-primary-ink">
-          Bulk
+      <Dish n={group.quantity} line={group.first} grip />
+      <Split quantity={group.quantity} go={group.go} />
+      {note(group.first.note, "mt-1 text-base text-primary-ink")}
+      <div className="mt-2.5 flex items-center justify-between gap-2">
+        <span className="text-[0.9375rem] font-medium text-gray-600">
+          <span className="font-semibold text-copper-900">Bulk</span> · {group.tables.length} orders
         </span>
-        <span className={`text-sm tabular-nums ${urgencyOf(group.since, now).time}`}><AgeLabel status={to === "preparing" ? "pending" : "preparing"} since={group.since} /></span>
-      </header>
-      <p className="text-2xl font-bold leading-tight">
-        <Qty n={group.quantity} />
-        {dishName(group.first)}
-      </p>
-      {group.first.to_go && <ToGoBadge loud className="mt-1" />}
-      {note(group.first.note, "text-sm text-primary-ink")}
-      {group.tables.some((t) => t.notes.length > 0) ? (
-        // A table's own instruction ("no chilli for this table") must stay next to that table's quantity.
-        <ul className="mt-1 space-y-1 text-sm text-gray-600">
-          {group.tables.map((t) => (
-            <li key={t.order_id}>
-              {billLabel(t.table_number, t.bill_since)} ×{t.quantity}
-              {t.notes.map((n) => (
-                <p key={n} className="mt-0.5 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink">
-                  “{n}”
-                </p>
-              ))}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-1 text-sm text-gray-600">{tablesText(group)}</p>
-      )}
+        <span className="flex flex-col items-end">
+          <Timer status="pending" since={group.since} now={now} />
+          {to === "ready" && <StartedAgo at={startedOf(group.lines)} now={now} />}
+        </span>
+      </div>
+      {/* Which table wants how many; a table's own instruction ("no chilli for this table") stays next to its count. Which of
+          them is takeaway is said once, above; the Ready card says it again per table, where it is handed over. */}
+      <ul className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-gray-100 pt-2.5">
+        {group.tables.map((t) => (
+          <li key={t.order_id} className={`text-[0.9375rem] text-gray-700 ${t.notes.length > 0 ? "basis-full" : ""}`}>
+            <span className="font-semibold text-gray-900">{tableLabel(t.table_number)}</span>
+            {billClock(t.bill_since) && <span className="text-gray-500"> · {billClock(t.bill_since)}</span>}
+            <span className="ml-1 font-medium tabular-nums">×{t.quantity}</span>
+            {t.notes.map((n) => (
+              <p key={n} className="mt-1 rounded-md bg-copper-50 px-2 py-1 text-base text-primary-ink">
+                “{n}”
+              </p>
+            ))}
+          </li>
+        ))}
+      </ul>
       <button
         disabled={busy}
-        onClick={() =>
-          press(group.lines, to, `${group.quantity} × ${dishName(group.first)}`)
-        }
-        className={`mt-2 h-14 w-full rounded-lg text-lg font-semibold disabled:opacity-40 ${
-          to === "preparing" ? "bg-primary text-text active:bg-copper-600" : "bg-copper-900 text-white active:bg-copper-950"
-        }`}
+        onClick={() => press(group.lines, to, `${group.quantity} × ${dishLabel(group.first)}`)}
+        className={`mt-3 w-full ${to === "preparing" ? startButton : readyButton}`}
       >
         {to === "preparing" ? `Start all ${group.quantity}` : `Ready, all ${group.quantity}`}
       </button>
     </article>
   );
 
-  // A table's card in Preparing (each dish has its own Ready) and in Ready (one Served for the whole card: the
-  // station hands its own plates over, but never a takeaway, which the owner or a waiter hands over; the owner or a waiter can still do it from the table's card on the Orders page).
-  const tableCard = (card: TableCard, status: "preparing" | "ready") => (
+  // A table's card in Ready: one Served for the whole card. The station hands its own plates over, but never a
+  // takeaway, which the owner or a waiter hands over (they can still do it from the table's card on the Orders page).
+  const tableCard = (card: TableCard) => {
+    const status = "ready" as const;
+    const cardKey = `${status}|${card.order_id}`;
+    const cardLines = card.rows.flatMap((row) => row.lines);
+    return (
     <article
       key={card.order_id}
-      className={`rounded-lg border border-l-4 bg-white p-3 shadow-sm ${status === "preparing" ? urgencyOf(card.since, now).edge : "border-l-copper-900"}`}
+      {...carry(cardKey, cardLines, status, `All of ${billLabel(card.table_number, card.bill_since)}`)}
+      className={`${cardClass} ${dragClass(cardKey)}`}
     >
-      <header className="mb-2 flex items-center justify-between">
-        <span className={tableBadge}>{card.kind === "takeaway" ? card.table_number : `Table ${card.table_number}`}</span>
-        <span className={`text-sm tabular-nums ${status === "preparing" ? urgencyOf(card.since, now).time : "text-gray-500"}`}>
-          <AgeLabel status={status} since={card.since} />
+      <header className="mb-2 flex items-center justify-between gap-2">
+        <span className={`shrink-0 whitespace-nowrap ${tableBadge}`}>
+          <Grip />
+          {card.kind === "takeaway" ? card.table_number : `Table ${card.table_number}`}
         </span>
+        <Timer status={status} since={card.since} now={now} live={false} />
       </header>
       {note(card.special_note, "mb-1 rounded bg-copper-50 px-2 py-1 text-sm text-primary-ink")}
       <ul className="divide-y">
         {card.rows.map((row) => (
-          <li key={row.key} className="flex items-center justify-between gap-2 py-1.5">
+          <li
+            key={row.key}
+            {...(card.rows.length > 1 &&
+              carry(row.key, row.lines, status, `${row.quantity} × ${dishLabel(row.first)} (${billLabel(row.table_number, row.bill_since)})`, `${row.quantity} × ${dishLabel(row.first)}`))}
+            className={`flex items-center justify-between gap-2 py-1.5 ${dragging === row.key ? "opacity-40" : ""}`}
+          >
             <div className="min-w-0">
-              <p className="text-lg font-semibold leading-snug">
-                <Qty n={row.quantity} />
-                {dishName(row.first)}
-              </p>
-              {row.first.to_go && <ToGoBadge loud className="mt-1" />}
-              {note(row.first.note, "text-sm text-primary-ink")}
+              <Dish n={row.quantity} line={row.first} />
+              {row.first.to_go && <ToGoBadge loud className="mt-1.5" />}
+              {note(row.first.note, "text-base text-primary-ink")}
             </div>
-            {status === "preparing" && (
-              <button
-                disabled={busy}
-                onClick={() => press(row.lines, "ready", `${row.quantity} × ${dishName(row.first)} (${billLabel(row.table_number, row.bill_since)})`)}
-                className="h-12 shrink-0 rounded-lg bg-copper-900 px-5 font-semibold text-white active:bg-copper-950 disabled:opacity-40"
-              >
-                Ready
-              </button>
-            )}
           </li>
         ))}
       </ul>
-      {status === "preparing" && card.rows.length > 1 && (
-        <button
-          disabled={busy}
-          onClick={() => press(card.rows.flatMap((row) => row.lines), "ready", `All of ${billLabel(card.table_number, card.bill_since)}`)}
-          className="mt-2 h-12 w-full rounded-lg border-2 border-copper-900 text-base font-semibold text-copper-900 active:bg-copper-50 disabled:opacity-40"
-        >
-          All ready
-        </button>
-      )}
-      {status === "ready" && card.kind === "takeaway" && (
-        <p className="mt-2 flex items-center gap-2 border-t pt-2 text-sm font-medium text-copper-900">
-          <span aria-hidden className="size-2 rounded-full bg-copper-900" />
+      {card.kind === "takeaway" && (
+        <p className="mt-2 flex items-center gap-2 border-t pt-2 text-sm font-medium text-serve">
+          <span aria-hidden className="size-2 rounded-full bg-serve" />
           Waiting to be handed over
         </p>
       )}
-      {status === "ready" && card.kind !== "takeaway" && (
+      {card.kind !== "takeaway" && (
         <button
           disabled={busy}
           onClick={() => press(card.rows.flatMap((row) => row.lines), "served", billLabel(card.table_number, card.bill_since))}
-          className="mt-2 h-12 w-full rounded-lg bg-copper-900 text-base font-semibold text-white active:bg-copper-950 disabled:opacity-40"
+          className={`mt-2 w-full ${servedButton}`}
         >
           Served
         </button>
       )}
     </article>
-  );
+    );
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col p-3 sm:p-4" onClick={primeAudioContext}>
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold capitalize">{station} orders</h1>
+      {/* The page's name is in the top bar above; this row only appears when there is something to say. */}
+      <div className={error ? "mb-3 flex items-center justify-between gap-3" : ""}>
+        <h1 className="sr-only">{station} orders</h1>
         {error && (
           <p role="alert" className="rounded bg-copper-100 px-3 py-1 text-sm text-primary-ink">
             {error}
@@ -407,14 +520,14 @@ export default function StationScreen({
       {unheardTables > 0 && (
         <div
           role="status"
-          className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-copper-100 px-3 py-2 text-copper-900"
+          className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-copper-100 px-4 py-2 text-copper-900"
         >
           <span className="font-semibold">
             {unheardTables} new {unheardTables === 1 ? "order" : "orders"}. The bell rings again until you tap.
           </span>
           <button
             onClick={alarm.acknowledgeAll}
-            className="h-12 shrink-0 rounded-lg bg-primary-strong px-5 font-semibold text-white active:bg-copper-800"
+            className="h-11 shrink-0 rounded-lg bg-primary-strong px-5 font-semibold text-white active:bg-copper-800"
           >
             Got it
           </button>
@@ -430,40 +543,74 @@ export default function StationScreen({
         }}
       />
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1fr)] md:overflow-visible">
-        {columns.map((col) => (
-          <section key={col.key} className={`flex min-h-0 flex-col rounded-lg border border-t-4 bg-gray-50 ${col.accent}`}>
-            <h2 className="flex items-baseline justify-between px-3 py-2 text-sm font-semibold uppercase tracking-wide text-gray-600">
-              {col.title}
-              <span
-                className={`min-w-7 rounded-full px-2 py-0.5 text-center text-sm tabular-nums ${
-                  col.count > 0 && col.key === "new" ? "bg-primary text-text" : "bg-white text-gray-800 ring-1 ring-gray-200"
+      <div
+        ref={dropArea}
+        className="grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_minmax(0,1fr)] md:overflow-hidden"
+      >
+        {columns.map((col) => {
+          const dropHere = drop?.targets.includes(col.key) ?? false;
+          const over = drop?.over === col.key;
+          const action = dropHere ? dropAction(col.key, drop!.payload.status) : null;
+          return (
+          <section
+            key={col.key}
+            data-drop={col.key}
+            className={`relative flex min-h-0 flex-col rounded-xl border border-t-[3px] bg-gray-50 transition-opacity ${col.accent} ${drop && !dropHere ? "opacity-40" : ""}`}
+          >
+            {/* While a card is carried: the whole column it can land on is one big target, the others fade. */}
+            {action && (
+              <div
+                className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-start gap-3 pt-[18%] rounded-xl border-[3px] border-dashed px-6 text-center transition-colors ${
+                  over ? "border-primary bg-copper-100" : "border-primary/50 bg-white"
                 }`}
               >
+                <span className={`flex size-16 items-center justify-center rounded-full ${over ? "bg-primary-strong text-white" : "bg-copper-50 text-primary-ink"}`}>
+                  {action.forward ? <ArrowRight className="size-8" aria-hidden /> : <Undo2 className="size-8" aria-hidden />}
+                </span>
+                <p className="text-2xl font-semibold text-copper-900">{over ? action.release : action.title}</p>
+                <p className="text-[0.9375rem] text-gray-600">It keeps its place in the queue.</p>
+              </div>
+            )}
+            <h2 className="flex items-center justify-between px-3 py-2.5 text-base font-semibold text-gray-800">
+              <span className="flex items-center gap-2">
+                <span aria-hidden className={`size-2.5 rounded-full ${col.dot}`} />
+                {col.title}
+              </span>
+              <span className={`text-base font-semibold tabular-nums ${col.count > 0 && col.key === "new" ? "text-primary-ink" : "text-gray-500"}`}>
                 {col.count}
               </span>
             </h2>
-            <div className="flex flex-col gap-2 overflow-y-auto px-2 pb-2">
+            <div className="flex flex-col gap-2.5 overflow-y-auto px-2.5 pb-2.5">
               {loaded && col.count === 0 && <p className="px-2 py-10 text-center text-sm text-gray-500">{col.empty}</p>}
               {col.key === "new" && newItems.map((item) => (item.kind === "bulk" ? bulkCard(item.group, "preparing") : dishCard(item.row)))}
               {col.key === "preparing" && (
                 <>
-                  {preparing.bulk.map((group) => bulkCard(group, "ready"))}
-                  {preparing.tables.map((card) => tableCard(card, "preparing"))}
+                  {preparing.map((item) => (item.kind === "bulk" ? bulkCard(item.group, "ready") : dishCard(item.row, "preparing")))}
                 </>
               )}
-              {col.key === "ready" && ready.map((card) => tableCard(card, "ready"))}
+              {col.key === "ready" && ready.map((card) => tableCard(card))}
             </div>
           </section>
-        ))}
+          );
+        })}
       </div>
+      {ghost}
 
+      {/* What just happened, an Undo for 5 seconds, and an X to put the bar away at once. */}
       {undo && (
-        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center">
-          <div className="flex items-center gap-3 rounded-full bg-gray-900 px-4 py-2 text-white shadow-lg">
-            <span className="text-sm">{undo.label}</span>
-            <button onClick={onUndo} className="rounded-full bg-white px-4 py-1 text-sm font-semibold text-gray-900">
+        <div className="fixed inset-x-0 bottom-4 z-50 flex justify-center px-3">
+          <div role="status" className="flex items-center gap-3 rounded-full bg-gray-900 py-1.5 pl-5 pr-1.5 text-white shadow-lg">
+            <span className="text-base">{undo.label}</span>
+            <button onClick={onUndo} className="h-11 rounded-full bg-white px-6 text-base font-semibold text-gray-900 active:bg-gray-200">
               Undo
+            </button>
+            <button
+              type="button"
+              aria-label="Dismiss"
+              onClick={closeUndo}
+              className="flex size-11 shrink-0 items-center justify-center rounded-full text-white/70 active:bg-white/15"
+            >
+              <X className="size-5" aria-hidden />
             </button>
           </div>
         </div>
