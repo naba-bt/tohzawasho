@@ -1861,9 +1861,10 @@ export async function restoreStationLinesBack(input: {
                 ready_at = CASE WHEN $4 = 'ready' THEN p.ready ELSE i.ready_at END
            FROM unnest($6::uuid[], $7::timestamptz[], $8::uuid[], $9::timestamptz[]) AS p(id, started, grp, ready)
           WHERE i.id = p.id AND i.business_id = $1 AND i.order_id = $2 AND i.station = $3 AND i.status = $5
-            AND ($4 <> 'preparing' OR (i.preparing_started_at IS NULL AND p.started IS NOT NULL AND p.started <= now()))
-            AND ($4 <> 'ready' OR (i.ready_at IS NULL AND p.ready IS NOT NULL AND p.ready <= now()
-                                   AND (i.preparing_started_at IS NULL OR p.ready >= i.preparing_started_at)))
+            -- an empty old time (rows written by the older order format) is put back empty
+            AND ($4 <> 'preparing' OR (i.preparing_started_at IS NULL AND (p.started IS NULL OR p.started <= now())))
+            AND ($4 <> 'ready' OR (i.ready_at IS NULL AND (p.ready IS NULL OR (p.ready <= now()
+                                   AND (i.preparing_started_at IS NULL OR p.ready >= i.preparing_started_at)))))
           RETURNING i.id`,
         [
           input.businessId,

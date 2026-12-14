@@ -458,6 +458,16 @@ suite("stations (real database)", () => {
         lines: [{ id: beer.id, started: future, group: beer.grp, ready: null }] });
       expect(forged.ok).toBe(false);
       expect((await times()).find((l) => l.id === beer.id)).toMatchObject({ status: "pending", started: null });
+
+      // an older Ready line with no ready time: the move back and its Undo both work, and the time stays empty
+      const coffee = before.find((l) => l.item_name === "Irish Coffee");
+      await db.query(`UPDATE public.order_items SET ready_at = NULL WHERE id = $1`, [coffee.id]);
+      const noTime = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [coffee.id], from: "ready" });
+      if (!noTime.ok) throw new Error(noTime.error);
+      expect(noTime.restore).toEqual([{ id: coffee.id, started: coffee.started, group: coffee.grp, ready: null }]);
+      const back2 = await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "ready", at: noTime.at, lines: noTime.restore });
+      expect(back2).toMatchObject({ ok: true, restoredLineIds: [coffee.id] });
+      expect((await times()).find((l) => l.id === coffee.id)).toMatchObject({ status: "ready", ready: null });
     });
 
     it("cancels a pending line with a reason and rewrites the bill; a started line is refused", async () => {
