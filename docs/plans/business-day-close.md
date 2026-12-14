@@ -85,7 +85,7 @@ Day open since 6 Dec, 5:42 PM
   2. The close takes `FOR UPDATE` and only then reads `clock_timestamp()`. It waits for payments already holding `FOR SHARE`, and those commit with a time before it, so they are in its figures.
 - **The session time zone.** The default `timezone('utc', now())` on a `timestamptz` column is correct only when the session is UTC, while a day boundary is compared as a true instant. Writing `clock_timestamp()` (a true instant) fixes it for new payments. PR 1 checks the session zone of the pool and adds a test that runs the payment and the close from a non-UTC session.
 - **Lock order** (to be written next to the LOCK ORDER note in `lib/sessions/service.ts`, so the next person adding a lock sees it): the payment path takes the **order, then the settings row (shared)**; the close takes **only the settings row (exclusive)**. There is no cycle.
-- Closing twice at once: the second finds the settings row locked, then sees a day that has just closed with nothing paid since, and is refused ("Nothing to close yet"). An empty day (no payments) cannot be closed, so a double tap leaves no empty rows.
+- Closing twice at once: the second finds the settings row locked, then sees a day that has just opened. A day with no sales can be closed (the owner wants a record of a day with none), but only after it has been open 5 minutes, so a double tap leaves no empty rows. An empty day takes the date it was closed on as its label.
 
 ### 4.5 Audit
 
@@ -187,7 +187,7 @@ Release: PR 1, then 2 with the switch off, then try it on TEST Cafe with the swi
 Database tests (`npm run test:db`):
 1. A close writes one row whose figures equal the card's, with `cash + bank = revenue`, including a mixed split bill.
 2. A payment recorded after a close is in the next day. **Two connections:** a payment that **started before** the close and finishes after it gets a time after `closed_at` and is in the next day; a payment that finishes before the close is in the closed day's figures. Never in a closed day's time range but missing from its figures. Run once from a non-UTC session.
-3. A second close straight after is refused; an empty day cannot be closed.
+3. A second close straight after is refused; an empty day closes only after it has been open 5 minutes, and is labelled with the date it closed.
 4. The admin and the owner can close; a waiter, kitchen and bar are refused. Only the owner can reopen, and only the latest day; a day before the latest is refused.
 5. Reopening merges the open day back, and the frozen figures of the earlier days are untouched.
 6. A closed row cannot be updated or deleted except by reopening.

@@ -61,7 +61,7 @@ export interface OpenDay extends DayFigures {
   label: string;
 }
 
-export type DayFailure = { ok: false; code: "empty" | "no_settings" | "none" | "not_latest" | "invalid"; error: string };
+export type DayFailure = { ok: false; code: "too_soon" | "no_settings" | "none" | "not_latest" | "invalid"; error: string };
 
 /** The settings row of the business, shared: a payment in flight holds it until it commits (plan 4.4). Call after the order lock. */
 export async function lockOpenDayShared(db: Db, businessId: string): Promise<void> {
@@ -192,7 +192,13 @@ export interface CloseInput {
   record?: (db: Db, result: { day: ClosedDay; difference: number | null }) => Promise<void>;
 }
 
-/** Close the open day: one row with the figures frozen. Refused when nothing was paid since the last close. */
+/**
+ * A day with no sales can be closed, so the owner has a record of a day with none. To keep a double tap or a quick second close from
+ * stacking empty rows, an empty day is refused until it has been open this long.
+ */
+export const EMPTY_DAY_MIN_MINUTES = 5;
+
+/** Close the open day: one row with the figures frozen. A day with no sales closes too, once it has been open a few minutes. */
 export async function closeDay(input: CloseInput): Promise<{ ok: true; day: ClosedDay; difference: number | null } | DayFailure> {
   const counted = input.countedCash ?? null;
   if (counted !== null && (!Number.isFinite(counted) || counted < 0)) return { ok: false, code: "invalid", error: "Cash counted must be zero or more" };
@@ -207,8 +213,11 @@ export async function closeDay(input: CloseInput): Promise<{ ok: true; day: Clos
     const { rows: clock } = await db.query<{ t: string }>(`SELECT clock_timestamp() AS t`);
     const closedAt = new Date(clock[0].t).toISOString();
     const figures = await figuresBetween(db, input.businessId, start.openedAt, closedAt);
-    if (figures.orders === 0) return { ok: false, code: "empty", error: "Nothing to close yet" };
-    const label = await labelOf(db, figures.firstPaidAt, start.openedAt);
+    if (figures.orders === 0 && new Date(closedAt).getTime() - new Date(start.openedAt).getTime() < EMPTY_DAY_MIN_MINUTES * 60_000) {
+      return { ok: false, code: "too_soon", error: "This day only just opened. Try again in a few minutes." };
+    }
+    // A day with sales takes the date of its first sale; a day with none takes the date it was closed on.
+    const label = await labelOf(db, figures.firstPaidAt ?? closedAt, start.openedAt);
     const inserted = await db.query(
       `INSERT INTO public.business_days
          (business_id, opened_at, closed_at, closed_by, closed_by_label, label, revenue, cash, bank, gst, service, orders, counted_cash, note)
