@@ -35,6 +35,14 @@ Comment on a line in the PR, or **Request changes** if something must be reworke
 | Invoice numbers have no gaps from failed transactions; voided invoices keep theirs | 7.1 |
 | Screen sketches at 360px for every state, with the wording | 8.3a |
 
+### Changes after the second review (Hemanth, approved 2026-12-14)
+
+| Point | Where |
+|---|---|
+| States now meet exactly: Active is `today <= paid_until − 7`, Due soon starts at `paid_until − 6`; a test checks every day from −10 to +10 is in exactly one state; "first due-soon day" wording | 5.1, 5.3, 6.1, 6.4, 8.3, 11, 15 |
+| Wind-down in two steps: `requirePermission` lets four permissions through, `assertEntitled` checks each order against `basic_since` and refuses new or paid orders; tested | 6.6, 12.5, 15 |
+| A reissue after a long lapse uses the current price list; "Honour the old price" is an audited super-admin option | 6.9, 12.3, 15 |
+
 ---
 
 ## 1. Goal and scope
@@ -163,11 +171,15 @@ does not run for a day, nobody gets free access and nobody is locked out early.
 
 | State | When (in billing days) | Effective plan | Owner sees | Staff see | Guests see |
 |---|---|---|---|---|---|
-| **Trial** | before the first paid period, more than 7 days from its end | Premium | Billing: "Free trial of Premium until 14 Feb", plan choice card | normal | normal |
-| **Active** | `paid_until` is more than 7 days away | the plan | nothing special | normal | normal |
-| **Due soon** | the last 7 days up to and including `paid_until` (also the trial's last 7 days) | the plan | amber banner on every page, email | normal | normal |
-| **Grace** | 1 to 7 days after `paid_until` | the plan | red banner with days left, email | normal | normal |
-| **Expired** | more than 7 days after `paid_until` | none | only Billing and Profile; a full-page "Your subscription has ended" | sign-in refused | "This menu is not available right now" |
+| **Trial** | before the first paid period, up to and including `paid_until − 7` (`paid_until` is the trial's last day) | Premium | Billing: "Free trial of Premium until 14 Feb", plan choice card | normal | normal |
+| **Active** | `today <= paid_until − 7` (7 or more days away) | the plan | nothing special | normal | normal |
+| **Due soon** | `paid_until − 6 <= today <= paid_until` (the first due-soon day through the last paid day; for a trial, from `trial_ends_on − 6`) | the plan | amber banner on every page, email | normal | normal |
+| **Grace** | `paid_until + 1 <= today <= paid_until + 7` | the plan | red banner with days left, email | normal | normal |
+| **Expired** | `today >= paid_until + 8` | none | only Billing and Profile; a full-page "Your subscription has ended" | sign-in refused | "This menu is not available right now" |
+
+Every day falls in exactly one row (a test checks each day from `paid_until − 10` to `paid_until + 10`): the rows meet at
+`paid_until − 7 | −6`, `paid_until | +1` and `paid_until + 7 | +8`. The Trial and Active rows are the same state with the
+same dates; Trial is shown instead of Active only while the restaurant has never paid.
 
 **Decided:** 7 days of grace; banner and email 7 days before expiry; guests see "not available" once expired.
 
@@ -196,7 +208,8 @@ to `paid_until`. The renewal invoice, the banner and the "renews in 7 days" emai
 
 | Billing day | What happens |
 |---|---|
-| 8 Mar | Invoice for 15 Mar to 14 Apr issued; amber banner starts; "due in 7 days" email |
+| 7 Mar | Last Active day (`paid_until − 7`) |
+| 8 Mar | First due-soon day (`paid_until − 6`): invoice for 15 Mar to 14 Apr issued; amber banner starts; "renews in 7 days" email |
 | 14 Mar | `paid_until`; last day of the paid period |
 | 15 Mar | Grace day 1; red banner "7 days left"; "your plan has ended" email |
 | 21 Mar | Grace day 7; last day with access |
@@ -262,7 +275,7 @@ these as "setup pending" (`setupComplete: false`); the Billing page lists them a
 3. Premium unlocks the moment that invoice's payment is recorded. `paid_until` does not move.
 4. If the owner also wants to change the period (Basic monthly to Premium yearly), the upgrade is done as a **new period
    starting today**: invoice = full new price − credit for the unused Basic days. `paid_until` becomes the new period's end.
-5. If a renewal invoice is already open (the last 7 days), it is voided and reissued for Premium, and the upgrade charge
+5. If a renewal invoice is already open (from the first due-soon day), it is voided and reissued for Premium, and the upgrade charge
    covers only the days left before it.
 6. An unpaid upgrade invoice changes nothing. It can be cancelled by the owner (voided) and never blocks renewal.
 
@@ -305,10 +318,10 @@ these as "setup pending" (`setupComplete: false`); the Billing page lists them a
   - The owner's Billing page and Tables page show a **Settle open bills** list: every unpaid order and open table visit
     that existed at the moment of the switch, with its table and amount.
   - On those orders only, the owner can still: record a payment, write off the bill, close the table, and print its
-    receipt (`payment:record`, `payment:combine`, `session:write-off`, `receipt:view`). The plan check allows these
-    permissions when the order is in the wind-down set (`orders.created_at` before `subscriptions.basic_since` and still
-    unpaid), and refuses them for anything else. No new order can be created; staff still cannot sign in, so the
-    owner settles them.
+    receipt (`payment:record`, `payment:combine`, `session:write-off`, `receipt:view`). The permission check lets these four
+    through during the wind-down, and the money transaction then checks the order itself: it must have been created before
+    `subscriptions.basic_since` and still be unpaid (12.5 step 3). Anything else is refused. No new order can be created;
+    staff still cannot sign in, so the owner settles them.
   - After 7 days, or once the list is empty, the wind-down ends. Anything still open stays in the database, unpaid,
     and is visible again after an upgrade.
 - **Expiry has no wind-down.** Access stops entirely after grace (14 days of warnings). Open bills stay in the database
@@ -337,7 +350,14 @@ At the next renewal, as a pending change. The renewal invoice is for the new per
   22 Mar. The paid period will start today." and offers only **Reissue from today and record payment**. In **one transaction** it voids the stale invoice (reason
   "reissued on late payment"), issues a new one for the same plan and period covering today onwards, records the payment
   against the new one and sets `paid_until`. The owner sees the voided and the new invoice on their Billing page.
-  The owner does not need a new invoice before paying: they can pay the amount on the stale one, since the price is the same.
+  **Which price (clarified after review): the current price list, not the stale invoice's.** A period starting today is a
+  new period, so it is priced like any new renewal (12.3: a price change applies from the next period a restaurant
+  starts). The screen shows both numbers before the super admin confirms ("The old invoice was Nu. 1,480.00; today's
+  price for this plan is Nu. 1,580.00"), and the amount to record defaults to the new total. If the owner already paid the
+  old amount, the super admin records it as a payment of the old total only when the two totals are equal; otherwise
+  they either reissue and ask the owner for the difference, or choose **Honour the old price** (a super-admin option that
+  reissues at the old invoice's amounts and writes the reason to the audit event). Until prices actually change, the two
+  totals are always equal and none of this appears.
 - Either way, the same QR codes work again within seconds of the payment being recorded.
 
 ### 6.10 Suspension and subscriptions
@@ -459,7 +479,7 @@ Not to waiters, kitchen or bar (a reminder about money does not belong on a kitc
 
 | State | Banner |
 |---|---|
-| Trial, last 7 days | "Your free trial ends on 14 Feb. Choose your plan and pay invoice TZS-… to keep using Toh Zawa Sho." |
+| Trial, from the first due-soon day | "Your free trial ends on 14 Feb. Choose your plan and pay invoice TZS-… to keep using Toh Zawa Sho." |
 | Due soon | "Your plan renews on 15 Mar. Pay invoice TZS-… (Nu. 1,480.00)." |
 | Grace | "Your plan ended on 14 Mar. Pay within N days to keep access." (red) |
 | Pending downgrade blocked | "Close your open tables to finish moving to Basic." |
@@ -474,7 +494,7 @@ Plain-text sketches of the owner's Billing page on a phone (360px, about 38 char
 wording to agree before PR 4. They fix **what is shown and in what order**; colours and spacing follow the existing pages
 (primary buttons, amber for due soon, red for grace and expired). Desktop is the same content in two columns.
 
-**Trial (more than 7 days left)**
+**Trial (before the first due-soon day)**
 
 ```text
 ┌──────────────────────────────────────┐
@@ -782,7 +802,7 @@ retried with a growing wait, never sent twice (`unique (business_id, kind, for_p
 - Templates live in a new file `lib/email/billing.ts`, calling the existing `sendEmail`. The SMTP setup in
   `lib/email/service.ts` is **not** touched.
 - **Email sending is paused until the new sender exists.** The banner is the reminder that works from day one. Queued
-  emails older than 3 days are dropped instead of sent late (a "due in 7 days" mail arriving after expiry is wrong).
+  emails older than 3 days are dropped instead of sent late (a "renews in 7 days" mail arriving after expiry is wrong).
 - Owners who sign in only with Google still have their email on the account, so they receive the same mails.
 
 ---
@@ -860,7 +880,9 @@ billing_notices                  the email queue
 ### 12.3 Prices and plan rules in code
 
 - `lib/plans/prices.ts`: the price table. Copied onto every invoice, so a later price change never alters old invoices.
-  Existing subscribers keep their price until their next renewal after a change (Proposed: and get 30 days' notice).
+  Existing subscribers keep their price until the next period they start after a change (Proposed: and get 30 days'
+  notice). A "period they start" is a renewal, an upgrade's new period, or a reissue after a long lapse (6.9); a
+  period already invoiced keeps the price on its invoice.
 - `lib/plans/state.ts`: `billingToday()`, `subscriptionState(sub, today)`, `effectivePlan(sub, today)`. Pure functions.
 - `lib/plans/prorate.ts`: the upgrade charge. Pure.
 - `lib/plans/features.ts`: `PERMISSION_PLAN`.
@@ -879,6 +901,16 @@ is in the agreed list, so nothing slips into Basic by accident.
    has ended", and log the refusal like any other refusal (`noteAccessDenied`).
 3. `assertEntitled`: re-reads the subscription `FOR SHARE` inside money transactions, so a downgrade and a payment cannot
    interleave.
+   **The wind-down is decided in two steps (clarified after review).** `requirePermission` knows only a permission name,
+   never an order, so it cannot say "this order is allowed". It does the coarse step only: for a restaurant inside its
+   7-day wind-down (`basic_since` within 7 days and the switch not undone), it lets exactly four permissions through that
+   Basic would otherwise refuse: `payment:record`, `payment:combine`, `session:write-off` and `receipt:view`. Everything
+   else stays refused. The fine step is where the order is known: the services that already call `assertEntitled` inside
+   their transaction (`lib/orders/payment.ts`, `lib/orders/combined-payment.ts`, `lib/sessions/service.ts`) pass the
+   **order ids they have locked** in the `Entitlement`, and for a wind-down restaurant `assertEntitled` refuses any order
+   that was created at or after `basic_since` or is already paid or written off ("This order is not part of the bills you
+   can still settle"). A Premium restaurant skips this step at no extra cost, like `can()` does today.
+   Without the fine step, the four open permissions would let a Basic restaurant keep taking new payments for 7 days.
 4. `requirePagePermission` (today it always sends a refused person to `/owner-dashboard/order`): redirect to Billing
    (expired) or to Tables with a "Not in your plan" notice (Basic); `homeFor` / `landingPath` the same way (9.10).
 5. Staff sign-in: refused (9.4).
@@ -990,7 +1022,8 @@ the new flow.
 **Unit (Vitest)**
 
 - `subscriptionState` and `effectivePlan` on every boundary: trial day 1, the day before and on each of `paid_until − 7`,
-  `paid_until`, `paid_until + 1`, `paid_until + 7`, `paid_until + 8`; the 04:00 cut-over (03:59 and 04:00); month ends
+  `paid_until − 6`, `paid_until`, `paid_until + 1`, `paid_until + 7`, `paid_until + 8`; **every day from `paid_until − 10`
+  to `paid_until + 10` is in exactly one state** (no day in two states or in none); the 04:00 cut-over (03:59 and 04:00); month ends
   (31 Jan, 29 Feb); cancelled; enforcement off.
 - `prorate`: same period, change of period, last day (charges exactly one day), first day, more than one period left;
   refuses `days_left <= 0` (Grace, Expired); never returns 0 or less.
@@ -1018,9 +1051,12 @@ the new flow.
 - An invoice with `total <= 0` cannot be paid and cannot extend `paid_until`.
 - A payment reversed and then recorded again on the same invoice: allowed; two live payments on one invoice: refused.
 - Late payment more than 30 days after expiry: "reissue from today" voids the old invoice, issues and pays the new one
-  in one transaction; a failure in the middle leaves nothing changed.
+  in one transaction; a failure in the middle leaves nothing changed. With a changed price list the new invoice uses the
+  current prices; "Honour the old price" keeps the old amounts and is audited.
 - Wind-down: after the switch to Basic, an order open before the switch can be paid, written off and closed; a new order
-  cannot be created; an order from after the switch cannot be paid; after 7 days none can.
+  cannot be created; an order created after the switch is refused by `assertEntitled` even though `requirePermission`
+  let the permission through (a payment, a combined payment and a write-off are each tested); an order already paid
+  cannot be paid again; a Premium restaurant is untouched; after 7 days none can.
 - The renewal invoice, the banner and the email all start on `paid_until − 6`, and the job issues it exactly once.
 
 **Manual, on local then on the TEST Cafe restaurant (`docs/test-restaurant.md`)**
