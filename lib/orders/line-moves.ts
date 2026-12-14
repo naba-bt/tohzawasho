@@ -11,7 +11,9 @@ import type { AuditContext } from "@/lib/audit/envelope";
 import {
   advanceStationTicket,
   moveStationLinesBack,
+  restoreStationLinesBack,
   type ManagerRole,
+  type RestoreLine,
   undoStationTicket,
   type ServiceError,
   type Station,
@@ -75,11 +77,12 @@ export async function moveLinesBack(input: {
   from: "preparing" | "ready";
   moves: LineMove[];
   audit: AuditContext;
-}): Promise<{ ok: true; moves: LineMove[]; skipped: number } | ServiceError> {
+}): Promise<{ ok: true; moves: LineMove[]; restore: BackMove[]; skipped: number } | ServiceError> {
   if (wrongStation(input.role, input.station)) return { ok: false, error: `These lines belong to the ${input.station}` };
   const wanted = input.moves.filter((m) => m.lineIds.length > 0).sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0));
   if (wanted.length === 0) return { ok: false, error: "Nothing to move back" };
   const moves: LineMove[] = [];
+  const restore: BackMove[] = [];
   let skipped = 0;
   let firstError: ServiceError | null = null;
   for (const { orderId, lineIds } of wanted) {
@@ -92,14 +95,16 @@ export async function moveLinesBack(input: {
       from: input.from,
       audit: input.audit,
     });
-    if (moved.ok) moves.push({ orderId, lineIds: moved.movedLineIds });
-    else {
+    if (moved.ok) {
+      moves.push({ orderId, lineIds: moved.movedLineIds });
+      restore.push({ orderId, at: moved.at, lines: moved.restore });
+    } else {
       skipped += 1;
       firstError ??= moved;
     }
   }
   if (moves.length === 0) return firstError ?? { ok: false, error: "Already moved on", code: "conflict" };
-  return { ok: true, moves, skipped };
+  return { ok: true, moves, restore, skipped };
 }
 
 // The Undo of a press: each order's lines go back one step, only within the undo window, only for the press named
@@ -132,6 +137,46 @@ export async function undoLineMoves(input: {
     });
     if (result.ok) undone += 1;
     else if (result.code === "not_pending") skipped += 1; // the table was paid meanwhile: nothing left to undo there
+    else {
+      skipped += 1;
+      firstError ??= result;
+    }
+  }
+  if (undone === 0 && firstError) return firstError;
+  return { ok: true, skipped };
+}
+
+// One order's part of a move back, as its Undo needs it: when the move happened and what each line had before.
+export type BackMove = { orderId: string; at: string; lines: RestoreLine[] };
+
+// The Undo of a move back: each order's lines go forward again with the times the move cleared (see
+// restoreStationLinesBack for what is checked). Same reporting as the Undo of a press.
+export async function undoMoveBack(input: {
+  businessId: string;
+  role: Role;
+  station: Station;
+  from: "preparing" | "ready";
+  restore: BackMove[];
+  audit: AuditContext;
+}): Promise<{ ok: true; skipped: number } | ServiceError> {
+  if (wrongStation(input.role, input.station)) return { ok: false, error: `These lines belong to the ${input.station}` };
+  if (input.restore.length === 0) return { ok: false, error: "Nothing to undo" };
+  let undone = 0;
+  let skipped = 0;
+  let firstError: ServiceError | null = null;
+  for (const move of [...input.restore].sort((a, b) => (a.orderId < b.orderId ? -1 : a.orderId > b.orderId ? 1 : 0))) {
+    const result = await restoreStationLinesBack({
+      businessId: input.businessId,
+      orderId: move.orderId,
+      role: input.role,
+      station: input.station,
+      from: input.from,
+      at: move.at,
+      lines: move.lines,
+      audit: input.audit,
+    });
+    if (result.ok) undone += 1;
+    else if (result.code === "not_pending") skipped += 1;
     else {
       skipped += 1;
       firstError ??= result;

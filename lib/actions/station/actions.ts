@@ -11,7 +11,14 @@ import { revalidatePath, revalidateTag } from "next/cache";
 import { requirePermission, type RoleCheck } from "@/lib/auth/roles";
 import { auditContextFrom } from "@/lib/audit/context";
 import { notifyAnalyticsUpdate } from "@/lib/realtime/eventBus";
-import { advanceLines as advanceLinesService, moveLinesBack as moveLinesBackService, undoLineMoves, type LineMove } from "@/lib/orders/line-moves";
+import {
+  advanceLines as advanceLinesService,
+  moveLinesBack as moveLinesBackService,
+  undoLineMoves,
+  undoMoveBack as undoMoveBackService,
+  type BackMove,
+  type LineMove,
+} from "@/lib/orders/line-moves";
 import { PRESS_STAMP } from "@/lib/utils/undo-window";
 import {
   readStationCancellations,
@@ -123,7 +130,7 @@ export async function moveLinesBack(data: {
   moves: LineMove[];
   from: "preparing" | "ready";
   station?: Station;
-}): Promise<{ success: true; moves: LineMove[]; skipped: number } | { success: false; error: string }> {
+}): Promise<{ success: true; moves: LineMove[]; restore: BackMove[]; skipped: number } | { success: false; error: string }> {
   try {
     const access = await requirePermission("station:advance");
     const caller = stationCaller(access, data.station);
@@ -140,10 +147,62 @@ export async function moveLinesBack(data: {
     });
     if (!moved.ok) return { success: false, error: moved.error };
     invalidate(caller.businessId);
-    return { success: true, moves: moved.moves, skipped: moved.skipped };
+    return { success: true, moves: moved.moves, restore: moved.restore, skipped: moved.skipped };
   } catch (error) {
     console.error("Error moving lines back:", error);
     return { success: false, error: "Failed to move the dish back" };
+  }
+}
+
+// What the screen sent back for the Undo of a move back, checked before it reaches SQL: the move's stamp and, per line,
+// the times and press id it had. The service then checks the values against the dish itself.
+function cleanRestore(restore: unknown): BackMove[] | null {
+  if (!Array.isArray(restore) || restore.length === 0 || restore.length > MAX_MOVES) return null;
+  const stamp = (v: unknown) => v === null || (typeof v === "string" && PRESS_STAMP.test(v));
+  const clean: BackMove[] = [];
+  for (const m of restore as Array<Partial<BackMove>>) {
+    if (typeof m?.orderId !== "string" || !UUID.test(m.orderId)) return null;
+    if (typeof m.at !== "string" || !PRESS_STAMP.test(m.at)) return null;
+    if (!Array.isArray(m.lines) || m.lines.length === 0 || m.lines.length > MAX_LINES_PER_MOVE) return null;
+    const lines: BackMove["lines"] = [];
+    for (const l of m.lines) {
+      if (typeof l?.id !== "string" || !UUID.test(l.id)) return null;
+      if (!stamp(l.started) || !stamp(l.ready)) return null;
+      if (!(l.group === null || (typeof l.group === "string" && UUID.test(l.group)))) return null;
+      lines.push({ id: l.id, started: l.started, group: l.group, ready: l.ready });
+    }
+    clean.push({ orderId: m.orderId, at: m.at, lines });
+  }
+  return clean;
+}
+
+// The 5-second Undo of a card dragged back: the dishes go forward again with the times they had, so they keep their
+// place (a new press would stamp now). Only within the window and only for dishes still where the move left them.
+export async function undoMoveBack(data: {
+  restore: BackMove[];
+  from: "preparing" | "ready";
+  station?: Station;
+}): Promise<{ success: true; skipped: number } | { success: false; error: string }> {
+  try {
+    const access = await requirePermission("station:advance");
+    const caller = stationCaller(access, data.station);
+    if ("error" in caller || !access.ok) return { success: false, error: "error" in caller ? caller.error : "Not allowed" };
+    const restore = cleanRestore(data.restore);
+    if (!restore || (data.from !== "preparing" && data.from !== "ready")) return { success: false, error: "That is not a valid request" };
+    const undone = await undoMoveBackService({
+      businessId: caller.businessId,
+      role: caller.role,
+      station: caller.station,
+      from: data.from,
+      restore,
+      audit: await auditContextFrom(access),
+    });
+    if (!undone.ok) return { success: false, error: undone.error };
+    invalidate(caller.businessId);
+    return { success: true, skipped: undone.skipped };
+  } catch (error) {
+    console.error("Error undoing a move back:", error);
+    return { success: false, error: "Failed to undo" };
   }
 }
 

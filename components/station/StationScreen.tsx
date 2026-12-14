@@ -19,14 +19,14 @@ import { Elapsed } from "@/components/ui/elapsed";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import CancelledPanel from "./CancelledPanel";
 import ToGoBadge from "@/components/order/ToGoBadge";
-import { advanceLines, moveLinesBack, undoLines, type getStationQueue } from "@/lib/actions/station/actions";
+import { advanceLines, moveLinesBack, undoLines, undoMoveBack, type getStationQueue } from "@/lib/actions/station/actions";
 import { useCardDrag, type Column } from "./useCardDrag";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
 import { browserNoticeStorage, loadDismissed, saveDismissed } from "@/lib/client/station-notices";
 import { answerOrder, readStaff } from "@/lib/client/staff-read";
 import { UNDO_MS } from "@/lib/utils/undo-window";
 import { billClock } from "@/lib/utils/table-bills";
-import type { LineMove } from "@/lib/orders/line-moves";
+import type { BackMove, LineMove } from "@/lib/orders/line-moves";
 import type { Station, StationCancellation } from "@/lib/orders/service";
 import { playNewOrderSound, playRequestSound, primeAudioContext } from "@/lib/utils/notification-sound";
 import {
@@ -60,7 +60,8 @@ const dropAction = (column: Column, from: Carried["status"]) =>
     : { forward: false, title: `Back to ${column === "new" ? "New" : "Preparing"}`, release: `Let go to move back to ${column === "new" ? "New" : "Preparing"}` };
 type UndoState =
   | { kind: "press"; moves: LineMove[]; undoOf: "preparing" | "ready" | "served"; label: string }
-  | { kind: "back"; moves: LineMove[]; to: "preparing" | "ready"; label: string };
+  // the Undo of a move back puts back the times the move cleared, so the dish keeps its place (not a new press)
+  | { kind: "back"; restore: BackMove[]; from: "preparing" | "ready"; label: string };
 
 // The alarm follows the waiting LINES, not the card: tapping a card acknowledges the lines it has now, so a
 // second round of the same dish is new to tap.
@@ -319,7 +320,7 @@ export default function StationScreen({
       return;
     }
     setError(result.skipped > 0 ? `${result.skipped === 1 ? "1 table" : `${result.skipped} tables`} could not be moved back (already moved on).` : null);
-    showUndo({ kind: "back", moves: result.moves, to: from, label: `${label} back to ${from === "preparing" ? "New" : "Preparing"}` });
+    showUndo({ kind: "back", restore: result.restore, from, label: `${label} back to ${from === "preparing" ? "New" : "Preparing"}` });
     refresh();
   };
 
@@ -334,7 +335,7 @@ export default function StationScreen({
     const current = undo;
     closeUndo();
     if (current.kind === "back") {
-      const again = await attempt(() => advanceLines({ moves: current.moves.map(({ orderId, lineIds }) => ({ orderId, lineIds })), to: current.to, station }), ACTION_WAIT_MS);
+      const again = await attempt(() => undoMoveBack({ restore: current.restore, from: current.from, station }), ACTION_WAIT_MS);
       if (again.ok && !again.value.success) setError(again.value.error);
       else if (!again.ok && !again.stale) setError("We could not confirm that. The screen is checking; look before you tap again.");
       refresh();
