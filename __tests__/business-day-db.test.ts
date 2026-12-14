@@ -166,20 +166,33 @@ suite("the business day (real database)", () => {
       expect(ok(await close()).day.revenue).toBe(100);
     });
 
-    it("refuses an empty day, and a second close straight after the first", async () => {
-      expect(await close()).toMatchObject({ ok: false, code: "empty", error: "Nothing to close yet" });
+    it("closes a day with no sales, labelled with the date it closed on", async () => {
+      const closed = ok(await close()).day;
+      expect(closed).toMatchObject({ orders: 0, revenue: 0, cash: 0, bank: 0 });
+      const { rows } = await db.query(`SELECT to_char((now() AT TIME ZONE 'Asia/Thimphu')::date, 'YYYY-MM-DD') AS today`);
+      expect(closed.label).toBe(rows[0].today);
+    });
+
+    it("refuses a second close straight after the first, with or without sales", async () => {
       await paid(100, { at: "2026-12-06T10:00:00Z" });
       ok(await close());
-      expect(await close()).toMatchObject({ ok: false, code: "empty" });
+      expect(await close()).toMatchObject({ ok: false, code: "too_soon" });
       const { rows } = await db.query(`SELECT count(*)::int AS n FROM public.business_days`);
       expect(rows[0].n).toBe(1);
+    });
+
+    it("refuses an empty day that opened a minute ago, but closes it with a sale", async () => {
+      await db.query(`UPDATE public.business_settings SET day_tracking_from = now() - interval '1 minute'`);
+      expect(await close()).toMatchObject({ ok: false, code: "too_soon" });
+      await paid(100);
+      expect(ok(await close()).day.orders).toBe(1);
     });
 
     it("lets only one of two simultaneous closes through", async () => {
       await paid(100, { at: "2026-12-06T10:00:00Z" });
       const results = await Promise.all([close(), close()]);
       expect(results.filter((r) => r.ok)).toHaveLength(1);
-      expect(results.filter((r) => !r.ok)).toEqual([expect.objectContaining({ code: "empty" })]);
+      expect(results.filter((r) => !r.ok)).toEqual([expect.objectContaining({ code: "too_soon" })]);
     });
 
     it("works out the difference when cash was counted, and refuses a negative count", async () => {

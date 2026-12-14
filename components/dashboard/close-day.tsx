@@ -122,8 +122,7 @@ export function CloseDayDialog({
             <DialogHeader className="space-y-2 text-left">
               <DialogTitle className="text-base font-semibold">Day closed</DialogTitle>
               <DialogDescription>
-                {formatLabel(done.day.label)}, {formatMoment(done.day.openedAt)} to {formatMoment(done.day.closedAt)}. {done.day.orders}{" "}
-                {done.day.orders === 1 ? "bill" : "bills"}.
+                {formatLabel(done.day.label)}, {formatMoment(done.day.openedAt)} to {formatMoment(done.day.closedAt)}. {done.day.orders === 0 ? "No sales" : `${done.day.orders} ${done.day.orders === 1 ? "bill" : "bills"}`}.
               </DialogDescription>
             </DialogHeader>
             <Figures revenue={done.day.revenue} cash={done.day.cash} bank={done.day.bank} />
@@ -147,7 +146,8 @@ export function CloseDayDialog({
             <DialogHeader className="space-y-2 text-left">
               <DialogTitle className="text-base font-semibold">Close the day?</DialogTitle>
               <DialogDescription>
-                Open since {formatMoment(day.openedAt)}. {day.orders} {day.orders === 1 ? "bill" : "bills"}. The figures are saved as they are now.
+                Open since {formatMoment(day.openedAt)}. {day.orders === 0 ? "No sales" : `${day.orders} ${day.orders === 1 ? "bill" : "bills"}`}.{" "}
+                {day.orders === 0 ? "This day will be saved with no sales." : "The figures are saved as they are now."}
               </DialogDescription>
             </DialogHeader>
             <Figures revenue={day.revenue} cash={day.cash} bank={day.bank} />
@@ -289,7 +289,7 @@ export function DayControls({ card, onChanged }: { card: DayCard; onChanged: () 
             </p>
           )}
         </div>
-        {card.canClose && openDay && openDay.orders > 0 && (
+        {card.canClose && openDay && (
           <Button onClick={() => setClosing(true)}>Close day</Button>
         )}
       </div>
