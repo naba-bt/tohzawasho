@@ -349,6 +349,10 @@ export const AUDIT_EVENTS = {
     category: "audit", group: "service", target: "order", adminSeeWith: "station:advance", detail: ["table", "lines"],
     template: "undid a dish move at {target}",
   }),
+  "station.lines.back": def({
+    category: "audit", group: "service", target: "order", adminSeeWith: "station:advance", detail: ["table", "lines"],
+    template: "moved a dish back at {target}",
+  }),
   "order.serve.undo": def({
     category: "audit", group: "service", target: "order", adminSeeWith: "order:serve", detail: ["table", "lines"],
     template: "undid serving at {target}",

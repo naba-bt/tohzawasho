@@ -105,7 +105,13 @@ export default function GuidePage() {
               </ul>
               <p>
                 Pressed the wrong one? Tap <strong className="text-foreground">Undo</strong>. It stays on the screen for
-                10 seconds.
+                5 seconds.
+              </p>
+              <p>
+                You can also <strong className="text-foreground">drag a card</strong> by its dots, one column at a time.
+                Forward does the same as Start or Ready. Back fixes a mistake found later: from Preparing to New, or from Ready
+                to Preparing. On a tablet, hold your finger on it for a moment first. A card always keeps its place in the
+                queue: the longest wait is at the top.
               </p>
               <p>
                 The same dish for two tables shows as one <strong className="text-foreground">Bulk</strong> card: one
