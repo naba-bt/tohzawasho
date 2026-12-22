@@ -1,6 +1,6 @@
 # Plan: subscriptions, with two plans (Basic and Premium)
 
-**Status: for review (2026-12-13, revised 2026-12-21 after the approvals' notes). Nothing is built.** Written from the code on `development` at `1f50da1` (after PR #247).
+**Status: for review (2026-12-13, revised 2026-12-22 after the seventh review). Nothing is built.** Written from the code on `development` at `1f50da1` (after PR #247).
 Development starts only after this plan is reviewed and agreed.
 
 ---
@@ -91,6 +91,17 @@ Comment on a line in the PR, or **Request changes** if something must be reworke
 | A super admin's plan or period choice is refused while a paid renewal has a locked pending change | 6.5, 6.6, 6.11, 15 |
 | A reversal is refused if a later Extend (or, for an upgrade, a paid re-priced renewal) depends on it; **Reverse Extend** added; reversing an upgrade payment voids the Premium renewal it issued and reissues the restored one | 7.6, 12.2, 12.7, 15 |
 | Check 2 clears only `pending_plan`; a chosen period change is kept | 6.5, 15 |
+
+### Changes after the seventh review (all three, 2026-12-21 and 22)
+
+| Point | Where |
+|---|---|
+| **Blocking:** each pending column counts on its own in `effectivePlan` and the job; `pending_from` is set only while a pending value exists, enforced by a database check; tests added | 6.5, 12.2, 12.8, 15 |
+| Reverse Extend voids the invoices it makes stale | 7.6, 15 |
+| Extend asks for money already received only on renewal and trial-end invoices | 6.5 |
+| Reversing an upgrade voids the current open renewal, not only the recorded one | 7.6, 15 |
+| Day-boundary test for check 1 | 15 |
+| A paid period change stays locked after the upgrade difference is paid; check 2 wording | 6.5, 6.6 |
 
 ---
 
@@ -370,9 +381,10 @@ record-payment transaction, which already holds the subscription row lock (12.10
    changes nothing.
 2. **An upgrade payment re-prices the open renewal.** In the same transaction as the payment, an open renewal invoice for
    the restaurant is voided and reissued for Premium (step 5, now also run at **payment** time, not only at issue time).
-   **Only `pending_plan` is cleared** (added after review): a period change the owner also chose (`pending_period`, and
-   `pending_from` while it is still pending) is kept, and the reissued renewal is for Premium **in the pending period**, so
-   an owner who chose yearly is not silently put back on monthly. The payment row records the two invoices involved
+   **Only `pending_plan` is cleared** (added after review): a period change the owner also chose (`pending_period`) is kept,
+   and the reissued renewal is for Premium **in the pending period**, so an owner who chose yearly is not silently put back
+   on monthly. `pending_from` is empty for an unpaid renewal (6.3), so it is only kept in the already-paid case (the
+   locked-renewal row below), and only while a pending value remains (12.2). The payment row records the two invoices involved
    (`voided_invoice_id`, `reissued_invoice_id`, 12.2) so a reversal can undo them (7.6).
 3. **A renewal or trial-end payment takes the plan and period from the invoice.** (A `trial_end` invoice continues the
    trial period the same way, with `covers_from = trial_ends_on + 1 = paid_until + 1` and `continues_period = true`, so
@@ -397,8 +409,9 @@ is not reissued: Billing shows "Your period changed. Press Upgrade again" and pr
 suspension (6.10), so this must be tested (15).
 
 **Extend lists what it will void and asks about money received (added after review).** Before it is confirmed, the Extend
-screen lists every open invoice it will void (number, kind, total). Next to each is the same **Amount already received**
-field as below. If the super admin enters an amount for an invoice, Extend reissues that invoice at once for the extended
+screen lists every open invoice it will void (number, kind, total). Next to each **renewal or trial-end** invoice is the
+same **Amount already received** field as below. An upgrade invoice has no such field, because Extend never reissues an
+upgrade; money already sent for one is refunded outside the system (7.6). If the super admin enters an amount for an invoice, Extend reissues that invoice at once for the extended
 period (instead of leaving it to the job) and records the amount against it under the three cases below, in the same
 transaction; with nothing entered, the invoices are only voided.
 
@@ -441,7 +454,7 @@ owner's undo or choice, with the same message. Only an upgrade can change it.
 | Grace or Expired | **No pro-rata.** The open Basic invoice is voided and a normal Premium invoice for one full period is issued, under the late-payment rule (6.9: continuing from the old `paid_until` within 30 days of the first expired day, otherwise from the payment day). |
 | Cancelled (still before `paid_until`) | The upgrade **removes the cancellation** (the owner confirms it), then it is Active or Due soon above. |
 | Pending downgrade to Basic, **renewal not yet paid** (`pending_from` empty) | The upgrade **clears the pending downgrade**. Since the plan is still Premium until the renewal, nothing is charged. |
-| Pending downgrade to Basic, **renewal already paid** (`pending_from` set, Premium still running; added after review) | The pending change is **locked** (6.6): the owner has paid the Basic price for the renewal period. Clearing it would give Premium for that whole period at the Basic price. The upgrade issues an `upgrade` invoice for **the price difference on the paid renewal period** (`premium_price − basic_price` for the period, covering `pending_from` to `paid_until`; the formula gives the full difference because the whole period is still to come). Paying it clears `pending_plan` (a paid period change stays pending until `pending_from`, then applies); `plan` is already Premium, so Premium continues across `pending_from`. The invoice is refused once `pending_from` has come (check 1). Unpaid, it changes nothing and the Basic switch still happens. If `pending_from` has already passed, the restaurant is on Basic and this is the "Active" row. |
+| Pending downgrade to Basic, **renewal already paid** (`pending_from` set, Premium still running; added after review) | The pending change is **locked** (6.6): the owner has paid the Basic price for the renewal period. Clearing it would give Premium for that whole period at the Basic price. The upgrade issues an `upgrade` invoice for **the price difference on the paid renewal period** (`premium_price − basic_price` for the period, covering `pending_from` to `paid_until`; the formula gives the full difference because the whole period is still to come). Paying it clears `pending_plan`; a paid period change (`pending_period`) stays pending and locked until `pending_from`, then applies, and if there is none `pending_from` is cleared too (12.2); `plan` is already Premium, so Premium continues across `pending_from`. The invoice is refused once `pending_from` has come (check 1). Unpaid, it changes nothing and the Basic switch still happens. If `pending_from` has already passed, the restaurant is on Basic and this is the "Active" row. |
 | In a downgrade wind-down (6.6) | As Active on Basic: pro-rata for the days left. Paying it ends the wind-down. |
 
 **Two hard rules,** enforced in `lib/plans/prorate.ts` and by a database check:
@@ -454,7 +467,9 @@ owner's undo or choice, with the same message. Only an upgrade can change it.
 ### 6.6 Downgrade: Premium to Basic (Proposed: at the next renewal)
 
 - The owner chooses Basic on Billing; it becomes the **pending change**, shown as "Basic from 15 Apr". No refund for the
-  rest of the Premium period. It can be undone until that day, **but only while the Basic renewal is unpaid**.
+  rest of the Premium period. It can be undone until that day, **but only while the Basic renewal is unpaid**. The lock
+  covers a paid **period** change too: after the upgrade difference is paid, a pending period from the paid renewal stays
+  locked until `pending_from`, because that period has been paid for.
   **Once the renewal invoice is paid, the pending change is locked (added after review).** Undoing it would give Premium
   for the whole renewal period at the Basic price, so undo (and choosing another plan or period) is refused with "You
   have already paid for Basic from 15 Apr. To stay on Premium, upgrade; the difference for that period is invoiced."
@@ -597,13 +612,15 @@ Covered in 6.4 and 6.9: within grace or within 30 days of the first expired day 
   one that drops the restaurant to Basic starts the wind-down (9.4).
 - **Reversing an upgrade payment also undoes what check 2 did (added after review).** The payment row records the renewal
   it voided and the Premium renewal it issued (`voided_invoice_id`, `reissued_invoice_id`, 6.5 check 2). The reversal
-  voids the Premium renewal if it is still unpaid (reason "upgrade payment reversed") and issues a new renewal at the
-  restored plan and period, so the restaurant is not left on Basic with an open Premium renewal that would set a pending
+  voids **the restaurant's current open renewal**, found by business and not only by the recorded id (Extend or the job may
+  have replaced that invoice since), with reason "upgrade payment reversed", and issues one renewal at the restored plan and
+  period (never a second open one), so the restaurant is not left on Basic with an open Premium renewal that would set a pending
   Premium nobody chose. If that Premium renewal has already been paid, the upgrade payment is depended on, and the
   reversal is refused.
 - **Reverse Extend (added after review).** The mirror of Reverse payment: it restores the `previous_paid_until` saved in
   `subscription_extensions`, with a reason, and is allowed only if no later payment or Extend depends on it. It lowers
-  access like any reversal (9.4). Audit event `subscription.extend.reverse`, permission `platform:billing.manage`.
+  access like any reversal (9.4). Like Extend, it **voids every open renewal, trial-end and upgrade invoice** that moving
+  `paid_until` makes stale, and the job reissues the renewal. Audit event `subscription.extend.reverse`, permission `platform:billing.manage`.
 - **Amount different from the total (Proposed):** the super admin can record only the full total. A part payment is held
   outside the system until the rest arrives (it is rare at these amounts); an overpayment is noted in the payment's note.
   No credit balance is kept in version 1.
@@ -1100,14 +1117,18 @@ billing_notices                  the email queue
   hand (`docs/test-restaurant.md`); nothing else is.
 - **Backfill**: every existing business gets a row as **Premium, `paid_until = 2099-12-31`, no trial**, so the migration
   changes nothing for anyone. The live restaurants are moved later on purpose (section 13).
-- **`effectivePlan` and `pending_from`:** `effectivePlan(sub, today)` is `pending_plan` when `pending_from` is set and
-  `today >= pending_from`, otherwise `plan` (and the same for the period). It is derived from dates, like the state, so
+- **`effectivePlan` and `pending_from`:** each pending column counts **on its own** (changed after review).
+  `effectivePlan(sub, today)` is `pending_plan` when `pending_from` is set, `today >= pending_from` **and `pending_plan` is
+  not null**, otherwise `plan`; the period is worked out the same way from `pending_period`. **Invariant:** `pending_from`
+  is set only while at least one of `pending_plan` / `pending_period` is set, and is cleared when both become null. The
+  database enforces it: `CHECK (pending_from IS NULL OR pending_plan IS NOT NULL OR pending_period IS NOT NULL)`. It is derived from dates, like the state, so
   there is no gap between the first Basic day and the next job run. **Every plan check uses `effectivePlan` and never
   reads `subscriptions.plan` (or `period`) directly** (added after review): `requirePermission`, `assertEntitled`, the
   staff sign-in refusal, the guest-page rule, the page guard, the sidebar and settings filters, the outbox skip and the
   banner. One stray read of `plan` would bring the early-renewal gap back, so `plan` is read only by `effectivePlan`,
   the payment and upgrade transactions and the daily job; a lint rule or a test greps for any other use. The daily job (12.8 step 4) then **promotes** the
-  change: it copies `pending_*` to `plan` and `period`, clears `pending_*` and `pending_from`, sets `basic_since` for a
+  change: it copies each **non-null** `pending_*` value to `plan` or `period` (a null one leaves the column as it is),
+  clears `pending_*` and `pending_from`, sets `basic_since` for a
   downgrade and ends staff sessions. Promoting changes nothing `effectivePlan` already said. `basic_since` is set to
   **04:00 Bhutan time on `pending_from`**, not to the time the job ran, and until the job has run the code derives the
   same value from `pending_from`, so the wind-down check (12.5 step 3) gives the same answer before and after.
@@ -1188,7 +1209,7 @@ changes nothing. Steps 3 and 4, and the "ended" and "stopped" emails in step 2, 
    gives the same result as a normal run): end staff sessions, drop guest caches, write `subscription.expire`, then set
    `expiry_handled_for = paid_until`. Paying (or extending, or reversing) changes `paid_until`, so the next expiry is
    handled again. With the flag off the step is skipped and the column stays empty.
-4. Promote pending changes whose `pending_from` has come (12.2: copy to `plan` and `period`, set `basic_since`, end staff
+4. Promote pending changes whose `pending_from` has come (12.2: copy the non-null values to `plan` and `period`, set `basic_since`, end staff
    sessions for a downgrade); end wind-downs whose 7 days are over. No retries: the switch never waits (6.6).
 5. Log a one-line summary (counts only).
 
@@ -1342,6 +1363,15 @@ the new flow.
   records the amount under the equal, higher and lower cases.
 - **Notice keys:** an upgrade payment's "payment received" is queued and sent even when `paid_until` equals an earlier
   period notice's `for_paid_until`; no period-kind row collides with an invoice or payment row.
+- **Upgrade from a locked renewal (6.5, 12.2):** Basic renewal paid early with the same period, and again with yearly
+  chosen; the difference is paid; cross `pending_from`: `effectivePlan` stays Premium, the period is the paid one, and
+  the job promotes without error. The database check refuses `pending_from` with both pending columns null.
+- **Check 1 at the day boundary:** the locked-row difference is accepted at 03:59 Asia/Thimphu on `pending_from`
+  (still the day before) and refused at 04:00.
+- **Reverse Extend and stale invoices (7.6):** a renewal issued after an Extend is voided by Reverse Extend and reissued
+  by the job, and the new one can be paid.
+- **Reversal with a replaced renewal (7.6):** the Premium renewal from check 2 has since been replaced; reversing the
+  upgrade voids the current open renewal and leaves exactly one.
 - **Notices cannot break money:** two payments with the same `paid_until` (an upgrade, a payment re-recorded after a
   reversal) each queue their own "payment received"; a forced duplicate notice insert does not fail the payment.
 - **Reversals that lower access (9.4):** reversing an upgrade payment (Premium to Basic) ends staff sessions and starts the
