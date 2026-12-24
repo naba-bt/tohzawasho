@@ -370,6 +370,106 @@ suite("stations (real database)", () => {
       expect(after.find((l) => l.id === returns)).toMatchObject({ status: "pending", preparing_started_at: null });
     });
 
+    it("moves a dish dragged back one column at any time: only its station's lines still there, audited", async () => {
+      await separateBar(true);
+      const order = await placed([line(BEER, BEER_R, "Red Panda"), line(IRISH_COFFEE, IRISH_R, "Irish Coffee")]);
+      const started = await service.advanceStationTicket({ businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", to: "preparing" });
+      if (!started.ok) throw new Error(started.error);
+      const ready = await service.advanceStationTicket({ businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", to: "ready" });
+      if (!ready.ok) throw new Error(ready.error);
+      // long after the Undo window: the press's stamps are pushed into the past
+      await db.query(`UPDATE public.order_items SET preparing_started_at = now() - interval '20 minutes', ready_at = now() - interval '10 minutes' WHERE order_id = $1`, [order.id]);
+      const [first, second] = ready.movedLineIds;
+
+      // the kitchen cannot move the bar's dishes
+      const wrong = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "kitchen", station: "bar", lineIds: [first], from: "ready" });
+      expect(wrong.ok).toBe(false);
+
+      // Ready back to Preparing keeps the start and clears the finish
+      const back = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [first], from: "ready" });
+      expect(back).toMatchObject({ ok: true, movedLineIds: [first] });
+      let rows = (await db.query(`SELECT id, status, preparing_started_at, ready_at FROM public.order_items WHERE order_id = $1`, [order.id])).rows;
+      expect(rows.find((l) => l.id === first)).toMatchObject({ status: "preparing", ready_at: null });
+      expect(rows.find((l) => l.id === first).preparing_started_at).not.toBeNull();
+      expect(rows.find((l) => l.id === second)).toMatchObject({ status: "ready" });
+
+      // a line no longer where the screen saw it is left alone, and says so
+      const stale = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [first], from: "ready" });
+      expect(stale.ok).toBe(false);
+
+      // Preparing back to New clears the start
+      const toNew = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [first], from: "preparing" });
+      expect(toNew.ok).toBe(true);
+      rows = (await db.query(`SELECT id, status, preparing_started_at, preparation_group_id FROM public.order_items WHERE order_id = $1`, [order.id])).rows;
+      expect(rows.find((l) => l.id === first)).toMatchObject({ status: "pending", preparing_started_at: null, preparation_group_id: null });
+
+      const logged = (await db.query(`SELECT detail FROM public.audit_log WHERE action = 'station.lines.back' AND target_id = $1`, [order.id])).rows;
+      expect(logged).toHaveLength(2);
+    });
+
+    it("undoes a move back by putting the old times back, so the dish keeps its place; late, moved-on and forged undos are refused", async () => {
+      await separateBar(true);
+      const order = await placed([line(BEER, BEER_R, "Red Panda"), line(IRISH_COFFEE, IRISH_R, "Irish Coffee")]);
+      const started = await service.advanceStationTicket({ businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", to: "preparing" });
+      if (!started.ok) throw new Error(started.error);
+      const ready = await service.advanceStationTicket({ businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", to: "ready" });
+      if (!ready.ok) throw new Error(ready.error);
+      // the beer has been ready for 8 minutes, the coffee for 3: the beer is first in the Ready column
+      await db.query(`UPDATE public.order_items SET preparing_started_at = now() - interval '12 minutes' WHERE order_id = $1`, [order.id]);
+      await db.query(`UPDATE public.order_items SET ready_at = now() - (CASE WHEN item_name = 'Red Panda' THEN interval '8 minutes' ELSE interval '3 minutes' END) WHERE order_id = $1`, [order.id]);
+      const times = async () =>
+        (await db.query(`SELECT id, item_name, status, preparing_started_at::text AS started, preparation_group_id::text AS grp, ready_at::text AS ready FROM public.order_items WHERE order_id = $1`, [order.id])).rows;
+      const before = await times();
+      const beer = before.find((l) => l.item_name === "Red Panda");
+
+      // Ready back to Preparing by accident, then Undo: the ready time comes back exactly, not now
+      const back = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [beer.id], from: "ready" });
+      if (!back.ok) throw new Error(back.error);
+      expect(back.restore).toEqual([{ id: beer.id, started: beer.started, group: beer.grp, ready: beer.ready }]);
+      const undone = await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "ready", at: back.at, lines: back.restore });
+      expect(undone).toMatchObject({ ok: true, restoredLineIds: [beer.id] });
+      expect(await times()).toEqual(before);
+      const readyColumn = (await queue("bar")).flatMap((t) => t.lines).filter((l) => l.status === "ready").sort((x, y) => (x.ready_at! < y.ready_at! ? -1 : 1));
+      expect(readyColumn[0].item_name).toBe("Red Panda");
+
+      // Preparing back to New, then Undo: the start and the press id come back
+      const toPrep = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [beer.id], from: "ready" });
+      if (!toPrep.ok) throw new Error(toPrep.error);
+      const toNew = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [beer.id], from: "preparing" });
+      if (!toNew.ok) throw new Error(toNew.error);
+      const restarted = await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "preparing", at: toNew.at, lines: toNew.restore });
+      expect(restarted.ok).toBe(true);
+      expect((await times()).find((l) => l.id === beer.id)).toMatchObject({ status: "preparing", started: beer.started, grp: beer.grp, ready: null });
+
+      // the same Undo again: the dish is no longer where the move left it
+      const twice = await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "preparing", at: toNew.at, lines: toNew.restore });
+      expect(twice).toMatchObject({ ok: false, error: "Those dishes have already moved on, so there is nothing to undo." });
+
+      // too late: a move stamped 30 seconds ago
+      const late = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [beer.id], from: "preparing" });
+      if (!late.ok) throw new Error(late.error);
+      const old = (await db.query(`SELECT (now() - interval '30 seconds')::text AS at`)).rows[0].at;
+      expect(await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "preparing", at: old, lines: late.restore }))
+        .toMatchObject({ ok: false, error: "It is too late to undo that." });
+
+      // forged: a start time in the future is refused and changes nothing
+      const future = (await db.query(`SELECT (now() + interval '1 hour')::text AS at`)).rows[0].at;
+      const forged = await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "preparing", at: late.at,
+        lines: [{ id: beer.id, started: future, group: beer.grp, ready: null }] });
+      expect(forged.ok).toBe(false);
+      expect((await times()).find((l) => l.id === beer.id)).toMatchObject({ status: "pending", started: null });
+
+      // an older Ready line with no ready time: the move back and its Undo both work, and the time stays empty
+      const coffee = before.find((l) => l.item_name === "Irish Coffee");
+      await db.query(`UPDATE public.order_items SET ready_at = NULL WHERE id = $1`, [coffee.id]);
+      const noTime = await service.moveStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", lineIds: [coffee.id], from: "ready" });
+      if (!noTime.ok) throw new Error(noTime.error);
+      expect(noTime.restore).toEqual([{ id: coffee.id, started: coffee.started, group: coffee.grp, ready: null }]);
+      const back2 = await service.restoreStationLinesBack({ audit: ownerAudit(), businessId: BIZ_A, orderId: order.id, role: "bar", station: "bar", from: "ready", at: noTime.at, lines: noTime.restore });
+      expect(back2).toMatchObject({ ok: true, restoredLineIds: [coffee.id] });
+      expect((await times()).find((l) => l.id === coffee.id)).toMatchObject({ status: "ready", ready: null });
+    });
+
     it("cancels a pending line with a reason and rewrites the bill; a started line is refused", async () => {
       await separateBar(true);
       const order = await placed([line(MOMO, MOMO_R, "Pork Momo"), line(BEER, BEER_R, "Red Panda")]);

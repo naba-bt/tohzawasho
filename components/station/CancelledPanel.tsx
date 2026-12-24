@@ -18,13 +18,13 @@ export default function CancelledPanel({ notices, onGotIt }: { notices: StationC
     <section
       role={urgent ? "alert" : "status"}
       aria-label="Cancelled by the owner"
-      className={`mb-3 rounded-lg border px-3 py-2 ${urgent ? "border-red-300 bg-red-50 text-red-900" : "border-gray-200 bg-gray-100 text-gray-700"}`}
+      className={`mb-3 rounded-lg border px-3 py-2 ${urgent ? "border-status-late-dot/40 bg-status-late-soft text-status-late-ink" : "border-gray-200 bg-gray-100 text-gray-700"}`}
     >
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold">Cancelled by the owner</h2>
         <button
           onClick={onGotIt}
-          className={`h-10 shrink-0 rounded-lg px-4 text-sm font-semibold text-white ${urgent ? "bg-red-600 active:bg-red-700" : "bg-gray-600 active:bg-gray-700"}`}
+          className={`h-10 shrink-0 rounded-lg px-4 text-sm font-semibold text-white ${urgent ? "bg-status-late-dot active:bg-status-late-ink" : "bg-gray-600 active:bg-gray-700"}`}
         >
           Got it
         </button>
@@ -43,7 +43,7 @@ export default function CancelledPanel({ notices, onGotIt }: { notices: StationC
           </div>
         )}
         {quiet.length > 0 && (
-          <div className={urgent ? "text-red-800/80" : ""}>
+          <div className={urgent ? "text-status-late-ink/80" : ""}>
             <p className="font-medium">{urgent ? "Also taken off the screen (not started):" : "Taken off the screen (not started):"}</p>
             <ul>
               {quiet.map(({ n, left }) => (
