@@ -152,9 +152,14 @@ Use two customer phones (or a phone and a private tab), the owner's laptop, the 
       button again shows the popup with **Cancel call**.
 - [ ] Scroll down the menu and back up a little: the button comes back with the Food / Drinks row, still saying
       **Waiter called**.
-- [ ] The laptop and the waiter phone ring (a different sound from an order), and the Orders page shows the call at the
-      top: "Table 2, Calling a waiter", with one button, **Done**. A locked waiter phone gets "Table 2: Calling a
+- [ ] The laptop and the waiter phone ring (a different sound from an order), and the Orders page shows the call (in
+      **Requests** on the laptop, under the title on the waiter phone): "Table 2, Calling a waiter", with one button,
+      **Done**. A locked waiter phone gets "Table 2: Calling a
       waiter".
+- [ ] Laptop on the **Tables** page: a **Waiter calls** panel on the right says "No calls right now". A new call rings and
+      appears in it, the table cards do not move, and there is no pop-up card. Tapping the call in the bell's list stays
+      on the page. On any other page (Menu, say) the pop-up card still shows. On a phone the call is under the page's
+      title, and there is no panel without a call.
 - [ ] **Done**: the call leaves both staff screens, and the customer's button goes back to **Call waiter**. Call again
       at once: it goes through (no wait after Done). **Done** it.
 - [ ] Call, then **Cancel call**, then call again at once: "Please wait a moment before calling again." About 20 seconds
@@ -166,7 +171,7 @@ Use two customer phones (or a phone and a private tab), the owner's laptop, the 
       button sits under the list, and calls the same way. Cancel from the menu's button, then tap Call in Your picks at
       once: "Please wait a moment…" shows **in Your picks**, under its button (from the menu's popup, it shows in the
       popup). Press **Enable ordering** again when done.
-- [ ] With a call open, switch **Let guests call a waiter** off in Settings: the call leaves the staff screens, the phone
+- [ ] With a call open, switch **Let guests call a waiter** off in Settings: the call leaves the staff screens, the panel is gone from Tables, the phone
       says "This call has ended.", and within about 20 seconds the button is gone. Switch it back on.
 
 **When a change touches something specific, also**

@@ -40,14 +40,14 @@ import ToGoBadge from "@/components/order/ToGoBadge";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { primeAudioContext } from "@/lib/utils/notification-sound";
 import { useStaffAlerts } from "@/components/staff/StaffAlerts";
-import { Elapsed } from "@/components/ui/elapsed";
-import { answerWaiterCall } from "@/lib/actions/waiter-call/actions";
+import { WaiterCallCard } from "@/components/staff/WaiterCallCard";
 import { useFillToBottom } from "@/components/order/useFillToBottom";
 import { formatElapsed } from "@/lib/utils/ticket-age";
 import { billClock } from "@/lib/utils/table-bills";
 import { money } from "@/lib/utils/write-off";
 import type { StaffSession } from "@/lib/sessions/service";
-import { blockedLeftText, guestLabel, guestLines, leftLines, notServedSentence, pendingCount, waitingLines, waitTone } from "./helpers";
+import { blockedLeftText, guestLabel, guestLines, leftLines, notServedSentence, pendingCount, waitingLines } from "./helpers";
+import { RequestCard, RequestsEmpty } from "./RequestCard";
 
 const REFRESH_MS = 15_000;
 
@@ -152,7 +152,7 @@ export default function TableRequests({
 
   // The ringing (once when a request arrives, again every 60 seconds until its card is tapped or it is answered) is the
   // staff app's alert centre's, so it works on every page; a card here is highlighted until it is tapped.
-  const { unacknowledged, acknowledge, items: alerts, refresh: refreshAlerts } = useStaffAlerts();
+  const { unacknowledged, acknowledge, items: alerts } = useStaffAlerts();
   useEffect(() => {
     // Back online: read what was missed (the focus refresh above covers a phone woken from sleep).
     window.addEventListener("online", refresh);
@@ -164,8 +164,8 @@ export default function TableRequests({
   // (Only in the column: the full Guest ordering view is not where the owner is waiting to be called.)
   const calls = useMemo(() => (column ? alerts.filter((a) => a.kind === "waiter_call") : []), [alerts, column]);
   // Everything that is waiting for an answer in this box, a waiter's call included: it opens the bar below 1280px.
-  // A call someone has already said On my way to needs nobody (lib/utils/attention.ts), so it does not count: its card stays
-  // until Done, but it is not announced again for a table that is being seen to.
+  // A call answered with On my way on an older release needs nobody (lib/utils/attention.ts), so it does not count: its card
+  // stays until Done, but it is not announced again for a table that is being seen to.
   const waiting = count + calls.filter((c) => c.state !== "on_the_way").length;
   // Only a restaurant that takes orders from guests' phones gets the Requests column (and the Guest ordering button).
   // With guest ordering off in Settings, or not part of the restaurant's plan, there is nothing to answer, so it is not
@@ -272,23 +272,6 @@ export default function TableRequests({
   // goes back to the guests' list, so such a group is never left with no card at all.
   const seated = useMemo(() => (board?.sessions ?? []).filter((s) => s.status !== "awaiting_staff"), [board]);
 
-  // A call has two answers: "On my way" the moment someone goes (the guest sees it, and it stays here so the others know),
-  // then "Done" once the table has been seen to.
-  const answerCall = async (id: string, answer: "on_my_way" | "done") => {
-    primeAudioContext();
-    acknowledge(id); // stop its repeating ring at once
-    setBusy(id);
-    try {
-      const result = await answerWaiterCall({ callId: id, answer });
-      if (!result.success) toast.error(result.error);
-    } catch (error) {
-      if (!noteIfStale(error)) toast.error("Something went wrong. Try again.");
-    } finally {
-      setBusy(null);
-      refreshAlerts();
-    }
-  };
-
   const sorted = useMemo(() => {
     if (!board) return [];
     return [
@@ -312,36 +295,7 @@ export default function TableRequests({
   if (sheet && sorted.length === 0) setSheet(false);
   const cards = sorted.map((item) => {
             if (item.kind === "call") {
-              const call = item.call;
-              return (
-                <Card
-                  key={call.id}
-                  id={call.id}
-                  fresh={unacknowledged.has(call.id)}
-                  onTap={acknowledge}
-                  title={`Table ${call.table}`}
-                  tag="Calling a waiter"
-                  // A call answered with On my way on the previous release still shows who is going.
-                  who={call.state === "on_the_way" ? (call.by ? `${call.by} is on the way` : "You're on the way") : undefined}
-                  age={call.at}
-                  // A call has no end of its own; the colour of its wait runs to 15 minutes.
-                  ends={new Date(Date.parse(call.at) + 15 * 60_000).toISOString()}
-                  now={now}
-                  row={column && wide}
-                >
-                  <button
-                    type="button"
-                    disabled={busy === call.id}
-                    onClick={() => answerCall(call.id, call.state === "on_the_way" ? "done" : "on_my_way")}
-                    aria-label={
-                      call.state === "on_the_way" ? `Done: Table ${call.table} has been seen to` : `On my way to Table ${call.table}`
-                    }
-                    className="min-h-11 rounded-lg bg-primary-strong px-4 text-sm font-semibold text-white hover:bg-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-40 md:min-h-9"
-                  >
-                    {call.state === "on_the_way" ? "Done" : "On my way"}
-                  </button>
-                </Card>
-              );
+              return <WaiterCallCard key={item.call.id} call={item.call} now={now} row={column && wide} />;
             }
             if (item.kind === "first") {
               const card = item.card;
@@ -357,7 +311,7 @@ export default function TableRequests({
               };
               const accepted = (msg: string) => `Table ${card.table_number}: ${msg}`;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" who={fromGroup(asking(card.request_id))} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
+                <RequestCard key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="First order" who={fromGroup(asking(card.request_id))} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                   <Lines inline={column} lines={card.lines} total={card.total} />
                   {waiterBill ? (
                     <>
@@ -447,13 +401,13 @@ export default function TableRequests({
                       })
                     }
                   />
-                </Card>
+                </RequestCard>
               );
             }
             if (item.kind === "large") {
               const card = item.card;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Large order" who={asking(card.request_id)?.name ?? undefined} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
+                <RequestCard key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Large order" who={asking(card.request_id)?.name ?? undefined} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                   <Lines inline={column} lines={card.lines} total={card.total} />
                   <Buttons>
                     <Primary
@@ -476,13 +430,13 @@ export default function TableRequests({
                       })
                     }
                   />
-                </Card>
+                </RequestCard>
               );
             }
             if (item.kind === "resume") {
               const card = item.card;
               return (
-                <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
+                <RequestCard key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Continue the tab" age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                   <p className="w-full text-sm text-muted-foreground">The party that went quiet {formatElapsed(now - new Date(card.idle_since).getTime())} ago is back and wants to carry on with its tab.</p>
                   <Lines inline={column} lines={card.lines} />
                   <p className="w-full text-sm font-medium">Tab so far {money(card.tab_total)}</p>
@@ -506,14 +460,14 @@ export default function TableRequests({
                       })
                     }
                   />
-                </Card>
+                </RequestCard>
               );
             }
             const card = item.card;
             // the group asked of, when it is still ordering from its phones (a paying group cannot be seated again)
             const seatable = (board?.sessions ?? []).find((g) => g.session_id === card.session_id && g.status === "open") ?? null;
             return (
-              <Card key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" who={joiner(asking(card.request_id), card.guest_number)} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
+              <RequestCard key={card.request_id} id={card.request_id} fresh={unacknowledged.has(card.request_id)} onTap={acknowledge} title={`Table ${card.table_number}`} tag="Wants to join" who={joiner(asking(card.request_id), card.guest_number)} age={card.asked_at} ends={card.expires_at} now={now} row={column && wide}>
                 <JoinAsk who={asking(card.request_id)} card={card} />
                 <Buttons>
                   <Primary
@@ -572,7 +526,7 @@ export default function TableRequests({
                     })
                   }
                 />
-              </Card>
+              </RequestCard>
             );
           });
 
@@ -711,10 +665,10 @@ export default function TableRequests({
           <h2 className="mb-2 text-lg font-semibold">Requests</h2>
         )}
         {!board && !error && (
-          <EmptyState column={column} icon={Inbox} title="Loading requests…" />
+          <RequestsEmpty column={column} icon={Inbox} title="Loading requests…" />
         )}
         {board && sorted.length === 0 && (
-          <EmptyState
+          <RequestsEmpty
             column={column}
             icon={board.orderingEnabled ? Inbox : BellOff}
             title={board.orderingEnabled ? "No requests right now" : "Guest ordering is off"}
@@ -1016,124 +970,6 @@ function SheetColumns({ groups }: { groups: Array<{ label: string; cards: React.
 
 // What the owner is shown first. A first order outranks everything; a friend asking to join comes last.
 const REQUEST_RANK = { first: 0, call: 1, large: 2, resume: 3, join: 4 } as const;
-
-// Each kind of request has its own chip colour so the column can be read at a glance.
-const TAG_TONE: Record<string, string> = {
-  "First order": "bg-copper-100 text-copper-900",
-  "Large order": "bg-status-pay-soft text-status-pay-ink",
-  "Continue the tab": "bg-status-pay-soft text-status-pay-ink",
-  "Wants to join": "bg-status-idle-soft text-status-idle-ink",
-  "Calling a waiter": "bg-status-late-soft text-status-late-ink",
-};
-
-// Nothing to answer (or nothing loaded yet): an icon, what it means and what will appear. On a wide screen it is a dashed
-// panel that fills the column; on a narrow one it is a short block inside the bar.
-function EmptyState({
-  column,
-  icon: Icon,
-  title,
-  detail,
-}: {
-  column: boolean;
-  icon: React.ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
-  title: string;
-  detail?: string;
-}) {
-  return (
-    <div
-      role="status"
-      className={cn(
-        "px-6 text-center",
-        // On a wide screen the panel runs to the bottom of the screen (useFillToBottom) and the message sits in its
-        // middle. Below 1280px the bar's own line says it instead.
-        column ? "max-xl:hidden xl:flex xl:flex-1 xl:flex-col xl:justify-center xl:py-14" : "py-8",
-      )}
-    >
-      <div className="flex flex-col items-center gap-1">
-        <span className="mb-2 flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-          <Icon className="size-5" aria-hidden={true} />
-        </span>
-        <p className="text-sm font-medium text-foreground">{title}</p>
-        {detail && <p className="max-w-[16rem] text-sm text-muted-foreground">{detail}</p>}
-      </div>
-    </div>
-  );
-}
-
-function Card({
-  id,
-  fresh,
-  onTap,
-  title,
-  tag,
-  who,
-  age,
-  ends,
-  now,
-  row = false,
-  children,
-}: {
-  id: string;
-  /** A row in the Orders page's Requests panel rather than a card of its own. */
-  row?: boolean;
-  /** Not tapped yet: its alarm is still repeating. */
-  fresh: boolean;
-  onTap: (id: string) => void;
-  title: string;
-  tag: string;
-  /** Who is asking, when the owner may see it: "Karma", "Dawa (Guest 2)". */
-  who?: string;
-  age: string;
-  ends: string;
-  now: number;
-  children: React.ReactNode;
-}) {
-  const tone = waitTone(age, ends, now);
-  return (
-    <article
-      onClick={() => onTap(id)}
-      // Reaching the card with the keyboard (Tab onto one of its buttons) counts as seeing it, as a tap does.
-      onFocus={() => fresh && onTap(id)}
-      className={cn(
-        // A white card. In the panel the cards sit on its grey, each with a soft shadow, so they stand apart without lines
-        // between them.
-        row
-          ? "rounded-xl bg-background p-4 shadow-sm ring-1 ring-black/[0.04]"
-          : "rounded-xl border border-border/70 bg-background p-4 shadow-sm",
-      )}
-    >
-      {/* Every kind the same way: the table and, on the right, what it is asking; under them who is asking and how long they
-          have waited. What they want and the answer buttons follow. */}
-      <header className="flex items-center justify-between gap-3">
-        <span className="min-w-0 truncate text-base font-semibold">
-          {title}
-          {fresh && <span className="sr-only"> (new)</span>}
-        </span>
-        <span className={cn("shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium", TAG_TONE[tag] ?? "bg-copper-100 text-copper-900")}>{tag}</span>
-      </header>
-      <p className="mb-3 mt-1 flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-        {who && (
-          <>
-            <span className="truncate font-medium text-foreground">{who}</span>
-            <span aria-hidden="true">·</span>
-          </>
-        )}
-        {/* How long the guest has waited: the text turns amber, then red, as the request nears the end of
-            its time (it then drops by itself, and the guest is told). Coloured text only, no pill, so the card stays quiet. */}
-        <span
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs font-semibold tabular-nums",
-            tone === "late" ? "text-status-late-ink" : tone === "warn" ? "text-status-pay-ink" : "",
-          )}
-        >
-          <span className="sr-only">Waiting </span>
-          <Elapsed since={age} />
-        </span>
-      </p>
-      <div className={cn("flex flex-wrap items-center gap-x-2", row ? "gap-y-3" : "gap-y-4")}>{children}</div>
-    </article>
-  );
-}
 
 // Who sent a first order, for the line under the table: "Karma", or "Karma's group of 3". No name given: nothing.
 function fromGroup(who: { name: string | null; group_size: number } | undefined): string | undefined {
