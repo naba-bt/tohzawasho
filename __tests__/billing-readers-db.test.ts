@@ -6,7 +6,8 @@ import pg from "pg";
 
 // Billing 2/5 (issue #156) against a REAL Postgres, on seeded records of both kinds: payments with no snapshot (all
 // the old ones), a payment with a snapshot, and tables paid together (a payment group). Revenue, history, the group
-// receipt's rows, the edit guards and the single-table retry check must all read them right. Runs only with
+// receipt's rows, the edit guards and the single-table retry check must all read them right. One restaurant paid before
+// migration 043 and went through every migration since, like the restaurants on the server. Runs only with
 // TEST_DATABASE_ADMIN_URL (`npm run test:db`).
 
 const ADMIN_URL = process.env.TEST_DATABASE_ADMIN_URL;
@@ -45,6 +46,10 @@ const USER_A = "11111111-0000-0000-0000-00000000000a";
 const USER_B = "11111111-0000-0000-0000-00000000000b";
 const TABLES = [1, 2, 3, 4].map((n) => `33333333-0000-0000-0000-00000000000${n}`);
 const TABLE_B = "33333333-0000-0000-0000-0000000000b1";
+// The restaurant that was there before the billing work.
+const BIZ_OLD = "22222222-0000-0000-0000-00000000000c";
+const USER_OLD = "11111111-0000-0000-0000-00000000000c";
+const TABLE_OLD = "33333333-0000-0000-0000-0000000000c1";
 
 suite("billing readers (real database)", () => {
   let admin: pg.Client;
@@ -57,7 +62,15 @@ suite("billing readers (real database)", () => {
   let paymentActions: typeof import("@/lib/actions/payment/actions");
   let analytics: typeof import("@/lib/actions/analytics/actions");
 
-  const ids = { groupA: "", groupB: "", g1Row1: "", g1Row2: "", old1: "", snap: "", old2: "", g1Order1: "" };
+  const ids = { groupA: "", groupB: "", g1Row1: "", g1Row2: "", old1: "", snap: "", old2: "", g1Order1: "", before043: "" };
+
+  async function owner(user: string, name: string) {
+    await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, $2, 'x')`, [user, `${name}@example.test`]);
+    await db.query(
+      `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login) VALUES ($1, $2, '17000000', 'restaurant-owner', 'approved', false)`,
+      [user, `Cafe ${name}`],
+    );
+  }
 
   async function order(business: string, table: string, subtotal: number, total: number) {
     const id = randomUUID();
@@ -94,17 +107,19 @@ suite("billing readers (real database)", () => {
     process.env.DATABASE_URL = url.toString();
     db = new pg.Client({ connectionString: process.env.DATABASE_URL });
     await db.connect();
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort()) {
-      await db.query(readFileSync(path.join(dir, file), "utf8"));
-    }
+    const files = readdirSync(dir).filter((f) => f.endsWith(".sql") && f !== "002_seed.sql").sort();
+    const apply = async (list: string[]) => {
+      for (const file of list) await db.query(readFileSync(path.join(dir, file), "utf8"));
+    };
+    await apply(files.filter((f) => f < "043"));
+    await owner(USER_OLD, "old");
+    await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location) VALUES ($1, $2, 'cafe', 'Haa')`, [BIZ_OLD, USER_OLD]);
+    await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $2, 'O1')`, [TABLE_OLD, BIZ_OLD]);
+    ids.before043 = await pay(await order(BIZ_OLD, TABLE_OLD, 200, 230), BIZ_OLD, "2026-11-01T04:00:00Z", 230, { bank: "Cash", journal: null, phone: "17555555" });
+    await apply(files.filter((f) => f >= "043"));
 
-    for (const [user, name] of [[USER_A, "a"], [USER_B, "b"]]) {
-      await db.query(`INSERT INTO public.users (id, email, password_hash) VALUES ($1, $2, 'x')`, [user, `${name}@example.test`]);
-      await db.query(
-        `INSERT INTO public.user_profiles (id, business_name, phone_number, role, status, first_login) VALUES ($1, $2, '17000000', 'restaurant-owner', 'approved', false)`,
-        [user, `Cafe ${name}`],
-      );
-    }
+    await owner(USER_A, "a");
+    await owner(USER_B, "b");
     state.userId = USER_A;
     await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location) VALUES ($1, $2, 'cafe', 'Thimphu'), ($3, $4, 'cafe', 'Paro')`, [BIZ_A, USER_A, BIZ_B, USER_B]);
     for (const [i, id] of TABLES.entries()) {
@@ -202,6 +217,18 @@ suite("billing readers (real database)", () => {
       expect(result.allTotal).toBe(4);
       expect(result.received).toBe(57.5 + 345 + 1035 + 115); // the group's 345, not also its two rows
       expect(result.rows.filter((r) => r.kind === "combined").map((r) => r.id)).toEqual([ids.groupA]);
+    });
+
+    it("still lists a payment taken before migration 043, after every later migration", async () => {
+      const old = (over: Record<string, unknown> = {}) =>
+        transactions.readTransactionsPage(BIZ_OLD, { page: 1, pageSize: 50, sortDir: "desc", ...over });
+
+      expect(await old()).toMatchObject({ rows: [{ kind: "payment", id: ids.before043 }], total: 1, allTotal: 1, received: 230, writtenOff: 0 });
+      expect((await old({ search: "O1", bank: "Cash", date: "2026-11-01" })).total).toBe(1);
+      expect((await old({ type: "takeaway" })).total).toBe(0);
+
+      const [row] = await transactions.readPaymentsByIds(BIZ_OLD, [ids.before043]);
+      expect(row).toMatchObject({ payment_group_id: null, calc_policy_version: null, net_due: null, order: { total: 230, kind: "table" } });
     });
 
     it("never splits a combined payment across pages: paging works on entries", async () => {
