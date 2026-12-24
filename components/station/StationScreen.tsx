@@ -6,12 +6,13 @@
 // group with one Start. Preparing shows bulk groups (one Ready for the whole group) and a card per table whose
 // dishes each have their own Ready. Ready is a card per table, waiting to be served. The layout lives in
 // lib/utils/station-queue.ts. A 5-second Undo instead of "Are you sure", and a card dragged back one column for a
-// mistake found later (it keeps its place in the queue: the queue is ordered by when it was ordered). Live updates come
-// from the existing per-business stream; a 10-second refresh runs regardless, so a dropped connection degrades to
+// mistake found later (it keeps its place in the queue: the queue is ordered by when it was ordered). A dish that just
+// arrived says so on its own card, with a small red badge (lib/utils/station-arrivals.ts). Live updates come from the
+// existing per-business stream; a 10-second refresh runs regardless, so a dropped connection degrades to
 // polling instead of an error (rule 8).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, GripVertical, Undo2, Utensils, X } from "lucide-react";
+import { ArrowDown, ArrowRight, GripVertical, Undo2, Utensils, X } from "lucide-react";
 import { useAlarm } from "@/lib/hooks/useAlarm";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { useWakeLock } from "@/lib/hooks/useWakeLock";
@@ -43,6 +44,7 @@ import {
   type QueueLine,
   type TableCard,
 } from "@/lib/utils/station-queue";
+import { hasArrived, newBadge, nextArrivals, quantitiesOf, withoutArrivals, type Arrivals } from "@/lib/utils/station-arrivals";
 
 const REFRESH_MS = 10_000;
 // The server enforces this window plus a grace period (lib/utils/undo-window.ts): the button is not just hidden.
@@ -63,9 +65,6 @@ type UndoState =
   // the Undo of a move back puts back the times the move cleared, so the dish keeps its place (not a new press)
   | { kind: "back"; restore: BackMove[]; from: "preparing" | "ready"; label: string };
 
-// The alarm follows the waiting LINES, not the card: tapping a card acknowledges the lines it has now, so a
-// second round of the same dish is new to tap.
-const waitingIds = (lines: QueueLine[]) => lines.filter((l) => l.status === "pending").map((l) => l.id);
 // A station has only orders; the other kinds are the owner's (the alarm needs a sound for each).
 const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call: playRequestSound };
 
@@ -150,6 +149,8 @@ const servedButton = `${button} border-serve-strong bg-serve-strong text-white a
 const Grip = () => (
   <GripVertical className="-ml-1 mr-1 inline-block size-4 shrink-0 align-[-0.125em] text-gray-400" aria-label="Can be dragged" />
 );
+// Something that just arrived, and the only solid red on a card: "New", or "+2 new" on a dish that was already waiting.
+const newPill = "inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-status-late-dot px-2.5 text-sm font-semibold tabular-nums text-white";
 type Named = Pick<QueueLine, "item_name" | "size_name">;
 const dishLabel = (l: Named) => (l.size_name === "Regular" ? l.item_name : `${l.item_name} · ${l.size_name}`);
 const Dish = ({ n, line, grip = false }: { n: number; line: Named; grip?: boolean }) => (
@@ -181,9 +182,12 @@ export default function StationScreen({
   const [now, setNow] = useState(() => Date.now());
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [busy, setBusy] = useState(false);
-  // New pending lines ring once: remember which line ids this screen has already seen.
-  const seenLineIds = useRef<Set<string> | null>(null);
+  // What arrives rings once: remember the lines, and how many of each, that this screen has already seen.
+  const known = useRef<ReadonlyMap<string, number> | null>(null);
+  // The dishes that wear the red "New" badge: until their card is tapped or started, 3 minutes at most.
+  const [arrivals, setArrivals] = useState<Arrivals>(() => new Map());
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const board = useRef<HTMLDivElement | null>(null);
 
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
@@ -207,11 +211,11 @@ export default function StationScreen({
     setLoaded(true);
     const next = flattenTickets(result.tickets);
     setLines(next);
-    if (seenLineIds.current !== null) {
-      const fresh = next.some((l) => l.status === "pending" && !seenLineIds.current!.has(l.id));
-      if (fresh) playNewOrderSound();
-    }
-    seenLineIds.current = new Set(next.map((l) => l.id));
+    const before = known.current;
+    known.current = quantitiesOf(next);
+    if (next.some((l) => hasArrived(before, l))) playNewOrderSound();
+    const readAt = Date.now();
+    setArrivals((shown) => nextArrivals(shown, before, next, readAt));
     setCancelled(result.cancelled);
     // a cancellation that arrives while the screen is open rings once, and only when there is a dish to stop; one already
     // there at the first load does not
@@ -220,12 +224,12 @@ export default function StationScreen({
     seenCancelled.current = keys;
   }, [station]);
 
-  // New dishes ring again every 60 seconds until someone taps them (plan 9.5 rule 5). The screen stays awake
-  // while it is open (rule 6), and catches up the moment the connection returns.
-  const waiting = useMemo(() => waitingIds(lines).map((id) => ({ id, kind: "order" as const })), [lines]);
+  // A new dish rings once. While it still wears its badge and nobody has touched the screen since, it rings again each
+  // minute (plan 9.5 rule 5), so a bell missed in an empty kitchen is not lost; any touch says someone is there. The
+  // screen stays awake while it is open (rule 6), and catches up the moment the connection returns.
+  const waiting = useMemo(() => [...arrivals].map(([id, { at }]) => ({ id: `${id}|${at}`, kind: "order" as const })), [arrivals]);
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
-  const unheard = useMemo(() => new Set(alarm.unacknowledged.map((i) => i.id)), [alarm.unacknowledged]);
-  const unheardTables = new Set(lines.filter((l) => l.status === "pending" && unheard.has(l.id)).map((l) => l.order_id)).size;
+  const seen = (ofLines: QueueLine[]) => setArrivals((before) => withoutArrivals(before, ofLines));
   useWakeLock();
   useEffect(() => {
     window.addEventListener("online", refresh);
@@ -364,6 +368,17 @@ export default function StationScreen({
     { key: "ready", title: "Ready", accent: "border-t-serve", dot: "bg-serve", count: ready.length, empty: "Nothing waiting to be served" },
   ] as const;
 
+  const newCards = newItems.filter((item) => newBadge(item.kind === "bulk" ? item.group.lines : item.row.lines, arrivals) !== null).length;
+  // New dishes join at the bottom of the column (oldest first), so they can be out of view: each tap brings up the next
+  // one below what is showing, then starts again from the top.
+  const showNew = () => {
+    const cards = [...(board.current?.querySelectorAll("[data-just-in]") ?? [])];
+    const bottom = cards[0]?.parentElement?.getBoundingClientRect().bottom ?? 0;
+    const next = cards.find((card) => card.getBoundingClientRect().bottom > bottom + 1) ?? cards[0];
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    next?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+  };
+
   const note = (text: string | null, className: string) => (text ? <p className={className}>“{text}”</p> : null);
 
   // Every card can be dragged: no text selection or phone menu on a long press, and faded while it is carried.
@@ -374,14 +389,20 @@ export default function StationScreen({
 
   const rowLabel = (row: DishRow) => `${row.quantity} × ${dishLabel(row.first)} (${billLabel(row.table_number, row.bill_since)})`;
   // One dish of one table: in New with Start, in Preparing with Ready.
-  const dishCard = (row: DishRow, status: "pending" | "preparing" = "pending") => (
+  const dishCard = (row: DishRow, status: "pending" | "preparing" = "pending") => {
+    const badge = newBadge(row.lines, arrivals);
+    return (
     <article
       key={row.key}
+      data-just-in={badge ? "" : undefined}
       {...carry(row.key, row.lines, status, `${row.quantity} × ${dishLabel(row.first)} (${billLabel(row.table_number, row.bill_since)})`, `${row.quantity} × ${dishLabel(row.first)}`)}
-      onClick={() => alarm.acknowledge(...waitingIds(row.lines))}
+      onClick={() => seen(row.lines)}
       className={`${cardClass} ${dragClass(row.key)}`}
     >
-      <Dish n={row.quantity} line={row.first} grip />
+      <div className="flex items-start justify-between gap-2">
+        <Dish n={row.quantity} line={row.first} grip />
+        {badge && <span className={newPill}>{badge}</span>}
+      </div>
       {row.first.to_go && <ToGoBadge loud className="mt-2" />}
       {note(row.first.note, "mt-1 text-base text-primary-ink")}
       {note(row.special_note, "mt-2 rounded-md bg-copper-50 px-2 py-1 text-base text-primary-ink")}
@@ -402,16 +423,25 @@ export default function StationScreen({
         </button>
       )}
     </article>
-  );
+    );
+  };
 
-  const bulkCard = (group: BulkGroup, to: "preparing" | "ready") => (
+  const bulkCard = (group: BulkGroup, to: "preparing" | "ready") => {
+    const badge = newBadge(group.lines, arrivals);
+    // On a group that grew, the tables that joined are named as new too: the badge says how many, this says for whom.
+    const joined = new Set(badge && badge !== "New" ? group.lines.filter((l) => arrivals.has(l.id)).map((l) => l.order_id) : []);
+    return (
     <article
       key={group.key}
+      data-just-in={badge ? "" : undefined}
       {...carry(group.key, group.lines, to === "preparing" ? "pending" : "preparing", `${group.quantity} × ${dishLabel(group.first)}`)}
-      onClick={() => alarm.acknowledge(...waitingIds(group.lines))}
+      onClick={() => seen(group.lines)}
       className={`${cardClass} ${dragClass(group.key)}`}
     >
-      <Dish n={group.quantity} line={group.first} grip />
+      <div className="flex items-start justify-between gap-2">
+        <Dish n={group.quantity} line={group.first} grip />
+        {badge && <span className={newPill}>{badge}</span>}
+      </div>
       <Split quantity={group.quantity} go={group.go} />
       {note(group.first.note, "mt-1 text-base text-primary-ink")}
       <div className="mt-2.5 flex items-center justify-between gap-2">
@@ -431,6 +461,7 @@ export default function StationScreen({
             <span className="font-semibold text-gray-900">{tableLabel(t.table_number)}</span>
             {billClock(t.bill_since) && <span className="text-gray-500"> · {billClock(t.bill_since)}</span>}
             <span className="ml-1 font-medium tabular-nums">×{t.quantity}</span>
+            {joined.has(t.order_id) && <span className="ml-1 font-semibold text-status-late-dot">new</span>}
             {t.notes.map((n) => (
               <p key={n} className="mt-1 rounded-md bg-copper-50 px-2 py-1 text-base text-primary-ink">
                 “{n}”
@@ -447,7 +478,8 @@ export default function StationScreen({
         {to === "preparing" ? `Start all ${group.quantity}` : `Ready, all ${group.quantity}`}
       </button>
     </article>
-  );
+    );
+  };
 
   // A table's card in Ready: one Served for the whole card. The station hands its own plates over, but never a
   // takeaway, which the owner or a waiter hands over (they can still do it from the table's card on the Orders page).
@@ -505,7 +537,7 @@ export default function StationScreen({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col p-3 sm:p-4" onClick={primeAudioContext}>
+    <div ref={board} className="flex h-full min-h-0 flex-col p-3 sm:p-4" onClick={primeAudioContext} onPointerDownCapture={alarm.acknowledgeAll}>
       {/* The page's name is in the top bar above; this row only appears when there is something to say. */}
       <div className={error ? "mb-3 flex items-center justify-between gap-3" : ""}>
         <h1 className="sr-only">{station} orders</h1>
@@ -518,22 +550,10 @@ export default function StationScreen({
 
       <ConnectionBanner />
 
-      {unheardTables > 0 && (
-        <div
-          role="status"
-          className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-copper-100 px-4 py-2 text-copper-900"
-        >
-          <span className="font-semibold">
-            {unheardTables} new {unheardTables === 1 ? "order" : "orders"}. The bell rings again until you tap.
-          </span>
-          <button
-            onClick={alarm.acknowledgeAll}
-            className="h-11 shrink-0 rounded-lg bg-primary-strong px-5 font-semibold text-white active:bg-copper-800"
-          >
-            Got it
-          </button>
-        </div>
-      )}
+      {/* Screen readers hear what arrived; the badges say it to everyone else. */}
+      <p role="status" className="sr-only">
+        {newCards > 0 ? `${newCards} new ${newCards === 1 ? "dish" : "dishes"}` : ""}
+      </p>
 
       <CancelledPanel
         notices={cancelled.filter((c) => !dismissed.has(noticeKey(c)))}
@@ -576,6 +596,14 @@ export default function StationScreen({
               <span className="flex items-center gap-2">
                 <span aria-hidden className={`size-2.5 rounded-full ${col.dot}`} />
                 {col.title}
+                {col.key === "new" && newCards > 0 && (
+                  <button type="button" onClick={showNew} aria-label={`Show the ${newCards} new`} className="-my-2.5 flex h-11 items-center px-1">
+                    <span className={newPill}>
+                      {newCards} new
+                      <ArrowDown className="size-3.5" aria-hidden />
+                    </span>
+                  </button>
+                )}
               </span>
               <span className={`text-base font-semibold tabular-nums ${col.count > 0 && col.key === "new" ? "text-primary-ink" : "text-gray-500"}`}>
                 {col.count}

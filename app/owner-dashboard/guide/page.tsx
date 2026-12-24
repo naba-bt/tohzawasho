@@ -121,8 +121,9 @@ export default function GuidePage() {
 
             <Section title="The bell">
               <p>
-                A new dish rings. <strong className="text-foreground">Tap it</strong> to stop the bell. If nobody taps,
-                it rings again every minute.
+                A new dish rings once and has a red <strong className="text-foreground">New</strong> badge. If more of a
+                dish is ordered, its card says how many, like <strong className="text-foreground">+2 new</strong>. If nobody
+                touches the screen, the bell rings again after a minute, and once more after two.
               </p>
             </Section>
 
