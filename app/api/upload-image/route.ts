@@ -1,13 +1,20 @@
 // app/api/upload-image/route.ts
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { FORBIDDEN_MESSAGE, OWNER_ONLY, requirePermission, requireRole } from "@/lib/auth/roles";
+import { OWNER_ONLY, requirePermission, requireRole } from "@/lib/auth/roles";
 import { NextRequest, NextResponse } from "next/server";
+
+/**
+ * Who may upload to a folder. A dish photo is part of the menu, so it needs menu:edit and nothing else will do. A logo or a
+ * cover belongs to the restaurant's profile and goes by the same rule as the Profile page: the owner, not a permission. So it
+ * works before the first business setup (no business yet) and whatever plan the restaurant is on.
+ */
+function uploadAccess(folder: string) {
+  return folder === "menu-items" ? requirePermission("menu:edit") : requireRole(OWNER_ONLY, { needBusiness: false });
+}
 
 export async function POST(request: NextRequest) {
   try {
-    // Get authenticated user. Menu photos are for whoever may edit the menu (the owner, a restaurant admin, a waiter
-    // the owner has allowed); logos and covers stay the owner's. A kitchen, a waiter without that permission or an
-    // unknown role gets 403. (No business is needed yet for the owner: the first business setup uploads before one exists.)
+    // Signed in first; who may upload what is decided once the folder is known (uploadAccess), before anything is stored.
     const supabase = await createSupabaseServerClient();
     const {
       data: { user },
@@ -15,12 +22,6 @@ export async function POST(request: NextRequest) {
 
     if (!user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const menuAccess = await requirePermission("menu:edit");
-    const access = menuAccess.ok ? menuAccess : await requireRole(OWNER_ONLY, { needBusiness: false });
-    if (!access.ok) {
-      return NextResponse.json({ error: access.error }, { status: 403 });
     }
 
     // Parse form data (supports both FormData and JSON)
@@ -57,8 +58,9 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
-      if (access.role !== "restaurant-owner" && folder !== "menu-items") {
-        return NextResponse.json({ error: FORBIDDEN_MESSAGE }, { status: 403 });
+      const access = await uploadAccess(folder);
+      if (!access.ok) {
+        return NextResponse.json({ error: access.error }, { status: 403 });
       }
 
       // Convert base64 to buffer
@@ -122,8 +124,9 @@ export async function POST(request: NextRequest) {
           { status: 400 },
         );
       }
-      if (access.role !== "restaurant-owner" && folder !== "menu-items") {
-        return NextResponse.json({ error: FORBIDDEN_MESSAGE }, { status: 403 });
+      const access = await uploadAccess(folder);
+      if (!access.ok) {
+        return NextResponse.json({ error: access.error }, { status: 403 });
       }
 
       // Convert file to buffer

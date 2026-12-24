@@ -60,7 +60,7 @@ describe("the ceiling", () => {
 
   it("is the plan's first cut", () => {
     expect(delegablePermissionsFor("platform-admin")).toEqual(["restaurant:suspend", "platform:audit.view"]);
-    expect(delegablePermissionsFor("restaurant-admin")).toEqual(["billing:manage", "audit:view", "analytics:view"]);
+    expect(delegablePermissionsFor("restaurant-admin")).toEqual(["billing:view", "billing:manage", "audit:view", "analytics:view"]);
     expect(delegablePermissionsFor("waiter")).toEqual(["analytics:view", "session:answer", "payment:record", "payment:history", "table:manage", "menu:edit"]);
   });
 });

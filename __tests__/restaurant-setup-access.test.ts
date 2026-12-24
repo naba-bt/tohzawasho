@@ -69,8 +69,8 @@ const actions: Array<{ name: string; permission: Permission; call: () => Promise
   { name: "getCustomerOrdering", permission: "settings:manage", call: () => settings.getCustomerOrdering() },
   { name: "setOrderingPaused", permission: "settings:manage", call: () => settings.setOrderingPaused(true) },
   { name: "answerWaiterCall", permission: "waiter-call:answer", call: () => calls.answerWaiterCall({ callId: ID, answer: "done" }) },
-  { name: "getWaiterCallSetting", permission: "settings:manage", call: () => calls.getWaiterCallSetting() },
-  { name: "setWaiterCallEnabled", permission: "settings:manage", call: () => calls.setWaiterCallEnabled(true) },
+  { name: "getWaiterCallSetting", permission: "waiter-call:configure", call: () => calls.getWaiterCallSetting() },
+  { name: "setWaiterCallEnabled", permission: "waiter-call:configure", call: () => calls.setWaiterCallEnabled(true) },
   { name: "getQrCardEditorData", permission: "qr-card:edit", call: () => qr.getQrCardEditorData() },
   { name: "saveQrCardStyle", permission: "qr-card:edit", call: () => qr.saveQrCardStyle({}) },
 ];

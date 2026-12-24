@@ -37,10 +37,10 @@ export async function answerWaiterCall(input: { callId: string; answer: StaffAns
   }
 }
 
-/** Whether guests can call a waiter from their phones. settings:manage. */
+/** Whether guests can call a waiter from their phones. waiter-call:configure. */
 export async function getWaiterCallSetting(): Promise<Result<{ enabled: boolean }>> {
   try {
-    const access = await requirePermission("settings:manage");
+    const access = await requirePermission("waiter-call:configure");
     if (!access.ok) return { success: false, error: access.error };
     return { success: true, enabled: await waiterCallEnabled(pool, access.businessId) };
   } catch (error) {
@@ -51,11 +51,11 @@ export async function getWaiterCallSetting(): Promise<Result<{ enabled: boolean 
 
 /**
  * The owner's switch. Turning it off ends every open call (a trigger, 038). Open menus learn it within seconds through
- * the availability poll, whose cache is dropped here. settings:manage.
+ * the availability poll, whose cache is dropped here. waiter-call:configure.
  */
 export async function setWaiterCallEnabled(enabled: boolean): Promise<Result<{ enabled: boolean }>> {
   try {
-    const access = await requirePermission("settings:manage");
+    const access = await requirePermission("waiter-call:configure");
     if (!access.ok) return { success: false, error: access.error };
     if (typeof enabled !== "boolean") return { success: false, error: "Choose on or off" };
     // One transaction (it was one statement): the switch and the record of it commit together.
