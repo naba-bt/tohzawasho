@@ -2,7 +2,7 @@
 // Server-sent events for live order changes. The business comes from the session, never from
 // the request, so a client can only ever receive its own business's orders.
 import { cookies } from "next/headers";
-import { requirePermission } from "@/lib/auth/roles";
+import { holdsPermission, requirePermission } from "@/lib/auth/roles";
 import { getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
 import { subscribeToOrderChanges } from "@/lib/realtime/orderChanges";
 import { onRealtimeResync } from "@/lib/realtime/resync";
@@ -14,7 +14,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  const access = await requirePermission("order:view");
+  // Someone who answers tables' calls but does not see orders (a Basic restaurant's owner, docs/plans/subscription-plans.md
+  // 9.3) hears only that a call changed: never an order, a request or a station.
+  const seesOrders = await holdsPermission("order:view");
+  const access = seesOrders ? await requirePermission("order:view") : await requirePermission("waiter-call:answer");
   if (!token || !access.ok) return new Response("Unauthorized", { status: 401 });
   const { businessId, role } = access;
 
@@ -31,20 +34,22 @@ export async function GET(request: Request) {
         }
       };
 
-      const unsubscribe = subscribeToOrderChanges(businessId, ({ op, order }) => {
-        write(`event: ${op.toLowerCase()}\ndata: ${JSON.stringify(order)}\n\n`);
-      });
+      const unsubscribe = seesOrders
+        ? subscribeToOrderChanges(businessId, ({ op, order }) => {
+            write(`event: ${op.toLowerCase()}\ndata: ${JSON.stringify(order)}\n\n`);
+          })
+        : () => {};
       // A table started, was answered, closed or asked something: "ask again" and nothing else, so the
       // owner's screens refetch their cards. Names and lists never travel here.
       const sessionsChanged = coalesce(() => write("event: sessions\ndata: {}\n\n"));
       const unsubscribeSessions = subscribeToSessionChanges(
-        { businessId, kinds: ["table_sessions", "table_access_requests", "waiter_calls"] },
+        { businessId, kinds: seesOrders ? ["table_sessions", "table_access_requests", "waiter_calls"] : ["waiter_calls"] },
         () => sessionsChanged.call(),
       );
       // A station announcement: ids only, and only for the station the account works. The kitchen hears the
       // kitchen, the bar the bar, the owner and a restaurant admin both and the restaurant-wide ones (a table's request); a waiter none.
       const station =
-        role === "kitchen" || role === "bar" ? role : role === "restaurant-owner" || role === "restaurant-admin" ? null : undefined;
+        !seesOrders ? undefined : role === "kitchen" || role === "bar" ? role : role === "restaurant-owner" || role === "restaurant-admin" ? null : undefined;
       const unsubscribeStation =
         station === undefined
           ? () => {}

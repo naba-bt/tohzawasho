@@ -75,6 +75,16 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
   return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
 }
 
+/**
+ * The same decision as `requirePermission`, as yes or no and without recording a refusal: for a route that serves LESS to
+ * someone who holds less, where asking is not an attempt. The route still guards itself with `requirePermission`.
+ */
+export async function holdsPermission(permission: Permission): Promise<boolean> {
+  const context = await getCurrentUserContext();
+  if (!context || !isRole(context.role)) return false;
+  return can(context.role, permission) || (await grantedTo(context.role, context.businessId, permission));
+}
+
 async function grantedTo(role: Role, businessId: string | null, permission: Permission): Promise<boolean> {
   if (!isDelegationEnabled() || grantsThatGive(role, permission).length === 0) return false;
   if (ROLE_SCOPE[role] === "business" && !businessId) return false;

@@ -21,6 +21,8 @@ import {
 import { TablesError } from "@/components/ui/dashboard-error";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
+import { useWaiterCalls } from "@/components/staff/useWaiterCalls";
+import { WaiterCallsPanel } from "@/components/staff/WaiterCallsPanel";
 import { TablesSkeleton } from "@/components/table/tables-skeleton";
 import { QrCardEditor } from "@/components/qr-card/qr-card-editor";
 
@@ -37,11 +39,14 @@ function groupOf(tableNumber: string): string {
 export default function TablesClient({
   initialTables,
   canCustomizeQrCard = false,
+  waiterCallsOn = false,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialTables: RestaurantTable[] | null;
   /** Only the owner may change how the printed QR card looks. */
   canCustomizeQrCard?: boolean;
+  /** Guests can call a waiter (Settings): the Waiter calls panel stays beside the tables, also with no call waiting. */
+  waiterCallsOn?: boolean;
 }) {
   const [tables, setTables] = useState<RestaurantTable[]>(initialTables ?? []);
   const [isLoading, setIsLoading] = useState(initialTables === null);
@@ -54,6 +59,10 @@ export default function TablesClient({
   // table id -> the pending bill total (occupied) or null (free). Empty until it has loaded, and left
   // empty if it cannot load: the cards then simply show no status.
   const [occupancy, setOccupancy] = useState<Record<string, number | null>>({});
+
+  // A call that is waiting shows even if the switch was off when this page was opened.
+  const calls = useWaiterCalls();
+  const showCalls = tables.length > 0 && (waiterCallsOn || calls.length > 0);
 
   const fetchOccupancy = useCallback(async () => {
     try {
@@ -249,7 +258,9 @@ export default function TablesClient({
         }
       />
 
-      <div>
+      <div className={showCalls ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] xl:gap-4 2xl:grid-cols-[minmax(0,1fr)_22rem]" : undefined}>
+        {/* First, so on a small screen a call is above the tables; from 1280px it is the column on the right. */}
+        {showCalls && <WaiterCallsPanel />}
         <div className="min-w-0 space-y-6">
           {/* Tables */}
           {groups.map((group) => (

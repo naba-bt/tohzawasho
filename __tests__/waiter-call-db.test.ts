@@ -349,6 +349,9 @@ suite("call a waiter (real database)", () => {
       expect((await attention.readAttention({ businessId: BIZ_A, userId: USER_A, role: "restaurant-owner" }))[0]).toMatchObject({ state: "on_the_way", by: "karma" });
       expect((await attention.readAttention({ businessId: BIZ_A, userId: WAITER, role: "waiter" }))[0]).toMatchObject({ state: "on_the_way", by: null });
       expect(await attention.readAttention({ businessId: BIZ_A, userId: USER_A, role: "kitchen" })).toEqual([]);
+      // Someone who answers calls but does not see orders (a Basic restaurant's owner) still gets the call.
+      const callsOnly = await attention.readAttention({ businessId: BIZ_A, userId: USER_A, role: "restaurant-owner", seesOrders: false });
+      expect(callsOnly.map((i) => i.kind)).toEqual(["waiter_call"]);
     });
   });
 
