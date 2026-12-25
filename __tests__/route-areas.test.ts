@@ -156,6 +156,9 @@ describe("the list of dashboard pages", () => {
     expect(isDashboardPage("/owner-dashboard")).toBe(true);
     expect(isDashboardPage("/owner-dashboard/nope")).toBe(false);
     expect(isDashboardPage("/super-admin-dashboard")).toBe(false); // that address has no page
+    expect(isDashboardPage("/super-admin-dashboard/billing/5f0c")).toBe(true); // a page for one restaurant
+    expect(isDashboardPage("/super-admin-dashboard/billing/5f0c/more")).toBe(false);
+    expect(isDashboardPage("/super-admin-dashboard/billingx")).toBe(false);
   });
 });
 

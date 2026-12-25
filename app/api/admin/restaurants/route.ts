@@ -1,6 +1,7 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { withTransaction } from "@/lib/db";
+import { listBillingRows } from "@/lib/plans/billing-read";
 import { auditContextFrom } from "@/lib/audit/context";
 import { recordAudit } from "@/lib/audit/record";
 import { NextRequest, NextResponse } from "next/server";
@@ -47,6 +48,10 @@ export async function GET() {
       (settingsRows ?? []).map((s) => [s.business_id, s.customer_ordering_enabled === true]),
     );
 
+    const planByBusiness = new Map(
+      (await listBillingRows()).map(({ businessId, plan, period, state, paidUntil }) => [businessId, { plan, period, state, paidUntil }]),
+    );
+
     const businessByUser = new Map((businessRows ?? []).map((b) => [b.user_id, b]));
     const restaurants = (profiles ?? [])
       .filter((p) => businessByUser.has(p.id) || p.status === "approved")
@@ -80,6 +85,7 @@ export async function GET() {
           customerOrdering: businessInfo?.id
             ? orderingByBusiness.get(businessInfo.id) === true
             : false,
+          subscription: planByBusiness.get(businessInfo?.id) ?? null,
           businessName: restaurant.business_name,
           ownerName: restaurant.business_name, // Using business name as owner name for now
           email: emailMap.get(restaurant.id) || "",

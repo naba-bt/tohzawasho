@@ -9,6 +9,7 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   useSidebar,
@@ -22,6 +23,8 @@ export function SuperAdminNavMain({
     url: string;
     icon?: LucideIcon;
     isActive?: boolean;
+    /** How many need a look; `what` says it for a screen reader. Not shown at 0. */
+    badge?: { count: number; what: string };
     items?: {
       title: string;
       url: string;
@@ -55,6 +58,12 @@ export function SuperAdminNavMain({
                 {item.icon && <item.icon />}
                 <span>{item.title}</span>
               </SidebarMenuButton>
+              {item.badge && item.badge.count > 0 && (
+                <SidebarMenuBadge className="bg-primary-strong text-white peer-hover/menu-button:text-white peer-data-[active=true]/menu-button:text-white">
+                  {item.badge.count}
+                  <span className="sr-only"> {item.badge.what}</span>
+                </SidebarMenuBadge>
+              )}
             </SidebarMenuItem>
           </Link>
         ))}
