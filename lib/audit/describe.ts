@@ -10,6 +10,8 @@
 import { AUDIT_GROUPS, eventDef } from "@/lib/audit/events";
 import { PERMISSION_LABELS } from "@/lib/auth/permission-labels";
 import type { DelegablePermission } from "@/lib/auth/permissions";
+import type { Plan } from "@/lib/plans/prices";
+import { dayText, PLAN_NAMES } from "@/lib/plans/words";
 import { APP_TIME_ZONE } from "@/lib/utils/timezone";
 
 /** What the describer needs of a row: a subset of ActivityRow from lib/audit/query.ts. */
@@ -56,6 +58,9 @@ const FIELD_LABELS: Record<string, string> = {
   order_id: "Order",
   session_id: "Table session",
   throttle: "Limit",
+  paid_until: "Paid until",
+  covers_from: "From",
+  covers_to: "To",
   until: "Lifts at",
 };
 const humanize = (key: string): string => {
@@ -67,6 +72,8 @@ export const fieldLabel = (key: string): string => FIELD_LABELS[key] ?? humanize
 const MONEY_KEYS = new Set(["amount", "price", "total"]);
 const PERCENT_KEYS = new Set(["gst_rate", "service_charge_rate"]);
 const ROLE_KEYS = new Set(["role"]);
+/** Plain dates, "2027-04-14". */
+const DAY_KEYS = new Set(["paid_until", "covers_from", "covers_to"]);
 
 const formatNu = (n: number) => `Nu. ${n.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
 
@@ -89,6 +96,8 @@ export function formatValue(key: string, value: unknown, screen = false): string
   }
   if (typeof value === "string") {
     if (ROLE_KEYS.has(key)) return roleLabel(value);
+    if (DAY_KEYS.has(key) && /^\d{4}-\d{2}-\d{2}$/.test(value)) return dayText(value);
+    if (key === "plan") return PLAN_NAMES[value as Plan] ?? value;
     // A permission with no friendly title (one nobody can be granted) is shown as its own name, not re-cased.
     if (key === "permission") return PERMISSION_LABELS[value as DelegablePermission]?.title ?? value;
     // A moment (when a lockout lifts) reads as a date in the restaurants' time zone, not as an ISO string.
@@ -299,6 +308,12 @@ export function describeRow(row: DescribableRow): RowHeadline {
       };
     case "payment.update":
       return { title: withSubject("Payment corrected", subject), amount: amount === null ? null : { text: formatMoney(amount), tone: "plain" }, note: methodNote(row) };
+    case "subscription.payment.record":
+      return { title: withSubject("Subscription payment recorded", subject), amount: amount === null ? null : { text: formatMoney(amount), tone: "plain" }, note: methodNote(row) };
+    case "subscription.payment.reverse":
+      return { title: withSubject("Subscription payment taken back", subject), amount: amount === null ? null : { text: formatMoney(amount), tone: "warn" }, note: "" };
+    case "subscription.invoice.issue":
+      return { title: withSubject("Subscription invoice issued", subject), amount: amount === null ? null : { text: formatMoney(amount), tone: "muted" }, note: "" };
     case "payment.discount.apply":
       return { title: withSubject("Discount given", subject), amount: amount === null ? null : { text: `− ${formatMoney(amount)}`, tone: "warn" }, note: "" };
     case "payment.refund":
