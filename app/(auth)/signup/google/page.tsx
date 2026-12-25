@@ -4,8 +4,12 @@
 // Sign up a new restaurant with Google instead of a password. The form comes first (business name, the email Google
 // will confirm, phone, licence). It is saved as a draft, then the browser goes on to Google; the account is made, as
 // pending, only when Google confirms the same email. See lib/auth/signup-drafts.ts.
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
 import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
 import FormContainer from "@/components/auth/FormContainer";
+import WhatHappensNext from "@/components/auth/WhatHappensNext";
+import FileField from "@/components/ui/FileField";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
@@ -69,7 +73,7 @@ export default function GoogleSignupPage() {
     return (
       <AuthLayout>
         <FormContainer title="Not available right now" subtitle="Signing up with Google is not open yet.">
-          <Button asChild className="w-full">
+          <Button asChild className={submitClass}>
             <Link href="/signup">Sign up with a password</Link>
           </Button>
         </FormContainer>
@@ -78,31 +82,33 @@ export default function GoogleSignupPage() {
   }
 
   return (
-    <AuthLayout>
-      <FormContainer title="Joenpa Lekso!" subtitle="Sign up with your Google account. No password needed.">
-        <div className="w-full">
-          {error && (
-            <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
-              {error}
-            </div>
-          )}
-          <InputField type="text" placeholder="Enter Business Name" label="Business Name" name="businessName" value={fields.businessName} onChange={onChange} />
-          <InputField type="email" placeholder="The email of your Google account" label="Google email" name="email" value={fields.email} onChange={onChange} />
-          <InputField type="text" placeholder="Enter Phone Number" label="Phone Number" name="phoneNumber" value={fields.phoneNumber} onChange={onChange} />
-          <InputField type="file" label="Business licence (PDF, JPG or PNG)" name="licenseFile" onChange={onChange} />
-          <Button onClick={submit} disabled={busy || available === null} className="w-full py-3 lg:py-4 mt-2 text-base font-medium">
-            {busy ? "Please wait…" : "Continue with Google"}
-          </Button>
-          <p className="mt-6 mb-4 text-center text-sm text-text">
-            You must choose the Google account that uses this email. Your request is then reviewed before you can sign in.
-          </p>
-          <p className="text-center text-sm text-text">
-            Already have an account?{" "}
-            <Link href="/login" className="font-medium text-primary-ink hover:underline">
-              Log In
-            </Link>
-          </p>
-        </div>
+    <AuthLayout aside={<WhatHappensNext now={1} />}>
+      <FormContainer
+        title="Register your restaurant"
+        subtitle="Joenpa Lekso! Sign up with your Google account. You do not need a password."
+      >
+        {error && <AuthMessage tone="error">{error}</AuthMessage>}
+        <InputField type="text" label="Business name" name="businessName" autoComplete="organization" value={fields.businessName} onChange={onChange} />
+        <InputField
+          type="email"
+          label="Google email"
+          name="email"
+          autoComplete="email"
+          hint="Choose this same Google account on the next screen."
+          value={fields.email}
+          onChange={onChange}
+        />
+        <InputField type="text" label="Phone number" name="phoneNumber" autoComplete="tel" inputMode="tel" value={fields.phoneNumber} onChange={onChange} />
+        <FileField label="Business licence" name="licenseFile" file={file} onChange={onChange} hint="PDF, JPG or PNG" />
+        <Button onClick={submit} disabled={busy || available === null} className={submitClass}>
+          {busy ? "Please wait…" : "Continue with Google"}
+        </Button>
+        <p className="mt-8 border-t border-copper-200 pt-6 text-[0.9375rem] text-serve">
+          Already have an account?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </p>
       </FormContainer>
     </AuthLayout>
   );

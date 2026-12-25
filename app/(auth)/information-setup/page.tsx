@@ -1,6 +1,9 @@
 "use client";
 
-import BackButton from "@/components/ui/BackButton";
+import Image from "next/image";
+
+import AuthMessage from "@/components/auth/AuthMessage";
+import { errorClass, labelClass } from "@/components/ui/field-styles";
 import ImageUploader from "@/components/ui/ImageUploader";
 import InputField from "@/components/ui/InputField";
 import LocationInput from "@/components/ui/LocationButton";
@@ -342,41 +345,37 @@ export default function InformationSetupPage() {
   }
 
   return (
-    <div className="bg-white pt-6 sm:pt-8">
-      <div className="px-4 sm:px-6 lg:px-8">
-        <BackButton title="Complete Setup" />
-      </div>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <div className="max-w-3xl mx-auto">
-          <h1 className="text-3xl font-bold text-gray-900 mb-6">
-            Business Information Setup
-          </h1>
-          <p className="text-lg text-gray-600 mb-8">
-            Please provide details about your business to complete the setup
-            process.
-          </p>
+    <div className="min-h-dvh w-full bg-white font-sans">
+      <header className="border-b border-copper-100">
+        <div className="mx-auto flex h-16 max-w-3xl items-center gap-3 px-5 sm:px-8">
+          <Image src="/tzs-logo.png" alt="" width={190} height={215} className="h-11 w-auto" />
+          <span className="font-heading text-lg font-bold tracking-[-0.02em] text-serve-strong">Toh Zawa Sho</span>
+        </div>
+      </header>
 
-          {error && (
-            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md">
-              <p className="text-red-600">{error}</p>
-            </div>
-          )}
+      <main className="mx-auto max-w-3xl px-5 py-10 sm:px-8 sm:py-14">
+        <h1 className="text-balance text-3xl font-bold leading-[1.15] tracking-[-0.03em] text-serve-strong sm:text-4xl">
+          Tell guests about your restaurant
+        </h1>
+        <p className="mb-10 mt-3 max-w-[60ch] text-pretty leading-relaxed text-serve">
+          Your guests see this at the top of your menu. You can change it later on your Profile page.
+        </p>
 
-          <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Business Type Selection */}
-            <div>
-              <SelectField
-                label="Business Type"
-                name="businessType"
-                options={[...BUSINESS_TYPES]}
-                value={formData.businessType}
-                onChange={handleChange}
-                error={fieldErrors.businessType}
-              />
-            </div>
+        {error && <AuthMessage tone="error">{error}</AuthMessage>}
 
-            {/* Logo and Cover Photo Upload */}
-            <div className="space-y-6">
+        <form onSubmit={handleSubmit} className="space-y-10">
+          <SelectField
+            label="Type of business"
+            name="businessType"
+            options={[...BUSINESS_TYPES]}
+            value={formData.businessType}
+            onChange={handleChange}
+            error={fieldErrors.businessType}
+          />
+
+          <fieldset>
+            <legend className={labelClass}>Cover photo and logo</legend>
+            <div className="pb-8">
               <ImageUploader
                 logo={formData.logo}
                 coverPhoto={formData.coverPhoto}
@@ -384,105 +383,68 @@ export default function InformationSetupPage() {
                 onCoverPhotoChange={handleCoverPhotoChange}
               />
             </div>
+            {(fieldErrors.logo || fieldErrors.coverPhoto) && (
+              <p role="alert" className={errorClass}>
+                {fieldErrors.logo || fieldErrors.coverPhoto}
+              </p>
+            )}
+          </fieldset>
 
-            {/* Location */}
-            <div>
-              <LocationInput
-                value={formData.location}
-                onChange={handleLocationChange}
-                onMapClick={handleMapClick}
-                error={fieldErrors.location}
-              />
-            </div>
+          <LocationInput
+            value={formData.location}
+            onChange={handleLocationChange}
+            onMapClick={handleMapClick}
+            error={fieldErrors.location}
+          />
 
-            {/* Business Hours */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium text-gray-900">
-                Business Hours
-              </h3>
+          <OpeningDaysSelector
+            selectedDays={formData.openingDays}
+            onChange={handleDaySelection}
+            onPresetSelect={handlePresetDays}
+            error={fieldErrors.openingDays}
+          />
 
-              <div>
-                <OpeningDaysSelector
-                  selectedDays={formData.openingDays}
-                  onChange={handleDaySelection}
-                  onPresetSelect={handlePresetDays}
-                  error={fieldErrors.openingDays}
-                />
-              </div>
+          <div className="grid grid-cols-2 gap-4">
+            <TimeSelector
+              label="Opens at"
+              name="openingTime"
+              value={formData.openingTime}
+              onChange={handleChange}
+              error={fieldErrors.openingTime}
+            />
+            <TimeSelector
+              label="Closes at"
+              name="closingTime"
+              value={formData.closingTime}
+              onChange={handleChange}
+              error={fieldErrors.closingTime}
+            />
+          </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <TimeSelector
-                  label="Opening Time"
-                  name="openingTime"
-                  value={formData.openingTime}
-                  onChange={handleChange}
-                  error={fieldErrors.openingTime}
-                />
-                <TimeSelector
-                  label="Closing Time"
-                  name="closingTime"
-                  value={formData.closingTime}
-                  onChange={handleChange}
-                  error={fieldErrors.closingTime}
-                />
-              </div>
-            </div>
+          <InputField
+            label="A few words about it (you can skip this)"
+            name="description"
+            type="text"
+            value={formData.description}
+            onChange={handleChange}
+          />
 
-            {/* Description */}
-            <div>
-              <InputField
-                label="Business Description"
-                name="description"
-                type="text"
-                value={formData.description}
-                onChange={handleChange}
-                placeholder="Tell customers about your business..."
-              />
-            </div>
-
-            {/* Buttons */}
-            <div className="flex justify-end space-x-4 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleCancel}
-                disabled={submitting}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? (
-                  <>
-                    <svg
-                      className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                    >
-                      <circle
-                        className="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                      ></circle>
-                      <path
-                        className="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                      ></path>
-                    </svg>
-                    Saving...
-                  </>
-                ) : (
-                  "Complete Setup"
-                )}
-              </Button>
-            </div>
-          </form>
-        </div>
-      </div>
+          <div className="flex flex-col-reverse gap-3 border-t border-copper-200 pt-8 sm:flex-row sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleCancel}
+              disabled={submitting}
+              className="h-12 px-6 text-base md:h-12"
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={submitting} className="h-12 px-8 text-base md:h-12">
+              {submitting ? "Saving..." : "Save and open the dashboard"}
+            </Button>
+          </div>
+        </form>
+      </main>
     </div>
   );
 }

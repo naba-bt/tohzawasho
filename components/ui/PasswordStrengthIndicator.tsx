@@ -47,9 +47,9 @@ export const PasswordStrengthIndicator: React.FC<
   const strengthPercentage = (metRequirements / totalRequirements) * 100;
 
   const getStrengthColor = () => {
-    if (strengthPercentage < 40) return "bg-red-500";
-    if (strengthPercentage < 80) return "bg-yellow-500";
-    return "bg-green-500";
+    if (strengthPercentage < 40) return "bg-red-600";
+    if (strengthPercentage < 80) return "bg-amber-600";
+    return "bg-green-700";
   };
 
   const getStrengthText = () => {
@@ -59,27 +59,27 @@ export const PasswordStrengthIndicator: React.FC<
   };
 
   const getStrengthTextColor = () => {
-    if (strengthPercentage < 40) return "text-red-600";
-    if (strengthPercentage < 80) return "text-yellow-600";
-    return "text-green-600";
+    if (strengthPercentage < 40) return "text-red-700";
+    if (strengthPercentage < 80) return "text-amber-800";
+    return "text-green-800";
   };
 
   // Don't show the indicator if no password is entered
   if (!password) return null;
 
   return (
-    <div className={`mt-3 ${className}`}>
+    <div className={`-mt-2 ${className}`}>
       {/* Password Strength Bar Only */}
       <div>
-        <div className="flex justify-between items-center mb-2">
-          <span className="text-sm text-gray-600">Password Strength</span>
+        <div role="status" className="mb-2 flex items-center justify-between">
+          <span className="text-sm text-serve">Password strength</span>
           <span className={`text-sm font-medium ${getStrengthTextColor()}`}>
             {getStrengthText()}
           </span>
         </div>
-        <div className="w-full bg-gray-200 rounded-full h-2">
+        <div className="h-1.5 w-full rounded-full bg-copper-100">
           <div
-            className={`h-2 rounded-full transition-all duration-300 ${getStrengthColor()}`}
+            className={`h-1.5 rounded-full transition-all duration-300 ${getStrengthColor()}`}
             style={{ width: `${strengthPercentage}%` }}
           />
         </div>

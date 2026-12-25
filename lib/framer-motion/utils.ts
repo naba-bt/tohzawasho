@@ -4,7 +4,7 @@ import { Dispatch, SetStateAction } from "react";
 
 export const slideVariants: SlideVariants = {
   enter: (direction: number) => ({
-    x: direction > 0 ? 1000 : -1000,
+    x: direction > 0 ? 32 : -32,
     opacity: 0,
   }),
   center: {
@@ -14,14 +14,14 @@ export const slideVariants: SlideVariants = {
   },
   exit: (direction: number) => ({
     zIndex: 0,
-    x: direction < 0 ? 1000 : -1000,
+    x: direction < 0 ? 32 : -32,
     opacity: 0,
   }),
 };
 
 export const slideTransition: SlideTransition = {
-  duration: 0.6,
-  ease: "easeInOut",
+  duration: 0.25,
+  ease: "easeOut",
 };
 
 export const useStepNavigation = (

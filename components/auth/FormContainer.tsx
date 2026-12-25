@@ -2,7 +2,7 @@ import { ReactNode } from "react";
 
 interface FormContainerProps {
   title: string;
-  subtitle: string;
+  subtitle: ReactNode;
   children: ReactNode;
 }
 
@@ -12,14 +12,14 @@ export default function FormContainer({
   children,
 }: FormContainerProps) {
   return (
-    <div className="w-full py-6 sm:py-8 lg:py-10">
-      <div className="text-center mb-8 sm:mb-10 lg:mb-8 w-full">
-        <p className="text-primary-ink text-2xl sm:text-3xl md:text-4xl font-light mb-2 sm:mb-3">
+    <div className="w-full">
+      <div className="mb-8">
+        <h1 className="text-balance text-3xl font-bold leading-[1.15] tracking-[-0.03em] text-serve-strong sm:text-4xl">
           {title}
-        </p>
-        <p className="text-text/60 text-sm sm:text-base mx-auto">{subtitle}</p>
+        </h1>
+        <p className="mt-3 text-pretty leading-relaxed text-serve">{subtitle}</p>
       </div>
-      <div className="w-full">{children}</div>
+      {children}
     </div>
   );
 }

@@ -1,4 +1,7 @@
-import { useState } from "react";
+import { Eye, EyeOff } from "lucide-react";
+import { useId, useState } from "react";
+
+import { controlClass, errorClass, hintClass, labelClass } from "@/components/ui/field-styles";
 
 interface InputFieldProps {
   type: string;
@@ -9,6 +12,11 @@ interface InputFieldProps {
   onChange?: (e: React.ChangeEvent<HTMLInputElement>) => void;
   className?: string;
   error?: string | string[] | null;
+  /** A line of help under the field. */
+  hint?: string;
+  /** What a browser or password manager may fill in here. */
+  autoComplete?: string;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
 }
 
 export default function InputField({
@@ -20,78 +28,57 @@ export default function InputField({
   onChange,
   className = "",
   error,
+  hint,
+  autoComplete,
+  inputMode,
 }: InputFieldProps) {
   const [showPassword, setShowPassword] = useState(false);
+  const id = useId();
+  const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
+  const isFile = type === "file";
 
   return (
-    <div className={`mb-5 sm:mb-6 ${className}`}>
-      <label className="text-text font-normal block mb-2 sm:mb-3 ">
+    <div className={`mb-5 ${className}`}>
+      <label htmlFor={id} className={labelClass}>
         {label}
       </label>
       <div className="relative">
         <input
+          id={id}
           type={
             type === "password" ? (showPassword ? "text" : "password") : type
           }
-          placeholder={type !== "file" ? placeholder : undefined}
+          placeholder={!isFile ? placeholder : undefined}
           name={name}
-          defaultValue={type !== "file" ? value || "" : undefined}
+          defaultValue={!isFile ? value || "" : undefined}
           onChange={onChange}
-          className={`w-full px-4 sm:px-5 py-3 sm:py-3.5 rounded-lg border bg-[#FBFEF9] border-text/40 focus:outline-none focus:border-primary text-text font-normal placeholder-text/50 pr-10 ${
-            error
-              ? "border-red-500 focus:ring-red-500/20"
-              : "border-text/40 focus:border-primary"
-          }`}
+          autoComplete={autoComplete}
+          inputMode={inputMode}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={described}
+          className={controlClass(error, type === "password" ? "pr-12" : undefined)}
         />
         {type === "password" && (
           <button
             type="button"
             onClick={() => setShowPassword(!showPassword)}
-            className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 text-text/40 hover:text-text/60 focus:outline-none"
+            aria-label={showPassword ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+            className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-md text-serve hover:text-serve-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            {showPassword ? (
-              // Open eye icon
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-5 w-5 sm:h-6 sm:w-6"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1}
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1}
-                  d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                />
-              </svg>
-            ) : (
-              // Closed eye icon
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                className="h-5 w-5 sm:h-6 sm:w-6"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1}
-                  d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
-                />
-              </svg>
-            )}
+            {showPassword ? <EyeOff aria-hidden className="size-5" /> : <Eye aria-hidden className="size-5" />}
           </button>
         )}
       </div>
-      {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      {hint && (
+        <p id={`${id}-hint`} className={hintClass}>
+          {hint}
+        </p>
+      )}
+      {error && (
+        <p id={`${id}-error`} className={errorClass}>
+          {error}
+        </p>
+      )}
     </div>
   );
 }

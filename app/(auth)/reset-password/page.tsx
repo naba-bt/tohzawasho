@@ -3,12 +3,13 @@
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as z from "zod";
+import { submitClass } from "@/components/auth/auth-styles";
+import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
 import FormContainer from "@/components/auth/FormContainer";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
-import BackButton from "@/components/ui/BackButton";
 import PasswordStrengthIndicator from "@/components/ui/PasswordStrengthIndicator";
-import Image from "next/image";
 import toast from "react-hot-toast";
 
 // Strong password validation schema
@@ -92,17 +93,8 @@ function ResetPasswordForm() {
           }
         });
 
-        // Show password validation errors as toast notifications
-        if (passwordErrors.length > 0) {
-          passwordErrors.forEach((errorMsg) => {
-            toast.error(errorMsg, {
-              duration: 4000,
-              position: "top-right",
-            });
-          });
-          // Still set the error for the input field styling
-          newErrors.newPassword = "Please check password requirements";
-        }
+        // One problem at a time, under the field. The whole list is in the field's hint.
+        if (passwordErrors.length > 0) newErrors.newPassword = passwordErrors[0];
 
         setErrors(newErrors);
         setIsLoading(false);
@@ -163,73 +155,39 @@ function ResetPasswordForm() {
   }
 
   return (
-    <div className="font-sans relative min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-6xl px-6 py-8">
-        <div className="absolute top-8 left-4 md:top-10 md:left-8">
-          <BackButton onClick={() => router.back()} title="" />
-        </div>
+    <AuthLayout>
+      <FormContainer title="Choose a new password" subtitle="You will use it the next time you sign in.">
+        <form onSubmit={handleSubmit}>
+          {errors.general && <AuthMessage tone="error">{errors.general}</AuthMessage>}
 
-        <div className="flex flex-col md:flex-row items-center justify-center gap-8 md:gap-20">
-          <div className="w-full md:w-1/2 flex justify-center mb-6 md:mb-0">
-            <Image
-              src="/reset-password-img.svg"
-              alt="Reset Password"
-              width={400}
-              height={400}
-              className="object-contain w-72 sm:w-80 md:w-96 lg:w-full"
-              priority
-            />
-          </div>
+          <InputField
+            type="password"
+            label="New password"
+            name="newPassword"
+            autoComplete="new-password"
+            hint="At least 8 characters, with a capital letter, a small letter, a number and a symbol."
+            value={formData.newPassword}
+            onChange={handleInputChange}
+            error={errors.newPassword}
+          />
+          <PasswordStrengthIndicator password={formData.newPassword} className="mb-5" />
 
-          <div className="w-full md:w-1/2 max-w-md">
-            <FormContainer
-              title="Reset Password"
-              subtitle="Please enter your new password below."
-            >
-              <form onSubmit={handleSubmit}>
-                {/* Show general error message */}
-                {errors.general && (
-                  <div className="text-red-500 text-sm mb-4 text-center bg-red-50 border border-red-200 rounded-md p-3">
-                    {errors.general}
-                  </div>
-                )}
+          <InputField
+            type="password"
+            label="Confirm new password"
+            name="confirmPassword"
+            autoComplete="new-password"
+            value={formData.confirmPassword}
+            onChange={handleInputChange}
+            error={errors.confirmPassword}
+          />
 
-                <div className="mb-4">
-                  <InputField
-                    type="password"
-                    placeholder="Enter New Password"
-                    label="New Password"
-                    name="newPassword"
-                    value={formData.newPassword}
-                    onChange={handleInputChange}
-                    error={errors.newPassword}
-                  />
-                  <PasswordStrengthIndicator password={formData.newPassword} />
-                </div>
-
-                <InputField
-                  type="password"
-                  placeholder="Confirm New Password"
-                  label="Confirm Password"
-                  name="confirmPassword"
-                  value={formData.confirmPassword}
-                  onChange={handleInputChange}
-                  error={errors.confirmPassword}
-                />
-
-                <Button
-                  type="submit"
-                  className="mt-4 w-full"
-                  disabled={isLoading}
-                >
-                  {isLoading ? "Resetting Password..." : "Reset Password"}
-                </Button>
-              </form>
-            </FormContainer>
-          </div>
-        </div>
-      </div>
-    </div>
+          <Button type="submit" className={submitClass} disabled={isLoading}>
+            {isLoading ? "Saving..." : "Save the new password"}
+          </Button>
+        </form>
+      </FormContainer>
+    </AuthLayout>
   );
 }
 

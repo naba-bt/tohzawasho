@@ -2,11 +2,13 @@
 
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
+import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
 import FormContainer from "@/components/auth/FormContainer";
 import { Button } from "@/components/ui/shadcn-button";
-import BackButton from "@/components/ui/BackButton";
+import { controlClass } from "@/components/ui/field-styles";
 import Link from "next/link";
-import Image from "next/image";
 import toast from "react-hot-toast";
 
 function VerifyOTPForm() {
@@ -207,113 +209,76 @@ function VerifyOTPForm() {
   };
 
   return (
-    <div className="font-sans relative min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-6xl px-6 py-8">
-        <div className="absolute top-8 left-4 md:top-10 md:left-8">
-          <BackButton onClick={() => router.back()} title="" />
-        </div>
+    <AuthLayout>
+      <FormContainer
+        title="Type the code we sent"
+        subtitle={
+          <>
+            Look for a 6-digit code in the inbox of{" "}
+            <strong className="break-words font-semibold text-serve-strong">{contact || "your email address"}</strong>.
+          </>
+        }
+      >
+        <form onSubmit={handleFormSubmit}>
+          {error && <AuthMessage tone="error">{error}</AuthMessage>}
 
-        <div className="flex flex-col md:flex-row items-center justify-center gap-8 md:gap-20">
-          <div className="w-full md:w-1/2 flex justify-center mb-6 md:mb-0">
-            <Image
-              src="/otp-verification-img.svg"
-              alt="OTP Verification"
-              width={400}
-              height={400}
-              className="object-contain w-72 sm:w-80 md:w-96 lg:w-full"
-              priority
-            />
+          <fieldset>
+            <legend className="sr-only">6-digit code</legend>
+            <div className="grid grid-cols-6 gap-2 sm:gap-3">
+              {[0, 1, 2, 3, 4, 5].map((index) => (
+                <input
+                  key={index}
+                  id={`otp-${index}`}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={1}
+                  aria-label={`Digit ${index + 1} of 6`}
+                  aria-invalid={error ? true : undefined}
+                  className={controlClass(error, "h-14 px-0 text-center text-xl font-semibold tabular-nums")}
+                  value={otpCode[index]}
+                  onChange={(e) => handleInputChange(index, e.target.value)}
+                  onKeyDown={(e) => handleKeyDown(index, e)}
+                  onPaste={handlePaste}
+                  onFocus={(e) => e.target.select()}
+                  autoFocus={index === 0}
+                  disabled={loading}
+                  autoComplete="one-time-code"
+                />
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="my-6 flex min-h-11 items-center text-[0.9375rem] text-serve">
+            {timer > 0 ? (
+              <p>
+                The code works for <span className="font-semibold tabular-nums text-serve-strong">{formatTime(timer)}</span> more.
+                After that you can ask for a new one.
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={loading}
+                className={`${authLinkClass} min-h-11 disabled:opacity-60`}
+              >
+                {loading ? "Sending..." : "Send a new code"}
+              </button>
+            )}
           </div>
 
-          <div className="w-full md:w-1/2 max-w-md">
-            <FormContainer
-              title="OTP Verification"
-              subtitle={`Enter the verification code we just sent you on ${
-                contact || "your email address"
-              }.`}
-            >
-              <form onSubmit={handleFormSubmit}>
-                {/* Show general error message */}
-                {error && (
-                  <div className="text-red-500 text-sm mb-4 text-center bg-red-50 border border-red-200 rounded-md p-3">
-                    {error}
-                  </div>
-                )}
-
-                <div className="flex justify-center space-x-3 mb-6">
-                  {[0, 1, 2, 3, 4, 5].map((index) => (
-                    <input
-                      key={index}
-                      id={`otp-${index}`}
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={1}
-                      className={`w-10 h-12 rounded-md text-center border text-lg font-medium
-                        ${error ? "border-red-500" : "border-gray-300"}
-                        focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary`}
-                      value={otpCode[index]}
-                      onChange={(e) => handleInputChange(index, e.target.value)}
-                      onKeyDown={(e) => handleKeyDown(index, e)}
-                      onPaste={handlePaste}
-                      onFocus={(e) => e.target.select()}
-                      autoFocus={index === 0}
-                      disabled={loading}
-                      autoComplete="one-time-code"
-                    />
-                  ))}
-                </div>
-
-                <div className="text-center text-sm mb-4">
-                  {timer > 0 ? (
-                    <div className="space-y-1">
-                      <p className="text-gray-600">
-                        Code expires in:{" "}
-                        <span className="font-medium text-primary-ink">
-                          {formatTime(timer)}
-                        </span>
-                      </p>
-                      <button
-                        type="button"
-                        onClick={handleResendOtp}
-                        disabled={!canResend || loading}
-                        className="text-gray-400 text-xs cursor-not-allowed"
-                      >
-                        Resend code in {formatTime(timer)}
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleResendOtp}
-                      disabled={loading}
-                      className="text-primary-ink hover:underline font-medium"
-                    >
-                      {loading ? "Resending..." : "Resend Code"}
-                    </button>
-                  )}
-                </div>
-
-                <Button
-                  type="submit"
-                  className="mt-4 w-full"
-                  disabled={loading || otpCode.join("").length !== 6}
-                >
-                  {loading ? "Verifying..." : "Verify"}
-                </Button>
-
-                <p className="text-center text-sm mt-4 text-text">
-                  Remember your password?{" "}
-                  <Link href="/login" className="text-primary-ink hover:underline">
-                    Log In
-                  </Link>
-                </p>
-              </form>
-            </FormContainer>
-          </div>
-        </div>
-      </div>
-    </div>
+          <Button type="submit" className={submitClass} disabled={loading || otpCode.join("").length !== 6}>
+            {loading ? "Checking..." : "Continue"}
+          </Button>
+        </form>
+        <p className="mt-8 border-t border-copper-200 pt-6 text-[0.9375rem] text-serve">
+          Remember your password?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </p>
+      </FormContainer>
+    </AuthLayout>
   );
 }
 

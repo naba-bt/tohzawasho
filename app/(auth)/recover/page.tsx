@@ -2,6 +2,7 @@
 // Public on purpose, but it shows nothing without a live token. Whoever opens the link and signs in with a Google account
 // gets the account, so the operator only hands it to a person they have verified.
 import type { Metadata } from "next";
+import { submitClass } from "@/components/auth/auth-styles";
 import AuthLayout from "@/components/auth/AuthLayout";
 import FormContainer from "@/components/auth/FormContainer";
 import { Button } from "@/components/ui/shadcn-button";
@@ -21,7 +22,7 @@ export default async function RecoverPage({ searchParams }: { searchParams: Prom
     return (
       <AuthLayout>
         <FormContainer title="This link is not available" subtitle="It may have expired or already been used. Ask for a new one.">
-          <Button asChild variant="outline" className="w-full">
+          <Button asChild variant="outline" className={submitClass}>
             <Link href="/login">Go to sign in</Link>
           </Button>
         </FormContainer>
@@ -32,11 +33,11 @@ export default async function RecoverPage({ searchParams }: { searchParams: Prom
     <AuthLayout>
       <StripTokenFromUrl />
       <FormContainer title="Recover your account" subtitle={`This reopens the account ${recovery.email}.`}>
-        <p className="mb-6 text-center text-sm text-gray-600">
+        <p className="mb-6 text-pretty leading-relaxed text-serve">
           Sign in with the Google account you want to use for it from now on. It replaces the one linked before.
         </p>
         {/* A full page navigation: the server checks the link again and sends you on to Google. */}
-        <Button asChild className="w-full">
+        <Button asChild className={submitClass}>
           <a href={`/api/auth/google/start?recover=${encodeURIComponent(token)}`}>Continue with Google</a>
         </Button>
       </FormContainer>

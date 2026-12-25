@@ -3,9 +3,8 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import Link from "next/link";
 import * as z from "zod";
-import toast from "react-hot-toast";
 import { firstStepSchema } from "@/lib/validations/auth/signup";
-import AuthLayout from "@/components/auth/AuthLayout";
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
 import FormContainer from "@/components/auth/FormContainer";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
@@ -64,22 +63,20 @@ export default function FirstStepSignup({
           }
         });
 
-        // Show password validation errors as toast notifications
-        if (passwordErrors.length > 0) {
-          passwordErrors.forEach((errorMsg) => {
-            toast.error(errorMsg, {
-              duration: 4000,
-              position: "top-right",
-            });
-          });
-          // Still set the error for the input field styling
-          newErrors.password = "Please check password requirements";
-        }
+        // One problem at a time, under the field. The whole list is in the field's hint.
+        if (passwordErrors.length > 0) newErrors.password = passwordErrors[0];
 
         setErrors(newErrors);
       }
       return false;
     }
+  };
+
+  // A field that is being corrected loses its message; Next checks everything again.
+  const change = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { name } = e.target;
+    setErrors((old) => ({ ...old, [name]: "" }));
+    handleChange(e);
   };
 
   const handleNextWithValidation = () => {
@@ -99,90 +96,74 @@ export default function FirstStepSignup({
       transition={slideTransition}
       className="w-full"
     >
-      <AuthLayout>
-        <FormContainer
-          title="Joenpa Lekso!"
-          subtitle="Join us to start using our services."
+      <FormContainer title="Register your restaurant" subtitle="Joenpa Lekso! Step 1 of 2: your details.">
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleNextWithValidation();
+          }}
         >
-          <div className="w-full">
-            <InputField
-              type="text"
-              placeholder="Enter Business Name"
-              label="Business Name"
-              name="businessName"
-              value={formData.businessName}
-              onChange={handleChange}
-              error={errors.businessName}
-              className={`mb-4 lg:mb-5 ${
-                errors.businessName ? "border-red-500" : ""
-              }`}
-            />
-            <InputField
-              type="email"
-              placeholder="Enter Email"
-              label="Email"
-              name="email"
-              value={formData.email}
-              onChange={handleChange}
-              error={errors.email}
-              className={`mb-4 lg:mb-5 ${errors.email ? "border-red-500" : ""}`}
-            />
-            <InputField
-              type="text"
-              placeholder="Enter Phone Number"
-              label="Phone Number"
-              name="phoneNumber"
-              value={formData.phoneNumber}
-              onChange={handleChange}
-              error={errors.phoneNumber}
-              className={`mb-4 lg:mb-5 ${
-                errors.phoneNumber ? "border-red-500" : ""
-              }`}
-            />
-            <div className="mb-4 lg:mb-5">
-              <InputField
-                type="password"
-                placeholder="Enter Password"
-                label="Password"
-                name="password"
-                value={formData.password}
-                onChange={handleChange}
-                error={errors.password}
-                className={`${errors.password ? "border-red-500" : ""}`}
-              />
-              <PasswordStrengthIndicator password={formData.password} />
-            </div>
-            <InputField
-              type="password"
-              placeholder="Enter Password Again"
-              label="Confirm Password"
-              name="confirmPassword"
-              value={formData.confirmPassword}
-              onChange={handleChange}
-              error={errors.confirmPassword}
-              className={`mb-4 lg:mb-5 ${
-                errors.confirmPassword ? "border-red-500" : ""
-              }`}
-            />
-            <Button
-              onClick={handleNextWithValidation}
-              className="w-full py-3 lg:py-4 mt-2 text-base font-medium transition-all duration-300 hover:shadow-lg"
-            >
-              Next
-            </Button>
-            <GoogleSignupLink />
-            <p className="text-center text-sm lg:text-sm mt-6 lg:mt-8 mb-4 lg:mb-6 text-text">
-              Already have an account?{" "}
-              <Link
-                href="/login"
-                className="text-primary-ink font-medium hover:underline transition-colors duration-200"
-              >
-                Log In
-              </Link>
-            </p>
-          </div>
-        </FormContainer>
-      </AuthLayout>
+          <InputField
+            type="text"
+            label="Business name"
+            name="businessName"
+            autoComplete="organization"
+            value={formData.businessName}
+            onChange={change}
+            error={errors.businessName}
+          />
+          <InputField
+            type="email"
+            label="Email"
+            name="email"
+            autoComplete="email"
+            value={formData.email}
+            onChange={change}
+            error={errors.email}
+          />
+          <InputField
+            type="text"
+            label="Phone number"
+            name="phoneNumber"
+            autoComplete="tel"
+            inputMode="tel"
+            value={formData.phoneNumber}
+            onChange={change}
+            error={errors.phoneNumber}
+          />
+          <InputField
+            type="password"
+            label="Password"
+            name="password"
+            autoComplete="new-password"
+            hint="At least 8 characters, with a capital letter, a small letter, a number and a symbol."
+            value={formData.password}
+            onChange={change}
+            error={errors.password}
+          />
+          <PasswordStrengthIndicator password={formData.password} className="mb-5" />
+          <InputField
+            type="password"
+            label="Confirm password"
+            name="confirmPassword"
+            autoComplete="new-password"
+            value={formData.confirmPassword}
+            onChange={change}
+            error={errors.confirmPassword}
+          />
+          <Button type="submit" className={submitClass}>
+            Next: business licence
+          </Button>
+        </form>
+        <GoogleSignupLink />
+        <p className="mt-8 border-t border-copper-200 pt-6 text-[0.9375rem] text-serve">
+          Already have an account?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </p>
+      </FormContainer>
     </motion.div>
   );
 }
