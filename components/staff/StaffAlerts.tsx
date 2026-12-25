@@ -10,7 +10,7 @@
 //   60 seconds until someone taps its card or answers it, at most 3 more times (useAlarm);
 // - on a page other than Orders, shows ONE card at the top right, under the bell, listing what arrived (the newest
 //   first, three at most, then "and N more"), each with Open; a request stays on it until it is answered, a new order
-//   for 8 seconds;
+//   for 8 seconds. A call is left off it on a page that lists the calls itself (WaiterCallsPanel, on Tables);
 // - counts what is waiting for the bell, the one count (the sidebar has none): requests until answered, new orders
 //   until seen on Orders;
 // - turns sound on with any tap anywhere, and tells the "Sound is off" bar when it cannot play.
@@ -49,7 +49,7 @@ const STACK_ROWS = 3;
 export const OPEN_REQUESTS_EVENT = "tzs:open-requests";
 
 const ALARM_SOUNDS = { order: playNewOrderSound, request: playRequestSound, call: playCallSound };
-// A call is answered where the Calls strip is, on the Orders page itself; a request on its Requests tab.
+// A call is answered on the Orders page itself (its Requests column, or CallsStrip); a request on its Requests tab.
 const opensRequests = (item: AttentionItem) => item.kind !== "new_order" && item.kind !== "waiter_call";
 
 type StaffAlertsValue = {
@@ -65,6 +65,8 @@ type StaffAlertsValue = {
   open: (item?: AttentionItem) => void;
   /** New orders are counted until they are seen; the bell marks the ones its list shows. */
   markOrdersSeen: (shown: AttentionItem[]) => void;
+  /** The page lists the calls itself (WaiterCallsPanel) until the returned function is called: no pop-up card for them. */
+  showCallsHere: () => () => void;
   /** Read what is waiting again now (after answering a call, for example). */
   refresh: () => void;
   sound: SoundState;
@@ -86,6 +88,7 @@ const EMPTY: StaffAlertsValue = {
   acknowledge: () => {},
   open: () => {},
   markOrdersSeen: () => {},
+  showCallsHere: () => () => {},
   refresh: () => {},
   sound: "off",
   listsItems: false,
@@ -133,6 +136,18 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     onOrdersRef.current = onOrders;
   }, [onOrders]);
 
+  // How many WaiterCallsPanels are on the page (none or one).
+  const callsHere = useRef(0);
+  const showCallsHere = useCallback(() => {
+    callsHere.current += 1;
+    const before = shown.current.length;
+    shown.current = shown.current.filter((item) => item.kind !== "waiter_call");
+    if (shown.current.length !== before) drawStack.current();
+    return () => {
+      callsHere.current -= 1;
+    };
+  }, []);
+
   const open = useCallback(
     (item?: AttentionItem) => {
       const toRequests = item ? opensRequests(item) : false;
@@ -142,6 +157,11 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
       }
       if (onOrdersRef.current) {
         if (toRequests) window.dispatchEvent(new CustomEvent(OPEN_REQUESTS_EVENT));
+        return;
+      }
+      // The page lists the calls itself, at its top: stay here and show them.
+      if (item?.kind === "waiter_call" && callsHere.current > 0) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
       router.push(toRequests ? `${ORDERS_PATH}?view=requests` : ORDERS_PATH);
@@ -210,7 +230,7 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
     else if (ring === "order") playNewOrderSound();
     // On the Orders page the screen itself shows what arrived; elsewhere a small toast says it.
     if (!onOrdersRef.current) {
-      const add = fresh.filter((f) => stillUp.has(f.id));
+      const add = fresh.filter((f) => stillUp.has(f.id) && !(f.kind === "waiter_call" && callsHere.current > 0));
       if (add.length > 0) {
         shown.current = [...add.reverse(), ...shown.current];
         changed = true;
@@ -298,11 +318,12 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
       acknowledge: alarm.acknowledge,
       open,
       markOrdersSeen,
+      showCallsHere,
       refresh: refreshNow,
       sound,
       listsItems,
     }),
-    [items, count, unacknowledged, alarm.acknowledge, open, markOrdersSeen, refreshNow, sound, listsItems],
+    [items, count, unacknowledged, alarm.acknowledge, open, markOrdersSeen, showCallsHere, refreshNow, sound, listsItems],
   );
 
   return <StaffAlertsContext.Provider value={value}>{children}</StaffAlertsContext.Provider>;

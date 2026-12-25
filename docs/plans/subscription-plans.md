@@ -212,7 +212,7 @@ decide otherwise, and the code enforces this (section 12.4: an unclassified perm
 | Activity log, sign-ins and refusals | – | ✓ |
 
 **Waiter calls in Basic (Decided 2026-12-12).** The call reaches the owner through the bell and alarm and through the calls
-list on the **Tables page** (the existing `CallsStrip`). In Premium the list also stays on the Orders page, because waiters,
+list on the **Tables page** (a **Waiter calls** panel, `WaiterCallsPanel`, with the same cards as Requests on Orders). In Premium the list also stays on the Orders page, because waiters,
 kitchen and bar can open only that page (`proxy.ts`). See 9.3 for the technical catch.
 
 ---
@@ -915,7 +915,7 @@ The bell and alarm on every owner page get calls from `/api/staff/attention` and
 - `/api/staff/attention` accepts `waiter-call:answer` too. For a Basic restaurant it returns only calls (no orders,
   no requests).
 - The stream likewise sends only call events to a Basic restaurant.
-- `CallsStrip` on the Tables page uses the same data. PR 0 adds it.
+- The Waiter calls panel on the Tables page (`WaiterCallsPanel`) uses the same data. PR 0 adds it.
 
 ### 9.4 Staff sign-in and running screens
 

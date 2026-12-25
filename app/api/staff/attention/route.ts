@@ -1,7 +1,7 @@
 // GET /api/staff/attention: what is waiting for the signed-in staff member (lib/staff/attention.ts). Read by the staff
 // app's alert centre on every live signal and every 15 seconds. Ids, kinds, table numbers and times only; the business
 // and the role always come from the session.
-import { requirePermission } from "@/lib/auth/roles";
+import { holdsPermission, requirePermission } from "@/lib/auth/roles";
 import { readAttention, type AttentionRole } from "@/lib/staff/attention";
 
 export const dynamic = "force-dynamic";
@@ -9,13 +9,16 @@ export const dynamic = "force-dynamic";
 const noStore = { "Cache-Control": "no-store" };
 
 export async function GET() {
-  const access = await requirePermission("order:view");
+  // Someone who answers tables' calls but does not see orders (a Basic restaurant's owner, docs/plans/subscription-plans.md
+  // 9.3) gets the calls and nothing else.
+  const seesOrders = await holdsPermission("order:view");
+  const access = seesOrders ? await requirePermission("order:view") : await requirePermission("waiter-call:answer");
   if (!access.ok) return Response.json({ success: false, error: access.error }, { status: 403, headers: noStore });
   try {
     // Requests that only someone who may answer them can act on: the owner and a restaurant admin, and a waiter the
     // owner has allowed (session:answer). Kitchen and bar never get any.
-    const answersRequests = (await requirePermission("session:answer")).ok;
-    const items = await readAttention({ businessId: access.businessId, userId: access.userId, role: access.role as AttentionRole, answersRequests });
+    const answersRequests = seesOrders && (await requirePermission("session:answer")).ok;
+    const items = await readAttention({ businessId: access.businessId, userId: access.userId, role: access.role as AttentionRole, answersRequests, seesOrders });
     return Response.json({ success: true, items }, { headers: noStore });
   } catch (error) {
     console.error("Error reading what is waiting:", error);

@@ -1,8 +1,9 @@
 "use client";
 
 // "Call a waiter" (plan "staff notifications", 5.4): the owner's one switch. On, every table's menu has a Call a waiter
-// button, whether or not the restaurant takes orders from phones; the owner and the waiters hear the call on the Orders
-// page and on their phones. Off ends any open call. It saves the moment it is flipped, like the Pause button.
+// button, whether or not the restaurant takes orders from phones; the owner sees the call on Tables and
+// Orders, the waiters on Orders, and it rings on their phones. Off ends any open call. It saves the moment it is flipped,
+// like the Pause button.
 
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { ConciergeBell } from "lucide-react";
@@ -56,7 +57,7 @@ export default function WaiterCallCard() {
           label="Let guests call a waiter"
           description={
             enabled
-              ? "You and your waiters hear it on the Orders page and on your phones."
+              ? "You see each call on Tables and Orders, your waiters on Orders. It rings on your phones too."
               : "Guests don't see the button."
           }
         />

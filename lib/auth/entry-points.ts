@@ -305,8 +305,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/order/[orderId]/route.ts#PATCH"]: D(`${A}/order/actions.ts#updateOrder`, "updateOrder"),
   ["app/api/order/create/route.ts#POST"]: D(`${A}/order/actions.ts#createOrder`, "createOrder"),
   ["app/api/order/update-item-status/route.ts#PATCH"]: D(`${A}/order/actions.ts#updateItemStatus`, "updateItemStatus"),
-  ["app/api/orders/stream/route.ts#GET"]: P("order:view"), // kitchen and bar still receive the full order JSON of every change (to be reviewed: what they may see)
-  ["app/api/staff/attention/route.ts#GET"]: P("order:view"),
+  ["app/api/orders/stream/route.ts#GET"]: P("order:view"), // or waiter-call:answer, which then hears only calls. Kitchen and bar still receive the full order JSON of every change (to be reviewed: what they may see)
+  ["app/api/staff/attention/route.ts#GET"]: P("order:view"), // or waiter-call:answer, which then gets only calls
   ["app/api/staff/order-page/route.ts#GET"]: D(`${A}/order/actions.ts#getOrderPageBootstrap`, "getOrderPageBootstrap"),
   ["app/api/staff/session-board/route.ts#GET"]: D(`${A}/session/actions.ts#getSessionBoard`, "getSessionBoard"),
   ["app/api/staff/station-queue/route.ts#GET"]: D(`${A}/station/actions.ts#getStationQueue`, "getStationQueue"),

@@ -38,6 +38,7 @@ vi.mock("@/lib/db", () => ({
 // Who the stream's guard says is asking: a signed-in owner while the session is valid.
 vi.mock("@/lib/auth/roles", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/roles")>()),
+  holdsPermission: vi.fn(async () => Boolean(state.cookie) && state.sessionValid),
   requirePermission: vi.fn(async () =>
     state.cookie && state.sessionValid
       ? { ok: true, userId: "user-1", businessId: "biz-1", role: "restaurant-owner" }
