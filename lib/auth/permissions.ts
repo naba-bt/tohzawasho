@@ -72,7 +72,8 @@ export const PERMISSION_ROLES = {
   "menu:edit": OWNER_ADMIN, // categories, items, images
   "table:manage": OWNER_ADMIN, // tables and their QR codes
   "qr-card:edit": OWNER_ADMIN,
-  "settings:manage": OWNER_ADMIN, // stations (separate bar), pausing customer ordering, waiter calls on/off
+  "settings:manage": OWNER_ADMIN, // stations (separate bar), pausing customer ordering
+  "waiter-call:configure": OWNER_ADMIN, // waiter calls on/off. Apart from settings:manage because it is in both plans (lib/plans/features.ts)
   "finance-settings:manage": ["restaurant-owner"], // tax rates and the payment QR: what is charged and where the money goes
   "analytics:view": ["restaurant-owner"], // the Dashboard: revenue and menu analytics. Delegable to a restaurant admin and a waiter, so it is the owner's to hand out
   "staff:manage": OWNER_ADMIN, // waiter, kitchen, bar accounts (who may touch whom: canManageRole)
@@ -80,7 +81,8 @@ export const PERMISSION_ROLES = {
   "account-audit:view": ["restaurant-owner"], // who changed which account in this restaurant
   "audit:view": ["restaurant-owner"], // the restaurant Activity page. Delegable to a restaurant admin, who then sees only what their own permissions allow
   "access-log:view": ["restaurant-owner"], // staff sign-ins and failures for this restaurant, without IP. Never delegable
-  "billing:manage": ["restaurant-owner"], // reserved for the billing work (#151-#160)
+  "billing:view": ["restaurant-owner"], // the subscription and its invoices. Reserved for the Billing page (docs/plans/subscription-plans.md)
+  "billing:manage": ["restaurant-owner"], // choose, upgrade or cancel the plan. Reserved for the same page
   "permissions:delegate": ["restaurant-owner"], // choose which extra permissions the roles below the owner hold. Never delegable
 
   // --- Restaurant: service -------------------------------------------------------------------
@@ -175,7 +177,8 @@ export const DELEGABLE = {
   // The Activity page: a platform admin sees only signup and feature decisions, a restaurant admin only the events their own
   // permissions allow. The two security-log permissions are deliberately NOT here: absence is what makes them never delegable.
   "platform:audit.view": ["platform-admin"],
-  // From the owner to a restaurant admin. Reserved until the billing work exists.
+  // From the owner to a restaurant admin. The two billing ones are reserved until the Billing page exists.
+  "billing:view": ["restaurant-admin"],
   "billing:manage": ["restaurant-admin"],
   "audit:view": ["restaurant-admin"],
   "analytics:view": ["restaurant-admin", "waiter"], // the Dashboard (revenue); a restaurant admin has it only when the owner allows it

@@ -61,7 +61,7 @@ describe("permission map", () => {
   it("matches what the existing guards allow today (owner and staff roles)", () => {
     const staff = (p: Permission) => [...roleSet(p)].filter((r) => ["restaurant-owner", "waiter", "kitchen", "bar"].includes(r)).sort();
     // OWNER_ONLY
-    for (const p of ["menu:edit", "table:manage", "qr-card:edit", "settings:manage", "session:answer", "session:write-off", "payment:correct", "payment:combine", "payment:discount", "payment:record", "payment:history", "order:add-with-status"] as Permission[]) {
+    for (const p of ["menu:edit", "table:manage", "qr-card:edit", "settings:manage", "waiter-call:configure", "session:answer", "session:write-off", "payment:correct", "payment:combine", "payment:discount", "payment:record", "payment:history", "order:add-with-status"] as Permission[]) {
       expect(staff(p), p).toEqual(["restaurant-owner"]);
     }
     // OWNER_OR_WAITER
@@ -98,7 +98,7 @@ describe("sub admins", () => {
     const owner = new Set(permissionsOf("restaurant-owner"));
     const admin = new Set(permissionsOf("restaurant-admin"));
     const missing = [...owner].filter((p) => !admin.has(p)).sort();
-    expect(missing).toEqual(["access-log:view", "account-audit:view", "analytics:view", "audit:view", "billing:manage", "day:reopen", "finance-settings:manage", "permissions:delegate", "restaurant-admin:manage"]);
+    expect(missing).toEqual(["access-log:view", "account-audit:view", "analytics:view", "audit:view", "billing:manage", "billing:view", "day:reopen", "finance-settings:manage", "permissions:delegate", "restaurant-admin:manage"]);
     expect([...admin].filter((p) => !owner.has(p))).toEqual([]);
   });
 

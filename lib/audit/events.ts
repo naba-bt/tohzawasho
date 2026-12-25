@@ -216,7 +216,7 @@ export const AUDIT_EVENTS = {
     changes: ["separate_bar", "bar_categories"], template: "changed the kitchen and bar setup",
   }),
   "settings.waiter-call.update": def({
-    category: "audit", group: "settings", adminSeeWith: "settings:manage",
+    category: "audit", group: "settings", adminSeeWith: "waiter-call:configure",
     changes: ["enabled"], template: "changed waiter calls from {changes.enabled.from} to {changes.enabled.to}",
   }),
   "settings.ordering.pause": def({

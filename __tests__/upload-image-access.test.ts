@@ -62,6 +62,34 @@ describe("upload-image", () => {
     expect((await upload("logos")).status).toBe(200);
   });
 
+  it("goes by menu:edit alone for a dish photo: being the owner is not a second way in", async () => {
+    asRole("restaurant-owner", null); // refused by the permission (there is no menu yet)
+    expect((await upload("menu-items")).status).toBe(403);
+    expect(state.uploads).toEqual([]);
+  });
+
+  it("refuses a folder it does not know, and stores nothing", async () => {
+    asRole("restaurant-owner");
+    expect((await upload("private")).status).toBe(400);
+    expect(state.uploads).toEqual([]);
+  });
+
+  it("decides the same way for a form upload", async () => {
+    const form = (folder: string) => {
+      const body = new FormData();
+      body.set("file", new File(["png"], "a.png", { type: "image/png" }));
+      body.set("folder", folder);
+      return POST(new NextRequest("http://localhost:3000/api/upload-image", { method: "POST", body }));
+    };
+    asRole("restaurant-admin");
+    expect((await form("menu-items")).status).toBe(200);
+    expect((await form("covers")).status).toBe(403);
+    asRole("restaurant-owner", null);
+    expect((await form("menu-items")).status).toBe(403);
+    expect((await form("covers")).status).toBe(200);
+    expect(state.uploads).toHaveLength(2);
+  });
+
   it("lets a restaurant admin upload menu photos, and refuses it logos and covers", async () => {
     asRole("restaurant-admin");
     expect((await upload("menu-items")).status).toBe(200);

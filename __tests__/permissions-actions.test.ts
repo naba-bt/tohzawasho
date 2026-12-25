@@ -110,7 +110,7 @@ describe("the wording", () => {
   });
 
   it("hides only what nothing in the app asks for yet", () => {
-    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["billing:manage"]);
+    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["billing:view", "billing:manage"]);
   });
 
   it("offers the two Activity permissions only while the Activity pages are on", () => {

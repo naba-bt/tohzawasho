@@ -235,8 +235,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
 
   // --- waiter calls ---
   [`${A}/waiter-call/actions.ts#answerWaiterCall`]: P("waiter-call:answer"),
-  [`${A}/waiter-call/actions.ts#getWaiterCallSetting`]: P("settings:manage"),
-  [`${A}/waiter-call/actions.ts#setWaiterCallEnabled`]: P("settings:manage"),
+  [`${A}/waiter-call/actions.ts#getWaiterCallSetting`]: P("waiter-call:configure"),
+  [`${A}/waiter-call/actions.ts#setWaiterCallEnabled`]: P("waiter-call:configure"),
 
   // ===== API routes ==========================================================================
   // --- platform admin ---
@@ -284,7 +284,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/profile/route.ts#GET"]: X("self", "reads the signed-in user's own profile"),
   ["app/api/profile/route.ts#PUT"]: L("settings:manage", "auth.getUser, then its own business lookup; edits the business details"),
   ["app/api/profile/route.ts#POST"]: X("self", "the signed-in user's own account"),
-  ["app/api/upload-image/route.ts#POST"]: P("menu:edit"), // menu photos; logos, covers and the first business setup (no business yet) stay with the owner through requireRole(OWNER_ONLY, { needBusiness: false })
+  ["app/api/upload-image/route.ts#POST"]: P("menu:edit", "uploadAccess"), // menu photos; logos and covers go by the Profile rule (the owner, also before the first business setup) through requireRole(OWNER_ONLY, { needBusiness: false })
   ["app/storage/v1/object/public/[...path]/route.ts#GET"]: X("public", "serves public menu, logo and cover images"),
   ["app/api/r/[businessId]/availability/route.ts#GET"]: X("public", "whether a restaurant takes customer orders; the id in the URL is public (it is in every QR flow)"),
 

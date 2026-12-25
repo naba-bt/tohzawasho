@@ -58,6 +58,12 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
     title: "Edit the menu",
     description: "Change categories, dishes, sizes, prices and photos, and mark a dish as sold out.",
   },
+  "billing:view": {
+    group: "money",
+    title: "See the subscription",
+    description: "Reserved for the billing work.",
+    hidden: true,
+  },
   "billing:manage": {
     group: "money",
     title: "Manage the subscription",
