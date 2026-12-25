@@ -2,6 +2,7 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import SeparateBarCard from "../settings/separate-bar-card";
+import { requirePlanForPage } from "@/lib/auth/page-guard";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { Button } from "@/components/ui/shadcn-button";
@@ -28,7 +29,8 @@ function Step({ number, title, children }: { number: number; title: string; chil
   );
 }
 
-export default function SetupPage() {
+export default async function SetupPage() {
+  await requirePlanForPage("settings:manage"); // the separate bar, its first step
   return (
     <PageShell narrow>
       <PageHeader

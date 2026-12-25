@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/shadcn-button";
 import { useProviders } from "@/components/auth/useProviders";
 import { GoogleIcon } from "@/components/auth/GoogleIcon";
+import { STAFF_REFUSAL_MESSAGES } from "@/lib/plans/messages";
 
 export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   google_disabled: "Google sign-in is not available right now. Please use your password.",
@@ -33,6 +34,7 @@ export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   invite_unavailable: "This invitation cannot be accepted right now. Ask the person who invited you.",
   invite_account_exists: "An account with this email already exists. Sign in instead.",
   invite_google_in_use: "That Google account already belongs to another account here.",
+  ...STAFF_REFUSAL_MESSAGES,
 };
 
 // When Google is the way in for owners and admins, an error must not send them to a password that no longer works.

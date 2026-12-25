@@ -12,6 +12,7 @@ import webpush from "web-push";
 import { pool } from "@/lib/db";
 import { isDelegationEnabled } from "@/lib/auth/permissions";
 import type { OutboxRow } from "@/lib/jobs/outbox";
+import { readPlanAccess } from "@/lib/plans/subscription";
 import { vapidConfig, type VapidConfig } from "./config";
 import { isKnownPushEndpoint } from "./endpoint";
 import { messageFor, TEST_MESSAGE, type MessageContext, type PushMessage } from "./message";
@@ -120,6 +121,9 @@ async function audienceAndContext(row: OutboxRow): Promise<{ audience: Audience;
 export async function pushOutboxRow(row: OutboxRow, deps: PushDeps = {}): Promise<PushOutcome> {
   // A kind with no words (batch_ready, bill) is for the screens only: no lookups, no push.
   if (!PUSHED_KINDS.has(row.kind)) return { sent: 0, removed: 0, failed: 0 };
+  // Notifications on the phone are part of Premium. Nothing is sent and nothing is tried again: the row is done. The
+  // subscriptions stay, so the same devices hear it again after an upgrade.
+  if ((await readPlanAccess(row.business_id)).plan !== "premium") return { sent: 0, removed: 0, failed: 0 };
   const { audience, context } = await audienceAndContext(row);
   const message = messageFor(row, context);
   if (!message) return { sent: 0, removed: 0, failed: 0 };

@@ -37,7 +37,7 @@ export async function writeOffTab(input: {
   audit: AuditContext;
 }): Promise<WriteOffResult> {
   return withTransaction(async (db): Promise<WriteOffResult> => {
-    await assertEntitled(db, input.entitlement);
+    await assertEntitled(db, input.entitlement, [input.orderId]);
     // Lock the order first (the session comes after it, like payment), and bring it up to date with
     // anything the previous app version wrote before deciding what is on it.
     const found = await db.query<{ table_id: string; payment_status: string }>(
@@ -136,6 +136,7 @@ export async function cancelGroupOrder(input: {
     if (bill !== input.expectedOrderId) return { ok: false, reason: "changed" };
     let cancelled = 0;
     if (bill) {
+      await assertEntitled(db, input.entitlement, [bill]); // now that the bill is known
       if (!(await lockBill(db, bill, { reconcile: true })).reconciled) return { ok: false, reason: "busy" };
       const done = await cancelUnstartedBillLines(db, { businessId: input.businessId, orderId: bill, cancelledBy: input.userId });
       if (!done.ok) return { ok: false, reason: "busy" };
@@ -205,6 +206,7 @@ export async function nobodyAtTable(input: {
     if (locked === "busy") return { ok: false, reason: "busy" };
     if (locked === "gone" || locked.table_id !== input.tableId || locked.status !== "open") return { ok: false, reason: "no_session" };
     const bill = await billOfGroup(db, ordering.rows[0].id, locked);
+    if (bill) await assertEntitled(db, input.entitlement, [bill]); // now that the bill is known
     if (bill && !(await lockBill(db, bill, { reconcile: true })).reconciled) return { ok: false, reason: "busy" };
     const found = await db.query<{ id: string; captain_device_id: string | null; recent: boolean }>(
       `SELECT s.id, s.captain_device_id,

@@ -18,6 +18,7 @@ import DishLine from "@/components/customer-menu/DishLine";
 import KindIcon from "@/components/customer-menu/KindIcon";
 import MenuItemRow from "@/components/customer-menu/MenuItemRow";
 import MenuItemSheet from "@/components/customer-menu/MenuItemSheet";
+import MenuUnavailable from "@/components/customer-menu/MenuUnavailable";
 import { OrderBar, OrderSheet, hasList } from "@/components/customer-menu/OrderBar";
 import { CallWaiterButton, CallWaiterDialog, CallWaiterPill, CallWaiterRow } from "@/components/customer-menu/CallWaiter";
 import { useWaiterCall } from "@/components/customer-menu/useWaiterCall";
@@ -88,7 +89,7 @@ export default function CustomerMenuClient({
 
   // The live answer wins over the cached page: the dishes that are sold out (listed last), and whether ordering
   // from the phone is on and paused.
-  const { soldOutIds, ordering: liveOrdering } = useLiveMenu(token, viewOnly ? menuData.restaurant.id : undefined);
+  const { soldOutIds, ordering: liveOrdering, unavailable } = useLiveMenu(token, viewOnly ? menuData.restaurant.id : undefined);
   const menuItems = useMemo(
     () => withLiveAvailability(transformed.menuItems, soldOutIds),
     [transformed.menuItems, soldOutIds],
@@ -496,6 +497,9 @@ export default function CustomerMenuClient({
         ))}
       </ul>
     );
+
+  // The restaurant's subscription ended while this menu was open. The poll goes on, so the menu comes back by itself.
+  if (unavailable) return <MenuUnavailable />;
 
   return (
     <div

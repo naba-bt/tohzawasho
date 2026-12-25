@@ -7,6 +7,7 @@ import { query, queryOne } from "@/lib/db";
 import type { Role } from "@/lib/auth/permissions";
 import { mayUsePassword } from "@/lib/auth/password-policy";
 import type { Subject } from "@/lib/audit/security";
+import { staffRefusal } from "@/lib/plans/subscription";
 
 export const SESSION_COOKIE = "tzs_session";
 const SESSION_DAYS = 7;
@@ -134,18 +135,26 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   return getUserByToken(token);
 }
 
-/** Same lookup for callers that already have the raw token (e.g. middleware-style code). */
-export function getUserByToken(token: string): Promise<SessionUser | null> {
+/**
+ * Same lookup for callers that already have the raw token (e.g. middleware-style code).
+ *
+ * A staff account's session also stops counting while the restaurant's plan does not include staff accounts
+ * (docs/plans/subscription-plans.md, 9.4). Checked here, where every page, action, route and open stream asks who is signed
+ * in, so none of them can forget it. The session row stays, and counts again if the plan does.
+ */
+export async function getUserByToken(token: string): Promise<SessionUser | null> {
   // Only approved accounts have a live session: rejecting or suspending an account cuts it off
   // at once, without waiting for its cookie to expire.
-  return queryOne<SessionUser>(
-    `SELECT u.id, u.email
+  const row = await queryOne<SessionUser & { role: string; employer_business_id: string | null }>(
+    `SELECT u.id, u.email, p.role, p.employer_business_id
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        JOIN user_profiles p ON p.id = u.id
       WHERE s.token_hash = $1 AND s.expires_at > now() AND p.status = 'approved'`,
     [hashToken(token)],
   );
+  if (!row || (await staffRefusal(row.role, row.employer_business_id))) return null;
+  return { id: row.id, email: row.email };
 }
 
 export interface SessionContext extends SessionUser {
@@ -157,9 +166,9 @@ export interface SessionContext extends SessionUser {
   employer_business_id: string | null;
 }
 
-/** Session user plus profile, for role checks (middleware, route guards). */
-export function getContextByToken(token: string): Promise<SessionContext | null> {
-  return queryOne<SessionContext>(
+/** Session user plus profile, for role checks (middleware, route guards). The same sessions count as in getUserByToken. */
+export async function getContextByToken(token: string): Promise<SessionContext | null> {
+  const session = await queryOne<SessionContext>(
     `SELECT u.id, u.email, p.role, p.status, p.first_login, p.business_name,
             p.phone_number, p.employer_business_id
        FROM sessions s
@@ -168,6 +177,7 @@ export function getContextByToken(token: string): Promise<SessionContext | null>
       WHERE s.token_hash = $1 AND s.expires_at > now() AND p.status = 'approved'`,
     [hashToken(token)],
   );
+  return session && (await staffRefusal(session.role, session.employer_business_id)) ? null : session;
 }
 
 export async function getSessionContext(): Promise<SessionContext | null> {

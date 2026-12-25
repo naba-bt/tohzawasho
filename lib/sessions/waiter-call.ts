@@ -12,6 +12,7 @@
 
 import type { PoolClient } from "pg";
 import { pool, withTransaction } from "@/lib/db";
+import { readGuestAccess } from "@/lib/plans/subscription";
 
 /**
  * A phone that cancelled may call (or rejoin) again this long after. Only its own Cancel counts: after staff press Done,
@@ -154,7 +155,8 @@ export async function placeCall(input: { tableId: string; keys: string[]; client
       `SELECT waiter_call_enabled AS on FROM public.business_settings WHERE business_id = $1 FOR SHARE`,
       [table.businessId],
     );
-    if (!settings.rows[0]?.on) return refuse("switched_off");
+    // In both plans; once the subscription has ended nobody would see the call.
+    if (!settings.rows[0]?.on || !(await readGuestAccess(table.businessId, db)).waiterCall) return refuse("switched_off");
 
     // An open call past its time is closed first (the tick would have done it within a minute).
     await db.query(

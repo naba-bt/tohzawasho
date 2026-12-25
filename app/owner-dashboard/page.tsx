@@ -3,6 +3,7 @@
 // Orders while the restaurant is open, the Dashboard when it is closed (and the person may see it: a restaurant admin
 // without that permission goes to Orders, not to the Dashboard and back).
 import { redirect } from "next/navigation";
+import { planHome } from "@/lib/auth/page-guard";
 import { requirePermission } from "@/lib/auth/roles";
 import { NO_ACCESS_NOTICE, withNoAccessNotice } from "@/lib/auth/routing";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -66,6 +67,10 @@ export default async function OwnerHome({ searchParams }: { searchParams: Promis
   // A person the proxy sent here from a page they may not use keeps the notice on the way to the page that opens.
   const { notice } = await searchParams;
   const go = (target: string): never => redirect(notice === NO_ACCESS_NOTICE ? withNoAccessNotice(target) : target);
+
+  // Orders and the Dashboard are both in Premium: on another plan there is one page that is home, open or closed.
+  const elsewhere = await planHome();
+  if (elsewhere) go(elsewhere);
 
   if (await isOpenNow()) go("/owner-dashboard/order");
   // Not signed in (or the check failed): the Dashboard's own guard sends them to the login page, as before.

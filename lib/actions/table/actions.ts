@@ -21,8 +21,9 @@ import { query, withTransaction } from "@/lib/db";
 import { auditContextFrom } from "@/lib/audit/context";
 import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { recordAudit, recordAuditAfter } from "@/lib/audit/record";
-import { isKnownRestaurant } from "@/lib/menu/availability";
-import { RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
+import { isKnownRestaurant, isMenuOpenToGuests } from "@/lib/menu/availability";
+import { MENU_UNAVAILABLE, RESTAURANT_NOT_FOUND, TABLE_NOT_FOUND } from "@/lib/menu/not-found";
+import { readGuestAccess } from "@/lib/plans/subscription";
 import { isUuid } from "@/lib/utils/uuid";
 import { sanitizeQrCardStyle, type QrCardStyle } from "@/lib/qr-card/style";
 import { userError } from "@/lib/audit/user-error";
@@ -699,10 +700,9 @@ async function buildRestaurantMenu(businessId: string): Promise<Omit<PublicMenuD
       .from("business_settings")
       .select("customer_ordering_enabled")
       .eq("business_id", businessId);
-    const orderingEnabled = Boolean(
-      (settingsRows as Array<{ customer_ordering_enabled?: boolean }> | null)?.[0]
-        ?.customer_ordering_enabled,
-    );
+    const orderingEnabled =
+      (settingsRows as Array<{ customer_ordering_enabled?: boolean }> | null)?.[0]?.customer_ordering_enabled === true &&
+      (await readGuestAccess(businessId)).ordering; // and never on a plan without it
 
     // Organize data into the expected structure
     const organizedCategories = (categories || []).map((category) => ({
@@ -800,6 +800,7 @@ export async function getPublicMenuData(
   );
 
   try {
+    if (!(await isMenuOpenToGuests(businessId))) return { success: false, error: MENU_UNAVAILABLE };
     return { success: true, data: await getCachedData() };
   } catch (error) {
     return {
@@ -824,6 +825,7 @@ export async function getPublicRestaurantMenu(
     // The same check as the sold-out endpoint (app/api/r): an id that is not a restaurant costs one small lookup and
     // never builds the menu. A database error throws and is answered below as an error, not as "not found".
     if (!(await isKnownRestaurant(businessId))) return { success: false, error: RESTAURANT_NOT_FOUND };
+    if (!(await isMenuOpenToGuests(businessId))) return { success: false, error: MENU_UNAVAILABLE };
     return { success: true, data: await getCachedData() };
   } catch (error) {
     return { success: false, error: await userError(error, "Failed to fetch menu data") };

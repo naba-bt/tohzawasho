@@ -3,7 +3,11 @@
 // the request, so a client can only ever receive its own business's orders.
 import { cookies } from "next/headers";
 import { holdsPermission, requirePermission } from "@/lib/auth/roles";
+import { isRole } from "@/lib/auth/permissions";
 import { getUserByToken, SESSION_COOKIE } from "@/lib/auth/session";
+import { isEnforced } from "@/lib/plans/enforced";
+import { planRefusal } from "@/lib/plans/features";
+import { readPlanAccess } from "@/lib/plans/subscription";
 import { subscribeToOrderChanges } from "@/lib/realtime/orderChanges";
 import { onRealtimeResync } from "@/lib/realtime/resync";
 import { coalesce, subscribeToSessionChanges } from "@/lib/realtime/sessionChanges";
@@ -20,6 +24,15 @@ export async function GET(request: Request) {
   const access = seesOrders ? await requirePermission("order:view") : await requirePermission("waiter-call:answer");
   if (!token || !access.ok) return new Response("Unauthorized", { status: 401 });
   const { businessId, role } = access;
+
+  // Does the restaurant's plan still give exactly what this stream was opened with? Everyone in a restaurant sees orders, so
+  // only the plan can change that. If it did, in either direction, the stream ends and the screen opens the right one.
+  const planIsTheSame = async (): Promise<boolean> => {
+    if (!isEnforced() || !isRole(role)) return true;
+    const plan = await readPlanAccess(businessId);
+    const seesOrdersNow = planRefusal(plan, role, "order:view") === null;
+    return seesOrdersNow === seesOrders && (seesOrdersNow || planRefusal(plan, role, "waiter-call:answer") === null);
+  };
 
   const encoder = new TextEncoder();
   let cleanup = () => {};
@@ -60,11 +73,11 @@ export async function GET(request: Request) {
       // everything again (useOrderRealtime's onResync).
       const unsubscribeResync = onRealtimeResync(() => write("event: resync\ndata: {}\n\n"));
       // The stream outlives the request that authorised it, so check the session again on every
-      // tick: logging out, suspending or rejecting the account, or a password change ends it.
+      // tick: logging out, suspending or rejecting the account, a password change or a change of plan ends it.
       const keepAlive = setInterval(async () => {
         let stillValid = false;
         try {
-          stillValid = (await getUserByToken(token)) !== null;
+          stillValid = (await getUserByToken(token)) !== null && (await planIsTheSame());
         } catch {
           // A database error is not a logout: keep the stream and try again next tick.
           stillValid = true;

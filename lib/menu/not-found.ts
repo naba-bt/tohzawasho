@@ -5,5 +5,8 @@
 export const RESTAURANT_NOT_FOUND = "Restaurant not found";
 export const TABLE_NOT_FOUND = "Table not found or inactive";
 
+/** The restaurant exists, but its subscription has ended: guests see this and nothing else (docs/plans/subscription-plans.md, 9.5). */
+export { MENU_UNAVAILABLE_MESSAGE as MENU_UNAVAILABLE } from "@/lib/plans/messages";
+
 export const isMenuNotFound = (error: string | undefined): boolean =>
   error === RESTAURANT_NOT_FOUND || error === TABLE_NOT_FOUND;

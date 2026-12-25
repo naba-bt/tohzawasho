@@ -1,7 +1,7 @@
 // app/api/analytics/revenue/route.ts
 import { getRevenueAnalytics } from "@/lib/actions/analytics/actions";
 import { AnalyticsTimeRange } from "@/lib/types/order";
-import { FORBIDDEN_MESSAGE } from "@/lib/auth/roles";
+import { isRefusal } from "@/lib/auth/refusal";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     if (!result.success) {
       return NextResponse.json(
         { success: false, error: result.error },
-        { status: result.error === FORBIDDEN_MESSAGE ? 403 : 400 },
+        { status: isRefusal(result.error) ? 403 : 400 },
       );
     }
 

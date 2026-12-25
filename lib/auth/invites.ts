@@ -32,6 +32,7 @@ import {
 import { isGoogleConfigured, mayUseGoogle, platformDomainAllows } from "@/lib/auth/google/config";
 import { encryptSecret, randomToken, sha256Hex } from "@/lib/auth/google/crypto";
 import { recordAttempt, retryAfterSeconds } from "@/lib/auth/rate-limit";
+import { readPlanAccess } from "@/lib/plans/subscription";
 
 export const INVITE_DAYS = 7;
 export const INVITABLE_ROLES = ["restaurant-admin", "platform-admin"] as const;
@@ -299,6 +300,8 @@ export async function acceptInvite(input: { inviteId: string; subject: string; e
           [invite.business_id],
         );
         if (owner.rows[0]?.status !== "approved") return deny("invite_unavailable");
+        // Restaurant admins are part of Premium: an invitation sent before a change of plan waits until it is again.
+        if ((await readPlanAccess(invite.business_id, client, { lock: true })).plan !== "premium") return deny("invite_unavailable");
       } else if (ROLE_SCOPE[by.role as Role] !== "platform" || byBusiness !== "") {
         return deny("invite_unavailable");
       }

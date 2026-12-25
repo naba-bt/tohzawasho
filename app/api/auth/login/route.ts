@@ -10,6 +10,8 @@ import {
 import { recordLoginBlocked, recordLoginFailure, recordLoginSuccess } from "@/lib/audit/security";
 import { landingPath } from "@/lib/auth/landing";
 import { queryOne } from "@/lib/db";
+import { STAFF_REFUSAL_MESSAGES } from "@/lib/plans/messages";
+import { staffRefusal } from "@/lib/plans/subscription";
 import { loginSchema } from "@/lib/validations/auth/login";
 import { NextRequest, NextResponse } from "next/server";
 import { log, requestIdOf } from "@/lib/log";
@@ -19,6 +21,7 @@ interface LoginProfile {
   status: "pending" | "approved" | "rejected";
   first_login: boolean;
   business_name: string;
+  employer_business_id: string | null;
 }
 
 export async function POST(request: NextRequest) {
@@ -79,7 +82,7 @@ export async function POST(request: NextRequest) {
     await clearAttempts("login_account", accountKey);
 
     const profile = await queryOne<LoginProfile>(
-      "SELECT role, status, first_login, business_name FROM user_profiles WHERE id = $1",
+      "SELECT role, status, first_login, business_name, employer_business_id FROM user_profiles WHERE id = $1",
       [user.id]
     );
 
@@ -120,6 +123,13 @@ export async function POST(request: NextRequest) {
         { success: false, error: errorMessage, status: profile.status },
         { status: 403 }
       );
+    }
+
+    // Staff accounts are kept when their restaurant's plan stops including them, but cannot sign in until it does again.
+    const planRefused = await staffRefusal(profile.role, profile.employer_business_id);
+    if (planRefused) {
+      recordLoginFailure(request.headers, { identifier: raw, subject: checked.ok ? checked.subject : null, reason: planRefused, method: "password" });
+      return NextResponse.json({ success: false, error: STAFF_REFUSAL_MESSAGES[planRefused] }, { status: 403 });
     }
 
     await createSession(user.id);
