@@ -124,7 +124,7 @@ function ResetPasswordForm() {
             position: "top-right",
           }
         );
-        router.push("/signin");
+        router.push("/login");
       } else {
         if (data.errors) {
           setErrors(data.errors);
