@@ -1,210 +1,115 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { Menu } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
-import NavLinks from "./nav-links/nav-links";
-import gsap from "gsap";
+import { usePathname } from "next/navigation";
+import { useState } from "react";
+
+import { useAuth } from "@/components/AuthProvider";
+import { Button } from "@/components/ui/shadcn-button";
+import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+
+const LINKS = [
+  { href: "/#pricing", label: "Pricing" },
+  { href: "/restaurants", label: "For restaurants" },
+  { href: "/about", label: "About" },
+  { href: "/contact", label: "Contact" },
+];
+
+const DASHBOARD = "/owner-dashboard/menu-setup";
 
 export default function LandingHeader() {
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const [isScrolled, setIsScrolled] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const menuItemsRef = useRef<HTMLDivElement>(null);
-
-  // Close mobile menu when screen size changes to desktop
-  useEffect(() => {
-    const handleResize = () => {
-      if (window.innerWidth >= 1024 && isMenuOpen) {
-        setIsMenuOpen(false);
-      }
-    };
-
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, [isMenuOpen]);
-
-  // Add scroll event listener to detect when page is scrolled
-  useEffect(() => {
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 10);
-    };
-
-    window.addEventListener("scroll", handleScroll);
-    return () => window.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  // GSAP animations for menu
-  useEffect(() => {
-    // Exit early if our menu reference isn't available yet
-    if (!menuRef.current) return;
-
-    // Store references to DOM elements we want to animate
-    const menu = menuRef.current;
-    const overlay = overlayRef.current;
-    const menuItemsContainer = menuItemsRef.current;
-
-    if (isMenuOpen && menuItemsContainer) {
-      // Convert HTML collection to array for GSAP to work with
-      const menuItems = Array.from(menuItemsContainer.children);
-
-      // ANIMATION 1: Fade in the overlay
-      gsap.to(overlay, {
-        opacity: 1,
-        duration: 0.3,
-        ease: "power2.out",
-      });
-
-      // ANIMATION 2: Slide in the menu panel from right to left
-      gsap.fromTo(
-        menu,
-        { x: "100%" },
-        {
-          x: 0,
-          duration: 0.5,
-          ease: "power3.out",
-        }
-      );
-
-      // ANIMATION 3: Staggered fade-in for each menu item
-      if (menuItems.length) {
-        gsap.fromTo(
-          menuItems,
-          {
-            opacity: 0,
-            x: 20,
-          },
-          {
-            opacity: 1,
-            x: 0,
-            duration: 0.4,
-            stagger: 0.1,
-            delay: 0.2,
-            ease: "power2.out",
-          }
-        );
-      }
-    } else if (menu && overlay) {
-      // CLOSE ANIMATIONS - Run when menu is closing
-
-      // ANIMATION 1: Fade out the overlay
-
-      gsap.to(overlay, {
-        opacity: 0,
-        duration: 0.4,
-        ease: "power2.in",
-      });
-
-      // ANIMATION 2: Slide the menu back off-screen
-
-      gsap.to(menu, {
-        x: "100%",
-        duration: 0.3,
-        ease: "power3.in",
-      });
-
-      // ANIMATION 3: Fade out menu items
-      if (menuItemsRef.current) {
-        const menuItems = Array.from(menuItemsRef.current.children);
-        gsap.to(menuItems, {
-          opacity: 0,
-          duration: 0.2,
-          ease: "power2.in",
-        });
-      }
-    }
-  }, [isMenuOpen]);
-
-  // Toggle menu state
-  const toggleMenu = () => {
-    setIsMenuOpen(!isMenuOpen);
-  };
+  const [open, setOpen] = useState(false);
+  const { user, loading } = useAuth();
+  const path = usePathname();
+  const current = (href: string) => (path === href ? ("page" as const) : undefined);
+  // Until we know whether someone is signed in, the two buttons keep their place but cannot be pressed.
+  const checking = loading && !user;
 
   return (
-    <header
-      className={`fixed top-0 left-0 right-0 z-50 px-6 sm:px-8 lg:px-12 
-                 py-4 md:py-5 lg:py-6 w-full flex justify-between items-center 
-                 transition-all duration-300 bg-screen ${
-                   isScrolled ? "shadow-md" : ""
-                 } h-[80px] md:h-[90px] lg:h-[100px]`}
-    >
-      <Link href="/" className="flex-shrink-0">
-        <Image
-          src="/tzs-logo.png"
-          alt="Toh Zawa Sho Logo"
-          width={190}
-          height={215}
-          className={`h-auto lg:w-[70px] ${isScrolled ? "w-[50px]" : "w-[60px]"}`}
-        />
-      </Link>
-
-      {/* Desktop Navigation */}
-      <div className="hidden lg:block">
-        <NavLinks />
-      </div>
-
-      {/* Mobile Menu Button */}
-      <button onClick={toggleMenu} className="lg:hidden" aria-label="Open menu">
-        <svg
-          xmlns="http://www.w3.org/2000/svg"
-          fill="none"
-          viewBox="0 0 24 24"
-          strokeWidth={1.5}
-          stroke="currentColor"
-          className="w-7 h-7"
+    <header className="fixed inset-x-0 top-0 z-50 border-b border-copper-100 bg-white">
+      <div className="mx-auto flex h-16 max-w-[1320px] items-center justify-between gap-6 px-5 sm:px-8">
+        <Link
+          href="/"
+          className="flex items-center gap-3 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4"
         >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"
-          />
-        </svg>
-      </button>
+          <Image src="/tzs-logo.png" alt="" width={190} height={215} className="h-11 w-auto" />
+          <span className="font-heading text-lg font-bold tracking-[-0.02em] text-serve-strong">Toh Zawa Sho</span>
+        </Link>
 
-      {/* Mobile Menu Overlay - Always rendered but with opacity controlled by GSAP */}
-      <div
-        ref={overlayRef}
-        className="lg:hidden fixed inset-0 bg-black bg-opacity-50 z-50 pointer-events-none opacity-0"
-        style={{ opacity: 0, pointerEvents: isMenuOpen ? "auto" : "none" }}
-        onClick={() => setIsMenuOpen(false)}
-      >
-        {/* Menu Panel */}
-        <div
-          ref={menuRef}
-          className="fixed top-0 right-0 h-full w-[300px] bg-screen z-50 p-6 transform translate-x-full"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex justify-end">
-            <button
-              onClick={() => setIsMenuOpen(false)}
-              className="p-1"
-              aria-label="Close menu"
+        <nav aria-label="Main" className="hidden items-center gap-1 lg:flex">
+          {LINKS.map((l) => (
+            <Link
+              key={l.href}
+              href={l.href}
+              aria-current={current(l.href)}
+              className="rounded-md px-3 py-2 text-[0.9375rem] font-medium text-serve transition-colors hover:text-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:text-copper-800 aria-[current=page]:underline aria-[current=page]:decoration-2 aria-[current=page]:underline-offset-8"
             >
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                fill="none"
-                viewBox="0 0 24 24"
-                strokeWidth={1.5}
-                stroke="currentColor"
-                className="w-6 h-6"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
-            </button>
+              {l.label}
+            </Link>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2">
+          <div className={cn("hidden items-center gap-2 sm:flex", checking && "invisible")}>
+            {user ? (
+              <Button asChild className="px-5 md:h-10">
+                <Link href={DASHBOARD}>Dashboard</Link>
+              </Button>
+            ) : (
+              <>
+                <Button asChild variant="ghost" className="px-4 md:h-10">
+                  <Link href="/login">Sign in</Link>
+                </Button>
+                <Button asChild className="px-5 md:h-10">
+                  <Link href="/signup">Register</Link>
+                </Button>
+              </>
+            )}
           </div>
 
-          <div ref={menuItemsRef} className="mt-8">
-            <NavLinks
-              orientation="vertical"
-              className="mt-8 space-y-6"
-              onLinkClick={() => setIsMenuOpen(false)}
-            />
-          </div>
+          <Sheet open={open} onOpenChange={setOpen}>
+            <SheetTrigger asChild>
+              <Button variant="ghost" size="icon" className="md:h-11 md:w-11 lg:hidden" aria-label="Open menu">
+                <Menu aria-hidden className="!size-6" />
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="right" className="flex w-[min(20rem,85vw)] flex-col bg-white">
+              <SheetTitle className="font-heading text-lg">Menu</SheetTitle>
+              <SheetDescription className="sr-only">Pages of this site</SheetDescription>
+              <nav aria-label="Main" className="mt-4 flex flex-col">
+                {[{ href: "/", label: "Home" }, ...LINKS].map((l) => (
+                  <Link
+                    key={l.href}
+                    href={l.href}
+                    aria-current={current(l.href)}
+                    onClick={() => setOpen(false)}
+                    className="flex min-h-12 items-center rounded-md text-lg font-medium text-serve-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:text-copper-800"
+                  >
+                    {l.label}
+                  </Link>
+                ))}
+              </nav>
+              <div className={cn("mt-6 grid gap-3", checking && "invisible")} onClick={() => setOpen(false)}>
+                {user ? (
+                  <Button asChild className="h-12 text-base">
+                    <Link href={DASHBOARD}>Dashboard</Link>
+                  </Button>
+                ) : (
+                  <>
+                    <Button asChild className="h-12 text-base">
+                      <Link href="/signup">Register your restaurant</Link>
+                    </Button>
+                    <Button asChild variant="outline" className="h-12 text-base">
+                      <Link href="/login">Sign in</Link>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </SheetContent>
+          </Sheet>
         </div>
       </div>
     </header>

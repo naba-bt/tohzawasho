@@ -72,10 +72,7 @@ export async function proxy(request: NextRequest) {
     path.endsWith(".json") || // JSON files
     path.endsWith(".xml") || // XML files
     path.endsWith(".txt") || // Text files
-    path.endsWith(".pdf") || // PDF files
-    // Specific files from your app
-    path === "/restaurant-illustration.svg" || // Landing page illustration
-    path === "/auth-bg-img.svg" // Auth background
+    path.endsWith(".pdf") // PDF files
   ) {
     return response;
   }
