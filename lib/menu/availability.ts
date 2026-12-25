@@ -4,6 +4,8 @@
 // module is the shared piece: a very short per-restaurant cache that every menu change drops.
 import { revalidateTag, unstable_cache } from "next/cache";
 import { pool } from "@/lib/db";
+import { isEnforced } from "@/lib/plans/enforced";
+import { readGuestAccess } from "@/lib/plans/subscription";
 import { supabaseAdmin } from "@/lib/supabase/server";
 
 // Short on purpose: the owner's toggle also drops it at once, so this only bounds how often many
@@ -18,7 +20,14 @@ export function invalidateAvailability(businessId: string) {
   revalidateTag(availabilityTag(businessId), { expire: 0 });
 }
 
-export type OrderingState = { enabled: boolean; paused: boolean; /** Guests may call a waiter (038). */ waiterCall: boolean };
+export type OrderingState = {
+  enabled: boolean;
+  paused: boolean;
+  /** Guests may call a waiter (038). */
+  waiterCall: boolean;
+  /** Only there when the restaurant's subscription has ended: guests see "not available" and nothing else. */
+  unavailable?: true;
+};
 
 /**
  * Whether guests can order from their phones right now, and whether the owner paused it. The cached menu page
@@ -26,6 +35,9 @@ export type OrderingState = { enabled: boolean; paused: boolean; /** Guests may 
  * flips shows within seconds. Cached for a few seconds like the sold-out list, and dropped by the same call
  * (`invalidateAvailability`) when the owner changes either switch. It is only a mirror: every send checks the
  * switches again on the server.
+ *
+ * What the restaurant's plan does not include is off here whatever the switches say (docs/plans/subscription-plans.md, 9.5).
+ * The switches themselves are left as they are, for when the plan includes it again.
  */
 export async function getOrderingState(businessId: string): Promise<OrderingState> {
   const lookup = unstable_cache(
@@ -35,12 +47,34 @@ export async function getOrderingState(businessId: string): Promise<OrderingStat
            FROM public.business_settings WHERE business_id = $1`,
         [businessId],
       );
+      const plan = await readGuestAccess(businessId);
       // No settings row means every default: off.
-      return { enabled: rows[0]?.enabled === true, paused: rows[0]?.paused === true, waiterCall: rows[0]?.waiter_call === true };
+      return {
+        enabled: plan.ordering && rows[0]?.enabled === true,
+        paused: rows[0]?.paused === true,
+        waiterCall: plan.waiterCall && rows[0]?.waiter_call === true,
+        ...(plan.menu ? {} : { unavailable: true as const }),
+      };
     },
     ["ordering-state", businessId],
     { tags: [availabilityTag(businessId)], revalidate: SOLD_OUT_CACHE_SECONDS },
   );
+  return lookup();
+}
+
+// As long as the menu page itself, which shows the answer.
+const MENU_OPEN_CACHE_SECONDS = 900;
+
+/**
+ * Whether guests may see this restaurant's menu at all: not once its subscription has ended. For the cached menu pages, so it
+ * is cached as long as they are and dropped with them (the menu's own tag). A menu that is already open asks getOrderingState.
+ */
+export async function isMenuOpenToGuests(businessId: string): Promise<boolean> {
+  if (!isEnforced()) return true;
+  const lookup = unstable_cache(async () => (await readGuestAccess(businessId)).menu, ["menu-open-to-guests", businessId], {
+    tags: [`menu-${businessId}`],
+    revalidate: MENU_OPEN_CACHE_SECONDS,
+  });
   return lookup();
 }
 

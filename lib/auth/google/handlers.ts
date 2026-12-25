@@ -36,6 +36,7 @@ import { buildAuthUrl, exchangeCode, verifyIdToken } from "@/lib/auth/google/oid
 import { acceptInvite, findOpenInvite } from "@/lib/auth/invites";
 import { completeRecovery, findOpenRecovery } from "@/lib/auth/recovery";
 import { isAdminRolesEnabled } from "@/lib/auth/permissions";
+import { staffRefusal } from "@/lib/plans/subscription";
 import { confirmSignupWithGoogle, DRAFT_COOKIE, DRAFT_COOKIE_PATH, findDraft, googleSignupAvailable, parseDraftCookie } from "@/lib/auth/signup-drafts";
 
 interface Settings {
@@ -361,6 +362,9 @@ async function completeRecover(request: NextRequest, recoveryId: string | null, 
   if (!result.ok) return loginError(request, result.code);
   const oldToken = (await cookies()).get(SESSION_COOKIE)?.value;
   if (oldToken) await query("DELETE FROM sessions WHERE token_hash = $1", [sha256Hex(oldToken)]);
+  // The new Google account is linked either way; signing in waits until the restaurant's plan includes staff accounts.
+  const planRefused = await staffRefusal(result.role, (await subjectOf(result.userId))?.businessId ?? null);
+  if (planRefused) return loginError(request, planRefused);
   await createSession(result.userId);
   return NextResponse.redirect(appUrl(request, landingPath({ role: result.role, first_login: result.firstLogin })));
 }
@@ -374,8 +378,8 @@ async function completeSignIn(request: NextRequest, claims: Claims): Promise<Nex
   }
   const subject = await subjectOf(identity.userId);
 
-  const profile = await queryOne<{ role: string; status: string; first_login: boolean }>(
-    "SELECT role, status, first_login FROM user_profiles WHERE id = $1",
+  const profile = await queryOne<{ role: string; status: string; first_login: boolean; employer_business_id: string | null }>(
+    "SELECT role, status, first_login, employer_business_id FROM user_profiles WHERE id = $1",
     [identity.userId],
   );
   if (!profile || profile.status !== "approved") {
@@ -387,6 +391,11 @@ async function completeSignIn(request: NextRequest, claims: Claims): Promise<Nex
   if (!mayUseGoogle(profile.role) || !platformDomainAllows(profile.role, claims.hostedDomain)) {
     recordLoginFailure(request.headers, { identifier: claims.email, subject, reason: "not_allowed", method: "google" });
     return loginError(request, "google_not_allowed");
+  }
+  const planRefused = await staffRefusal(profile.role, profile.employer_business_id);
+  if (planRefused) {
+    recordLoginFailure(request.headers, { identifier: claims.email, subject, reason: planRefused, method: "google" });
+    return loginError(request, planRefused);
   }
 
   // Replace any session this browser already has, instead of leaving it behind.

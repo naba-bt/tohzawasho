@@ -37,7 +37,9 @@ export async function GET(
       return NextResponse.json({ error: "Not found" }, { status: 404, headers: NO_STORE });
     }
 
-    const [soldOut, ordering] = await Promise.all([getSoldOutItemIds(ids.businessId), getOrderingState(ids.businessId)]);
+    const [soldOut, { unavailable, ...ordering }] = await Promise.all([getSoldOutItemIds(ids.businessId), getOrderingState(ids.businessId)]);
+    // The restaurant's subscription has ended: an open menu is told so and closes (docs/plans/subscription-plans.md, 9.5).
+    if (unavailable) return NextResponse.json({ soldOut: [], ordering: { ...ordering, toGo: false }, unavailable }, { headers: NO_STORE });
     // `toGo`: a guest may mark a dish to take away (takeaway is switched on). A mirror only: the add checks it again.
     return NextResponse.json({ soldOut, ordering: { ...ordering, toGo: takeawayEnabled() } }, { headers: NO_STORE });
   } catch (error) {

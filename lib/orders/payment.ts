@@ -138,8 +138,8 @@ export async function recordOrderPayment(input: PaymentInput): Promise<RecordedP
     return await withTransaction(async (client): Promise<RecordedPayment | PaymentFailure> => {
       // The grant (if this person acts on one) is checked again where the money moves, before anything is locked. A discount
       // needs its own permission (payment:discount), checked here too.
-      await assertEntitled(client, input.entitlement);
-      if (discount) await assertEntitled(client, input.discountEntitlement);
+      await assertEntitled(client, input.entitlement, [input.orderId]);
+      if (discount) await assertEntitled(client, input.discountEntitlement, [input.orderId]);
       // Lock first, then look the request up, then prepare the order: the legacy sync inside the preparation can refuse
       // an order, and that must never turn a retry of a completed payment into an error.
       if (!(await lockOrderRow(client, input.businessId, input.orderId))) {

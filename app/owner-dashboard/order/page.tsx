@@ -1,6 +1,7 @@
 // app/owner-dashboard/order/page.tsx
 import { getOrderPageBootstrap } from "@/lib/actions/order/actions";
 import { getCurrentUserContext } from "@/lib/auth/business";
+import { requirePlanForPage } from "@/lib/auth/page-guard";
 import StationScreen from "@/components/station/StationScreen";
 import { takeawayEnabled } from "@/lib/billing/switches";
 import OrderClient from "./order-client";
@@ -13,6 +14,7 @@ import OrderClient from "./order-client";
 // Kitchen and bar staff get their station's queue instead of the table list (plan 9.2). The role is
 // only read here to pick the screen; every action the screen calls re-checks it on the server.
 export default async function OrderPage() {
+  await requirePlanForPage("order:view");
   const context = await getCurrentUserContext().catch(() => null);
   if (context?.role === "kitchen" || context?.role === "bar") {
     return <StationScreen station={context.role} businessId={context.businessId} />;

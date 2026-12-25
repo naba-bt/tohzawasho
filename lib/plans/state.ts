@@ -6,7 +6,7 @@
 // ONE SOURCE. `subscriptions.plan` and `period` are what was paid for last, not always what applies today: a renewal paid
 // early for another plan starts later (`pending_from`). So nothing decides anything from those two columns; it asks
 // effectivePlan / effectivePeriod. __tests__/plans.test.ts fails when another file reads the table.
-import { zonedDayKey } from "@/lib/utils/timezone";
+import { zonedDayKey, zonedTimeToUtc } from "@/lib/utils/timezone";
 import { addDays, addMonths, type Day } from "@/lib/plans/days";
 import type { Period, Plan } from "@/lib/plans/prices";
 
@@ -24,6 +24,8 @@ export interface Subscription {
   /** The first day of the paid renewal that carries the choice. Null until that renewal is paid. */
   pending_from: Day | null;
   cancelled_at: string | null;
+  /** The moment of the switch to Basic, once the daily job (or a reversed payment) has written it down. */
+  basic_since: string | null;
 }
 
 export type SubscriptionState = "trial" | "active" | "due_soon" | "grace" | "expired";
@@ -31,17 +33,40 @@ export type SubscriptionState = "trial" | "active" | "due_soon" | "grace" | "exp
 /** The plan that applies today, or none once access has ended. */
 export type EffectivePlan = Plan | "none";
 
+/** What a restaurant may use right now. */
+export interface PlanAccess {
+  plan: EffectivePlan;
+  /**
+   * Set only in the first days after a switch to Basic: the moment of the switch. Bills opened before it can still be settled
+   * (section 6.6). An ISO time.
+   */
+  settleBefore: string | null;
+}
+
+export const FULL_ACCESS: PlanAccess = { plan: "premium", settleBefore: null };
+export const NO_ACCESS: PlanAccess = { plan: "none", settleBefore: null };
+
 /** The reminder (invoice, banner and e-mail) starts this many days before the paid days run out, the last one included. */
 const REMINDER_DAYS = 7;
 
-const BILLING_DAY_STARTS_AT_MS = 4 * 60 * 60 * 1000;
+/** How long after a switch to Basic the bills that were open can still be settled. */
+const SETTLE_DAYS = 7;
+
+const HOUR_MS = 60 * 60 * 1000;
+const BILLING_DAY_STARTS_AT = 4; // o'clock in Bhutan
 
 /**
  * Today, as billing sees it: the date in Bhutan, where the day starts at 04:00 and not at midnight, so a restaurant serving
  * past midnight is never cut off in the middle of service. The database has the same rule in public.billing_today() (066).
  */
 export function billingToday(now: Date = new Date()): Day {
-  return zonedDayKey(new Date(now.getTime() - BILLING_DAY_STARTS_AT_MS));
+  return zonedDayKey(new Date(now.getTime() - BILLING_DAY_STARTS_AT * HOUR_MS));
+}
+
+/** The moment a billing day starts: 04:00 in Bhutan. */
+export function billingDayStart(day: Day): Date {
+  const [year, month, date] = day.split("-").map(Number);
+  return zonedTimeToUtc({ year, month, day: date, hour: BILLING_DAY_STARTS_AT });
 }
 
 /** The last day of a period that starts on `from`: a month from 15 January ends on 14 February. */
@@ -82,4 +107,22 @@ export function effectivePlan(sub: Subscription, today: Day): EffectivePlan {
 /** The period that applies today: monthly or yearly. Kept when access has ended, for the invoice that opens it again. */
 export function effectivePeriod(sub: Subscription, today: Day): Period {
   return (changeHasStarted(sub, today) ? sub.pending_period : null) ?? sub.period;
+}
+
+/**
+ * When the restaurant moved to Basic. The switch is a date, not a write: until the daily job has promoted the change and
+ * written `basic_since`, the first day of the paid Basic renewal says when it was.
+ */
+function basicSince(sub: Subscription, today: Day): string | null {
+  const notPromoted = sub.plan !== "basic" && sub.pending_plan === "basic" && changeHasStarted(sub, today);
+  return notPromoted && sub.pending_from !== null ? billingDayStart(sub.pending_from).toISOString() : sub.basic_since;
+}
+
+/** What the subscription gives right now: the plan, and whether bills from before a switch to Basic can still be settled. */
+export function planAccess(sub: Subscription, now: Date = new Date()): PlanAccess {
+  const today = billingToday(now);
+  const plan = effectivePlan(sub, today);
+  const since = plan === "basic" ? basicSince(sub, today) : null;
+  const settling = since !== null && now.getTime() < Date.parse(since) + SETTLE_DAYS * 24 * HOUR_MS;
+  return { plan, settleBefore: settling ? since : null };
 }

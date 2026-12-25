@@ -4,7 +4,8 @@
 // nothing can be added or sent, and there is no table, so an old tab opened at home cannot order for one.
 // Rendered once per restaurant and served from the cache like a table's page; a menu edit drops it (menu-<id> tag).
 import { getPublicRestaurantMenu } from "@/lib/actions/table/actions";
-import { isMenuNotFound } from "@/lib/menu/not-found";
+import MenuUnavailable from "@/components/customer-menu/MenuUnavailable";
+import { isMenuNotFound, MENU_UNAVAILABLE } from "@/lib/menu/not-found";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import CustomerMenuClient from "@/app/t/[token]/client";
@@ -29,6 +30,7 @@ export default async function RestaurantMenuPage({ params }: RestaurantMenuPageP
     // failure, such as a database timeout, is thrown: Next then keeps serving the last good page and tries again on the
     // next request, instead of keeping "not found" for a menu that exists (review of #170).
     if (isMenuNotFound(result.error)) notFound();
+    if (result.error === MENU_UNAVAILABLE) return <MenuUnavailable />;
     throw new Error(result.error ?? "The menu could not be loaded");
   }
 

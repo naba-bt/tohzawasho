@@ -462,8 +462,8 @@ export async function recordCombinedPayment(input: CombinedInput): Promise<Recor
     return await withTransaction(async (client): Promise<RecordedCombined | CombinedFailure> => {
       // 0. The permission (if this person acts on one) is checked again where the money moves, before anything is locked.
       // A discount needs its own permission (payment:discount), checked here too.
-      await assertEntitled(client, input.entitlement);
-      if (discount) await assertEntitled(client, input.discountEntitlement);
+      await assertEntitled(client, input.entitlement, orderIds);
+      if (discount) await assertEntitled(client, input.discountEntitlement, orderIds);
       // 1. Lock EVERY order first, in id order, before reconciling or reading any of them.
       for (const id of orderIds) {
         if (!(await lockOrderRow(client, input.businessId, id))) {

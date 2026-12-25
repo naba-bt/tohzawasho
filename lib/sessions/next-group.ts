@@ -148,6 +148,7 @@ export async function seatNextGroup(input: {
     if (locked.status !== "open") return { ok: false, reason: "not_ordering" };
     const bill = await billOfGroup(db, input.sessionId, locked);
     if (bill !== input.expectedOrderId) return { ok: false, reason: "changed" };
+    if (bill) await assertEntitled(db, input.entitlement, [bill]); // now that the bill is known
     const notServed = await dishesNotServed(db, input.businessId, bill);
     if (!(await settleGroup(db, input.sessionId, { userId: input.userId }))) return { ok: false, reason: "not_ordering" };
     await recordTableEvent(db, input.audit, "session.next-group.seat", { sessionId: input.sessionId });

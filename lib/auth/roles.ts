@@ -20,6 +20,10 @@ import {
 } from "@/lib/auth/permissions";
 import { readGrants } from "@/lib/auth/grants";
 import { noteAccessDenied } from "@/lib/audit/security";
+import { planRefusal } from "@/lib/plans/features";
+import { PLAN_REFUSAL_MESSAGES, PLAN_UNREADABLE_MESSAGE, planRefusalOf } from "@/lib/plans/messages";
+import { NO_ACCESS } from "@/lib/plans/state";
+import { currentPlanAccess } from "@/lib/plans/subscription";
 
 export const OWNER_ONLY = ["restaurant-owner"] as const;
 /** Platform-level decisions (which restaurants get which features). A super admin has no business of their own. */
@@ -57,6 +61,9 @@ export function creatableStaffRoles(): StaffRoleName[] {
  * The defaults decide first (`can`), at no extra cost. Only when they refuse, and the permission is one the role may
  * be GRANTED (plan phase 1b: DELEGABLE), and DELEGATED_PERMISSIONS_ENABLED is on, are the grants read: the signed-in
  * user's own restaurant's, or the platform's for a platform role. Never cached across requests.
+ *
+ * Last comes the restaurant's PLAN (docs/plans/subscription-plans.md, 12.5): what the role may do and the plan does not include
+ * is refused too, with words of its own. Platform roles have no restaurant, so no plan is ever asked about for them.
  */
 export async function requirePermission(permission: Permission): Promise<RoleCheck> {
   const context = await getCurrentUserContext();
@@ -72,7 +79,24 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
   }
   if (!context.businessId) return { ok: false, error: "Business not found" };
 
+  const refused = await refusedByPlan(context.role, context.businessId, permission);
+  if (refused) {
+    if (refused !== PLAN_UNREADABLE_MESSAGE) await noteAccessDenied(context.userId, permission);
+    return { ok: false, error: refused };
+  }
+
   return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
+}
+
+/** What to tell the person when the restaurant's plan refuses this, or null when it does not. Not being able to tell is a no. */
+async function refusedByPlan(role: Role, businessId: string, permission: Permission): Promise<string | null> {
+  try {
+    const refusal = planRefusal(await currentPlanAccess(businessId), role, permission);
+    return refusal && PLAN_REFUSAL_MESSAGES[refusal];
+  } catch (error) {
+    console.error("[roles] could not read the subscription:", (error as Error).message);
+    return PLAN_UNREADABLE_MESSAGE;
+  }
 }
 
 /**
@@ -82,7 +106,9 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
 export async function holdsPermission(permission: Permission): Promise<boolean> {
   const context = await getCurrentUserContext();
   if (!context || !isRole(context.role)) return false;
-  return can(context.role, permission) || (await grantedTo(context.role, context.businessId, permission));
+  if (!can(context.role, permission) && !(await grantedTo(context.role, context.businessId, permission))) return false;
+  if (ROLE_SCOPE[context.role] === "platform" || !context.businessId) return true;
+  return (await refusedByPlan(context.role, context.businessId, permission)) === null;
 }
 
 async function grantedTo(role: Role, businessId: string | null, permission: Permission): Promise<boolean> {
@@ -98,8 +124,8 @@ async function grantedTo(role: Role, businessId: string | null, permission: Perm
 }
 
 /**
- * Everything the signed-in user may do, defaults plus grants, for screens to show and hide the same things the server
- * allows (the server check stays the only authority). Null when nobody is signed in.
+ * Everything the signed-in user may do, defaults plus grants, less what the restaurant's plan does not include, for screens
+ * to show and hide the same things the server allows (the server check stays the only authority). Null when nobody is signed in.
  */
 export async function getEffectivePermissions(): Promise<{ role: string | null; permissions: Permission[] } | null> {
   const context = await getCurrentUserContext();
@@ -113,12 +139,20 @@ export async function getEffectivePermissions(): Promise<{ role: string | null; 
       console.error("[roles] could not read the granted permissions:", (error as Error).message);
     }
   }
-  return { role: context.role, permissions: effectivePermissions(context.role, grants) };
+  const permissions = effectivePermissions(context.role, grants);
+  if (ROLE_SCOPE[context.role] === "platform" || !context.businessId) return { role: context.role, permissions };
+  const { role, businessId } = context;
+  const plan = await currentPlanAccess(businessId).catch((error) => {
+    console.error("[roles] could not read the subscription:", (error as Error).message);
+    return NO_ACCESS; // cannot tell: show only what works without a plan, as the server would allow no more
+  });
+  return { role, permissions: permissions.filter((permission) => planRefusal(plan, role, permission) === null) };
 }
 
 /**
  * `requirePermission` for API route handlers: the same decision, answered the way the platform routes always did
- * (401 "Unauthorized" when nobody is signed in, 403 "Access denied" when the role may not do it).
+ * (401 "Unauthorized" when nobody is signed in, 403 "Access denied" when the role may not do it). When it is the plan that
+ * refuses, the 403 says so: the person is allowed, so "Access denied" would send them looking for the wrong thing.
  */
 export async function requirePermissionForRoute(
   permission: Permission,
@@ -126,9 +160,13 @@ export async function requirePermissionForRoute(
   const guard = await requirePermission(permission);
   if (guard.ok) return guard;
   const signedOut = guard.error === "User not authenticated";
+  const byPlan = planRefusalOf(guard.error) !== null || guard.error === PLAN_UNREADABLE_MESSAGE;
   return {
     ok: false,
-    response: NextResponse.json({ success: false, error: signedOut ? "Unauthorized" : "Access denied" }, { status: signedOut ? 401 : 403 }),
+    response: NextResponse.json(
+      { success: false, error: signedOut ? "Unauthorized" : byPlan ? guard.error : "Access denied" },
+      { status: signedOut ? 401 : 403 },
+    ),
   };
 }
 

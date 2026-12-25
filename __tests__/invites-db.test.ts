@@ -585,6 +585,22 @@ suite("invitations (real database)", () => {
       expect((await rows(`SELECT 1 FROM public.users WHERE email = 'new.admin@gmail.test'`)).length).toBe(1);
     });
 
+    it("waits while the restaurant's plan has no staff accounts, and works again once it does", async () => {
+      const first = await invite();
+      process.env.SUBSCRIPTIONS_ENFORCED = "true";
+      try {
+        const plan = (name: string) => db.query(`UPDATE public.subscriptions SET plan = $2, paid_until = public.billing_today() + 20 WHERE business_id = $1`, [BIZ_A, name]);
+        await plan("basic");
+        expect(where(await accept(first.token))).toBe("/login?error=invite_unavailable");
+        expect((await inviteRow("new.admin@gmail.test")).status).toBe("open");
+        expect(await count("user_identities")).toBe(0);
+        await plan("premium");
+        expect(where(await accept(first.token))).toBe("/owner-dashboard");
+      } finally {
+        delete process.env.SUBSCRIPTIONS_ENFORCED;
+      }
+    });
+
     it("never turns an existing account into an admin: an address that got an account after the invitation is refused", async () => {
       const first = await invite(owner, "late.account@gmail.test");
       await addUser("11111111-0000-0000-0000-0000000000e1", "late.account@gmail.test", "waiter", BIZ_A, "approved", "late");

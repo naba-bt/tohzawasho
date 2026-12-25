@@ -369,6 +369,29 @@ suite("Google sign-in (real database)", () => {
       expect(await count("sessions")).toBe(0);
     });
 
+    it("a restaurant's admin while its plan has no staff accounts, and signs them in again when it does", async () => {
+      const MANAGER = "11111111-0000-0000-0000-0000000000a2";
+      await addUser(MANAGER, "manager@example.test", "restaurant-admin", "approved", { employer: BIZ_A });
+      await link(MANAGER, "manager-google");
+      process.env.GOOGLE_LOGIN_ROLES = "restaurant-owner,restaurant-admin";
+      process.env.SUBSCRIPTIONS_ENFORCED = "true";
+      try {
+        const subscription = (plan: string, days: number) =>
+          db.query(`UPDATE public.subscriptions SET plan = $2, paid_until = public.billing_today() + $3::int, trial_ends_on = NULL WHERE business_id = $1`, [BIZ_A, plan, days]);
+        await subscription("basic", 20);
+        expect(where(await signInWith({ sub: "manager-google" }))).toBe("/login?error=plan_no_staff");
+        await subscription("premium", -8);
+        expect(where(await signInWith({ sub: "manager-google" }))).toBe("/login?error=plan_ended");
+        expect(await count("sessions")).toBe(0);
+        await link(OWNER, "owner-google");
+        expect(where(await signInWith({ sub: "owner-google" }))).toMatch(/^\/owner-dashboard/); // the owner gets in, to pay
+        await subscription("premium", 20);
+        expect(where(await signInWith({ sub: "manager-google" }))).toBe("/owner-dashboard");
+      } finally {
+        delete process.env.SUBSCRIPTIONS_ENFORCED;
+      }
+    });
+
     it("staff, even with a linked identity and even when the list names them", async () => {
       await link(WAITER, "waiter-google");
       process.env.GOOGLE_LOGIN_ROLES = "waiter,kitchen,bar,restaurant-owner,super-admin";

@@ -19,13 +19,15 @@ export type LiveOrdering = {
 };
 
 /**
- * What an open menu learns from `/api/t/<token>/availability`: the sold-out ids, and whether ordering from the
- * phone is on and paused. Both are null until the first answer, so the cached page is what shows meanwhile (and
- * what keeps showing if the endpoint cannot be reached).
+ * What an open menu learns from `/api/t/<token>/availability`: the sold-out ids, whether ordering from the
+ * phone is on and paused, and whether the restaurant's menu is closed to guests altogether. The first two
+ * are null until the first answer, so the cached page is what shows meanwhile (and what keeps showing if the
+ * endpoint cannot be reached).
  */
-export function useLiveMenu(token?: string, businessId?: string): { soldOutIds: Set<string> | null; ordering: LiveOrdering | null } {
+export function useLiveMenu(token?: string, businessId?: string): { soldOutIds: Set<string> | null; ordering: LiveOrdering | null; unavailable: boolean } {
   const [soldOutIds, setSoldOutIds] = useState<Set<string> | null>(null);
   const [ordering, setOrdering] = useState<LiveOrdering | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
     // A table's page asks by its token; the restaurant's own menu (view only, no table) asks by the restaurant and
@@ -43,8 +45,9 @@ export function useLiveMenu(token?: string, businessId?: string): { soldOutIds: 
       try {
         const response = await fetch(url, { cache: "no-store" });
         if (!response.ok) return;
-        const body = (await response.json()) as { soldOut?: unknown; ordering?: { enabled?: unknown; paused?: unknown; waiterCall?: unknown; toGo?: unknown } };
+        const body = (await response.json()) as { soldOut?: unknown; unavailable?: unknown; ordering?: { enabled?: unknown; paused?: unknown; waiterCall?: unknown; toGo?: unknown } };
         if (cancelled) return;
+        setUnavailable(body.unavailable === true);
         if (Array.isArray(body.soldOut)) setSoldOutIds(new Set(body.soldOut.map(String)));
         if (body.ordering && typeof body.ordering.enabled === "boolean") {
           setOrdering({
@@ -73,7 +76,7 @@ export function useLiveMenu(token?: string, businessId?: string): { soldOutIds: 
     };
   }, [token, businessId]);
 
-  return { soldOutIds, ordering };
+  return { soldOutIds, ordering, unavailable };
 }
 
 /** Applies the live answer (when there is one) and lists sold-out dishes after available ones. */

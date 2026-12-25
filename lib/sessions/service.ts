@@ -18,6 +18,7 @@ import { recordTableEvent } from "@/lib/sessions/staff-audit";
 import { canSend, type WhoCanSend } from "@/lib/sessions/send-rules";
 import { pool, withTransaction } from "@/lib/db";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
+import { readGuestAccess } from "@/lib/plans/subscription";
 import { cancelBillLines, reconcileOrderForChange } from "@/lib/orders/service";
 import { hashTableToken, newTableToken } from "@/lib/sessions/token";
 import type { TabLines } from "@/lib/utils/write-off";
@@ -497,7 +498,8 @@ const newDeviceToken = (issued: string[], held: HeldDevice[]): string => {
 
 type TableCheck = { ok: true } | { ok: false; reason: "not_available" | "table_unknown" };
 
-// Customer ordering must be on and not paused, and the table must be this restaurant's active table.
+// Customer ordering must be on and not paused, in the restaurant's plan (docs/plans/subscription-plans.md, 9.5), and the
+// table must be this restaurant's active table.
 export async function checkOrderingAvailable(db: Db, businessId: string, tableId: string): Promise<TableCheck> {
   const { rows } = await db.query<{ ok: boolean }>(
     `SELECT true AS ok FROM public.restaurant_tables t WHERE t.id = $1 AND t.business_id = $2 AND t.is_active`,
@@ -509,10 +511,11 @@ export async function checkOrderingAvailable(db: Db, businessId: string, tableId
        FROM public.business_settings WHERE business_id = $1`,
     [businessId],
   );
-  return settings.rows[0]?.on ? { ok: true } : { ok: false, reason: "not_available" };
+  const on = settings.rows[0]?.on === true && (await readGuestAccess(businessId, db)).ordering;
+  return on ? { ok: true } : { ok: false, reason: "not_available" };
 }
 
-// The kill switches for what customers SEND (plan 7.11): the feature must be on for the restaurant and not
+// The kill switches for what customers SEND (plan 7.11): the feature must be on for the restaurant, in its plan, and not
 // paused. Open sessions keep running under the mode they started with, so unlike a new table this does not
 // look at the start mode. The owner still answers requests and orders for the table while it is paused, and a
 // customer can still take back what was already sent (undo, cancel a line): pausing stops new work.
@@ -521,7 +524,7 @@ export async function customerOrderingOn(db: Db, businessId: string): Promise<bo
     `SELECT (customer_ordering_enabled AND NOT ordering_paused) AS "on" FROM public.business_settings WHERE business_id = $1`,
     [businessId],
   );
-  return rows[0]?.on === true;
+  return rows[0]?.on === true && (await readGuestAccess(businessId, db)).ordering;
 }
 
 // A browser the captain or owner said No to, or removed, stays out of THAT session only (plan 7.3):
@@ -1808,6 +1811,7 @@ export async function closeTableSession(input: {
     // THE GROUP's bill (plan next-party 6.1 and 6.3 rule 5), never "the table's" bills: at a table with two groups the
     // other one's bill is not this group's to wipe. A group with no bill yet (its first order is waiting) has none.
     const bill = mine ? await billOfGroup(db, mine.id, mine) : null;
+    if (bill) await assertEntitled(db, input.entitlement, [bill]); // now that the bill is known
     const reset = input.reason === "owner_reset";
     let closed = false;
     if (reset) {

@@ -11,6 +11,7 @@ import { auditContextFrom } from "@/lib/audit/context";
 import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { recordAudit } from "@/lib/audit/record";
 import { invalidateAvailability } from "@/lib/menu/availability";
+import { readGuestAccess } from "@/lib/plans/subscription";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -45,6 +46,8 @@ export async function setRestaurantCustomerOrdering(
         [businessId],
       );
       if (!named[0]) return null;
+      // It can always be switched off; on only where the restaurant's plan has it.
+      if (enabled && !(await readGuestAccess(businessId, client)).ordering) return "not_in_plan" as const;
       const { rows } = await client.query<{ enabled: boolean }>(
         `INSERT INTO public.business_settings (business_id, customer_ordering_enabled, ordering_paused)
          VALUES ($1, $2::boolean, false)
@@ -66,6 +69,7 @@ export async function setRestaurantCustomerOrdering(
       return rows[0];
     });
     if (!saved) return { success: false, error: "Restaurant not found" };
+    if (saved === "not_in_plan") return { success: false, error: "Ordering from phones is part of Premium, and this restaurant is not on it" };
     const rows = [saved];
 
     // The cached customer menu and the live state open menus poll are both dropped, so guests see it in seconds.

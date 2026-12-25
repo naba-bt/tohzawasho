@@ -6,6 +6,8 @@ import {
   getPublicMenuData,
   getTableTokenByIds,
 } from "@/lib/actions/table/actions";
+import MenuUnavailable from "@/components/customer-menu/MenuUnavailable";
+import { MENU_UNAVAILABLE } from "@/lib/menu/not-found";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import CustomerMenuClient from "@/app/t/[token]/client";
@@ -27,6 +29,7 @@ const getMenu = cache(async (businessId: string, tableId: string) => {
   const token = await getTableTokenByIds(businessId, tableId);
   if (!token) return null;
   const result = await getPublicMenuData(businessId, tableId);
+  if (result.error === MENU_UNAVAILABLE) return "unavailable" as const;
   return result.success && result.data ? { menuData: result.data, token } : null;
 });
 
@@ -35,6 +38,7 @@ export default async function LegacyMenuPage({ params }: LegacyMenuPageProps) {
 
   const menu = await getMenu(businessId, tableId);
   if (!menu) notFound();
+  if (menu === "unavailable") return <MenuUnavailable />;
 
   // The token only lets the open menu ask which dishes are sold out; it grants nothing else.
   return <CustomerMenuClient key={menu.token} menuData={menu.menuData} token={menu.token} />;
@@ -44,7 +48,7 @@ export async function generateMetadata({ params }: LegacyMenuPageProps) {
   const { businessId, tableId } = await params;
 
   const menu = await getMenu(businessId, tableId).catch(() => null);
-  if (menu) {
+  if (menu && menu !== "unavailable") {
     const { restaurant, table } = menu.menuData;
     return {
       title: `${restaurant.business_name} - Table ${table.table_number}`,

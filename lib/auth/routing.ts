@@ -28,7 +28,21 @@ export const STAFF_HOME = "/owner-dashboard/order";
  * another page and told nothing. The dashboards show it once and drop it from the address (components/errors/NoAccessNotice.tsx).
  */
 export const NO_ACCESS_NOTICE = "no_access";
-export const withNoAccessNotice = (path: string): string => `${path}${path.includes("?") ? "&" : "?"}notice=${NO_ACCESS_NOTICE}`;
+/** The same, when it is the restaurant's plan that does not open the page, or the subscription that has ended. */
+export const NOT_IN_PLAN_NOTICE = "not_in_plan";
+export const PLAN_ENDED_NOTICE = "plan_ended";
+export type Notice = typeof NO_ACCESS_NOTICE | typeof NOT_IN_PLAN_NOTICE | typeof PLAN_ENDED_NOTICE;
+
+export const withNotice = (path: string, notice: Notice): string => `${path}${path.includes("?") ? "&" : "?"}notice=${notice}`;
+export const withNoAccessNotice = (path: string): string => withNotice(path, NO_ACCESS_NOTICE);
+
+/**
+ * Where an owner belongs when the plan does not open the usual home, the Orders page or the Dashboard
+ * (docs/plans/subscription-plans.md, 9.10): on Basic the Tables page, where the calls for a waiter are; after the subscription
+ * has ended the one page that still works. That becomes the Billing page once it exists (PR 4 of that plan): change it here.
+ */
+export const BASIC_HOME = "/owner-dashboard/tables";
+export const ENDED_HOME = withNotice("/owner-dashboard/profile", PLAN_ENDED_NOTICE);
 
 /** Where a role goes when it opens an area that is not its own. */
 export function homeFor(role: string | null | undefined): string | null {
