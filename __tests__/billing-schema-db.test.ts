@@ -201,6 +201,8 @@ suite("billing schema, migration 043 (real database)", () => {
     });
   });
 
+  // Only what the version BEFORE 043 did, written out here. This database stops at 043, so today's queries do not belong on
+  // it: they may need any later migration. Today's pages on payments from before 043 are in billing-readers-db.test.ts.
   describe("the previous app version", () => {
     it("still pays an order with the columns it knows, and still reads payments through the database adapter", async () => {
       const orderId = await newOrder(main.client, BIZ_A, T_A);
@@ -219,13 +221,6 @@ suite("billing schema, migration 043 (real database)", () => {
       expect(viaPayments.error).toBeNull();
       expect(viaPayments.data).toMatchObject({ order: { total: 100 } });
       expect(Number((viaPayments.data as { total_amount: number }).total_amount)).toBe(250);
-    });
-
-    it("the Transactions page still lists payments", async () => {
-      const { readTransactionsPage } = await import("@/lib/orders/transactions");
-      const page = await readTransactionsPage(BIZ_A, { page: 1, pageSize: 50, sortDir: "desc" });
-      expect(page.total).toBeGreaterThanOrEqual(2);
-      expect(page.received).toBeGreaterThan(0);
     });
 
     it("practice orders still cannot be paid", async () => {
