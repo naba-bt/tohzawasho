@@ -4,6 +4,7 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import GuidePage from "@/app/owner-dashboard/guide/page";
+import { newBadge } from "@/lib/utils/station-arrivals";
 
 // The printed guide must use the words the screens use (plan 9.5 rule 7), or a guide that says "Done" next to a
 // screen that says "Ready" does more harm than none. The guide is rendered, and each button word it teaches is
@@ -18,12 +19,20 @@ describe("the printed guide", () => {
   });
 
   it("uses the words on the kitchen and bar screen", () => {
-    const station = read("components/station/StationScreen.tsx");
+    // the screen, and the panel on it that says what the owner cancelled (its button is Got it)
+    const station = read("components/station/StationScreen.tsx") + read("components/station/CancelledPanel.tsx");
     for (const word of ["Start", "Ready", "Got it", "Undo"]) {
       // a button whose whole label is this word
       expect(station, word).toMatch(new RegExp(`>\\s*${word}\\s*</button>`));
       expect(text).toContain(word);
     }
+  });
+
+  it("teaches the badge of a dish that just arrived", () => {
+    expect(newBadge([{ id: "a", status: "pending", quantity: 2 }], new Map([["a", { at: 0, quantity: 2 }]]))).toBe("New");
+    expect(newBadge([{ id: "a", status: "pending", quantity: 5 }], new Map([["a", { at: 0, quantity: 2 }]]))).toBe("+2 new");
+    expect(text).toMatch(/red New badge/);
+    expect(text).toContain("+2 new");
   });
 
   it("teaches the Bulk card the stations show", () => {
