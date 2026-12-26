@@ -44,7 +44,7 @@ import {
   type QueueLine,
   type TableCard,
 } from "@/lib/utils/station-queue";
-import { hasArrived, newBadge, nextArrivals, quantitiesOf, withoutArrivals, type Arrivals } from "@/lib/utils/station-arrivals";
+import { hasArrived, JUST_IN_MS, newBadge, nextArrivals, nextToShow, quantitiesOf, withoutArrivals, withoutExpired, type Arrivals } from "@/lib/utils/station-arrivals";
 
 const REFRESH_MS = 10_000;
 // The server enforces this window plus a grace period (lib/utils/undo-window.ts): the button is not just hidden.
@@ -188,6 +188,7 @@ export default function StationScreen({
   const [arrivals, setArrivals] = useState<Arrivals>(() => new Map());
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const board = useRef<HTMLDivElement | null>(null);
+  const lastShown = useRef<string | null>(null);
 
   // The refreshes are not queued (they are not Server Actions), so an older answer can arrive after a newer one.
   const answers = useRef(answerOrder());
@@ -227,9 +228,15 @@ export default function StationScreen({
   // A new dish rings once. While it still wears its badge and nobody has touched the screen since, it rings again each
   // minute (plan 9.5 rule 5), so a bell missed in an empty kitchen is not lost; any touch says someone is there. The
   // screen stays awake while it is open (rule 6), and catches up the moment the connection returns.
-  const waiting = useMemo(() => [...arrivals].map(([id, { at }]) => ({ id: `${id}|${at}`, kind: "order" as const })), [arrivals]);
+  const waiting = useMemo(() => [...arrivals].map(([id, { at }]) => ({ id: `${id}|${at}`, kind: "order" as const, until: at + JUST_IN_MS })), [arrivals]);
   const alarm = useAlarm(waiting, ALARM_SOUNDS);
   const seen = (ofLines: QueueLine[]) => setArrivals((before) => withoutArrivals(before, ofLines));
+  // The badges end on this screen's own clock: with the connection down no read comes to end them.
+  useEffect(() => {
+    if (arrivals.size === 0) return;
+    const clock = setInterval(() => setArrivals((before) => withoutExpired(before, Date.now())), 1_000);
+    return () => clearInterval(clock);
+  }, [arrivals]);
   useWakeLock();
   useEffect(() => {
     window.addEventListener("online", refresh);
@@ -370,13 +377,28 @@ export default function StationScreen({
 
   const newCards = newItems.filter((item) => newBadge(item.kind === "bulk" ? item.group.lines : item.row.lines, arrivals) !== null).length;
   // New dishes join at the bottom of the column (oldest first), so they can be out of view: each tap brings up the next
-  // one below what is showing, then starts again from the top.
+  // one, then starts again from the top.
   const showNew = () => {
-    const cards = [...(board.current?.querySelectorAll("[data-just-in]") ?? [])];
-    const bottom = cards[0]?.parentElement?.getBoundingClientRect().bottom ?? 0;
-    const next = cards.find((card) => card.getBoundingClientRect().bottom > bottom + 1) ?? cards[0];
+    const cards = [...(board.current?.querySelectorAll<HTMLElement>('[data-drop="new"] [data-just-in]') ?? [])];
+    // What can be seen of the cards, whichever box around them scrolls.
+    const view = { top: 0, bottom: window.innerHeight };
+    for (let box = cards[0]?.parentElement; box; box = box.parentElement) {
+      if (getComputedStyle(box).overflowY === "visible") continue;
+      const { top, bottom } = box.getBoundingClientRect();
+      view.top = Math.max(view.top, top);
+      view.bottom = Math.min(view.bottom, bottom);
+    }
+    const placed = cards.map((card) => {
+      const { top, bottom } = card.getBoundingClientRect();
+      return { key: card.dataset.justIn ?? "", top, bottom, card };
+    });
+    const next = nextToShow(placed, view, lastShown.current);
+    if (!next) return;
+    lastShown.current = next.key;
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    next?.scrollIntoView({ block: "center", behavior: calm ? "auto" : "smooth" });
+    // A card too tall to fit starts at its top, where its dish and its badge are.
+    const tall = next.bottom - next.top > view.bottom - view.top;
+    placed.find((p) => p.key === next.key)?.card.scrollIntoView({ block: tall ? "start" : "center", behavior: calm ? "auto" : "smooth" });
   };
 
   const note = (text: string | null, className: string) => (text ? <p className={className}>“{text}”</p> : null);
@@ -394,7 +416,7 @@ export default function StationScreen({
     return (
     <article
       key={row.key}
-      data-just-in={badge ? "" : undefined}
+      data-just-in={badge ? row.key : undefined}
       {...carry(row.key, row.lines, status, `${row.quantity} × ${dishLabel(row.first)} (${billLabel(row.table_number, row.bill_since)})`, `${row.quantity} × ${dishLabel(row.first)}`)}
       onClick={() => seen(row.lines)}
       className={`${cardClass} ${dragClass(row.key)}`}
@@ -433,7 +455,7 @@ export default function StationScreen({
     return (
     <article
       key={group.key}
-      data-just-in={badge ? "" : undefined}
+      data-just-in={badge ? group.key : undefined}
       {...carry(group.key, group.lines, to === "preparing" ? "pending" : "preparing", `${group.quantity} × ${dishLabel(group.first)}`)}
       onClick={() => seen(group.lines)}
       className={`${cardClass} ${dragClass(group.key)}`}

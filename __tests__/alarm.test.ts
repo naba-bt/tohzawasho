@@ -72,6 +72,18 @@ describe("the repeating alarm", () => {
     expect(at60.state.get("new")?.repeats).toBe(0);
   });
 
+  it("stops at an item's own end, also when it is still on the list: a new dish rings again twice in its 3 minutes", () => {
+    const dish = { ...order("a"), until: T0 + 180_000 };
+    let state = stepAlarm(new Map(), [dish], T0).state;
+    const rang: number[] = [];
+    for (let s = 5; s <= 600; s += 5) {
+      const step = stepAlarm(state, [dish], T0 + s * 1000);
+      state = step.state;
+      if (step.ring.length > 0) rang.push(s);
+    }
+    expect(rang).toEqual([60, 120]);
+  });
+
   it("rings once, not many times, when the screen was asleep for a long while", () => {
     const first = stepAlarm(new Map(), [order("a")], T0);
     const woke = stepAlarm(first.state, [order("a")], T0 + 20 * 60_000);

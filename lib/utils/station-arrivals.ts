@@ -38,6 +38,12 @@ export function nextArrivals(before: Arrivals, known: ReadonlyMap<string, number
   return next;
 }
 
+/** The arrivals still new at this moment. The screen asks on its own clock, so a badge ends on time also when no read gets through. */
+export function withoutExpired(before: Arrivals, now: number): Arrivals {
+  const next = new Map([...before].filter(([, { at }]) => now - at < JUST_IN_MS));
+  return next.size === before.size ? before : next;
+}
+
 /** The arrivals without the lines someone has now looked at (their card was tapped). */
 export function withoutArrivals(before: Arrivals, lines: Line[]): Arrivals {
   if (!lines.some((l) => before.has(l.id))) return before;
@@ -51,4 +57,19 @@ export function newBadge(lines: Line[], arrivals: Arrivals): string | null {
   const fresh = lines.reduce((n, l) => n + (arrivals.get(l.id)?.quantity ?? 0), 0);
   if (fresh === 0) return null;
   return fresh >= lines.reduce((n, l) => n + l.quantity, 0) ? "New" : `+${fresh} new`;
+}
+
+/** A new card's place on the screen, in pixels from the top of the window. */
+export type Placed = { key: string; top: number; bottom: number };
+
+/**
+ * The new card the "2 new" button brings up: the next one after the card it showed last that is not already in view, then
+ * from the top again. It goes on from the last card and not from the place on the screen, because a bulk card can be taller
+ * than the column and then never is wholly in view.
+ */
+export function nextToShow(cards: Placed[], view: { top: number; bottom: number }, last: string | null): Placed | null {
+  const from = cards.findIndex((c) => c.key === last) + 1;
+  const inTurn = [...cards.slice(from), ...cards.slice(0, from)];
+  // A pixel of slack: the browser places cards at fractions of one.
+  return inTurn.find((c) => c.top < view.top - 1 || c.bottom > view.bottom + 1) ?? inTurn[0] ?? null;
 }
