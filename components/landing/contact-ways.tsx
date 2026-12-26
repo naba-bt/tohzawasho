@@ -26,8 +26,8 @@ export function OfficeHours({ className }: { className?: string }) {
     <p className={cn("text-balance text-[0.9375rem] leading-relaxed text-serve", className)}>
       We answer Monday to Friday, 9 AM to 6 PM.
       {here && (
-        <span className="mt-1 flex items-center gap-2 font-medium text-serve-strong stacked:justify-center">
-          <span aria-hidden className={cn("size-2 rounded-full", answering ? "bg-green-700" : "bg-serve-strong/35")} />
+        <span className="mt-1 block font-medium text-serve-strong">
+          <span aria-hidden className={cn("mr-2 inline-block size-2 rounded-full align-[0.1em]", answering ? "bg-green-700" : "bg-serve-strong/35")} />
           <span className="tabular-nums">
             In Thimphu it is now {DAYS[here.getUTCDay()]}, {hour % 12 || 12}:{String(here.getUTCMinutes()).padStart(2, "0")}{" "}
             {hour < 12 ? "AM" : "PM"}
