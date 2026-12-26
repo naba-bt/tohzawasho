@@ -53,8 +53,13 @@ export async function GET() {
       (settingsRows ?? []).map((s) => [s.business_id, s.customer_ordering_enabled === true]),
     );
 
+    // The plan is an extra on this page: when it cannot be read, the restaurants are still listed, without it.
+    const billingRows = await listBillingRows().catch((error) => {
+      console.error("Error reading the restaurants' plans:", error);
+      return [];
+    });
     const planByBusiness = new Map(
-      (await listBillingRows()).map(({ businessId, plan, period, state, paidUntil }) => [businessId, { plan, period, state, paidUntil }]),
+      billingRows.map(({ businessId, plan, period, state, paidUntil }) => [businessId, { plan, period, state, paidUntil }]),
     );
 
     const businessByUser = new Map((businessRows ?? []).map((b) => [b.user_id, b]));

@@ -20,6 +20,7 @@ import {
   paymentProblem,
   renewalDraft,
   replacementFor,
+  sameInvoice,
   upgradeDraft,
   withPaidUntil,
   type BeforePayment,
@@ -27,11 +28,12 @@ import {
   type InvoiceKind,
   type IssuedInvoice,
   type PlanChoice,
+  type ShownInvoice,
   type UpgradeRefusal,
 } from "@/lib/plans/invoicing";
 import { billingToday, effectivePlan, firstExpiredDay, isOpenEnded, withChangeStarted, type Subscription } from "@/lib/plans/state";
 import { SUBSCRIPTION_COLUMNS } from "@/lib/plans/subscription";
-import { choiceText, dayText, nu, PLAN_NAMES } from "@/lib/plans/words";
+import { choiceText, dayText, daysText, nu, PLAN_NAMES } from "@/lib/plans/words";
 
 export type BillingResult<T extends object = object> = ({ ok: true; businessId: string } & T) | { ok: false; error: string };
 
@@ -169,6 +171,15 @@ async function unpaidInvoice(tx: Change, invoiceId: string): Promise<Invoice> {
   return invoice;
 }
 
+/**
+ * Only the invoice that was confirmed may be issued. Somebody else may have changed the plan or the dates while the dialog was
+ * open, so what it showed is compared with what the rules give now, under the lock.
+ */
+function refuseUnlessShown(draft: InvoiceDraft, shown: ShownInvoice): void {
+  if (sameInvoice(draft, shown)) return;
+  refuse(`This has changed. The invoice would now be for ${choiceText(draft)}, ${daysText(draft.covers_from, draft.covers_to)}: ${nu(draft.total)}. Close this and look again.`);
+}
+
 /** Issues an invoice under the next number of the year. The counter is held until the end, so a failure gives the number back. */
 async function issue(tx: Change, draft: InvoiceDraft, extra: { description?: string; reason?: string } = {}): Promise<Invoice> {
   const year = Number(tx.today.slice(0, 4));
@@ -296,12 +307,18 @@ const businessOfExtension = (id: string) => businessOf(`SELECT business_id FROM 
 // --- invoices ----------------------------------------------------------------------------------------------------------
 
 /** Issues the invoice for the next period, or the one that opens the restaurant again. One at a time. */
-export async function issueRenewal(input: { businessId: string }, audit: AuditContext, now: Date = new Date()): Promise<BillingResult<{ number: string }>> {
+export async function issueRenewal(
+  input: { businessId: string; shown: ShownInvoice },
+  audit: AuditContext,
+  now: Date = new Date(),
+): Promise<BillingResult<{ number: string }>> {
   return change(input.businessId, audit, now, async (tx) => {
     notOpenEnded(tx.sub);
     const open = await openRenewal(tx);
     if (open) refuse(`${open.number} is still open. Record its payment, or cancel it first.`);
-    return { number: (await issue(tx, renewalDraft(tx.sub, tx.today))).number };
+    const draft = renewalDraft(tx.sub, tx.today);
+    refuseUnlessShown(draft, input.shown);
+    return { number: (await issue(tx, draft)).number };
   });
 }
 
@@ -310,7 +327,7 @@ export async function issueRenewal(input: { businessId: string }, audit: AuditCo
  * waiting is replaced by one for Premium, so the two can be paid together. After the paid days it is a normal Premium renewal.
  */
 export async function issueUpgrade(
-  input: { businessId: string; newPeriod: PlanChoice["period"] | null; expectedTotal: number },
+  input: { businessId: string; newPeriod: PlanChoice["period"] | null; shown: ShownInvoice },
   audit: AuditContext,
   now: Date = new Date(),
 ): Promise<BillingResult<{ number: string }>> {
@@ -322,7 +339,7 @@ export async function issueUpgrade(
     const upgrade = upgradeDraft(tx.sub, tx.today, input.newPeriod);
     if (!upgrade.ok && (upgrade.reason !== "no_days_left" || tx.sub.plan === "premium")) return refuse(UPGRADE_REFUSED[upgrade.reason]);
     const draft = upgrade.ok ? upgrade.draft : renewalDraft(tx.sub, tx.today, { plan: "premium", period: input.newPeriod ?? period });
-    if (draft.total !== input.expectedTotal) refuse(`The price is now ${nu(draft.total)}. Please look again.`);
+    refuseUnlessShown(draft, input.shown);
     if (waiting && !upgrade.ok && waiting.plan === "premium" && waiting.period === draft.period) refuse(`${waiting.number} is already for Premium`);
 
     for (const old of await openInvoices(tx, ["upgrade"])) await voidOne(tx, old, "Replaced by a new upgrade invoice");
@@ -390,7 +407,7 @@ export async function recordPayment(
  * price is honoured, with a reason.
  */
 export async function reissueInvoice(
-  input: { invoiceId: string; expectedTotal: number; payment: ReceivedPayment | null; honourOldPrice: string | null },
+  input: { invoiceId: string; shown: ShownInvoice; payment: ReceivedPayment | null; honourOldPrice: string | null },
   audit: AuditContext,
   now: Date = new Date(),
 ): Promise<BillingResult<{ number: string; paid: boolean; missing: number }>> {
@@ -410,12 +427,12 @@ async function replaceAndPay(
   tx: Change,
   old: Invoice,
   draft: InvoiceDraft,
-  { expectedTotal, payment, honourOldPrice, reason }: { expectedTotal: number; payment: ReceivedPayment | null; honourOldPrice: string | null; reason: string },
+  { shown, payment, honourOldPrice, reason }: { shown: ShownInvoice; payment: ReceivedPayment | null; honourOldPrice: string | null; reason: string },
 ): Promise<{ number: string; paid: boolean; missing: number }> {
   // Only for the same thing at a price that has gone up since; never an upgrade's price for a whole new period.
   if (honourOldPrice && (old.total >= draft.total || (old.kind === "upgrade") !== (draft.kind === "upgrade"))) refuse("The old price cannot be kept for this invoice");
   const terms = honourOldPrice ? { ...draft, amount: old.amount, credit: old.credit, total: old.total } : draft;
-  if (terms.total !== expectedTotal) refuse(`The new invoice would be ${nu(terms.total)}. Please look again.`);
+  refuseUnlessShown(terms, shown);
   await voidOne(tx, old, reason);
   // An upgrade that came too late becomes a renewal, and there can be only one of those.
   const waiting = RENEWALS.includes(terms.kind) ? await openRenewal(tx) : undefined;

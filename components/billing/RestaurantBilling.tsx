@@ -26,12 +26,16 @@ import { datesText, timeLeft } from "@/components/billing/standing";
 import { Button } from "@/components/ui/shadcn-button";
 import type { EndDateChangeView, InvoiceView, PaymentView, RestaurantBilling as Billing } from "@/lib/plans/billing-read";
 import { addDays, type Day } from "@/lib/plans/days";
+import type { InvoiceDraft } from "@/lib/plans/invoicing";
 import { PLAN_PRICES } from "@/lib/plans/prices";
 import { choiceText, dayText, daysText, nu } from "@/lib/plans/words";
 import { cn } from "@/lib/utils";
 
+/** A dialog keeps the figures it was opened with: they are what is confirmed, also when the page behind it is read again. */
 type Open =
-  | { what: "renewal" | "upgrade" | "next" | "end" | "other" }
+  | { what: "renewal"; draft: InvoiceDraft }
+  | { what: "upgrade"; offers: Billing["offers"] }
+  | { what: "next" | "end" | "other" }
   | { what: "pay" | "replace" | "cancel"; invoice: InvoiceView }
   | { what: "takeBack"; invoice: InvoiceView; payment: PaymentView }
   | { what: "takeBackEnd"; change: EndDateChangeView };
@@ -41,7 +45,7 @@ export default function RestaurantBilling({ billing }: { billing: Billing }) {
   const canManage = useCan("platform:billing.manage");
   const [open, setOpen] = useState<Open | null>(null);
   const close = () => setOpen(null);
-  const { restaurant, summary, invoices, endDateChanges, offers } = billing;
+  const { restaurant, summary, invoices, endDateChanges } = billing;
 
   return (
     <>
@@ -97,8 +101,8 @@ export default function RestaurantBilling({ billing }: { billing: Billing }) {
         </div>
       </div>
 
-      {open?.what === "renewal" && offers.renewal && <IssueRenewalDialog businessId={billing.businessId} draft={offers.renewal} onClose={close} />}
-      {open?.what === "upgrade" && <UpgradeDialog billing={billing} onClose={close} />}
+      {open?.what === "renewal" && <IssueRenewalDialog businessId={billing.businessId} draft={open.draft} onClose={close} />}
+      {open?.what === "upgrade" && <UpgradeDialog businessId={billing.businessId} offers={open.offers} onClose={close} />}
       {open?.what === "next" && <NextPlanDialog billing={billing} onClose={close} />}
       {open?.what === "end" && <EndDateDialog billing={billing} onClose={close} />}
       {open?.what === "other" && <OtherInvoiceDialog businessId={billing.businessId} onClose={close} />}
@@ -130,7 +134,8 @@ function Contact({ icon: Icon, href, children }: { icon: LucideIcon; href?: stri
 
 /** The plan on the left, copper for Premium; on the right how long it still runs and the one thing to do next. */
 function Subscription({ billing, canManage, open }: { billing: Billing; canManage: boolean; open: OpenDialog }) {
-  const { summary, offers, invoices, today } = billing;
+  const { summary, invoices, today } = billing;
+  const { renewal } = billing.offers;
   const waiting = invoices.find((i) => i.status === "unpaid" && (i.kind === "renewal" || i.kind === "trial_end"));
   return (
     <Section title="Subscription" className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
@@ -148,9 +153,9 @@ function Subscription({ billing, canManage, open }: { billing: Billing; canManag
           <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t pt-4 text-sm">
             {summary.paidUntil !== null && <p className="min-w-0 flex-1 basis-52">{whatComesNext(billing, waiting)}</p>}
             {canManage && summary.paidUntil === null && <Button onClick={() => open({ what: "end" })}>Set end date</Button>}
-            {canManage && offers.renewal && !waiting && (
+            {canManage && renewal && !waiting && (
               // The main thing to do only when the paid days are nearly over: right after a payment it would invite a second one.
-              <Button variant={summary.state === "active" ? "outline" : "default"} onClick={() => open({ what: "renewal" })} className="max-sm:w-full">
+              <Button variant={summary.state === "active" ? "outline" : "default"} onClick={() => open({ what: "renewal", draft: renewal })} className="max-sm:w-full">
                 Issue renewal invoice
               </Button>
             )}
@@ -177,7 +182,7 @@ function Manage({ billing, open }: { billing: Billing; open: OpenDialog }) {
       <h2 className="text-base font-semibold">Manage</h2>
       <ul className="divide-y overflow-hidden rounded-2xl border bg-card shadow-sm">
         {(offers.upgrade || offers.upgradeToNewPeriod) && (
-          <ManageItem icon={ArrowUp} title="Upgrade to Premium" hint={upgradeHint(offers)} onClick={() => open({ what: "upgrade" })} />
+          <ManageItem icon={ArrowUp} title="Upgrade to Premium" hint={upgradeHint(offers)} onClick={() => open({ what: "upgrade", offers })} />
         )}
         {/* A renewal that is already paid brings its own plan; until it has started there is nothing to choose. */}
         {summary.paidUntil !== null && !summary.coming?.paid && (

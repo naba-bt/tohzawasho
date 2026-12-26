@@ -37,7 +37,7 @@ import {
   endDateInput,
   paymentInput,
   reissueInput,
-  restaurantInput,
+  renewalInput,
   reverseEndDateInput,
   reversePaymentInput,
   upgradeInput,
@@ -111,8 +111,8 @@ export async function getSubscriptionInvoice(invoiceId: string): Promise<Loaded<
   return load(async () => (UUID.test(invoiceId) ? getPrintedInvoice(invoiceId) : null));
 }
 
-export async function issueRenewalInvoice(input: z.input<typeof restaurantInput>) {
-  return manage(restaurantInput, input, (checked, audit) => issueRenewal(checked, audit));
+export async function issueRenewalInvoice(input: z.input<typeof renewalInput>) {
+  return manage(renewalInput, input, (checked, audit) => issueRenewal(checked, audit));
 }
 
 export async function issueUpgradeInvoice(input: z.input<typeof upgradeInput>) {
