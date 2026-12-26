@@ -56,33 +56,33 @@ export default function MyBilling({ billing }: { billing: OwnerBilling }) {
 
 // --- the plan and its dates ----------------------------------------------------------------------------------------------
 
-function PlanCard({ billing: { summary, today, next, invoices } }: { billing: OwnerBilling }) {
+function PlanCard({ billing: { summary, today, enforced, next, invoices } }: { billing: OwnerBilling }) {
   const { state, trial, paidUntil, lastDayOfAccess } = summary;
+  const ended = state === "grace" || state === "expired";
+  const left = ended && !enforced ? `Your ${trial ? "trial" : "plan"} has ended` : timeLeft(summary, today);
   return (
     <Section title="Your plan" className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
       <PlanPanel summary={summary} />
       <div className="flex min-w-0 flex-col gap-5 p-5 sm:p-6">
         <div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-            <p className="font-heading text-2xl font-semibold tracking-tight">{timeLeft(summary, today) ?? "No end date yet"}</p>
+            <p className="font-heading text-2xl font-semibold tracking-tight">{left ?? "No end date yet"}</p>
             <StatePill state={state} />
           </div>
-          <p className="mt-1 max-w-prose text-pretty text-sm text-muted-foreground">{datesText(summary)}</p>
+          <p className="mt-1 max-w-prose text-pretty text-sm text-muted-foreground">{datesText(summary, enforced)}</p>
         </div>
-        {paidUntil !== null && lastDayOfAccess !== null && (
-          <Milestones today={today} trial={trial} paidUntil={paidUntil} lastDayOfAccess={lastDayOfAccess} />
-        )}
+        {paidUntil !== null && <Milestones today={today} trial={trial} paidUntil={paidUntil} lastDayOfAccess={enforced ? lastDayOfAccess : null} />}
         {paidUntil !== null && <p className="mt-auto border-t pt-4 text-sm">{whatComesNext(summary, next, invoices)}</p>}
       </div>
     </Section>
   );
 }
 
-function datesText({ state, trial, paidUntil, lastDayOfAccess }: OwnerBilling["summary"]): string {
+function datesText({ state, trial, paidUntil, lastDayOfAccess }: OwnerBilling["summary"], enforced: boolean): string {
   if (paidUntil === null || lastDayOfAccess === null) return "You have full access. We tell you before we send your first invoice.";
   const over = state === "grace" || state === "expired";
   const paid = trial ? `Your free trial ${over ? "ended" : "ends"} on ${dayText(paidUntil)}.` : `Paid until ${dayText(paidUntil)}.`;
-  return state === "grace" ? `${paid} Access stops on ${dayText(addDays(lastDayOfAccess, 1))} at 4:00 am.` : paid;
+  return state === "grace" && enforced ? `${paid} Access stops on ${dayText(addDays(lastDayOfAccess, 1))} at 4:00 am.` : paid;
 }
 
 function whatComesNext({ coming, cancelled, paidUntil }: OwnerBilling["summary"], next: OwnerBilling["next"], invoices: OwnerInvoice[]): string {

@@ -30,6 +30,7 @@ const SUPER = "11111111-0000-4000-8000-000000000001";
 const OWNER = "11111111-0000-4000-8000-0000000000a1";
 const MANAGER = "11111111-0000-4000-8000-0000000000a2"; // the restaurant's admin
 const WAITER = "11111111-0000-4000-8000-0000000000a4";
+const COOK = "11111111-0000-4000-8000-0000000000a5";
 const BIZ = "22222222-0000-4000-8000-00000000000a";
 const T1 = "33333333-1111-4000-8000-000000000001";
 const T2 = "33333333-1111-4000-8000-000000000002";
@@ -69,6 +70,7 @@ suite("what a restaurant's plan allows (real database)", () => {
   let banner: typeof import("@/lib/plans/banner");
   let login: typeof import("@/app/api/auth/login/route");
   let attention: typeof import("@/app/api/staff/attention/route");
+  let queue: typeof import("@/app/api/staff/station-queue/route");
   let tableMenu: typeof import("@/app/api/t/[token]/availability/route");
   let restaurantMenu: typeof import("@/app/api/r/[businessId]/availability/route");
 
@@ -107,6 +109,7 @@ suite("what a restaurant's plan allows (real database)", () => {
     banner = await import("@/lib/plans/banner");
     login = await import("@/app/api/auth/login/route");
     attention = await import("@/app/api/staff/attention/route");
+    queue = await import("@/app/api/staff/station-queue/route");
     tableMenu = await import("@/app/api/t/[token]/availability/route");
     restaurantMenu = await import("@/app/api/r/[businessId]/availability/route");
     const dbModule = await import("@/lib/db");
@@ -148,6 +151,7 @@ suite("what a restaurant's plan allows (real database)", () => {
     await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate) VALUES ($1, $2, 'cafe', 'Thimphu', 0, 0)`, [BIZ, OWNER]);
     await addUser(MANAGER, "manager@example.test", "restaurant-admin", BIZ);
     await addUser(WAITER, "karma@tzs.internal", "waiter", BIZ, "karma");
+    await addUser(COOK, "dorji@tzs.internal", "kitchen", BIZ, "dorji");
     await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $3, 'T1'), ($2, $3, 'T2')`, [T1, T2, BIZ]);
     await db.query(`INSERT INTO public.menu_categories (id, business_id, name) VALUES ($1, $2, 'Food')`, [CAT, BIZ]);
     await db.query(`INSERT INTO public.menu_items (id, category_id, name) VALUES ($1, $2, 'Pork Momo')`, [MOMO, CAT]);
@@ -320,6 +324,25 @@ suite("what a restaurant's plan allows (real database)", () => {
       }
     });
 
+    it("have a screen open: it is told, so that it loads its page again and they get to the login page", async () => {
+      const alerts = async () => (await attention.GET()).json() as Promise<{ success: boolean; plan: string | null }>;
+      const kitchen = async () => (await queue.GET(new NextRequest("http://localhost/api/staff/station-queue?station=kitchen"))).json() as Promise<{ success: boolean; plan?: string | null }>;
+      for (const [who, read] of [[MANAGER, alerts], [WAITER, alerts], [COOK, kitchen]] as const) {
+        await premium();
+        await signIn(who);
+        const open = await read();
+        expect(open.success, who).toBe(true);
+        expect(open.plan ?? "premium").toBe("premium");
+        for (const leave of [basic, ended]) {
+          await leave();
+          expect(await read(), who).toMatchObject({ success: false, plan: "none" });
+        }
+      }
+      vi.stubEnv("SUBSCRIPTIONS_ENFORCED", "");
+      jar.clear();
+      expect(await alerts()).toMatchObject({ success: false, plan: "premium" }); // while off, as it always was
+    });
+
     it("cannot sign in with the right password, and are told why; a wrong one says only that it is wrong", async () => {
       await basic();
       expect(await signInWithPassword("karma")).toEqual({ status: 403, signedIn: false, body: { success: false, error: "Your restaurant's plan does not include staff accounts. Ask the owner." } });
@@ -477,6 +500,12 @@ suite("what a restaurant's plan allows (real database)", () => {
       expect(await mine.markServedToSettle("not-an-id")).toMatchObject({ ok: false });
       expect(await mine.markServedToSettle(old.id)).toMatchObject({ ok: true, total: 100, items: [{ status: "served" }] });
       expect((await db.query(`SELECT order_id, status FROM public.order_items ORDER BY status`)).rows).toEqual([{ order_id: late.id, status: "preparing" }, { order_id: old.id, status: "served" }]);
+      // On the record by itself, whether the payment follows or not; and only the one that changed something.
+      const recorded = `SELECT actor_id, target_id, detail FROM public.audit_log WHERE action = 'order.settle.serve'`;
+      const once = [{ actor_id: OWNER, target_id: old.id, detail: { table: expect.any(String), lines: [expect.stringMatching(/^1 × /)] } }];
+      expect((await db.query(recorded)).rows).toEqual(once);
+      expect((await mine.markServedToSettle(old.id)).ok).toBe(true); // tapped twice
+      expect((await db.query(recorded)).rows).toEqual(once);
       expect(await pay(old)).toMatchObject({ success: true });
       expect((await mine.markServedToSettle(old.id)).ok).toBe(false);
     });

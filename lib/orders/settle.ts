@@ -1,9 +1,10 @@
 // lib/orders/settle.ts
 // The bills that were open when a restaurant moved to Basic (docs/plans/subscription-plans.md, 6.6). Payments are part of Premium,
 // so for some days the owner can still settle exactly these: take the payment, write the bill off, close the table.
+import type { AuditContext } from "@/lib/audit/context";
 import { assertEntitled, type Entitlement } from "@/lib/auth/entitlement";
 import { pool, withTransaction } from "@/lib/db";
-import { reconcileOrderForChange, refreshOrder } from "@/lib/orders/service";
+import { reconcileOrderForChange, recordLineChange, refreshOrder } from "@/lib/orders/service";
 import { settleEnds } from "@/lib/plans/state";
 import { currentPlanAccess, readPlanAccess } from "@/lib/plans/subscription";
 import type { OrderItemDetail } from "@/lib/types/order";
@@ -77,8 +78,9 @@ export type ServedToSettle = { ok: true; items: OrderItemDetail[]; total: number
 /**
  * Marks every dish of such a bill as served. A bill is only paid once its dishes are served, and on Basic there is no Orders page and no
  * kitchen screen left to say so: without this, a bill with one forgotten dish could never be paid.
+ * It is on the record by itself: the payment that should follow may never come.
  */
-export async function serveToSettle(input: { businessId: string; orderId: string; entitlement: Entitlement }): Promise<ServedToSettle> {
+export async function serveToSettle(input: { businessId: string; orderId: string; entitlement: Entitlement; audit: AuditContext }): Promise<ServedToSettle> {
   return withTransaction(async (db): Promise<ServedToSettle> => {
     await assertEntitled(db, input.entitlement, [input.orderId]);
     // Only for those bills: on Premium the dishes are served from Orders, where the kitchen sees it.
@@ -87,11 +89,13 @@ export async function serveToSettle(input: { businessId: string; orderId: string
     if (refused) return { ok: false, error: refused.error };
     const { rows } = await db.query<{ payment_status: string }>(`SELECT payment_status FROM public.orders WHERE id = $1`, [input.orderId]);
     if (rows[0].payment_status !== "pending") return { ok: false, error: "This bill has been settled already" };
-    await db.query(
+    const { rows: marked } = await db.query<{ id: string }>(
       `UPDATE public.order_items SET status = 'served', served_at = now()
-        WHERE business_id = $1 AND order_id = $2 AND status IN ('pending', 'preparing', 'ready')`,
+        WHERE business_id = $1 AND order_id = $2 AND status IN ('pending', 'preparing', 'ready')
+        RETURNING id`,
       [input.businessId, input.orderId],
     );
+    if (marked.length > 0) await recordLineChange(db, input.audit, "order.settle.serve", input.orderId, marked.map((line) => line.id));
     const order = await refreshOrder(db, input.businessId, input.orderId);
     return { ok: true, items: order.items, total: Number(order.total) };
   });

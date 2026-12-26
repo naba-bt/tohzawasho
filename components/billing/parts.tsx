@@ -41,12 +41,12 @@ export function PlanPanel({ summary }: { summary: BillingSummary }) {
   );
 }
 
-/** The three days that matter, on a line that fills up as they pass. */
-export function Milestones({ today, trial, paidUntil, lastDayOfAccess }: { today: Day; trial: boolean; paidUntil: Day; lastDayOfAccess: Day }) {
+/** The three days that matter, on a line that fills up as they pass. The last day of access is left out when it is null. */
+export function Milestones({ today, trial, paidUntil, lastDayOfAccess }: { today: Day; trial: boolean; paidUntil: Day; lastDayOfAccess: Day | null }) {
   const steps = [
     { label: "Time to renew", day: dueSoonFrom({ paid_until: paidUntil }) },
     { label: trial ? "Trial ends" : "Paid until", day: paidUntil },
-    ...(lastDayOfAccess > paidUntil ? [{ label: "Last day of access", day: lastDayOfAccess }] : []),
+    ...(lastDayOfAccess !== null && lastDayOfAccess > paidUntil ? [{ label: "Last day of access", day: lastDayOfAccess }] : []),
   ];
   return (
     <ol className="flex">

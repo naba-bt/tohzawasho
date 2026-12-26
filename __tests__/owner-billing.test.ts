@@ -72,7 +72,7 @@ const invoice = (over: Partial<OwnerInvoice> = {}): OwnerInvoice => ({
   amount: 1480, credit: 0, total: 1480, status: "unpaid", issued_on: "2027-03-08", due_on: "2027-03-14", description: null, payment: null, outdated: false, ...over,
 });
 const billing = (over: Partial<OwnerBilling> = {}): OwnerBilling => ({
-  today: "2027-03-09", summary: SUMMARY, next: { plan: "premium", period: "monthly" }, notice: billingNotice(standing(), true), invoices: [invoice()], ...over,
+  today: "2027-03-09", enforced: true, summary: SUMMARY, next: { plan: "premium", period: "monthly" }, notice: billingNotice(standing(), true), invoices: [invoice()], ...over,
 });
 const text = (page: OwnerBilling) => renderToStaticMarkup(createElement(MyBilling, { billing: page })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replaceAll("&#x27;", "'");
 
@@ -105,6 +105,19 @@ describe("the Billing page", () => {
 
   it("in the days of grace it says when access stops, to the hour", () => {
     expect(text(billing({ today: "2027-03-18", summary: { ...SUMMARY, state: "grace" } }))).toContain("Paid until 14 Mar 2027. Access stops on 22 Mar 2027 at 4:00 am.");
+  });
+
+  it("says nothing about losing access while the plans are not enforced, in any state", () => {
+    for (const state of ["active", "due_soon", "grace", "expired"] as const) {
+      for (const trial of [false, true]) {
+        const at = standing({ state, trial }, "2027-03-18");
+        const over = { today: at.today, summary: at.summary };
+        const page = text(billing({ ...over, enforced: false, notice: billingNotice(at, false) }));
+        expect(page, state).not.toMatch(/access|of grace left/i);
+        if (state === "grace" || state === "expired") expect(page).toContain(`Your ${trial ? "trial" : "plan"} has ended`);
+        expect(text(billing({ ...over, notice: billingNotice(at, true) })), state).toMatch(/last day of access/i);
+      }
+    }
   });
 });
 

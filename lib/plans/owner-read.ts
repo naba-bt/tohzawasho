@@ -36,6 +36,8 @@ export interface OwnerInvoice extends OwnInvoice {
 
 export interface OwnerBilling {
   today: Day;
+  /** False: nobody loses anything yet, so nothing on the page says that access stops (section 12.9). */
+  enforced: boolean;
   summary: BillingSummary;
   /** The plan and period the next renewal is for. */
   next: PlanChoice;
@@ -49,6 +51,7 @@ export async function getOwnerBilling(businessId: string, now: Date = new Date()
   if (!billing) return null;
   return {
     today: billing.today,
+    enforced: isEnforced(),
     summary: billing.summary,
     next: billing.next,
     notice: billingNotice(standingOf(billing), isEnforced()),

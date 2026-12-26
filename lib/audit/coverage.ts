@@ -69,7 +69,7 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/subscription/actions.ts#getMySubscription`]: readOnly(),
   [`${A}/subscription/actions.ts#getMyInvoice`]: readOnly(),
   [`${A}/subscription/actions.ts#getOpenBills`]: readOnly(),
-  [`${A}/subscription/actions.ts#markServedToSettle`]: exempt(ROUTINE), // the payment that follows is the event
+  [`${A}/subscription/actions.ts#markServedToSettle`]: audited("service", "lib/orders/settle.ts#serveToSettle>lib/orders/service.ts#recordLineChange", "order.settle.serve"),
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getPeakHoursAnalytics`]: readOnly(),

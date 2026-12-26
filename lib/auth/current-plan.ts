@@ -13,3 +13,18 @@ export async function currentPlan(): Promise<EffectivePlan> {
   if (!context?.businessId) return "premium";
   return (await currentPlanAccess(context.businessId)).plan;
 }
+
+/**
+ * What an open staff screen is told with a refresh, so that it loads its page again when the plan is another one
+ * (docs/plans/subscription-plans.md, 9.10). "none" when nobody is signed in any more: the session of a staff account stops
+ * counting with the plan (lib/auth/session.ts), and loading the page again takes them to the login page. Null when it could not
+ * be read.
+ */
+export async function planForScreen(): Promise<EffectivePlan | null> {
+  try {
+    if (isEnforced() && (await getCurrentUserContext()) === null) return "none";
+    return await currentPlan();
+  } catch {
+    return null;
+  }
+}

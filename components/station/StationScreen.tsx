@@ -19,6 +19,7 @@ import { Elapsed } from "@/components/ui/elapsed";
 import ConnectionBanner from "@/components/staff/ConnectionBanner";
 import CancelledPanel from "./CancelledPanel";
 import ToGoBadge from "@/components/order/ToGoBadge";
+import { useRouter } from "next/navigation";
 import { advanceLines, moveLinesBack, undoLines, undoMoveBack, type getStationQueue } from "@/lib/actions/station/actions";
 import { useCardDrag, type Column } from "./useCardDrag";
 import { ACTION_WAIT_MS, attempt, CANT_REFRESH } from "@/lib/client/stale-build";
@@ -170,6 +171,7 @@ export default function StationScreen({
   station: Station;
   businessId: string | null;
 }) {
+  const router = useRouter();
   const [lines, setLines] = useState<QueueLine[]>([]);
   // Tables whose dishes the owner cancelled in the last few minutes, until a cook taps "Got it". The tap is remembered in
   // this browser, so a reload does not bring the notices back (lib/client/station-notices.ts).
@@ -191,7 +193,7 @@ export default function StationScreen({
   const refresh = useCallback(async () => {
     const mine = answers.current.issue();
     // A plain fetch, not a Server Action: a refresh that hangs must not hold the Start and Ready taps behind it (#128).
-    const called = await readStaff<Awaited<ReturnType<typeof getStationQueue>>>(`/api/staff/station-queue?station=${station}`);
+    const called = await readStaff<Awaited<ReturnType<typeof getStationQueue>> & { plan?: string | null }>(`/api/staff/station-queue?station=${station}`);
     if (!called.ok) {
       // The server could not be reached or did not answer in time, so what is shown may be old. Say so; the next poll tries again.
       if (answers.current.settle(mine, false)) setError(CANT_REFRESH);
@@ -201,6 +203,7 @@ export default function StationScreen({
     const result = called.value;
     if (!result.success) {
       setError(result.error);
+      if (result.plan === "none") router.refresh(); // the plan has no kitchen screen any more: on to the login page
       return;
     }
     setError(null);
@@ -218,7 +221,7 @@ export default function StationScreen({
     const keys = new Set(result.cancelled.filter(needsStop).map(noticeKey));
     if (seenCancelled.current !== null && [...keys].some((k) => !seenCancelled.current!.has(k))) playRequestSound();
     seenCancelled.current = keys;
-  }, [station]);
+  }, [station, router]);
 
   // New dishes ring again every 60 seconds until someone taps them (plan 9.5 rule 5). The screen stays awake
   // while it is open (rule 6), and catches up the moment the connection returns.

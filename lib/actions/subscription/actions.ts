@@ -5,6 +5,7 @@
 // moved to Basic (6.6). The restaurant always comes from the signed-in person, never from the request. Nothing here changes
 // the subscription: that is the platform's (lib/actions/billing/actions.ts).
 import { revalidatePath, revalidateTag } from "next/cache";
+import { auditContextFrom } from "@/lib/audit/context";
 import { EntitlementLost } from "@/lib/auth/entitlement";
 import { requirePermission } from "@/lib/auth/roles";
 import { readOpenBills, serveToSettle, type OpenBills, type ServedToSettle } from "@/lib/orders/settle";
@@ -52,7 +53,7 @@ export async function markServedToSettle(orderId: string): Promise<ServedToSettl
   if (typeof orderId !== "string" || !UUID.test(orderId)) return { ok: false, error: "That bill is not valid" };
   try {
     const { businessId, role } = access;
-    const done = await serveToSettle({ businessId, orderId, entitlement: { role, businessId, permission: "payment:record" } });
+    const done = await serveToSettle({ businessId, orderId, entitlement: { role, businessId, permission: "payment:record" }, audit: await auditContextFrom(access) });
     if (done.ok) {
       revalidateTag(`order-tables-${businessId}`, { expire: 0 });
       revalidatePath("/owner-dashboard/billing");

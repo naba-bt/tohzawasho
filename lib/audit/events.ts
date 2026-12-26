@@ -392,6 +392,11 @@ export const AUDIT_EVENTS = {
     category: "audit", group: "service", target: "order", adminSeeWith: "order:serve", detail: ["table", "lines"],
     template: "undid serving at {target}",
   }),
+  // After a move to Basic, where no Orders page is left to serve them from (docs/plans/subscription-plans.md, 6.6).
+  "order.settle.serve": def({
+    category: "audit", group: "service", target: "order", adminSeeWith: "order:serve", detail: ["table", "lines"],
+    template: "marked dishes as served to settle the bill of {target}",
+  }),
 
   // ===== Security and access (category 'security'; plan 5.3) ==================================================
   "auth.login.success": def({
