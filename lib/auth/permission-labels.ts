@@ -61,13 +61,12 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
   "billing:view": {
     group: "money",
     title: "See the subscription",
-    description: "Reserved for the billing work.",
-    hidden: true,
+    description: "Open Billing: your plan with Toh Zawa Sho, when it ends, and its invoices.",
   },
   "billing:manage": {
     group: "money",
     title: "Manage the subscription",
-    description: "Reserved for the billing work.",
+    description: "Reserved for choosing and changing the plan.",
     hidden: true,
   },
   "audit:view": {
@@ -82,6 +81,12 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
     title: "See signup and feature decisions",
     description:
       "See the history of signup approvals and rejections and of restaurant feature changes. Not security events, and not who has been given access.",
+  },
+  "platform:billing.manage": {
+    group: "money",
+    title: "Manage subscriptions",
+    description: "Issue and cancel subscription invoices, record and take back payments, move an end date and change a restaurant's plan.",
+    warning: "Recording a payment gives a restaurant its access, and taking one back can end it.",
   },
   "restaurant:suspend": {
     group: "oversight",
@@ -105,13 +110,13 @@ export const GRANTEE_LABELS: Record<string, RoleLabel> = {
   "restaurant-admin": {
     title: "Restaurant admins",
     by_default:
-      "Orders, tables, menu, staff and transactions. They only see the Dashboard and Activity when you allow them below, and they never manage admins, billing or these settings.",
+      "Orders, tables, menu, staff and transactions. They only see the Dashboard, Activity and Billing when you allow them below, and they never manage admins or these settings.",
   },
   kitchen: { title: "Kitchen", by_default: "Work the kitchen queue." },
   bar: { title: "Bar", by_default: "Work the bar queue." },
   "platform-admin": {
     title: "Platform admins",
-    by_default: "Review signups, see every restaurant and switch its features.",
+    by_default: "Review signups, see every restaurant and its subscription, and switch its features.",
   },
 };
 

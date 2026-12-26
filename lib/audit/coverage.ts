@@ -47,9 +47,29 @@ const H = "lib/auth/google/handlers.ts";
 const SEC = "lib/audit/security.ts";
 const A = "lib/actions";
 const R = "app/api";
+const B = "lib/plans/billing.ts";
 
 export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/admin/actions.ts#setRestaurantCustomerOrdering`]: audited("direct", "lib/actions/admin/actions.ts#setRestaurantCustomerOrdering", "restaurant.features.update"),
+  [`${A}/billing/actions.ts#getSubscriptions`]: readOnly(),
+  [`${A}/billing/actions.ts#getSubscriptionAttention`]: readOnly(),
+  [`${A}/billing/actions.ts#getRestaurantSubscription`]: readOnly(),
+  [`${A}/billing/actions.ts#getSubscriptionInvoice`]: readOnly(),
+  [`${A}/billing/actions.ts#issueRenewalInvoice`]: audited("service", `${B}#issueRenewal>${B}#issue`, "subscription.invoice.issue"),
+  [`${A}/billing/actions.ts#issueUpgradeInvoice`]: audited("service", `${B}#issueUpgrade>${B}#issue`, "subscription.invoice.issue", "subscription.invoice.void"),
+  [`${A}/billing/actions.ts#issueCorrectionInvoice`]: audited("service", `${B}#issueCorrection>${B}#issue`, "subscription.invoice.issue"),
+  [`${A}/billing/actions.ts#cancelInvoice`]: audited("service", `${B}#voidInvoice>${B}#voidOne`, "subscription.invoice.void"),
+  // A payment or a payment taken back that changes the plan writes subscription.plan.change as well (saveSubscription in the same file).
+  [`${A}/billing/actions.ts#recordSubscriptionPayment`]: audited("service", `${B}#recordPayment>${B}#payWithWhatCame>${B}#pay`, "subscription.payment.record", "subscription.plan.change"),
+  [`${A}/billing/actions.ts#replaceInvoice`]: audited("service", `${B}#reissueInvoice>${B}#replaceAndPay>${B}#voidOne`, "subscription.invoice.void", "subscription.invoice.issue", "subscription.payment.record"),
+  [`${A}/billing/actions.ts#takeBackPayment`]: audited("service", `${B}#reversePayment`, "subscription.payment.reverse", "subscription.plan.change"),
+  [`${A}/billing/actions.ts#setEndDate`]: audited("service", `${B}#changeEndDate`, "subscription.extend", "subscription.invoice.void"),
+  [`${A}/billing/actions.ts#takeBackEndDate`]: audited("service", `${B}#reverseEndDate`, "subscription.extend.reverse", "subscription.invoice.void"),
+  [`${A}/billing/actions.ts#chooseNextPlan`]: audited("service", `${B}#chooseNext`, "subscription.change.request"),
+  [`${A}/subscription/actions.ts#getMySubscription`]: readOnly(),
+  [`${A}/subscription/actions.ts#getMyInvoice`]: readOnly(),
+  [`${A}/subscription/actions.ts#getOpenBills`]: readOnly(),
+  [`${A}/subscription/actions.ts#markServedToSettle`]: audited("service", "lib/orders/settle.ts#serveToSettle>lib/orders/service.ts#recordLineChange", "order.settle.serve"),
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getPeakHoursAnalytics`]: readOnly(),

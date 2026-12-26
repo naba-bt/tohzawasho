@@ -16,7 +16,8 @@ export function Breadcrumbs() {
   const segments = pathname.split("/").filter(Boolean);
   const title =
     ownerPageTitle(segments[1]) ??
-    (segments.at(-1) ?? "")
+    // The page's own name, also below it: /super-admin-dashboard/billing/<id> is still Billing.
+    (segments[1] ?? segments[0] ?? "")
       .split("-")
       .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
       .join(" ");

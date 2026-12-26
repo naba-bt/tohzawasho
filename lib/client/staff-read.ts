@@ -12,7 +12,8 @@
 /** How long a refresh may wait for its answer. The screens refresh every 10 to 30 seconds. */
 export const STAFF_READ_TIMEOUT_MS = 15_000;
 
-export type StaffRead<T> = { ok: true; value: T } | { ok: false; reason: "timeout" | "unavailable" };
+/** `refusal`: what the server said with it, when it answered but refused (signed out, or not in the plan any more). */
+export type StaffRead<T> = { ok: true; value: T } | { ok: false; reason: "timeout" | "unavailable"; refusal?: Partial<T> };
 
 export async function readStaff<T>(path: string, timeoutMs: number = STAFF_READ_TIMEOUT_MS): Promise<StaffRead<T>> {
   const controller = new AbortController();
@@ -27,6 +28,7 @@ export async function readStaff<T>(path: string, timeoutMs: number = STAFF_READ_
   const request = async (): Promise<StaffRead<T>> => {
     try {
       const response = await fetch(path, { cache: "no-store", signal: controller.signal });
+      if (response.status === 403) return { ok: false, reason: "unavailable", refusal: (await response.json()) as Partial<T> };
       if (!response.ok) return { ok: false, reason: "unavailable" };
       return { ok: true, value: (await response.json()) as T };
     } catch {

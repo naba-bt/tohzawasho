@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
-/** A labelled run of sections ("Billing", "Kitchen", "Ordering"). Fades in, one group after the next. */
+/** A labelled run of sections ("Checkout", "Kitchen", "Ordering"). Fades in, one group after the next. */
 export function SettingsGroup({
   label,
   index = 0,

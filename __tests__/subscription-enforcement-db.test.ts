@@ -30,6 +30,7 @@ const SUPER = "11111111-0000-4000-8000-000000000001";
 const OWNER = "11111111-0000-4000-8000-0000000000a1";
 const MANAGER = "11111111-0000-4000-8000-0000000000a2"; // the restaurant's admin
 const WAITER = "11111111-0000-4000-8000-0000000000a4";
+const COOK = "11111111-0000-4000-8000-0000000000a5";
 const BIZ = "22222222-0000-4000-8000-00000000000a";
 const T1 = "33333333-1111-4000-8000-000000000001";
 const T2 = "33333333-1111-4000-8000-000000000002";
@@ -65,8 +66,11 @@ suite("what a restaurant's plan allows (real database)", () => {
   let orderService: typeof import("@/lib/orders/service");
   let push: typeof import("@/lib/push/service");
   let plans: typeof import("@/lib/plans/subscription");
+  let mine: typeof import("@/lib/actions/subscription/actions");
+  let banner: typeof import("@/lib/plans/banner");
   let login: typeof import("@/app/api/auth/login/route");
   let attention: typeof import("@/app/api/staff/attention/route");
+  let queue: typeof import("@/app/api/staff/station-queue/route");
   let tableMenu: typeof import("@/app/api/t/[token]/availability/route");
   let restaurantMenu: typeof import("@/app/api/r/[businessId]/availability/route");
 
@@ -75,6 +79,8 @@ suite("what a restaurant's plan allows (real database)", () => {
     admin = new pg.Client({ connectionString: ADMIN_URL });
     await admin.connect();
     await admin.query(`CREATE DATABASE ${dbName}`);
+    // As on the server. orders.created_at is stored by the database's own clock, so elsewhere a new bill would look hours old.
+    await admin.query(`ALTER DATABASE ${dbName} SET timezone TO 'UTC'`);
     const url = new URL(ADMIN_URL!);
     url.pathname = `/${dbName}`;
     process.env.DATABASE_URL = url.toString();
@@ -99,8 +105,11 @@ suite("what a restaurant's plan allows (real database)", () => {
     orderService = await import("@/lib/orders/service");
     push = await import("@/lib/push/service");
     plans = await import("@/lib/plans/subscription");
+    mine = await import("@/lib/actions/subscription/actions");
+    banner = await import("@/lib/plans/banner");
     login = await import("@/app/api/auth/login/route");
     attention = await import("@/app/api/staff/attention/route");
+    queue = await import("@/app/api/staff/station-queue/route");
     tableMenu = await import("@/app/api/t/[token]/availability/route");
     restaurantMenu = await import("@/app/api/r/[businessId]/availability/route");
     const dbModule = await import("@/lib/db");
@@ -142,6 +151,7 @@ suite("what a restaurant's plan allows (real database)", () => {
     await db.query(`INSERT INTO public.business_information (id, user_id, business_type, location, gst_rate, service_charge_rate) VALUES ($1, $2, 'cafe', 'Thimphu', 0, 0)`, [BIZ, OWNER]);
     await addUser(MANAGER, "manager@example.test", "restaurant-admin", BIZ);
     await addUser(WAITER, "karma@tzs.internal", "waiter", BIZ, "karma");
+    await addUser(COOK, "dorji@tzs.internal", "kitchen", BIZ, "dorji");
     await db.query(`INSERT INTO public.restaurant_tables (id, business_id, table_number) VALUES ($1, $3, 'T1'), ($2, $3, 'T2')`, [T1, T2, BIZ]);
     await db.query(`INSERT INTO public.menu_categories (id, business_id, name) VALUES ($1, $2, 'Food')`, [CAT, BIZ]);
     await db.query(`INSERT INTO public.menu_items (id, category_id, name) VALUES ($1, $2, 'Pork Momo')`, [MOMO, CAT]);
@@ -266,7 +276,8 @@ suite("what a restaurant's plan allows (real database)", () => {
       await signIn(OWNER);
       const response = await attention.GET();
       expect(response.status).toBe(200);
-      const { items } = (await response.json()) as { items: Array<{ kind: string; id: string }> };
+      const { items, plan } = (await response.json()) as { items: Array<{ kind: string; id: string }>; plan: string };
+      expect(plan).toBe("basic");
       expect(items.map((i) => i.kind)).toEqual(["waiter_call"]);
       const callId = (await db.query(`SELECT id FROM public.waiter_calls`)).rows[0].id;
       expect(await calls.answerWaiterCall({ callId, answer: "done" })).toMatchObject({ success: true, state: "done" });
@@ -313,6 +324,25 @@ suite("what a restaurant's plan allows (real database)", () => {
       }
     });
 
+    it("have a screen open: it is told, so that it loads its page again and they get to the login page", async () => {
+      const alerts = async () => (await attention.GET()).json() as Promise<{ success: boolean; plan: string | null }>;
+      const kitchen = async () => (await queue.GET(new NextRequest("http://localhost/api/staff/station-queue?station=kitchen"))).json() as Promise<{ success: boolean; plan?: string | null }>;
+      for (const [who, read] of [[MANAGER, alerts], [WAITER, alerts], [COOK, kitchen]] as const) {
+        await premium();
+        await signIn(who);
+        const open = await read();
+        expect(open.success, who).toBe(true);
+        expect(open.plan ?? "premium").toBe("premium");
+        for (const leave of [basic, ended]) {
+          await leave();
+          expect(await read(), who).toMatchObject({ success: false, plan: "none" });
+        }
+      }
+      vi.stubEnv("SUBSCRIPTIONS_ENFORCED", "");
+      jar.clear();
+      expect(await alerts()).toMatchObject({ success: false, plan: "premium" }); // while off, as it always was
+    });
+
     it("cannot sign in with the right password, and are told why; a wrong one says only that it is wrong", async () => {
       await basic();
       expect(await signInWithPassword("karma")).toEqual({ status: 403, signedIn: false, body: { success: false, error: "Your restaurant's plan does not include staff accounts. Ask the owner." } });
@@ -332,11 +362,14 @@ suite("what a restaurant's plan allows (real database)", () => {
   });
 
   describe("after the subscription has ended", () => {
-    it("refuses the owner everything except the Profile", async () => {
+    it("refuses the owner everything except Billing and the Profile", async () => {
       await ended();
       await signIn(OWNER);
       for (const [what, run] of [...premiumOnly(), ...basicList()]) expect(await errorOf(run()), what).toBe(HAS_ENDED);
-      expect((await attention.GET()).status).toBe(403);
+      const refused = await attention.GET();
+      expect([refused.status, (await refused.json()).plan]).toEqual([403, "none"]); // an open screen learns it here
+      expect((await mine.getMySubscription()).success).toBe(true);
+      expect(await banner.readBanner()).toMatchObject({ kind: "ended", late: true });
       expect((await profile.getProfileData()).success).toBe(true);
     });
 
@@ -422,6 +455,61 @@ suite("what a restaurant's plan allows (real database)", () => {
       expect((await db.query(`SELECT count(*)::int AS n FROM public.payments`)).rows[0].n).toBe(1);
     });
 
+    it("are listed with what is left to settle: not what is paid, closed or from after the switch", async () => {
+      const [unpaid, paid] = [await served(T1), await served(T2)];
+      const [withBill, gone] = [await seated(T1, unpaid.id), await seated(T2, paid.id)];
+      await signIn(OWNER);
+      await premium();
+      expect(await pay(paid)).toMatchObject({ success: true });
+      const alone = await seated(T2, null); // the next guests at the table that has paid
+      expect((await mine.getOpenBills()).success).toBe(false); // nothing is listed while the plan is Premium
+      expect(await sessionStatus(gone)).toBe("closed");
+      await switchToBasic();
+      const later = (await db.query(`INSERT INTO public.restaurant_tables (business_id, table_number) VALUES ($1, 'T3') RETURNING id`, [BIZ])).rows[0].id as string;
+      await served(later);
+      const answer = await mine.getOpenBills();
+      if (!answer.success) throw new Error(answer.error);
+      expect(answer.data.bills).toMatchObject([{ orderId: unpaid.id, takeaway: false, tableNumber: "T1", total: 100, items: [{ item_name: "Pork Momo", status: "served" }] }]);
+      expect(answer.data.visits).toMatchObject([{ sessionId: alone, tableId: T2, tableNumber: "T2" }]);
+      expect(await sessionStatus(withBill)).toBe("open"); // it has its bill in the list, not a line of its own
+      const until = (await db.query(`SELECT basic_since + interval '7 days' AS until FROM public.subscriptions WHERE business_id = $1`, [BIZ])).rows[0].until as Date;
+      expect(answer.data.until).toBe(new Date(until).toISOString());
+
+      expect(await banner.readBanner()).toMatchObject({ kind: "settle", opens: true, text: "You have 1 open bill from before you moved to Basic." });
+      expect(await pay(unpaid)).toMatchObject({ success: true });
+      expect(await tables.closeTable({ tableId: T2, sessionId: alone })).toMatchObject({ success: true });
+      expect(await mine.getOpenBills()).toEqual({ success: false, error: "Not found" });
+      expect(await banner.readBanner()).toBeNull();
+    });
+
+    it("with a dish nobody marked as served: it can be, for these bills only, and is then paid", async () => {
+      const cooking = async (tableId: string) => {
+        const order = await served(tableId);
+        await db.query(`UPDATE public.order_items SET status = 'preparing', served_at = NULL WHERE order_id = $1`, [order.id]);
+        await db.query(`UPDATE public.orders SET items = jsonb_set(items, '{0,status}', '"preparing"') WHERE id = $1`, [order.id]);
+        return order;
+      };
+      const old = await cooking(T1);
+      await signIn(OWNER);
+      await premium();
+      expect(await mine.markServedToSettle(old.id)).toEqual({ ok: false, error: "This bill is settled on the Orders page" });
+      await switchToBasic();
+      const late = await cooking(T2);
+      expect((await pay(old)).success).toBe(false); // why it is needed
+      expect(await mine.markServedToSettle(late.id)).toEqual({ ok: false, error: NOT_TO_SETTLE });
+      expect(await mine.markServedToSettle("not-an-id")).toMatchObject({ ok: false });
+      expect(await mine.markServedToSettle(old.id)).toMatchObject({ ok: true, total: 100, items: [{ status: "served" }] });
+      expect((await db.query(`SELECT order_id, status FROM public.order_items ORDER BY status`)).rows).toEqual([{ order_id: late.id, status: "preparing" }, { order_id: old.id, status: "served" }]);
+      // On the record by itself, whether the payment follows or not; and only the one that changed something.
+      const recorded = `SELECT actor_id, target_id, detail FROM public.audit_log WHERE action = 'order.settle.serve'`;
+      const once = [{ actor_id: OWNER, target_id: old.id, detail: { table: expect.any(String), lines: [expect.stringMatching(/^1 × /)] } }];
+      expect((await db.query(recorded)).rows).toEqual(once);
+      expect((await mine.markServedToSettle(old.id)).ok).toBe(true); // tapped twice
+      expect((await db.query(recorded)).rows).toEqual(once);
+      expect(await pay(old)).toMatchObject({ success: true });
+      expect((await mine.markServedToSettle(old.id)).ok).toBe(false);
+    });
+
     it("can no longer be settled after seven days, and never by a waiter or by someone with nothing else", async () => {
       const order = await served();
       await switchToBasic();
@@ -431,6 +519,8 @@ suite("what a restaurant's plan allows (real database)", () => {
       await db.query(`UPDATE public.orders SET created_at = now() - interval '8 days' WHERE id = $1`, [order.id]);
       expect(await errorOf(pay(order))).toBe(NOT_IN_PLAN);
       expect(await errorOf(writeOff(order))).toBe(NOT_IN_PLAN);
+      expect(await errorOf(mine.getOpenBills())).toBe(NOT_IN_PLAN);
+      expect(await mine.markServedToSettle(order.id)).toEqual({ ok: false, error: NOT_IN_PLAN });
       await db.query(`UPDATE public.subscriptions SET basic_since = now() - interval '6 days 23 hours' WHERE business_id = $1`, [BIZ]);
       expect(await pay(order)).toMatchObject({ success: true });
     });

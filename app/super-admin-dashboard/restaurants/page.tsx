@@ -2,6 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/shadcn-button";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +29,11 @@ import {
   Wine,
   Ban,
   Smartphone,
+  CreditCard,
 } from "lucide-react";
+import { StatePill } from "@/components/billing/StatePill";
+import type { BillingSummary } from "@/lib/plans/billing-read";
+import { choiceText } from "@/lib/plans/words";
 import { RestaurantsLoading } from "@/components/ui/dashboard-loading";
 import { RestaurantsError } from "@/components/ui/dashboard-error";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -60,6 +65,10 @@ interface Restaurant {
   setupComplete?: boolean;
   /** Whether guests can order from their phones at this restaurant. Only a super admin changes this. */
   customerOrdering: boolean;
+  /** Whether its plan has ordering at all (Premium). Turning it off is always possible. */
+  orderingInPlan: boolean;
+  /** Its plan, for the link to its billing page; null before setup. */
+  subscription: Pick<BillingSummary, "plan" | "period" | "state" | "paidUntil"> | null;
 }
 
 export default function RestaurantsPage() {
@@ -421,6 +430,17 @@ export default function RestaurantsPage() {
                         Registered: {restaurant.registeredDate}
                       </div>
 
+                      {restaurant.businessId && restaurant.subscription && (
+                        <Link
+                          href={`/super-admin-dashboard/billing/${restaurant.businessId}`}
+                          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-primary-ink underline-offset-4 hover:underline coarse:min-h-11"
+                        >
+                          <CreditCard className="h-3 w-3" aria-hidden />
+                          {choiceText(restaurant.subscription)}
+                          <StatePill state={restaurant.subscription.state} />
+                        </Link>
+                      )}
+
                       <div className="flex items-center gap-2">
                         {restaurant.setupComplete === false ? (
                           <Badge className="bg-amber-100 text-amber-800">
@@ -441,12 +461,12 @@ export default function RestaurantsPage() {
                         {restaurant.setupComplete !== false && (
                           <Badge
                             className={
-                              restaurant.customerOrdering
+                              restaurant.customerOrdering && restaurant.orderingInPlan
                                 ? "bg-blue-100 text-blue-800"
                                 : "bg-gray-100 text-gray-600"
                             }
                           >
-                            Ordering {restaurant.customerOrdering ? "on" : "off"}
+                            {restaurant.orderingInPlan ? `Ordering ${restaurant.customerOrdering ? "on" : "off"}` : "Ordering not in plan"}
                           </Badge>
                         )}
                       </div>
@@ -458,12 +478,15 @@ export default function RestaurantsPage() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={!restaurant.customerOrdering && !restaurant.orderingInPlan}
                         onClick={() => setOrderingTarget(restaurant)}
                       >
                         <Smartphone className="h-4 w-4 mr-2" />
                         {restaurant.customerOrdering
                           ? "Disable ordering"
-                          : "Enable ordering"}
+                          : restaurant.orderingInPlan
+                            ? "Enable ordering"
+                            : "Ordering is Premium only"}
                       </Button>
                     )}
                     {/* Changing a restaurant's status is the platform owner's alone; the server refuses anyone else too. */}

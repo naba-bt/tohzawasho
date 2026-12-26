@@ -113,6 +113,20 @@ Comment on a line in the PR, or **Request changes** if something must be reworke
 | The locked-change test matches the rule: only `pending_plan` is cleared, a paid period change stays | 15 |
 | What happens to `pending_from` is written once, in the locked-renewal row; refund references point to 7.8 | 6.5 |
 
+### Notes from building PR 3 (2026-12-25)
+
+What the code does where this plan was silent or turned out to need a change:
+
+| Point | Where |
+|---|---|
+| A restaurant whose period starts on the 29th, 30th or 31st goes back to that day after a short month, instead of staying on the 28th | 5.2, 12.2 |
+| A Basic renewal paid after its period began applies at once, and the wind-down counts from the payment, not from the first day of the period | 6.3, 12.2 |
+| "Honour the old price" is offered only when the old price is lower and it is the same kind of invoice; the amount already received starts at the old invoice's total | 6.9 |
+| A change of plan whose day has come is copied to `plan` by the next payment as well as by the daily job, also while enforcement is off | 12.2 |
+| A refusal by the plan is not logged as "access denied": nobody tried anything they may not do | 12.5 |
+| The invoice shows no owner name: the app does not store one | 7.2 |
+| Guest pages already open or cached can show the old plan for up to 15 minutes after enforcement is turned on | 13 |
+
 ---
 
 ## 1. Goal and scope
@@ -269,8 +283,9 @@ to `paid_until`. The renewal invoice, the banner and the "renews in 7 days" emai
   mid-service when its grace ends; access stops at 4 am, when nearly every restaurant is closed. (The Close day feature
   already shows that some restaurants trade past midnight.)
 - **Months.** A monthly period from 15 Jan covers 15 Jan to 14 Feb. Postgres month arithmetic clamps to the month end:
-  a period starting 31 Jan ends 27 Feb (31 Jan + 1 month = 28 Feb, minus 1 day), and the next starts 28 Feb. The day of the
-  month can drift after a short month; this is accepted and keeps the rule simple and predictable.
+  a period starting 31 Jan ends 27 Feb (31 Jan + 1 month = 28 Feb, minus 1 day), and the next starts 28 Feb. The one after
+  that starts on 31 Mar again (changed in PR 3): the subscription remembers a start day of 29, 30 or 31 in `renewal_day`, so a
+  restaurant does not lose up to three days of its month for good because of one February.
 - **Years.** A yearly period from 29 Feb 2028 ends 27 Feb 2029, by the same rule.
 - **Trial.** 2 months from the day it starts, by the same month rule.
 
@@ -349,7 +364,8 @@ these as "setup pending" (`setupComplete: false`); the Billing page lists them a
 **Example.** Premium paid to 14 Mar. The Basic renewal is issued on 8 Mar and paid on 9 Mar. `paid_until` becomes 14 Apr,
 `plan` stays Premium, `pending_plan = basic`, `pending_from = 15 Mar`. The restaurant is Premium through 14 Mar, with its
 staff and orders, and Basic from 15 Mar. A Basic renewal paid late, in Grace (say on 18 Mar), already has `pending_from` in
-the past (15 Mar), so Basic applies as soon as the payment is recorded.
+the past (15 Mar), so Basic applies as soon as the payment is recorded: the payment itself changes `plan`, with `basic_since` =
+the moment it was recorded, so bills opened during Grace can still be settled for the full 7 days (9.4).
 
 ### 6.4 Renewal
 
@@ -415,8 +431,8 @@ record-payment transaction, which already holds the subscription row lock (12.10
 
 **Extend voids the invoices it makes stale (added after review).** **Extend** (6.11) moves `paid_until`, so every open
 renewal, trial-end and upgrade invoice was priced against a `paid_until` that no longer exists and could never pass the
-checks above. In its own transaction, Extend therefore **voids every open invoice of those kinds** (reason "period
-changed by an extension"), writes the `subscription.invoice.void` events, and leaves the renewal to the daily job, which
+checks above. In its own transaction, Extend therefore **voids every open invoice of those kinds** (reason "The
+end date was changed"), writes the `subscription.invoice.void` events, and leaves the renewal to the daily job, which
 issues it once on the restaurant's first due-soon day (12.8 step 1; the one-open-renewal rule no longer blocks it). If
 the restaurant is already inside its due-soon window, the job issues it on its next run. An upgrade the owner had open
 is not reissued: Billing shows "Your period changed. Press Upgrade again" and prices it fresh. Extend never moves
@@ -554,10 +570,12 @@ At the next renewal, as a pending change (`pending_period`, applied from `pendin
   **Which price (clarified after review): the current price list, not the stale invoice's.** A period starting today is a
   new period, so it is priced like any new renewal (12.3: a price change applies from the next period a restaurant
   starts). The screen shows both numbers before the super admin confirms ("The old invoice was Nu. 1,480.00; today's
-  price for this plan is Nu. 1,580.00"), and the amount to record defaults to the new total. If the owner already paid the
+  price for this plan is Nu. 1,580.00"), and the amount received starts at the old invoice's total, which is what the owner was
+  asked for. If the owner already paid the
   old amount, the super admin records it as a payment of the old total only when the two totals are equal; otherwise
   they either reissue and ask the owner for the difference, or choose **Honour the old price** (a super-admin option that
-  reissues at the old invoice's amounts and writes the reason to the audit event). Until prices actually change, the two
+  reissues at the old invoice's amounts and writes the reason to the audit event; offered only when the old price is the lower
+  one and both invoices are of the same kind, so an upgrade's price can never pay for a whole new period). Until prices actually change, the two
   totals are always equal and none of this appears. (The general rule for money already received is in 6.5, "When the
   owner has already paid".)
 - Either way, the same QR codes work again within seconds of the payment being recorded.
@@ -593,7 +611,7 @@ the sequence shows every invoice ever issued, voided ones included.
 ### 7.2 Contents
 
 - Our company name, address, TPN and bank account(s) (**to be supplied by the owner**, kept in one config file).
-- The restaurant: business name, owner name, phone, email, location.
+- The restaurant: business name, phone, email, location. (The app stores no owner name.)
 - Invoice number, issue date, due date.
 - One line per item: "Premium, monthly, 15 Mar 2027 to 14 Apr 2027 … Nu. 1,480.00"; an upgrade line; a credit line.
 - Total. **No GST line** while the company is not GST-registered. The invoice table stores `gst_rate` and `gst_amount`
@@ -1081,6 +1099,7 @@ subscriptions                    one row per business, created by a trigger
   cancelled_at       timestamptz null
   basic_since        timestamptz null                      -- when the switch to Basic happened; starts the 7-day wind-down
   expiry_handled_for date  null    -- the paid_until whose expiry the daily job has already handled (12.8 step 3)
+  renewal_day        smallint null -- 29 to 31: the day new periods start on (5.2, migration 067); null: the day after paid_until
   created_at, updated_at
 
 billing_settings                 one row
@@ -1096,6 +1115,7 @@ subscription_invoices            never deleted; paid or void, never edited after
   priced_paid_until  date  the subscription's paid_until when this invoice was priced; payments are checked
                            against it (6.5, "An invoice must still describe the subscription")
   amount, credit, gst_rate (0), gst_amount (0), total   numeric(10,2)
+  description        text null   -- what a correction is for; the other kinds say it with their plan and dates (migration 067)
   CHECK (total > 0 OR kind = 'correction')             -- a free invoice never unlocks anything (6.5)
   issued_at, due_on, issued_by (null = the daily job)
   status             'unpaid' | 'paid' | 'void'
@@ -1105,14 +1125,15 @@ subscription_invoices            never deleted; paid or void, never edited after
 subscription_payments            a reversal is marked on the payment row, never a new row (decided after review)
   id, invoice_id, paid_on date, method, journal_number, amount, note
   previous_paid_until date, previous_plan, previous_period,
-  previous_pending_plan, previous_pending_period, previous_pending_from   -- what a reversal restores
+  previous_pending_plan, previous_pending_period, previous_pending_from,
+  previous_renewal_day, previous_cancelled_at             -- what a reversal restores (the last two from migration 067)
   voided_invoice_id, reissued_invoice_id                  -- null; set by an upgrade payment (6.5 check 2) so a reversal can undo it (7.6)
   recorded_by, recorded_at, reversed_at, reversed_by, reversal_reason
   UNIQUE (invoice_id) WHERE reversed_at IS NULL           -- at most one live payment per invoice;
                                                           -- after a reversal the invoice can be paid again
 
 subscription_extensions          every Extend, with reason
-  id, business_id, days, reason, previous_paid_until, by, at
+  id, business_id, days, reason, previous_paid_until, previous_renewal_day (067), by, at
 
 invoice_counters                 (year PK, last_number), locked FOR UPDATE when numbering
 
@@ -1155,7 +1176,9 @@ billing_notices                  the email queue
   downgrade and ends staff sessions. Promoting changes nothing `effectivePlan` already said. `basic_since` is set to
   **04:00 Bhutan time on `pending_from`**, not to the time the job ran, and until the job has run the code derives the
   same value from `pending_from`, so the wind-down check (12.5 step 3) gives the same answer before and after. (A reversal
-  that drops a restaurant to Basic is the one exception: it uses the time of the reversal, 7.6 and 9.4.)
+  that drops a restaurant to Basic uses the time of the reversal instead, 7.6 and 9.4, and a Basic renewal paid after its period
+  began uses the time of the payment, 6.3.) A payment recorded before the job has run promotes a change whose day has come in
+  its own transaction, whether or not `SUBSCRIPTIONS_ENFORCED` is on, so a price is never worked out from the old plan.
 - Check constraints on every enum-like column; `covers_to >= covers_from`; `total = amount − credit + gst_amount`.
 - `schema.sql` / the local schema docs are updated to match, as for every migration.
 
@@ -1180,7 +1203,8 @@ is in the agreed list, so nothing slips into Basic by accident.
 1. `getCurrentUserContext` reads the subscription with the business (one more query, once per request) and adds
    `effectivePlan` and `state` to the context.
 2. `requirePermission` / `requirePermissionForRoute`: refuse with "Your plan does not include this" or "Your subscription
-   has ended", and log the refusal like any other refusal (`noteAccessDenied`).
+   has ended". The refusal is **not** logged as access denied (changed in PR 3): a Basic owner opening a Premium page is not a
+   security event, and it would fill the "Sign-ins and refusals" list.
 3. `assertEntitled`: re-reads the subscription `FOR SHARE` inside money transactions, so a downgrade and a payment cannot
    interleave.
    **The wind-down is decided in two steps (clarified after review).** `requirePermission` knows only a permission name,
@@ -1296,7 +1320,8 @@ Steps (PR 8):
    2-month trial. **Start trials for the restaurants created since PR 1** (they have the 2099 row and are neither A nor B):
    set `trial_ends_on = paid_until = go_live_on + 2 months − 1 day`, one audited step per restaurant, so none of them
    loses part of the two months.
-5. Turn on `SUBSCRIPTIONS_ENFORCED`.
+5. Turn on `SUBSCRIPTIONS_ENFORCED`. Guest pages are cached for up to 15 minutes, so a menu can show the old plan's buttons that
+   long; the server refuses them from the first second.
 6. Their first invoices are issued on the first due-soon day before that date, like any renewal.
 
 Restaurants approved but not yet set up at launch get the trial when they finish setup (6.2). Pending signups go through

@@ -66,12 +66,15 @@ afterEach(() => {
 });
 
 describe("requirePermission and the plan", () => {
-  it("refuses what the plan does not include, in words of its own, and logs it like any refusal", async () => {
+  it("refuses what the plan does not include, in words of its own, and does not log it as someone trying what they may not", async () => {
     state.plan = BASIC;
     expect(await requirePermission("order:create")).toEqual({ ok: false, error: NOT_IN_PLAN });
     state.plan = ENDED;
     expect(await requirePermission("menu:edit")).toEqual({ ok: false, error: HAS_ENDED });
-    expect(state.denied).toEqual(["order:create", "menu:edit"]);
+    expect(state.denied).toEqual([]);
+    signIn("kitchen");
+    await requirePermission("menu:edit"); // the role may not: that is noted, as ever
+    expect(state.denied).toEqual(["menu:edit"]);
   });
 
   it("lets through what the plan includes, also after it has ended", async () => {
@@ -142,20 +145,22 @@ describe("holdsPermission and getEffectivePermissions", () => {
 });
 
 describe("pages", () => {
-  it("send a Basic owner to Tables and an owner whose subscription has ended to the Profile, each with the reason", async () => {
+  it("send a Basic owner to Tables with the reason, and an owner whose subscription has ended to Billing, which gives it itself", async () => {
     state.plan = BASIC;
     expect(await sentTo(() => requirePagePermission("payment:history"))).toBe("/owner-dashboard/tables?notice=not_in_plan");
     expect(await sentTo(() => requirePlanForPage("order:view"))).toBe("/owner-dashboard/tables?notice=not_in_plan");
     expect(await planHome()).toBe("/owner-dashboard/tables");
     state.plan = ENDED;
-    expect(await sentTo(() => requirePagePermission("table:manage"))).toBe("/owner-dashboard/profile?notice=plan_ended");
-    expect(await sentTo(() => requirePlanForPage("order:view"))).toBe("/owner-dashboard/profile?notice=plan_ended");
-    expect(await planHome()).toBe("/owner-dashboard/profile?notice=plan_ended");
+    expect(await sentTo(() => requirePagePermission("table:manage"))).toBe("/owner-dashboard/billing");
+    expect(await sentTo(() => requirePlanForPage("order:view"))).toBe("/owner-dashboard/billing");
+    expect(await planHome()).toBe("/owner-dashboard/billing");
   });
 
   it("never send anyone to a page that would send them on again", async () => {
     state.plan = BASIC;
     expect(await sentTo(() => requirePagePermission("table:manage"))).toBe("stays");
+    state.plan = ENDED;
+    expect(await sentTo(() => requirePagePermission("billing:view"))).toBe("stays");
   });
 
   it("keep the old answers for everyone else", async () => {
@@ -187,7 +192,7 @@ describe("pages", () => {
 describe("a refusal that came back from an action", () => {
   it("goes home by the plan, or as before", () => {
     expect(homeAfterRefusal("/owner-dashboard/order", NOT_IN_PLAN)).toBe("/owner-dashboard/tables?notice=not_in_plan");
-    expect(homeAfterRefusal("/owner-dashboard/order", HAS_ENDED)).toBe("/owner-dashboard/profile?notice=plan_ended");
+    expect(homeAfterRefusal("/owner-dashboard/order", HAS_ENDED)).toBe("/owner-dashboard/billing");
     expect(homeAfterRefusal("/owner-dashboard/order", FORBIDDEN_MESSAGE)).toBe("/owner-dashboard/order?notice=no_access");
     expect(homeAfterRefusal("/owner-dashboard/order", "Could not load")).toBe("/owner-dashboard/order");
   });

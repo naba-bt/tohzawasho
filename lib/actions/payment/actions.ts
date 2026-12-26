@@ -1,6 +1,6 @@
 "use server";
 
-import { requirePermission } from "@/lib/auth/roles";
+import { holdsPermission, requirePermission } from "@/lib/auth/roles";
 import { auditContextFrom } from "@/lib/audit/context";
 import { recordAudit } from "@/lib/audit/record";
 import { diffChanges, hasChanges } from "@/lib/audit/diff";
@@ -18,7 +18,6 @@ import {
   updateGroupPayer,
   type CombinedTableView,
 } from "@/lib/orders/combined-payment";
-import { can } from "@/lib/auth/permissions";
 import { checkoutDiscountsEnabled, combinedBillingEnabled } from "@/lib/billing/switches";
 import { parseDiscountInput, type CheckedDiscount } from "@/lib/billing/discount";
 import {
@@ -150,8 +149,8 @@ async function discountRefusal(discount: unknown): Promise<string | null> {
   return access.ok ? null : access.error;
 }
 
-/** Whether this person may add a discount right now: the permission and the server switch. The screens show the control only then. */
-const mayDiscount = (role: string) => can(role, "payment:discount") && checkoutDiscountsEnabled();
+/** Whether this person may add a discount right now: the server switch, and the permission on their plan. The screens show the control only then. */
+const mayDiscount = async (): Promise<boolean> => checkoutDiscountsEnabled() && (await holdsPermission("payment:discount"));
 
 export async function recordPayment(dto: RecordPaymentDTO): Promise<{
   success: boolean;
@@ -237,7 +236,7 @@ export async function getCheckoutQuote(
     if (!access.ok) return { success: false, error: access.error };
     const quote = await buildQuote(pool, access.businessId, orderId);
     if (!quote) return { success: false, error: "Order not found" };
-    const discounts = mayDiscount(access.role);
+    const discounts = await mayDiscount();
     const { payment_status, ...undiscounted } = quote;
     void payment_status;
     if (discount === undefined || discount === null) return { success: true, quote: undiscounted, discounts };
@@ -367,7 +366,7 @@ export async function getCombinedReview(
       success: true,
       review: {
         enabled: true,
-        discounts: mayDiscount(access.role),
+        discounts: await mayDiscount(),
         tables: review.tables,
         total: quote.total,
         subtotal: quote.subtotal,

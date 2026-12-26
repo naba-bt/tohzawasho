@@ -7,7 +7,7 @@
 // early for another plan starts later (`pending_from`). So nothing decides anything from those two columns; it asks
 // effectivePlan / effectivePeriod. __tests__/plans.test.ts fails when another file reads the table.
 import { zonedDayKey, zonedTimeToUtc } from "@/lib/utils/timezone";
-import { addDays, addMonths, type Day } from "@/lib/plans/days";
+import { addDays, addMonths, daysCovered, type Day } from "@/lib/plans/days";
 import type { Period, Plan } from "@/lib/plans/prices";
 
 /** A row of `subscriptions` as these functions need it. Dates are "YYYY-MM-DD" (see lib/plans/days.ts). */
@@ -24,8 +24,13 @@ export interface Subscription {
   /** The first day of the paid renewal that carries the choice. Null until that renewal is paid. */
   pending_from: Day | null;
   cancelled_at: string | null;
-  /** The moment of the switch to Basic, once the daily job (or a reversed payment) has written it down. */
+  /** The moment of the switch to Basic, once a payment, a reversed one or the daily job has written it down. */
   basic_since: string | null;
+  /**
+   * The day of the month new periods start on, kept only for the 29th to the 31st: a shorter month starts one earlier, and
+   * without this the restaurant would stay on that earlier day for good. Null: the day after `paid_until` says it.
+   */
+  renewal_day: number | null;
 }
 
 export type SubscriptionState = "trial" | "active" | "due_soon" | "grace" | "expired";
@@ -69,9 +74,24 @@ export function billingDayStart(day: Day): Date {
   return zonedTimeToUtc({ year, month, day: date, hour: BILLING_DAY_STARTS_AT });
 }
 
+const monthsIn = (period: Period): number => (period === "monthly" ? 1 : 12);
+
 /** The last day of a period that starts on `from`: a month from 15 January ends on 14 February. */
-export function periodEnd(from: Day, period: Period): Day {
-  return addDays(addMonths(from, period === "monthly" ? 1 : 12), -1);
+export function periodEnd(from: Day, period: Period, renewalDay?: number | null): Day {
+  return addDays(addMonths(from, monthsIn(period), renewalDay ?? undefined), -1);
+}
+
+/** How many days the period that ends on `lastDay` has. */
+export function daysInPeriodEnding(lastDay: Day, period: Period, renewalDay?: number | null): number {
+  return daysCovered(addMonths(addDays(lastDay, 1), -monthsIn(period), renewalDay ?? undefined), lastDay);
+}
+
+/**
+ * No real end date yet: every restaurant starts so until it is given one (migration 066), or a trial once those begin. Nothing is
+ * invoiced for it.
+ */
+export function isOpenEnded(sub: Pick<Subscription, "paid_until">): boolean {
+  return sub.paid_until >= "2099-12-31";
 }
 
 /** Still in the free trial: nothing has been paid yet (a first payment moves `paid_until` past the trial's last day). */
@@ -87,6 +107,11 @@ export function dueSoonFrom(sub: Pick<Subscription, "paid_until">): Day {
 /** The last day the restaurant can use the app without paying. A cancelled subscription has no days of grace. */
 export function lastDayOfAccess(sub: Pick<Subscription, "paid_until" | "grace_days" | "cancelled_at">): Day {
   return sub.cancelled_at === null ? addDays(sub.paid_until, sub.grace_days) : sub.paid_until;
+}
+
+/** The first day without access. The 30 days in which a late payment still continues the old period are counted from it. */
+export function firstExpiredDay(sub: Pick<Subscription, "paid_until" | "grace_days" | "cancelled_at">): Day {
+  return addDays(lastDayOfAccess(sub), 1);
 }
 
 /** Every day is in exactly one state. "trial" and "active" are the same days; the first is only while nothing has been paid. */
@@ -110,19 +135,36 @@ export function effectivePeriod(sub: Subscription, today: Day): Period {
 }
 
 /**
- * When the restaurant moved to Basic. The switch is a date, not a write: until the daily job has promoted the change and
- * written `basic_since`, the first day of the paid Basic renewal says when it was.
+ * The subscription with a change whose first day has come written into `plan` and `period`. It says nothing effectivePlan did not
+ * already say; the daily job and every billing change store it, so that the next change starts from what applies.
+ *
+ * `since` is the moment of a switch to Basic, from which the bills that were open can still be settled for some days: the start
+ * of that first day, or the moment a payment was recorded when that came later (a renewal paid in the days of grace, when the
+ * restaurant was still on Premium and taking orders).
  */
-function basicSince(sub: Subscription, today: Day): string | null {
-  const notPromoted = sub.plan !== "basic" && sub.pending_plan === "basic" && changeHasStarted(sub, today);
-  return notPromoted && sub.pending_from !== null ? billingDayStart(sub.pending_from).toISOString() : sub.basic_since;
+export function withChangeStarted(sub: Subscription, today: Day, since?: string): Subscription {
+  if (sub.pending_from === null || !changeHasStarted(sub, today)) return sub;
+  const plan = sub.pending_plan ?? sub.plan;
+  const toBasic = plan === "basic" && sub.plan === "premium";
+  return {
+    ...sub,
+    plan,
+    period: sub.pending_period ?? sub.period,
+    pending_plan: null,
+    pending_period: null,
+    pending_from: null,
+    basic_since: plan === "premium" ? null : toBasic ? (since ?? billingDayStart(sub.pending_from).toISOString()) : sub.basic_since,
+  };
 }
+
+/** The moment from which the bills that were open at a switch to Basic can no longer be settled. */
+export const settleEnds = (since: string): Date => new Date(Date.parse(since) + SETTLE_DAYS * 24 * HOUR_MS);
 
 /** What the subscription gives right now: the plan, and whether bills from before a switch to Basic can still be settled. */
 export function planAccess(sub: Subscription, now: Date = new Date()): PlanAccess {
   const today = billingToday(now);
   const plan = effectivePlan(sub, today);
-  const since = plan === "basic" ? basicSince(sub, today) : null;
-  const settling = since !== null && now.getTime() < Date.parse(since) + SETTLE_DAYS * 24 * HOUR_MS;
+  const since = plan === "basic" ? withChangeStarted(sub, today).basic_since : null;
+  const settling = since !== null && now < settleEnds(since);
   return { plan, settleBefore: settling ? since : null };
 }

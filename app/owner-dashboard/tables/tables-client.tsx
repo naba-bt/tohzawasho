@@ -3,8 +3,10 @@
 
 import { Button } from "@/components/ui/shadcn-button";
 import { Input } from "@/components/ui/input";
+import { SettleOpenBills } from "@/components/billing/SettleOpenBills";
 import TableCard from "@/components/table/tableCard";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import type { OpenBills } from "@/lib/orders/settle";
 import { RestaurantTable } from "@/lib/types/table-management";
 import { getTables } from "@/lib/actions/table/actions";
 import { getTablesWithOrderStatus } from "@/lib/actions/order/actions";
@@ -40,6 +42,7 @@ export default function TablesClient({
   initialTables,
   canCustomizeQrCard = false,
   waiterCallsOn = false,
+  openBills = null,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialTables: RestaurantTable[] | null;
@@ -47,6 +50,8 @@ export default function TablesClient({
   canCustomizeQrCard?: boolean;
   /** Guests can call a waiter (Settings): the Waiter calls panel stays beside the tables, also with no call waiting. */
   waiterCallsOn?: boolean;
+  /** Bills left open by a move to the Basic plan, for the days they can still be settled; null when there are none. */
+  openBills?: OpenBills | null;
 }) {
   const [tables, setTables] = useState<RestaurantTable[]>(initialTables ?? []);
   const [isLoading, setIsLoading] = useState(initialTables === null);
@@ -235,7 +240,7 @@ export default function TablesClient({
                   <div className="mt-1.5 rounded-md bg-muted/60 px-3 py-2.5">
                     <p className="mb-1.5 text-xs font-semibold text-foreground">How QR cards work</p>
                     <ol className="space-y-1 text-xs text-muted-foreground">
-                      {["Download a card for each table", "Print it and place it on its table", "Guests scan it to open your menu and order"].map(
+                      {["Download a card for each table", "Print it and place it on its table", "Guests scan it to open your menu"].map(
                         (step, i) => (
                           <li key={step} className="flex items-center gap-2">
                             <span className="grid size-4 shrink-0 place-items-center rounded-full bg-background text-[0.625rem] font-semibold text-primary-ink">
@@ -257,6 +262,8 @@ export default function TablesClient({
           ) : null
         }
       />
+
+      {openBills && <SettleOpenBills open={openBills} />}
 
       <div className={showCalls ? "grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem] xl:gap-4 2xl:grid-cols-[minmax(0,1fr)_22rem]" : undefined}>
         {/* First, so on a small screen a call is above the tables; from 1280px it is the column on the right. */}
