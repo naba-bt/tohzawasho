@@ -86,6 +86,41 @@ export const AUDIT_EVENTS = {
     template: "exported the activity log ({detail.rows} rows)",
   }),
 
+  // The restaurant's own subscription (docs/plans/subscription-plans.md, 12.7), decided by us and seen by its owner.
+  "subscription.invoice.issue": def({
+    category: "audit", group: "platform", target: "invoice",
+    changes: ["amount"], detail: ["kind", "plan", "period", "covers_from", "covers_to", "reason"],
+    template: "issued the subscription invoice {target} for {changes.amount.to}",
+  }),
+  "subscription.invoice.void": def({
+    category: "audit", group: "platform", target: "invoice", changes: ["amount"], detail: ["reason"],
+    template: "cancelled the subscription invoice {target}",
+  }),
+  "subscription.payment.record": def({
+    category: "audit", group: "platform", target: "invoice", changes: ["amount", "method", "paid_until"],
+    template: "recorded a subscription payment of {changes.amount.to} ({changes.method.to}) for {target}",
+  }),
+  "subscription.payment.reverse": def({
+    category: "audit", group: "platform", target: "invoice", changes: ["amount", "paid_until"], detail: ["reason"],
+    template: "took back the subscription payment of {changes.amount.to} for {target}",
+  }),
+  "subscription.plan.change": def({
+    category: "audit", group: "platform", target: "restaurant", changes: ["plan"],
+    template: "moved {target} from {changes.plan.from} to {changes.plan.to}",
+  }),
+  "subscription.change.request": def({
+    category: "audit", group: "platform", target: "restaurant", changes: ["plan", "period"],
+    template: "chose {changes.plan.to}, {changes.period.to} for the next renewal of {target}",
+  }),
+  "subscription.extend": def({
+    category: "audit", group: "platform", target: "subscription_extension", changes: ["paid_until"], detail: ["days", "reason"],
+    template: "changed the end date of {target} from {changes.paid_until.from} to {changes.paid_until.to}",
+  }),
+  "subscription.extend.reverse": def({
+    category: "audit", group: "platform", target: "subscription_extension", changes: ["paid_until"], detail: ["reason"],
+    template: "changed the end date of {target} back to {changes.paid_until.to}",
+  }),
+
   // ===== Money ================================================================================================
   "payment.record": def({
     category: "audit", group: "money", target: "payment", adminSeeWith: "payment:history",
