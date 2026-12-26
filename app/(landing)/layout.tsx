@@ -1,4 +1,5 @@
 import LandingHeader from "@/components/header/landing-header";
+import { SiteFooter } from "@/components/landing/site-footer";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
@@ -16,9 +17,10 @@ export default function LandingLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <div className={`font-sans w-screen h-screen  bg-screen`}>
+    <div data-site className="min-h-dvh w-full bg-[#f8f5f2] font-sans selection:bg-copper-200 selection:text-copper-950">
       <LandingHeader />
       {children}
+      <SiteFooter />
     </div>
   );
 }

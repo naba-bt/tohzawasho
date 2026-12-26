@@ -1,4 +1,7 @@
-import React from "react";
+import { ChevronDown } from "lucide-react";
+import React, { useId } from "react";
+
+import { controlClass, errorClass, labelClass } from "@/components/ui/field-styles";
 
 interface Option {
   value: string;
@@ -26,19 +29,21 @@ export default function SelectField({
   error,
   className = "",
 }: SelectFieldProps) {
+  const id = useId();
   return (
-    <div className={`mb-5 ${className}`}>
-      <label className="text-text font-normal block mb-2 sm:mb-3">
+    <div className={className}>
+      <label htmlFor={id} className={labelClass}>
         {label}
       </label>
       <div className="relative">
         <select
+          id={id}
           name={name}
           value={value}
           onChange={onChange}
-          className={`w-full appearance-none px-4 sm:px-5 py-3 sm:py-3.5 rounded-lg border bg-white
-            ${error ? "border-red-500" : "border-text/40"}
-            focus:outline-none focus:border-primary text-text font-normal`}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={controlClass(error, "appearance-none pr-11")}
         >
           <option value="" disabled>
             {placeholder}
@@ -49,24 +54,13 @@ export default function SelectField({
             </option>
           ))}
         </select>
-        <div className="absolute inset-y-0 right-0 flex items-center pr-3 pointer-events-none">
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="text-gray-400"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
-        </div>
+        <ChevronDown aria-hidden className="pointer-events-none absolute right-4 top-1/2 size-4 -translate-y-1/2 text-serve" />
       </div>
-      {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      {error && (
+        <p id={`${id}-error`} className={errorClass}>
+          {error}
+        </p>
+      )}
     </div>
   );
 }

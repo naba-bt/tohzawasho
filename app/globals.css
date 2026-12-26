@@ -69,6 +69,24 @@ html body[data-scroll-locked] {
   }
 }
 
+/* The public pages have `data-site` on their wrapper. Their paper colour also fills the thin space of the scrollbar, and what
+   shows when a page is pulled past its end. */
+html:has([data-site]) {
+  background-color: #f8f5f2;
+}
+/* On a very wide window everything on them grows a little, so the page does not sit in the middle of it like a stamp. The app
+   itself keeps its size. In percent, so a reader's own text size still counts. */
+@media (min-width: 1800px) and (min-height: 820px) {
+  html:has([data-site]) {
+    font-size: 112.5%;
+  }
+}
+@media (min-width: 2300px) and (min-height: 1000px) {
+  html:has([data-site]) {
+    font-size: 125%;
+  }
+}
+
 @layer base {
   :root {
     --background: 0 0% 100%;
@@ -170,6 +188,12 @@ html body[data-scroll-locked] {
   .font-menu h2,
   .font-menu h3 {
     font-family: inherit;
+  }
+  /* The space of the heading face is narrow, and the tight letters of the public pages make it narrower: words ran together. */
+  [data-site] h1,
+  [data-site] h2,
+  [data-site] h3 {
+    word-spacing: 0.08em;
   }
 }
 /* Add these classes to your global CSS file (app/globals.css) */

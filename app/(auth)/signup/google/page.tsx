@@ -4,19 +4,58 @@
 // Sign up a new restaurant with Google instead of a password. The form comes first (business name, the email Google
 // will confirm, phone, licence). It is saved as a draft, then the browser goes on to Google; the account is made, as
 // pending, only when Google confirms the same email. See lib/auth/signup-drafts.ts.
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
 import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
+import { focusFirstError } from "@/components/auth/focus-first-error";
 import FormContainer from "@/components/auth/FormContainer";
+import { type FieldErrors, stepErrors } from "@/components/auth/signup-steps";
+import StepBar from "@/components/auth/StepBar";
+import StepButtons from "@/components/auth/StepButtons";
+import StepSlide from "@/components/auth/StepSlide";
+import FileField from "@/components/ui/FileField";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
+import { FileText, KeyRound, Store } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+
+const STEPS = [
+  {
+    id: "restaurant",
+    name: "Restaurant",
+    icon: Store,
+    title: "Register your restaurant",
+    subtitle: "Joenpa Lekso! Guests will see this name on your menu.",
+    next: "Next",
+  },
+  {
+    id: "google",
+    name: "Google",
+    icon: KeyRound,
+    title: "Which Google account is yours?",
+    subtitle: "You will sign in with it, so you do not need a password.",
+    next: "Next",
+  },
+  {
+    id: "licence",
+    name: "Licence",
+    icon: FileText,
+    title: "Add your business licence",
+    subtitle: "We check it before we open your account.",
+    next: "Continue with Google",
+  },
+] as const;
 
 export default function GoogleSignupPage() {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [fields, setFields] = useState({ businessName: "", email: "", phoneNumber: "" });
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState(1);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -34,6 +73,7 @@ export default function GoogleSignupPage() {
 
   const onChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, type, files, value } = e.target;
+    setFieldErrors((old) => ({ ...old, [type === "file" ? "licenseFile" : name]: undefined }));
     if (type === "file") setFile(files?.[0] ?? null);
     else setFields((previous) => ({ ...previous, [name]: value }));
   };
@@ -65,11 +105,32 @@ export default function GoogleSignupPage() {
     }
   };
 
+  const current = STEPS[step - 1];
+
+  const open = (to: number) => {
+    setDirection(to > step ? 1 : -1);
+    setFieldErrors({});
+    setError(null);
+    setStep(to);
+  };
+
+  const next = (form: HTMLFormElement) => {
+    if (busy) return;
+    const errors = stepErrors(current.id, { ...fields, licenseFile: file });
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstError(form);
+      return;
+    }
+    if (step < STEPS.length) open(step + 1);
+    else void submit();
+  };
+
   if (available === false) {
     return (
       <AuthLayout>
         <FormContainer title="Not available right now" subtitle="Signing up with Google is not open yet.">
-          <Button asChild className="w-full">
+          <Button asChild className={submitClass}>
             <Link href="/signup">Sign up with a password</Link>
           </Button>
         </FormContainer>
@@ -78,32 +139,84 @@ export default function GoogleSignupPage() {
   }
 
   return (
-    <AuthLayout>
-      <FormContainer title="Joenpa Lekso!" subtitle="Sign up with your Google account. No password needed.">
-        <div className="w-full">
-          {error && (
-            <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
-              {error}
-            </div>
-          )}
-          <InputField type="text" placeholder="Enter Business Name" label="Business Name" name="businessName" value={fields.businessName} onChange={onChange} />
-          <InputField type="email" placeholder="The email of your Google account" label="Google email" name="email" value={fields.email} onChange={onChange} />
-          <InputField type="text" placeholder="Enter Phone Number" label="Phone Number" name="phoneNumber" value={fields.phoneNumber} onChange={onChange} />
-          <InputField type="file" label="Business licence (PDF, JPG or PNG)" name="licenseFile" onChange={onChange} />
-          <Button onClick={submit} disabled={busy || available === null} className="w-full py-3 lg:py-4 mt-2 text-base font-medium">
-            {busy ? "Please wait…" : "Continue with Google"}
-          </Button>
-          <p className="mt-6 mb-4 text-center text-sm text-text">
-            You must choose the Google account that uses this email. Your request is then reviewed before you can sign in.
-          </p>
-          <p className="text-center text-sm text-text">
-            Already have an account?{" "}
-            <Link href="/login" className="font-medium text-primary-ink hover:underline">
-              Log In
-            </Link>
-          </p>
-        </div>
-      </FormContainer>
+    <AuthLayout
+      cardName={fields.businessName}
+      foot={
+        <>
+          Have an account?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </>
+      }
+    >
+        <StepBar steps={STEPS} now={step} onOpen={open} disabled={busy} />
+        {error && <AuthMessage tone="error">{error}</AuthMessage>}
+        <StepSlide step={step} direction={direction}>
+          <FormContainer title={current.title} subtitle={current.subtitle}>
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                next(e.currentTarget);
+              }}
+            >
+              {current.id === "restaurant" && (
+                <>
+                  <InputField
+                    type="text"
+                    label="Business name"
+                    name="businessName"
+                    autoComplete="organization"
+                    value={fields.businessName}
+                    onChange={onChange}
+                    error={fieldErrors.businessName}
+                  />
+                  <InputField
+                    type="text"
+                    label="Phone number"
+                    name="phoneNumber"
+                    autoComplete="tel"
+                    inputMode="tel"
+                    value={fields.phoneNumber}
+                    onChange={onChange}
+                    error={fieldErrors.phoneNumber}
+                  />
+                </>
+              )}
+              {current.id === "google" && (
+                  <InputField
+                    type="email"
+                    label="Google email"
+                    name="email"
+                    autoComplete="email"
+                    hint="Choose this same account when Google asks."
+                    value={fields.email}
+                    onChange={onChange}
+                    error={fieldErrors.email}
+                  />
+              )}
+              {current.id === "licence" && (
+                <FileField
+                  label="Business licence"
+                  name="licenseFile"
+                  file={file}
+                  onChange={onChange}
+                  onRemove={() => setFile(null)}
+                  hint="PDF, JPG or PNG"
+                  error={fieldErrors.licenseFile}
+                />
+              )}
+              <StepButtons
+                label={current.next}
+                last={step === STEPS.length}
+                busy={busy && "Please wait…"}
+                disabled={available === null}
+                onBack={step > 1 ? () => open(step - 1) : undefined}
+              />
+            </form>
+          </FormContainer>
+        </StepSlide>
     </AuthLayout>
   );
 }

@@ -1,6 +1,15 @@
 "use client";
 
-import BackButton from "@/components/ui/BackButton";
+import { Clock, ImageIcon, Store } from "lucide-react";
+
+import { submitClass } from "@/components/auth/auth-styles";
+import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
+import { focusFirstError } from "@/components/auth/focus-first-error";
+import FormContainer from "@/components/auth/FormContainer";
+import StepBar from "@/components/auth/StepBar";
+import StepButtons from "@/components/auth/StepButtons";
+import { errorClass, labelClass } from "@/components/ui/field-styles";
 import ImageUploader from "@/components/ui/ImageUploader";
 import InputField from "@/components/ui/InputField";
 import LocationInput from "@/components/ui/LocationButton";
@@ -11,10 +20,40 @@ import TimeSelector from "@/components/ui/TimeSelector";
 import { useAuth } from "@/components/AuthProvider";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BUSINESS_TYPES } from "@/lib/business-types";
+import { cn } from "@/lib/utils";
+
+/** The form comes in three short parts. Each names the fields that must be right before you go on. */
+const STEPS = [
+  {
+    name: "Restaurant",
+    icon: Store,
+    title: "Tell us about your restaurant",
+    text: "You can change all of this later on your Profile page.",
+    fields: ["businessType", "location"],
+  },
+  {
+    name: "Opening hours",
+    icon: Clock,
+    title: "When are you open?",
+    text: "Choose the days first, then the hours.",
+    fields: ["openingDays", "openingTime", "closingTime"],
+  },
+  {
+    name: "Photos",
+    icon: ImageIcon,
+    title: "Add your photos",
+    text: "You can skip this and add them later on your Profile page.",
+    fields: [],
+  },
+];
 
 export default function InformationSetupPage() {
+  const [step, setStep] = useState(1);
+  // The way you went last: 0 until you have changed the step, so nothing moves on the first view.
+  const [moved, setMoved] = useState(0);
+  const form = useRef<HTMLFormElement>(null);
   const router = useRouter();
   const { refreshSession } = useAuth();
   const [user, setUser] = useState<{ id: string; email?: string } | null>(null);
@@ -50,7 +89,7 @@ export default function InformationSetupPage() {
         const { user, profile } = await res.json();
 
         if (!user || !profile) {
-          setError("Not authenticated");
+          setError("You are signed out.");
           router.push("/login");
           return;
         }
@@ -76,7 +115,7 @@ export default function InformationSetupPage() {
         }));
       } catch (err) {
         console.error("Auth error:", err);
-        setError("Authentication error. Please try logging in again.");
+        setError("Something went wrong while opening your account.");
       } finally {
         setLoading(false);
       }
@@ -86,7 +125,7 @@ export default function InformationSetupPage() {
   }, [router]);
 
   // Basic form validation
-  const validateForm = () => {
+  const findErrors = () => {
     const errors: Record<string, string | undefined> = {};
 
     if (!formData.businessType) {
@@ -109,9 +148,37 @@ export default function InformationSetupPage() {
       errors.closingTime = "Please select a closing time";
     }
 
-    setFieldErrors(errors);
-    return Object.keys(errors).length === 0;
+    return errors;
   };
+
+  // The first part with a problem opens, up to and with the one you are on.
+  const checkUpTo = (last: number) => {
+    const errors = findErrors();
+    const wrong = STEPS.slice(0, last).findIndex((s) => s.fields.some((f) => errors[f]));
+    if (wrong === -1) {
+      setFieldErrors({});
+      return true;
+    }
+    setFieldErrors(Object.fromEntries(STEPS[wrong].fields.map((f) => [f, errors[f]])));
+    setStep(wrong + 1);
+    focusFirstError(form.current);
+    return false;
+  };
+
+  const openStep = (to: number) => {
+    setFieldErrors({});
+    setMoved(to > step ? 1 : -1);
+    setStep(to);
+    window.scrollTo({ top: 0 });
+  };
+
+  // A new part is ready for the keyboard at its first field.
+  useEffect(() => {
+    if (moved === 0) return;
+    form.current
+      ?.querySelector<HTMLElement>(`[data-part="${step}"] :is(select, button, input:not([type="file"]))`)
+      ?.focus({ preventScroll: true });
+  }, [step, moved]);
 
   const handleChange = (
     e: React.ChangeEvent<
@@ -238,8 +305,9 @@ export default function InformationSetupPage() {
     // Clear previous errors
     setError(null);
 
-    // Validate form
-    if (!validateForm()) {
+    if (!checkUpTo(step)) return;
+    if (step < STEPS.length) {
+      openStep(step + 1);
       return;
     }
 
@@ -317,172 +385,130 @@ export default function InformationSetupPage() {
     router.push("/login");
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
-          <p className="mt-4 text-gray-600">Loading...</p>
-        </div>
-      </div>
-    );
-  }
+  /** All three parts stay on the page, two of them hidden, so nothing you filled in is lost. */
+  const part = (n: number) => ({
+    "data-part": n,
+    hidden: step !== n,
+    className: cn(
+      "space-y-5",
+      moved !== 0 &&
+        "duration-300 animate-in fade-in-0 [animation-timing-function:cubic-bezier(0.23,1,0.32,1)] motion-reduce:animate-none",
+      moved > 0 && "slide-in-from-right-7",
+      moved < 0 && "slide-in-from-left-7"
+    ),
+  });
 
-  if (error && !user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-red-600">{error}</p>
-          <Button onClick={() => router.push("/login")} className="mt-4">
-            Back to Login
-          </Button>
-        </div>
-      </div>
-    );
-  }
+  const ready = !loading && user !== null;
 
   return (
-    <div className="bg-white pt-6 sm:pt-8">
-      <div className="px-4 sm:px-6 lg:px-8">
-        <BackButton title="Complete Setup" />
-      </div>
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <div className="max-w-3xl mx-auto">
-          <h1 className="text-3xl font-bold text-gray-900 mb-6">
-            Business Information Setup
-          </h1>
-          <p className="text-lg text-gray-600 mb-8">
-            Please provide details about your business to complete the setup
-            process.
-          </p>
+    <AuthLayout
+      cardName={formData.businessName}
+      exit={
+        <Button type="button" variant="outline" onClick={handleCancel} disabled={submitting} className="h-10 rounded-full px-5 text-[0.9375rem] shadow-none md:h-10">
+          Cancel
+        </Button>
+      }
+    >
+      {ready ? (
+        <>
+          <StepBar steps={STEPS} now={step} onOpen={openStep} disabled={submitting} />
+          {error && <AuthMessage tone="error">{error}</AuthMessage>}
+          <FormContainer title={STEPS[step - 1].title} subtitle={STEPS[step - 1].text}>
+            <form ref={form} noValidate onSubmit={handleSubmit}>
+              <div {...part(1)}>
+                <SelectField
+                  label="Type of business"
+                  name="businessType"
+                  options={[...BUSINESS_TYPES]}
+                  value={formData.businessType}
+                  onChange={handleChange}
+                  error={fieldErrors.businessType}
+                />
 
-          {error && (
-            <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-md">
-              <p className="text-red-600">{error}</p>
-            </div>
-          )}
+                <LocationInput
+                  value={formData.location}
+                  onChange={handleLocationChange}
+                  onMapClick={handleMapClick}
+                  error={fieldErrors.location}
+                />
 
-          <form onSubmit={handleSubmit} className="space-y-6">
-            {/* Business Type Selection */}
-            <div>
-              <SelectField
-                label="Business Type"
-                name="businessType"
-                options={[...BUSINESS_TYPES]}
-                value={formData.businessType}
-                onChange={handleChange}
-                error={fieldErrors.businessType}
-              />
-            </div>
+                <InputField
+                  label="A few words about it (optional)"
+                  name="description"
+                  type="text"
+                  value={formData.description}
+                  onChange={handleChange}
+                />
+              </div>
 
-            {/* Logo and Cover Photo Upload */}
-            <div className="space-y-6">
-              <ImageUploader
-                logo={formData.logo}
-                coverPhoto={formData.coverPhoto}
-                onLogoChange={handleLogoChange}
-                onCoverPhotoChange={handleCoverPhotoChange}
-              />
-            </div>
-
-            {/* Location */}
-            <div>
-              <LocationInput
-                value={formData.location}
-                onChange={handleLocationChange}
-                onMapClick={handleMapClick}
-                error={fieldErrors.location}
-              />
-            </div>
-
-            {/* Business Hours */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-medium text-gray-900">
-                Business Hours
-              </h3>
-
-              <div>
+              <div {...part(2)}>
                 <OpeningDaysSelector
                   selectedDays={formData.openingDays}
                   onChange={handleDaySelection}
                   onPresetSelect={handlePresetDays}
                   error={fieldErrors.openingDays}
                 />
+
+                <div className="grid gap-x-3 gap-y-5 min-[360px]:grid-cols-2">
+                  <TimeSelector
+                    label="Opens at"
+                    name="openingTime"
+                    value={formData.openingTime}
+                    onChange={handleChange}
+                    error={fieldErrors.openingTime}
+                  />
+                  <TimeSelector
+                    label="Closes at"
+                    name="closingTime"
+                    value={formData.closingTime}
+                    onChange={handleChange}
+                    error={fieldErrors.closingTime}
+                  />
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-4">
-                <TimeSelector
-                  label="Opening Time"
-                  name="openingTime"
-                  value={formData.openingTime}
-                  onChange={handleChange}
-                  error={fieldErrors.openingTime}
-                />
-                <TimeSelector
-                  label="Closing Time"
-                  name="closingTime"
-                  value={formData.closingTime}
-                  onChange={handleChange}
-                  error={fieldErrors.closingTime}
-                />
+              <div {...part(3)}>
+                <fieldset>
+                  <legend className={labelClass}>Cover photo and logo</legend>
+                  {/* The logo hangs over the lower edge of the cover. */}
+                  <div className="pb-12">
+                    <ImageUploader
+                      compact
+                      logo={formData.logo}
+                      coverPhoto={formData.coverPhoto}
+                      onLogoChange={handleLogoChange}
+                      onCoverPhotoChange={handleCoverPhotoChange}
+                    />
+                  </div>
+                  {(fieldErrors.logo || fieldErrors.coverPhoto) && (
+                    <p role="alert" className={errorClass}>
+                      {fieldErrors.logo || fieldErrors.coverPhoto}
+                    </p>
+                  )}
+                </fieldset>
               </div>
-            </div>
 
-            {/* Description */}
-            <div>
-              <InputField
-                label="Business Description"
-                name="description"
-                type="text"
-                value={formData.description}
-                onChange={handleChange}
-                placeholder="Tell customers about your business..."
+              <StepButtons
+                label={step < STEPS.length ? "Next" : "Finish"}
+                last={step === STEPS.length}
+                busy={submitting && "Saving…"}
+                onBack={step > 1 ? () => openStep(step - 1) : undefined}
               />
-            </div>
-
-            {/* Buttons */}
-            <div className="flex justify-end space-x-4 pt-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleCancel}
-                disabled={submitting}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={submitting}>
-                {submitting ? (
-                  <>
-                    <svg
-                      className="animate-spin -ml-1 mr-3 h-5 w-5 text-white"
-                      xmlns="http://www.w3.org/2000/svg"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                    >
-                      <circle
-                        className="opacity-25"
-                        cx="12"
-                        cy="12"
-                        r="10"
-                        stroke="currentColor"
-                        strokeWidth="4"
-                      ></circle>
-                      <path
-                        className="opacity-75"
-                        fill="currentColor"
-                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                      ></path>
-                    </svg>
-                    Saving...
-                  </>
-                ) : (
-                  "Complete Setup"
-                )}
-              </Button>
-            </div>
-          </form>
+            </form>
+          </FormContainer>
+        </>
+      ) : !loading && error ? (
+        <FormContainer title="Please sign in again" subtitle={error}>
+          <Button onClick={() => router.push("/login")} className={submitClass}>
+            Go to sign in
+          </Button>
+        </FormContainer>
+      ) : (
+        <div role="status" className="grid min-h-96 place-items-center">
+          <span className="size-8 animate-spin rounded-full border-2 border-copper-200 border-t-copper-700" />
+          <span className="sr-only">Loading</span>
         </div>
-      </div>
-    </div>
+      )}
+    </AuthLayout>
   );
 }

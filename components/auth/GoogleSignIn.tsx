@@ -6,6 +6,8 @@
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/shadcn-button";
 import { useProviders } from "@/components/auth/useProviders";
+import AuthMessage from "@/components/auth/AuthMessage";
+import { submitClass } from "@/components/auth/auth-styles";
 import { GoogleIcon } from "@/components/auth/GoogleIcon";
 import { STAFF_REFUSAL_MESSAGES } from "@/lib/plans/messages";
 
@@ -46,10 +48,8 @@ const GOOGLE_ONLY_MESSAGES: Record<string, string> = {
   google_not_allowed: "Google sign-in is not available for this account. Contact support.",
 };
 
-/** `leading`: Google is the main way in (owners and admins have no password), so the button comes first, without an "or". */
-export function GoogleSignIn({ leading = false }: { leading?: boolean }) {
-  const { google: available } = useProviders();
-  // Reads the address, so the login page wraps this in <Suspense>.
+/** Why a Google sign-in came back, or good news after a sign-up. Reads the address, so the page wraps it in <Suspense>. */
+export function SignInNotice({ leading = false }: { leading?: boolean }) {
   const params = useSearchParams();
   const errorCode = params.get("error") ?? "";
   const message = (leading ? GOOGLE_ONLY_MESSAGES[errorCode] : undefined) ?? GOOGLE_ERROR_MESSAGES[errorCode] ?? null;
@@ -57,34 +57,33 @@ export function GoogleSignIn({ leading = false }: { leading?: boolean }) {
 
   return (
     <>
-      {message && (
-        <div role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-600">
-          {message}
-        </div>
-      )}
-      {notice && (
-        <div role="status" className="mb-4 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-700">
-          {notice}
-        </div>
-      )}
-      {available && (
-        <div className={leading ? "mb-2" : "mt-6"}>
-          {!leading && (
-            <div className="mb-4 flex items-center gap-3 text-xs text-gray-500">
-              <span className="h-px flex-1 bg-gray-200" />
-              or
-              <span className="h-px flex-1 bg-gray-200" />
-            </div>
-          )}
-          {/* A full page navigation: the server redirects on to Google. */}
-          <Button asChild variant="outline" className="w-full">
-            <a href="/api/auth/google/start">
-              <GoogleIcon />
-              Continue with Google
-            </a>
-          </Button>
-        </div>
-      )}
+      {message && <AuthMessage tone="error">{message}</AuthMessage>}
+      {notice && <AuthMessage tone="success">{notice}</AuthMessage>}
     </>
+  );
+}
+
+/** `leading`: Google is the main way in (owners and admins have no password), so the button comes first, without an "or". */
+export function GoogleSignIn({ leading = false }: { leading?: boolean }) {
+  const { google: available } = useProviders();
+  if (!available) return null;
+
+  return (
+    <div className={leading ? undefined : "mt-6"}>
+      {!leading && (
+        <div className="mb-6 flex items-center gap-3 text-sm text-serve">
+          <span className="h-px flex-1 bg-copper-200" />
+          or
+          <span className="h-px flex-1 bg-copper-200" />
+        </div>
+      )}
+      {/* A full page navigation: the server redirects on to Google. */}
+      <Button asChild variant="outline" className={submitClass}>
+        <a href="/api/auth/google/start">
+          <GoogleIcon className="mr-1 !size-5" />
+          Continue with Google
+        </a>
+      </Button>
+    </div>
   );
 }

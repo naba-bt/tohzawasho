@@ -92,5 +92,14 @@ export default {
     //  - do not stack it with `group-*` / `peer-*` variants: they compile to a selector that needs `:root` inside the
     //    group, which never matches. Use `coarse:` alone or with `hover:` / `focus-visible:`.
     plugin(({ addVariant }) => addVariant("coarse", "@media (pointer: coarse) { :root & }")),
+    // The public pages. `side:` has room for words and picture side by side: a laptop, a flat iPad, and a phone held
+    // sideways, which is wide but very low. `stacked:` is every other window (phones, and every iPad held upright),
+    // `short:` only that sideways phone. Tailwind puts them before its own widths, so to beat `sm:` on the same element
+    // write `sm:short:`. components/landing/landing.module.css has the same rules.
+    plugin(({ addVariant }) => {
+      addVariant("side", "@media (min-width: 1024px) and (min-aspect-ratio: 9/10), (min-width: 640px) and (max-height: 540px)");
+      addVariant("stacked", "@media (max-width: 639.98px), (max-width: 1023.98px) and (min-height: 540.02px), not all and (min-aspect-ratio: 9/10)");
+      addVariant("short", "@media (min-width: 640px) and (max-width: 1023.98px) and (max-height: 540px)");
+    }),
   ],
 } satisfies Config;

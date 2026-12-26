@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 export const metadata: Metadata = {
   title: "About",
   description:
-    "Learn how Toh Zawa Sho helps restaurants replace paper menus with modern digital QR menu experiences.",
+    "What the name means, the rules we build the app by, and who makes it.",
   alternates: {
     canonical: "/about",
   },

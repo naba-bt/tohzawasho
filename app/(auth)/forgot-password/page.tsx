@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
+import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
 import FormContainer from "@/components/auth/FormContainer";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
-import BackButton from "@/components/ui/BackButton";
 import Link from "next/link";
-import Image from "next/image";
 import toast from "react-hot-toast";
 import { useProviders } from "@/components/auth/useProviders";
 
@@ -66,77 +67,53 @@ export default function ForgotPasswordPage() {
     }
   };
 
+  if (nothingToReset) {
+    return (
+      <AuthLayout>
+        <FormContainer
+          title="No password to reset"
+          subtitle="Owners and admins sign in with Google. If you are staff (waiter, kitchen, bar), ask your manager to reset your password."
+        >
+          <Button asChild className={submitClass}>
+            <Link href="/login">Back to sign in</Link>
+          </Button>
+        </FormContainer>
+      </AuthLayout>
+    );
+  }
+
   return (
-    <div className="font-sans relative min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-6xl px-6 py-8">
-        <div className="absolute top-8 left-4 md:top-10 md:left-8">
-          <BackButton onClick={() => router.back()} title="" />
-        </div>
+    <AuthLayout
+      foot={
+        <>
+          Remembered it?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </>
+      }
+    >
+      <FormContainer
+        title="Forgot your password?"
+        subtitle="Type the email address of your account. We will send it a 6-digit code."
+      >
+        <form onSubmit={handleSubmit}>
+          {error && <AuthMessage tone="error">{error}</AuthMessage>}
 
-        <div className="flex flex-col md:flex-row items-center justify-center gap-8 md:gap-20">
-          <div className="w-full md:w-1/2 flex justify-center mb-6 md:mb-0">
-            <Image
-              src="/forgot-password-img.svg"
-              alt="Forgot Password"
-              width={400}
-              height={400}
-              className="object-contain w-72 sm:w-80 md:w-96 lg:w-full"
-              priority
-            />
-          </div>
+          <InputField
+            type="email"
+            label="Email"
+            name="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
 
-          <div className="w-full md:w-1/2 max-w-md">
-            {nothingToReset ? (
-              <FormContainer
-                title="No password to reset"
-                subtitle="Owners and admins sign in with Google. If you are staff (waiter, kitchen, bar), ask your manager to reset your password."
-              >
-                <Button asChild className="mt-4 w-full">
-                  <Link href="/login">Back to sign in</Link>
-                </Button>
-              </FormContainer>
-            ) : (
-            <FormContainer
-              title="Forgot Password?"
-              subtitle="Don't worry! It happens. Please enter the email address linked with your account."
-            >
-              <form onSubmit={handleSubmit}>
-                {/* Show general error message */}
-                {error && (
-                  <div className="text-red-500 text-sm mb-4 text-center bg-red-50 border border-red-200 rounded-md p-3">
-                    {error}
-                  </div>
-                )}
-
-                <InputField
-                  type="email"
-                  placeholder="Enter Email Address"
-                  label="Email Address"
-                  name="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                />
-
-                <Button
-                  type="submit"
-                  className="mt-4 w-full"
-                  disabled={loading || !email.trim()}
-                >
-                  {loading ? "Sending..." : "Send Code"}
-                </Button>
-
-                <p className="text-center text-sm mt-4 text-text">
-                  Remember your password?{" "}
-                  <Link href="/login" className="text-primary-ink hover:underline">
-                    Log In
-                  </Link>
-                </p>
-              </form>
-            </FormContainer>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
+          <Button type="submit" className={submitClass} disabled={loading || !email.trim()}>
+            {loading ? "Sending..." : "Send the code"}
+          </Button>
+        </form>
+      </FormContainer>
+    </AuthLayout>
   );
 }

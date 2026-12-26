@@ -1,192 +1,145 @@
-"use client";
-
+import { Coffee, Croissant, Laptop, Printer, Utensils, Wifi, Wine } from "lucide-react";
 import Image from "next/image";
-import Link from "next/link";
-import { Button } from "@/components/ui/shadcn-button";
-import { ArrowRight, Edit3, QrCode, Smartphone, Users } from "lucide-react";
+
+import { DevicePicture, PagePicture } from "@/components/landing/device-frames";
+import { Ground } from "@/components/landing/grounds";
+import css from "@/components/landing/landing.module.css";
+import { OpenSign } from "@/components/landing/open-sign";
+import { RoleScreens } from "@/components/landing/role-screens";
+import { SCREENS } from "@/components/landing/screens";
+import { H2, LastCall, LEAD, WRAP } from "@/components/landing/sections";
+import { cn } from "@/lib/utils";
+
+const CARD = cn(css.lift, "relative isolate flex flex-col overflow-hidden rounded-[1.75rem] p-7 sm:p-9");
+const CARD_TITLE = "text-balance text-2xl font-medium leading-tight tracking-[-0.025em] sm:text-[1.75rem]";
+
+const KINDS = [
+  { icon: Utensils, name: "Restaurant" },
+  { icon: Coffee, name: "Café" },
+  { icon: Wine, name: "Bar" },
+  { icon: Croissant, name: "Bakery" },
+];
+
+const NEEDS = [
+  { icon: Laptop, title: "A screen you already have", text: "A phone, a tablet or a laptop. It opens in the browser, so there is nothing to install." },
+  { icon: Wifi, title: "An internet connection", text: "Wi-Fi or mobile data, for your staff's screens and for your guests' phones." },
+  { icon: Printer, title: "A printer, once", text: "For the QR cards on the tables. A print shop can do it from the file you download." },
+];
 
 export default function RestaurantsPage() {
-  const howItWorks = [
-    {
-      step: "1",
-      title: "Set Up Your Menu",
-      description:
-        "Use our intuitive dashboard to create your digital menu with categories, items, prices, and beautiful images.",
-      icon: Edit3,
-      color: "bg-blue-500",
-    },
-    {
-      step: "2",
-      title: "Create Tables & Generate QR Codes",
-      description:
-        "Add your restaurant tables and generate unique QR codes for each one. Download professional printable designs.",
-      icon: QrCode,
-      color: "bg-green-500",
-    },
-    {
-      step: "3",
-      title: "Print & Place QR Codes",
-      description:
-        "Print the QR codes once and place them on your tables. They'll automatically update when you change your menu.",
-      icon: Smartphone,
-      color: "bg-purple-500",
-    },
-    {
-      step: "4",
-      title: "Customers Scan & Browse",
-      description:
-        "Customers scan the QR code to instantly access your beautiful digital menu with images and descriptions.",
-      icon: Users,
-      color: "bg-orange-500",
-    },
-  ];
-
   return (
-    <main className="min-h-screen w-full flex flex-col px-6 sm:px-8 lg:px-12 pt-4">
-      <div className="container mx-auto pt-[100px] md:pt-[110px] lg:pt-[120px] pb-12">
-        {/* Hero Section */}
-        <div className="text-center mb-16">
-          <h1 className="text-4xl md:text-5xl font-bold text-[#CD8B65] leading-tight mb-6">
-            For Restaurant Owners
-          </h1>
-          <p className="text-xl text-gray-600 max-w-3xl mx-auto mb-8">
-            Take complete control of your menu management. No more printing
-            costs, no more menu patches, no more customer complaints about
-            unclear information.
-          </p>
-          <div className="w-24 h-1 bg-[#CD8B65] mx-auto"></div>
-        </div>
+    <main>
+      <OpenSign />
 
-        {/* How It Works */}
-        <div className="mb-16">
-          <div className="text-center mb-12">
-            <h2 className="text-4xl font-bold text-gray-900 mb-6">
-              How It <span className="text-[#CD8B65]">Solves</span>
-            </h2>
-            <p className="text-gray-600 max-w-2xl mx-auto">
-              Get started in minutes with our simple, powerful platform designed
-              specifically for restaurant owners.
+      <section className="relative isolate z-10 overflow-hidden rounded-[2rem] bg-[#2b1a0f] py-20 text-white sm:rounded-[3.5rem] lg:py-28">
+        <Ground tone="night" />
+        <div className={WRAP}>
+          <h2 className={`${H2} max-w-[16ch] !text-white`}>Each job gets its own screen</h2>
+          <p className="mt-5 max-w-[56ch] text-balance text-base leading-relaxed text-copper-100 sm:text-lg">
+            Give everyone an account with their job on it. They sign in and see that screen, and nothing they do not need.
+            Staff accounts come with Premium.
+          </p>
+          <RoleScreens />
+        </div>
+      </section>
+
+      <section className="relative isolate overflow-hidden pb-12 pt-20 lg:pb-16 lg:pt-28">
+        <Ground tone="mist" />
+        <div className={WRAP}>
+          <h2 className={`${H2} max-w-[18ch]`}>The bill, the takeaway counter and the cards on the table</h2>
+          <div className="mt-12 grid gap-5 lg:grid-cols-12">
+            <article className={cn(CARD, "bg-[#2b1a0f] text-white lg:col-span-7")}>
+              <Ground tone="night" />
+              <h3 className={CARD_TITLE}>Split one bill any way they ask</h3>
+              <p className="mt-3 max-w-[48ch] text-balance leading-relaxed text-copper-100">
+                Equally, by dish or by percentage. Each person can pay a different way, and the shares always add up to the bill.
+              </p>
+              <div className="-mb-[16%] mt-8" data-zoom>
+                <DevicePicture kind="tablet" screen={SCREENS.split} />
+              </div>
+            </article>
+
+            <article className={cn(CARD, "bg-[#f0dfcf] text-serve-strong lg:col-span-5")}>
+              <h3 className={CARD_TITLE}>QR cards in your own colours</h3>
+              <p className="mt-3 max-w-[44ch] text-balance leading-relaxed text-serve">
+                Pick the colours and fonts, then print one card for each table.
+              </p>
+              <div className="relative mx-auto mt-8 w-[74%] max-w-[20rem] flex-1 lg:w-[80%]" data-zoom>
+                <Image
+                  src={SCREENS.qrCard.src}
+                  width={SCREENS.qrCard.width}
+                  height={SCREENS.qrCard.height}
+                  alt={SCREENS.qrCard.alt}
+                  sizes="340px"
+                  className="h-auto w-full rounded-md shadow-[0_28px_48px_-20px_rgb(70_41_15/0.6)] lg:absolute lg:top-0"
+                />
+              </div>
+            </article>
+
+            <article className={cn(CARD, "bg-[#f0dfcf] text-serve-strong lg:col-span-5")}>
+              <h3 className={CARD_TITLE}>Know who works for you</h3>
+              <p className="mt-3 max-w-[44ch] text-balance leading-relaxed text-serve">
+                Make an account for each waiter, cook and bartender. Remove it the day they leave.
+              </p>
+              <div className="-mb-[12%] -mr-[42%] mt-8 sm:-mr-[24%] lg:-mr-[46%]" data-zoom>
+                <PagePicture screen={SCREENS.staff} sizes="(min-width: 1024px) 700px, 120vw" />
+              </div>
+            </article>
+
+            <article className={cn(CARD, "bg-white text-serve-strong lg:col-span-7")}>
+              <h3 className={CARD_TITLE}>Takeaway orders in the same list</h3>
+              <p className="mt-3 max-w-[50ch] text-balance leading-relaxed text-serve">
+                Take the order at the counter or on the phone, add the packaging, and the kitchen gets it with the others.
+              </p>
+              <div className="-mb-[16%] mt-8" data-zoom>
+                <DevicePicture kind="tablet" screen={SCREENS.takeaway} />
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section className="relative isolate py-12 lg:py-16">
+        <Ground tone="mist" />
+        <div className={`${WRAP} grid gap-10 lg:grid-cols-12 lg:gap-10`}>
+          <div className="lg:col-span-5">
+            <h2 className={H2}>What do you run?</h2>
+            <p className={`${LEAD} mt-5 max-w-[38ch]`}>
+              You choose it when you set up. Two at once, such as a café and a bar, is fine too. The menu, the orders and the bill
+              work the same way in all of them.
             </p>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-            {howItWorks.map((step, index) => {
-              const IconComponent = step.icon;
-              return (
-                <div key={index} className="text-center">
-                  <div
-                    className={`w-16 h-16 mx-auto mb-4 ${step.color} rounded-full flex items-center justify-center relative`}
-                  >
-                    <IconComponent className="h-8 w-8 text-white" />
-                    <div className="absolute -top-2 -right-2 w-6 h-6 bg-white rounded-full flex items-center justify-center text-sm font-bold text-gray-900">
-                      {step.step}
-                    </div>
-                  </div>
-                  <h3 className="font-semibold text-gray-900 mb-3">
-                    {step.title}
-                  </h3>
-                  <p className="text-sm text-gray-600">{step.description}</p>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Problem Statement */}
-        <div className="bg-[#F8F6EE] rounded-2xl p-8 md:p-12 mb-16">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-            <div>
-              <h2 className="text-4xl font-bold text-[#CD8B65] mb-6">
-                Tired of These Common Problems?
-              </h2>
-              <ul className="space-y-4">
-                <li className="flex items-start gap-3">
-                  <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <div className="w-2 h-2 bg-[#CD8B65] rounded-full"></div>
-                  </div>
-                  <span className="text-gray-700">
-                    Constantly reprinting menus for price changes
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <div className="w-2 h-2 bg-[#CD8B65] rounded-full"></div>
-                  </div>
-                  <span className="text-gray-700">
-                    Unprofessional paper patches over old items
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <div className="w-2 h-2 bg-[#CD8B65] rounded-full"></div>
-                  </div>
-                  <span className="text-gray-700">
-                    Deteriorated, worn-out menus that look terrible
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <div className="w-2 h-2 bg-[#CD8B65] rounded-full"></div>
-                  </div>
-                  <span className="text-gray-700">
-                    Not enough menus for large groups
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <div className="w-6 h-6 bg-red-100 rounded-full flex items-center justify-center flex-shrink-0 mt-0.5">
-                    <div className="w-2 h-2 bg-[#CD8B65] rounded-full"></div>
-                  </div>
-                  <span className="text-gray-700">
-                    No way to show food images or detailed descriptions
-                  </span>
-                </li>
-              </ul>
-            </div>
-            <div className="relative h-[300px] md:h-[400px]">
-              <Image
-                src="/tired.png"
-                alt="Restaurant problems solved"
-                fill
-                sizes="(max-width: 768px) 100vw, 50vw"
-                className="object-contain"
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Call to Action */}
-        <div className="bg-gradient-to-r from-[#CD8B65] to-[#CD8B65]/80 rounded-2xl p-8 md:p-12 text-center text-white">
-          <h2 className="text-4xl font-bold mb-4">
-            Ready to Transform Your Restaurant Menu?
-          </h2>
-          <p className="text-xl mb-8 opacity-90">
-            Transform your restaurant operations with intelligent menu
-            management. Experience instant updates, professional presentation,
-            and enhanced customer engagement - all through one powerful
-            platform.
-          </p>
-          <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href="/signup">
-              <Button
-                size="lg"
-                variant="secondary"
-                className="text-[#CD8B65] bg-white hover:bg-gray-100 font-semibold"
+          <ul className="border-t border-serve-strong/10 lg:col-span-7">
+            {KINDS.map(({ icon: Icon, name }) => (
+              <li
+                key={name}
+                className="flex items-center justify-between border-b border-serve-strong/10 py-6 text-[clamp(1.75rem,1.2rem+1.9vw,2.75rem)] font-medium leading-none tracking-[-0.035em] text-serve-strong font-heading lg:py-8"
               >
-                Register Now
-                <ArrowRight className="ml-2 h-5 w-5" />
-              </Button>
-            </Link>
-            <Link href="/contact">
-              <Button
-                size="lg"
-                className="bg-transparent border-2 border-white text-white hover:bg-white hover:text-[#CD8B65] font-semibold transition-all duration-300"
-              >
-                Contact Us
-              </Button>
-            </Link>
-          </div>
+                {name}
+                <Icon aria-hidden className="size-7 text-copper-700 lg:size-8" strokeWidth={1.5} />
+              </li>
+            ))}
+          </ul>
         </div>
-      </div>
+      </section>
+
+      <section id="needs" className="relative isolate scroll-mt-10 overflow-hidden pb-16 pt-12 lg:pb-20 lg:pt-16">
+        <Ground tone="mist" />
+        <div className={WRAP}>
+          <h2 className={`${H2} max-w-[18ch]`}>What you need in the restaurant</h2>
+          <ul className="mt-12 grid gap-10 md:grid-cols-3 md:gap-8">
+            {NEEDS.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="border-t border-serve-strong/10 pt-7">
+                <Icon aria-hidden className="size-8 text-copper-700" strokeWidth={1.5} />
+                <h3 className="mt-5 text-balance text-xl font-medium tracking-[-0.015em] text-serve-strong">{title}</h3>
+                <p className="mt-2 max-w-[40ch] text-balance leading-relaxed text-serve">{text}</p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <LastCall />
     </main>
   );
 }
