@@ -10,7 +10,7 @@ export interface BankAccount {
 
 export const COMPANY = {
   name: "Toh Zawa Sho",
-  address: null as string | null,
+  address: "Innovate Bhutan, Nazhoen Pelri\nYDF Complex, Thimphu" as string | null,
   /** Taxpayer number. */
   tpn: null as string | null,
   /** Who signs the invoice, for example "Name, Managing Director". */
