@@ -1,8 +1,9 @@
 "use client";
 // components/billing/BillingDialogs.tsx
 // The dialogs of a restaurant's Billing page. Each says what it will do before it is done, with the figures the server worked out
-// (lib/plans/billing-read.ts); the server checks them again and refuses when they have changed since.
+// (lib/plans/billing-read.ts) and sends them along; the server issues exactly that invoice, or refuses when it has changed since.
 import { useId, useState, useTransition, type FormEvent, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { CalendarCheck2, Repeat, type LucideIcon } from "lucide-react";
 import toast from "react-hot-toast";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -58,6 +59,7 @@ function ActionDialog<T>({
   children?: ReactNode;
 }) {
   const form = useId();
+  const router = useRouter();
   const [saving, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -67,7 +69,10 @@ function ActionDialog<T>({
     start(async () => {
       const result = await attempt(save);
       if (!result.ok) return setError("Could not reach the server. Reload the page to see whether this was saved before trying again.");
-      if (!result.value.success) return setError(result.value.error);
+      if (!result.value.success) {
+        setError(result.value.error);
+        return router.refresh(); // somebody else may have changed it: the page behind the dialog shows how it is now
+      }
       toast.success(done(result.value.data));
       onClose();
     });
@@ -316,7 +321,12 @@ export function ReplaceInvoiceDialog({ invoice, onClose }: { invoice: InvoiceVie
       description={`${quote.problem}.`}
       confirmLabel={form ? "Replace and record" : "Replace"}
       save={() =>
-        replaceInvoice({ invoiceId: invoice.id, expectedTotal: keepsOld ? invoice.total : draft.total, payment: form && toSend(form), honourOldPrice: keepsOld ? reason : null })
+        replaceInvoice({
+          invoiceId: invoice.id,
+          shown: keepsOld ? { ...draft, total: invoice.total } : draft,
+          payment: form && toSend(form),
+          honourOldPrice: keepsOld ? reason : null,
+        })
       }
       done={(result) => (result.paid ? `${result.number} is paid` : `${result.number} is issued${result.missing > 0 ? `. ${nu(result.missing)} is missing` : ""}`)}
       onClose={onClose}
@@ -353,7 +363,7 @@ export function IssueRenewalDialog({ businessId, draft, onClose }: { businessId:
       title="Issue the renewal invoice"
       description={`Due on ${dayText(draft.due_on)}. Nothing changes for the restaurant until it is paid.`}
       confirmLabel="Issue invoice"
-      save={() => issueRenewalInvoice({ businessId })}
+      save={() => issueRenewalInvoice({ businessId, shown: draft })}
       done={(result) => `${result.number} is issued`}
       onClose={onClose}
     >
@@ -362,8 +372,8 @@ export function IssueRenewalDialog({ businessId, draft, onClose }: { businessId:
   );
 }
 
-export function UpgradeDialog({ billing, onClose }: { billing: RestaurantBilling; onClose: () => void }) {
-  const { upgrade, upgradeToNewPeriod } = billing.offers;
+export function UpgradeDialog({ businessId, offers, onClose }: { businessId: string; offers: RestaurantBilling["offers"]; onClose: () => void }) {
+  const { upgrade, upgradeToNewPeriod } = offers;
   const [choice, setChoice] = useState<"rest" | "new">(upgrade ? "rest" : "new");
   const draft = choice === "new" ? upgradeToNewPeriod : upgrade;
   if (!draft) return null;
@@ -373,7 +383,7 @@ export function UpgradeDialog({ billing, onClose }: { billing: RestaurantBilling
       title="Upgrade to Premium"
       description={replacesRenewal ? "The paid days are over, so this is an invoice for a full period. Premium starts once it is paid." : "Premium starts once the invoice is paid."}
       confirmLabel="Issue invoice"
-      save={() => issueUpgradeInvoice({ businessId: billing.businessId, newPeriod: choice === "new" ? draft.period : null, expectedTotal: draft.total })}
+      save={() => issueUpgradeInvoice({ businessId, newPeriod: choice === "new" ? draft.period : null, shown: draft })}
       done={(result) => `${result.number} is issued`}
       onClose={onClose}
     >

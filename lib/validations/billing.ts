@@ -26,6 +26,13 @@ const money = (what: string) =>
     .max(10_000_000, "That amount is too large")
     .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-6, "Use at most two decimals");
 
+/** The invoice as the dialog showed it: the server issues exactly that one, or none (lib/plans/billing.ts). */
+const LOOK_AGAIN = "Look at the invoice again";
+const shown = z.object(
+  { plan: z.enum(PLANS), period: z.enum(PERIODS), covers_from: day(LOOK_AGAIN), covers_to: day(LOOK_AGAIN), total: money(LOOK_AGAIN) },
+  { required_error: LOOK_AGAIN },
+);
+
 const businessId = id("Choose a restaurant");
 const invoiceId = id("Choose an invoice");
 const reason = text(300, "Say why, so it can be understood later");
@@ -40,17 +47,18 @@ const payment = z
   })
   .refine((value) => value.method === "Cash" || value.journalNumber !== null, { message: "Enter the journal number", path: ["journalNumber"] });
 
-export const restaurantInput = z.object({ businessId });
+export const renewalInput = z.object({ businessId, shown });
 export const choiceInput = z.object({ businessId, plan: z.enum(PLANS), period: z.enum(PERIODS) });
-export const upgradeInput = z.object({ businessId, newPeriod: z.enum(PERIODS).nullable(), expectedTotal: money("Look at the price again") });
+export const upgradeInput = z.object({ businessId, newPeriod: z.enum(PERIODS).nullable(), shown });
 export const correctionInput = z.object({ businessId, amount: money("Enter the amount"), description: text(200, "Say what the invoice is for") });
 export const voidInput = z.object({ invoiceId, reason });
 export const paymentInput = z.object({ invoiceId, payment });
 export const reissueInput = z.object({
   invoiceId,
-  expectedTotal: money("Look at the price again"),
+  shown,
   payment: payment.nullable(),
-  honourOldPrice: z.string().trim().max(300, "Please use at most 300 characters").nullable().transform((value) => value || null),
+  /** Null: today's price. */
+  honourOldPrice: text(300, "Say why the old price is kept").nullable(),
 });
 export const reversePaymentInput = z.object({ paymentId: id("Choose a payment"), reason });
 export const endDateInput = z.object({

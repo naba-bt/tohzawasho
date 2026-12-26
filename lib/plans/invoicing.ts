@@ -35,6 +35,12 @@ export interface InvoiceDraft extends InvoiceTerms {
   due_on: Day;
 }
 
+/** What a screen shows of an invoice before somebody confirms it. */
+export type ShownInvoice = Pick<InvoiceDraft, "plan" | "period" | "covers_from" | "covers_to" | "total">;
+
+export const sameInvoice = (a: ShownInvoice, b: ShownInvoice): boolean =>
+  a.plan === b.plan && a.period === b.period && a.covers_from === b.covers_from && a.covers_to === b.covers_to && a.total === b.total;
+
 /** Days to pay an invoice that is not simply due with the end of the paid days. */
 const DUE_DAYS = 7;
 

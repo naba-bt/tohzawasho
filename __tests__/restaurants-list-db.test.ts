@@ -13,6 +13,11 @@ const suite = ADMIN_URL ? describe : describe.skip;
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/auth/roles", () => ({ requirePermissionForRoute: vi.fn(async () => ({ ok: true, userId: "u", businessId: "", role: "super-admin" })) }));
 
+interface Listed {
+  businessName: string;
+  subscription: { plan: string } | null;
+}
+
 const ID = (n: number) => `33333333-0000-0000-0000-${String(n).padStart(12, "0")}`;
 
 suite("platform Restaurants list (real database)", () => {
@@ -63,7 +68,7 @@ suite("platform Restaurants list (real database)", () => {
 
   it("lists set-up restaurants and approved owners who have not finished setup, and marks the difference", async () => {
     const body = await (await GET()).json();
-    const byName = new Map<string, any>(body.data.restaurants.map((r: any) => [r.businessName, r]));
+    const byName = new Map<string, Listed>(body.data.restaurants.map((r: Listed) => [r.businessName, r]));
     expect(byName.get("Set Up Cafe")).toMatchObject({ setupComplete: true, status: "active", location: "Thimphu" });
     expect(byName.get("Approved Not Set Up")).toMatchObject({ setupComplete: false, status: "active", businessId: null, customerOrdering: false });
     expect(byName.get("Suspended Place")).toMatchObject({ setupComplete: true, status: "suspended" });
@@ -72,9 +77,24 @@ suite("platform Restaurants list (real database)", () => {
 
   it("does not list a pending or rejected owner who never set up (they are on the Pending Registrations page, or gone)", async () => {
     const body = await (await GET()).json();
-    const names = body.data.restaurants.map((r: any) => r.businessName);
+    const names = body.data.restaurants.map((r: Listed) => r.businessName);
     expect(names).not.toContain("Pending Bistro");
     expect(names).not.toContain("Rejected Never Set Up");
+  });
+
+  it("still lists the restaurants, without a plan, when the subscriptions cannot be read", async () => {
+    const listed = async () => (await (await GET()).json()).data.restaurants.map((r: Listed) => [r.businessName, r.subscription?.plan ?? null]);
+    const before = await listed();
+    expect(before).toContainEqual(["Set Up Cafe", "premium"]);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await db.query("ALTER TABLE public.subscriptions RENAME COLUMN renewal_day TO not_there_yet"); // as before migration 067
+    try {
+      expect(await listed()).toEqual(before.map(([name]: [string]) => [name, null]));
+      expect(logged).toHaveBeenCalledWith("Error reading the restaurants' plans:", expect.anything());
+    } finally {
+      await db.query("ALTER TABLE public.subscriptions RENAME COLUMN not_there_yet TO renewal_day");
+      logged.mockRestore();
+    }
   });
 
   it("counts them in the stats, and reports how many are waiting on setup", async () => {
