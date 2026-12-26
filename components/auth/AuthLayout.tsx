@@ -59,7 +59,8 @@ export default function AuthLayout({ children, cardName, foot, exit }: AuthLayou
           {children}
           {!exit && (
             <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 border-t border-serve-strong/10 pt-3 text-[0.9375rem] text-serve">
-              {foot && <p className="py-2">{foot}</p>}
+              {/* The link in this line answers a finger 44 px high, not only on its letters. */}
+              {foot && <p className="py-2 [&>a]:relative [&>a]:after:absolute [&>a]:after:-inset-x-2 [&>a]:after:-inset-y-3">{foot}</p>}
               {HELP}
             </div>
           )}

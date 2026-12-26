@@ -94,7 +94,7 @@ export function SiteFooter() {
                   {column.links.map((l) => (
                     <li key={l.href}>
                       <Link
-                        className={`inline-flex min-h-11 items-center rounded-sm text-[1.0625rem] text-serve-strong underline-offset-4 hover:underline lg:min-h-[2.625rem] ${FOCUS}`}
+                        className={`inline-flex min-h-11 items-center rounded-sm text-[1.0625rem] text-serve-strong underline-offset-4 hover:underline ${FOCUS}`}
                         href={l.href}
                       >
                         {l.label}
