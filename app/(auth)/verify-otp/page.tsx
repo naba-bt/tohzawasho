@@ -209,7 +209,16 @@ function VerifyOTPForm() {
   };
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      foot={
+        <>
+          Remembered it?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </>
+      }
+    >
       <FormContainer
         title="Type the code we sent"
         subtitle={
@@ -251,7 +260,7 @@ function VerifyOTPForm() {
 
           <div className="my-6 flex min-h-11 items-center text-[0.9375rem] text-serve">
             {timer > 0 ? (
-              <p>
+              <p className="text-balance">
                 The code works for <span className="font-semibold tabular-nums text-serve-strong">{formatTime(timer)}</span> more.
                 After that you can ask for a new one.
               </p>
@@ -271,12 +280,6 @@ function VerifyOTPForm() {
             {loading ? "Checking..." : "Continue"}
           </Button>
         </form>
-        <p className="mt-8 border-t border-copper-200 pt-6 text-[0.9375rem] text-serve">
-          Remember your password?{" "}
-          <Link href="/login" className={authLinkClass}>
-            Sign in
-          </Link>
-        </p>
       </FormContainer>
     </AuthLayout>
   );

@@ -49,7 +49,7 @@ export default async function InvitePage({ searchParams }: { searchParams: Promi
   return (
     <AuthLayout>
       <FormContainer title="You were invited" subtitle={`You were invited as ${ROLE_LABEL[invite.role]}${place}.`}>
-        <p className="mb-6 text-pretty leading-relaxed text-serve">
+        <p className="mb-6 text-balance leading-relaxed text-serve">
           Sign in with the Google account for <strong>{invite.email}</strong>. A different Google account will not work.
         </p>
         {/* A full page navigation: the server checks the invitation again and sends you on to Google. */}

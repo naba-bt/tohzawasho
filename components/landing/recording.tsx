@@ -4,9 +4,11 @@ import { Pause, Play } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { BrowserBars } from "./device-frames";
 import type { Screen } from "./screens";
 
 interface Clip {
+  kind: "phone" | "tablet";
   src: string;
   poster: Screen;
 }
@@ -97,7 +99,7 @@ export function Recording({
             else play();
           }}
           className={cn(
-            "mt-4 inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium text-copper-800 transition-colors hover:bg-copper-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            "mt-4 inline-flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-medium text-copper-800 transition-colors hover:bg-copper-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             buttonClassName
           )}
         >
@@ -112,18 +114,20 @@ export function Recording({
 export function RecordingVideo({ clip }: { clip: Clip }) {
   const register = useContext(RecordingContext);
   return (
-    <video
-      ref={register}
-      src={clip.src}
-      poster={clip.poster.src}
-      width={clip.poster.width}
-      height={clip.poster.height}
-      aria-label={clip.poster.alt}
-      muted
-      playsInline
-      disablePictureInPicture
-      preload="none"
-      className="h-full w-full object-cover object-top"
-    />
+    <BrowserBars kind={clip.kind}>
+      <video
+        ref={register}
+        src={clip.src}
+        poster={clip.poster.src}
+        width={clip.poster.width}
+        height={clip.poster.height}
+        aria-label={clip.poster.alt}
+        muted
+        playsInline
+        disablePictureInPicture
+        preload="none"
+        className="h-full w-full object-cover object-top"
+      />
+    </BrowserBars>
   );
 }

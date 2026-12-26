@@ -165,12 +165,12 @@ function ResetPasswordForm() {
             label="New password"
             name="newPassword"
             autoComplete="new-password"
-            hint="At least 8 characters, with a capital letter, a small letter, a number and a symbol."
+            describedBy="password-rules"
             value={formData.newPassword}
             onChange={handleInputChange}
             error={errors.newPassword}
           />
-          <PasswordStrengthIndicator password={formData.newPassword} className="mb-5" />
+          <PasswordStrengthIndicator id="password-rules" password={formData.newPassword} className="-mt-2 mb-6" />
 
           <InputField
             type="password"

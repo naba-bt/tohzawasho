@@ -117,7 +117,16 @@ export default function LoginPage() {
   );
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      foot={
+        <>
+          New here?{" "}
+          <Link href="/signup" className={authLinkClass}>
+            Register
+          </Link>
+        </>
+      }
+    >
       <FormContainer
         title="Sign in"
         subtitle={
@@ -133,7 +142,7 @@ export default function LoginPage() {
         {googleFirst ? (
           <>
             <GoogleSignIn leading />
-            <details className="mt-6 rounded-lg border border-copper-200 p-4" open={!!error}>
+            <details className="mt-6 rounded-xl border border-copper-200 p-4" open={!!error}>
               <summary className="cursor-pointer rounded-sm font-medium text-serve-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 Sign in with a password
               </summary>
@@ -144,13 +153,6 @@ export default function LoginPage() {
         ) : (
           passwordForm
         )}
-
-        <p className="mt-8 border-t border-copper-200 pt-6 text-[0.9375rem] text-serve">
-          New here?{" "}
-          <Link href="/signup" className={authLinkClass}>
-            Register your restaurant
-          </Link>
-        </p>
       </FormContainer>
     </AuthLayout>
   );

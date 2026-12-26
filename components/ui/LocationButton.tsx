@@ -61,7 +61,7 @@ export default function LocationInput({
           id={id}
           type="text"
           name="location"
-          placeholder="Example: below Changangkha Lhakhang"
+          placeholder="Street or landmark"
           value={value}
           onChange={onChange}
           aria-invalid={error ? true : undefined}

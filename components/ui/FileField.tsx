@@ -42,18 +42,19 @@ export default function FileField({
       <div className="flex items-stretch gap-2">
         <div
           className={cn(
-            "relative flex min-h-24 min-w-0 flex-1 items-center gap-4 rounded-lg border border-dashed bg-white p-4 transition-colors",
+            "relative flex min-h-24 min-w-0 flex-1 items-center gap-4 rounded-xl border border-dashed bg-white p-4 transition-colors",
             "focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1 hover:bg-copper-50",
             error ? "border-red-600" : "border-[#8C817B]",
             file && "border-solid"
           )}
         >
-          <span className="grid size-11 shrink-0 place-items-center rounded-md bg-copper-100 text-copper-800">
+          <span className="grid size-11 shrink-0 place-items-center rounded-full bg-copper-100 text-copper-800">
             {file ? <FileCheck2 aria-hidden className="size-5" /> : <Upload aria-hidden className="size-5" />}
           </span>
           <span className="min-w-0 text-sm" id={`${id}-state`}>
             <span className="block truncate text-base font-medium text-serve-strong">
-              {file ? file.name : "Choose a file or drop it here"}
+              {/* Nothing can be dropped on a phone. */}
+              {file ? file.name : <>Choose a file<span className="max-sm:hidden"> or drop it here</span></>}
             </span>
             <span className="block text-serve">{file ? size(file.size) : hint}</span>
           </span>
@@ -73,7 +74,7 @@ export default function FileField({
             type="button"
             onClick={onRemove}
             aria-label={`Remove ${file.name}`}
-            className="grid w-11 shrink-0 place-items-center rounded-lg text-serve hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="grid w-11 shrink-0 place-items-center rounded-full text-serve hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X aria-hidden className="size-5" />
           </button>

@@ -1,0 +1,95 @@
+/* A form and its picture. On a phone and an upright tablet the form comes first, and the picture fills what is left of the
+   window below it, cut off by the lower edge. When there is nothing left, there is no picture. */
+.frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding: 5rem 1rem 0;
+}
+.form {
+  flex: none;
+  width: 100%;
+  max-width: 31rem;
+  margin-inline: auto;
+  padding: 1.5rem;
+}
+.picture {
+  flex: 1 1 0;
+  min-height: 2rem;
+  margin-top: 1.75rem;
+  overflow: hidden;
+  /* The shadows of the picture may run to the sides of the window. */
+  margin-inline: -1rem;
+  container-type: size;
+}
+.picture > * {
+  display: none;
+  /* As wide as the window allows, and larger when there is much room below the form. */
+  width: min(max(34rem, 98cqh), 84cqw);
+  margin-inline: auto;
+}
+@container (min-height: 8.5rem) {
+  .picture > * {
+    display: block;
+  }
+}
+@media (min-width: 640px) {
+  .frame {
+    padding: clamp(5.5rem, 11svh, 9rem) 2rem 0;
+  }
+  .form {
+    padding: 2rem;
+  }
+  .picture {
+    margin-top: 3rem;
+    margin-inline: -2rem;
+  }
+}
+
+/* A window wider than it is high: side by side. */
+@media (min-width: 768px) and (min-aspect-ratio: 1/1) {
+  .frame {
+    display: grid;
+    grid-template-columns: minmax(0, 27rem) minmax(0, 1fr);
+    align-items: center;
+    gap: 1.5rem;
+    padding: 5.25rem 2rem 1.5rem;
+  }
+  .picture {
+    display: flex;
+    justify-content: center;
+    min-height: 0;
+    margin: 0;
+    overflow: visible;
+    container-type: normal;
+  }
+  .picture > * {
+    display: block;
+    width: 100%;
+    max-width: min(27rem, 62svh);
+    margin-inline: 0;
+  }
+}
+@media (min-width: 1024px) and (min-aspect-ratio: 1/1) {
+  .frame {
+    grid-template-columns: minmax(0, 31rem) minmax(0, 1fr);
+    gap: 3.5rem;
+  }
+}
+@media (min-width: 1280px) and (min-aspect-ratio: 1/1) {
+  .frame {
+    gap: 6rem;
+  }
+}
+/* A laptop with a low window: less air, so the longest step of a form still fits. */
+@media (min-width: 1024px) and (min-aspect-ratio: 1/1) and (max-height: 760px) {
+  .frame {
+    padding-block: 4.75rem 1rem;
+  }
+  .form {
+    padding-block: 1.5rem 1rem;
+  }
+}

@@ -13,11 +13,11 @@ export default function FormContainer({
 }: FormContainerProps) {
   return (
     <div className="w-full">
-      <div className="mb-8">
-        <h1 className="text-balance text-3xl font-bold leading-[1.15] tracking-[-0.03em] text-serve-strong sm:text-4xl">
+      <div className="mb-6">
+        <h1 className="text-balance text-[1.75rem] font-medium leading-[1.15] tracking-[-0.035em] text-serve-strong sm:text-[2rem]">
           {title}
         </h1>
-        <p className="mt-3 text-pretty leading-relaxed text-serve">{subtitle}</p>
+        <p className="mt-2 text-balance leading-relaxed text-serve">{subtitle}</p>
       </div>
       {children}
     </div>

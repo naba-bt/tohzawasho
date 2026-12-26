@@ -7,6 +7,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/shadcn-button";
 import { cn } from "@/lib/utils";
 import { DevicePicture } from "./device-frames";
+import { Ground } from "./grounds";
+import css from "./landing.module.css";
 import { SCREENS } from "./screens";
 
 const STEPS = [
@@ -60,7 +62,7 @@ function Still({ stop }: { stop: number }) {
             height={SCREENS.qrCard.height}
             alt={SCREENS.qrCard.alt}
             unoptimized
-            className="absolute left-[6%] top-[4%] h-auto w-[50%] rounded-md shadow-[0_24px_48px_-16px_rgb(0_0_0/0.6)]"
+            className="absolute left-[6%] top-[4%] h-auto w-[50%] rounded-md shadow-[0_24px_48px_-16px_rgb(70_41_15/0.5)]"
           />
           <DevicePicture kind="phone" screen={SCREENS.guestMenu} className="absolute bottom-[3%] right-[8%] w-[32%]" />
         </>
@@ -159,67 +161,70 @@ export function OrderStory() {
     };
   }, []);
 
-  const still = cn("transition-opacity duration-500", live && "opacity-0");
+  const still = cn("transition-opacity [transition-duration:240ms]", live && "opacity-0");
 
   return (
     <div ref={root} className="relative isolate">
-      <div aria-hidden className="absolute inset-0 -z-20 bg-copper-950" />
+      <Ground tone="mist" className="-z-30" />
       <div aria-hidden className="pointer-events-none absolute inset-0 -z-10">
         <canvas
           ref={canvas}
-          className={cn("sticky top-0 block h-[100svh] w-full transition-opacity duration-500", !live && "opacity-0")}
+          className={cn("sticky top-0 block h-[100svh] w-full transition-opacity [transition-duration:240ms]", !live && "opacity-0")}
         />
       </div>
 
       <section data-story="stop" className="relative flex min-h-[100svh] items-center">
-        <div aria-hidden className="absolute inset-0 -z-20 bg-white" />
-        <div className="mx-auto grid w-full max-w-[1320px] gap-6 px-5 pb-6 pt-24 sm:px-8 lg:grid-cols-12 lg:items-center lg:gap-10 lg:pb-10 lg:pt-28">
-          <div className="lg:col-span-5">
-            <h1 className="text-balance text-[clamp(2.25rem,1.35rem+3.4vw,4rem)] font-bold leading-[1.06] tracking-[-0.035em] text-serve-strong">
-              QR menus and table ordering for restaurants in Bhutan
+        <Ground tone="day" className="-z-20" />
+        <div className={cn(css.opening, "mx-auto grid w-full max-w-[82.5rem] gap-8 px-5 pb-10 pt-24 sm:px-8 side:items-center side:pb-8 short:gap-6 short:pb-5 short:pt-16")}>
+          <div data-story="words" className="focus-within:!opacity-100 stacked:mx-auto stacked:max-w-[38rem] stacked:text-center">
+            <h1 className={cn(css.settle, "text-balance text-[clamp(2.4rem,0.75rem+3.3vw,4.25rem)] font-medium leading-[1.04] tracking-[-0.04em] text-serve-strong short:text-[clamp(1.75rem,4vw,2.25rem)] md:stacked:text-[3.5rem]")}>
+              QR menus and table ordering for restaurants
             </h1>
-            <p className="mt-4 max-w-[34rem] text-pretty text-base leading-relaxed text-serve sm:text-lg lg:mt-6">
-              Guests scan the card on their table, read your menu and order from their own phone. Your staff accept it, the
-              kitchen cooks it, and the bill adds itself up.
+            <p
+              className={cn(css.rise, "mt-5 max-w-[34rem] text-balance text-base leading-relaxed text-serve stacked:mx-auto short:mt-3 sm:text-lg sm:short:text-[0.9375rem] sm:short:leading-[1.4rem]")}
+              style={{ animationDelay: "70ms" }}
+            >
+              Guests scan the card on their table and order from their own phone. Your staff accept it, the kitchen cooks it, and
+              the bill adds itself up.
             </p>
-            <div className="mt-6 flex flex-wrap gap-3 lg:mt-8">
-              <Button asChild className="h-12 px-6 text-base md:h-12">
+            <div className={cn(css.rise, "mt-7 flex flex-wrap gap-3 stacked:justify-center short:mt-4 short:gap-2")} style={{ animationDelay: "140ms" }}>
+              <Button asChild className={cn(css.sweep, "h-12 rounded-full px-6 text-base short:px-5 short:text-[0.9375rem] md:h-12 md:short:h-11")}>
                 <Link href="/signup">Register your restaurant</Link>
               </Button>
-              <Button asChild variant="outline" className="h-12 px-6 text-base md:h-12">
+              <Button asChild variant="outline" className="h-12 rounded-full border-transparent bg-white/75 px-6 text-base shadow-none hover:bg-white short:px-5 short:text-[0.9375rem] md:h-12 md:short:h-11">
                 <a href="#pricing">See the prices</a>
               </Button>
             </div>
           </div>
-          <div className="lg:col-span-7">
-            <div data-story="slot" className={cn("relative mx-auto aspect-[1.25] w-full max-w-[34rem] lg:max-w-none", still)}>
+          <div>
+            <div data-story="slot" className={cn("relative mx-auto aspect-[1.25] w-full max-w-[44rem] side:max-w-none", still)}>
               <Still stop={0} />
             </div>
           </div>
         </div>
       </section>
 
-      <div id="how-it-works" className="text-white">
+      <div id="how-it-works" className="text-serve-strong">
         <ol>
           {STEPS.map((step, i) => (
-            <li key={step.title} data-story="stop" className="relative flex min-h-[100svh] items-center">
-              <div className="mx-auto grid w-full max-w-[1320px] gap-6 px-5 pb-8 pt-20 sm:px-8 lg:grid-cols-12 lg:items-center lg:gap-10">
-                <div data-story="words" className="order-2 lg:order-1 lg:col-span-5">
+            <li key={step.title} data-story="stop" className="relative min-h-[150svh]">
+              <div data-story="pinned" className="sticky top-0 mx-auto grid min-h-[100svh] content-center w-full max-w-[82.5rem] gap-6 px-5 pb-8 pt-24 sm:px-8 side:grid-cols-12 side:items-center side:gap-10 short:gap-6 short:pb-4 short:pt-16">
+                <div data-story="words" className={cn("order-2 side:col-span-5", i % 2 === 0 ? "side:pl-10 short:pl-2" : "side:order-1")}>
                   {i === 0 && (
-                    <h2 className="mb-6 max-w-[22rem] text-balance text-2xl font-semibold leading-tight tracking-[-0.02em] text-copper-200 lg:mb-10 lg:text-3xl">
+                    <h2 className="mb-6 max-w-[22rem] text-balance text-2xl font-semibold leading-tight tracking-[-0.02em] text-copper-800 short:mb-3 short:text-lg lg:mb-10 lg:text-3xl">
                       Follow one order, from the table to the bill
                     </h2>
                   )}
-                  <h3 className="text-balance text-[clamp(1.75rem,1.2rem+2.2vw,3.25rem)] font-bold leading-[1.08] tracking-[-0.03em]">
+                  <h3 className="text-balance text-[clamp(1.75rem,1.2rem+2.2vw,3.25rem)] font-medium leading-[1.08] tracking-[-0.03em] short:text-2xl">
                     {i + 1}. {step.title}
                   </h3>
-                  <p className="mt-4 max-w-[32rem] text-pretty text-base leading-relaxed text-copper-100 sm:text-lg">{step.text}</p>
-                  {i > 0 && <p className="mt-4 text-sm font-medium text-copper-200">Included in Premium</p>}
+                  <p className="mt-4 max-w-[32rem] text-balance text-base leading-relaxed text-serve short:mt-2.5 sm:text-lg sm:short:text-[0.9375rem] sm:short:leading-[1.4rem]">{step.text}</p>
+                  {i > 0 && <p className="mt-4 text-sm font-medium text-copper-800 short:mt-2.5">Included in Premium</p>}
                 </div>
-                <div className="order-1 lg:order-2 lg:col-span-7">
+                <div className={cn("order-1 side:col-span-7", i % 2 === 1 && "side:order-2")}>
                   <div
                     data-story="slot"
-                    className={cn("relative mx-auto aspect-[1.25] w-full max-w-[34rem] lg:max-w-none", i === 1 && "max-lg:aspect-[1.05]", still)}
+                    className={cn("relative mx-auto aspect-[1.25] w-full max-w-[34rem] side:max-w-none short:max-w-[calc(125svh-7rem)] md:stacked:max-w-[44rem]", i === 1 && "stacked:aspect-[1.05]", still)}
                   >
                     <Still stop={i + 1} />
                   </div>

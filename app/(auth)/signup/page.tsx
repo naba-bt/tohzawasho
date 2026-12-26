@@ -1,31 +1,60 @@
 // app/(auth)/signup/page.tsx
 "use client";
 
+import { FileText, KeyRound, Store } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
-import { AnimatePresence } from "framer-motion";
-import { submitClass } from "@/components/auth/auth-styles";
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
 import AuthLayout from "@/components/auth/AuthLayout";
 import AuthMessage from "@/components/auth/AuthMessage";
+import { focusFirstError } from "@/components/auth/focus-first-error";
 import FormContainer from "@/components/auth/FormContainer";
-import WhatHappensNext from "@/components/auth/WhatHappensNext";
+import { GoogleSignupLink } from "@/components/auth/GoogleSignupLink";
+import { type FieldErrors, stepErrors } from "@/components/auth/signup-steps";
+import StepBar from "@/components/auth/StepBar";
+import StepButtons from "@/components/auth/StepButtons";
+import StepSlide from "@/components/auth/StepSlide";
+import FileField from "@/components/ui/FileField";
+import InputField from "@/components/ui/InputField";
+import PasswordStrengthIndicator from "@/components/ui/PasswordStrengthIndicator";
 import { Button } from "@/components/ui/shadcn-button";
-import FirstStepSignup from "./FirstStepSignup";
-import SecondStepSignup from "./SecondStepSignup";
-import {
-  slideVariants,
-  slideTransition,
-  useStepNavigation,
-} from "@/lib/framer-motion/utils";
 import type { SignupFormData } from "@/lib/validations/auth/signup";
 import { signupAction } from "@/lib/actions/auth/actions";
 import { useRouter } from "next/navigation";
 import { compressFileForUpload } from "@/lib/utils/file-compression";
 
+const STEPS = [
+  {
+    id: "restaurant",
+    name: "Restaurant",
+    icon: Store,
+    title: "Register your restaurant",
+    subtitle: "Joenpa Lekso! Guests will see this name on your menu.",
+    next: "Next",
+  },
+  {
+    id: "account",
+    name: "Account",
+    icon: KeyRound,
+    title: "Make your account",
+    subtitle: "We write to this email when your account is open.",
+    next: "Next",
+  },
+  {
+    id: "licence",
+    name: "Licence",
+    icon: FileText,
+    title: "Add your business licence",
+    subtitle: "We check it before we open your account.",
+    next: "Send",
+  },
+] as const;
+
 export default function SignupPage() {
   const router = useRouter();
   const [step, setStep] = useState(1);
-  const [direction, setDirection] = useState(0);
+  const [direction, setDirection] = useState<1 | -1>(1);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
@@ -38,7 +67,12 @@ export default function SignupPage() {
     licenseFile: null,
   });
 
-  const { handleNext, handleBack } = useStepNavigation(setStep, setDirection);
+  const open = (to: number) => {
+    setDirection(to > step ? 1 : -1);
+    setFieldErrors({});
+    setError(null);
+    setStep(to);
+  };
 
   // Once owners have moved to Google (PASSWORD_LOGIN_ROLES), the password form is not offered: go to the Google one.
   useEffect(() => {
@@ -56,6 +90,8 @@ export default function SignupPage() {
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, type, files } = e.target;
+    // A field that is being corrected loses its message; the button checks the step again.
+    setFieldErrors((old) => ({ ...old, [name]: undefined }));
 
     if (type === "file" && files && files.length > 0) {
       const file = files[0];
@@ -130,10 +166,24 @@ export default function SignupPage() {
     });
   };
 
+  const current = STEPS[step - 1];
+
+  const next = (form: HTMLFormElement) => {
+    if (isPending) return;
+    const errors = stepErrors(current.id, formData);
+    setFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      focusFirstError(form);
+      return;
+    }
+    if (step < STEPS.length) open(step + 1);
+    else handleSubmit();
+  };
+
   // Show success message if registration was successful
   if (successMessage) {
     return (
-      <AuthLayout aside={<WhatHappensNext now={2} />}>
+      <AuthLayout cardName={formData.businessName}>
         <FormContainer title="Your registration is in" subtitle="Kadrinchey La! We will take you to the sign-in page in a moment.">
           <AuthMessage tone="success">{successMessage}</AuthMessage>
           <Button asChild variant="outline" className={submitClass}>
@@ -145,35 +195,107 @@ export default function SignupPage() {
   }
 
   return (
-    <AuthLayout aside={<WhatHappensNext now={1} />}>
-      <div className="relative">
+    <AuthLayout
+      cardName={formData.businessName}
+      foot={
+        <>
+          Have an account?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </>
+      }
+    >
+        <StepBar steps={STEPS} now={step} onOpen={open} disabled={isPending} />
         {error && <AuthMessage tone="error">{error}</AuthMessage>}
-        <AnimatePresence mode="popLayout" initial={false} custom={direction}>
-          {step === 1 ? (
-            <FirstStepSignup
-              key="step1"
-              formData={formData}
-              handleChange={handleChange}
-              handleNext={handleNext}
-              direction={direction}
-              slideVariants={slideVariants}
-              slideTransition={slideTransition}
-            />
-          ) : (
-            <SecondStepSignup
-              key="step2"
-              formData={formData}
-              handleChange={handleChange}
-              handleBack={handleBack}
-              handleSubmit={handleSubmit}
-              pending={isPending}
-              direction={direction}
-              slideVariants={slideVariants}
-              slideTransition={slideTransition}
-            />
-          )}
-        </AnimatePresence>
-      </div>
+        <StepSlide step={step} direction={direction}>
+          <FormContainer title={current.title} subtitle={current.subtitle}>
+            <form
+              noValidate
+              onSubmit={(e) => {
+                e.preventDefault();
+                next(e.currentTarget);
+              }}
+            >
+              {current.id === "restaurant" && (
+                <>
+                  <InputField
+                    type="text"
+                    label="Business name"
+                    name="businessName"
+                    autoComplete="organization"
+                    value={formData.businessName}
+                    onChange={handleChange}
+                    error={fieldErrors.businessName}
+                  />
+                  <InputField
+                    type="text"
+                    label="Phone number"
+                    name="phoneNumber"
+                    autoComplete="tel"
+                    inputMode="tel"
+                    value={formData.phoneNumber}
+                    onChange={handleChange}
+                    error={fieldErrors.phoneNumber}
+                  />
+                </>
+              )}
+              {current.id === "account" && (
+                <>
+                  <InputField
+                    type="email"
+                    label="Email"
+                    name="email"
+                    autoComplete="email"
+                    value={formData.email}
+                    onChange={handleChange}
+                    error={fieldErrors.email}
+                  />
+                  <div className="grid sm:grid-cols-2 sm:gap-x-4">
+                    <InputField
+                      type="password"
+                      label="Password"
+                      name="password"
+                      autoComplete="new-password"
+                      describedBy="password-rules"
+                      value={formData.password}
+                      onChange={handleChange}
+                      error={fieldErrors.password}
+                    />
+                    <InputField
+                      type="password"
+                      label="Type it again"
+                      name="confirmPassword"
+                      autoComplete="new-password"
+                      value={formData.confirmPassword}
+                      onChange={handleChange}
+                      error={fieldErrors.confirmPassword}
+                    />
+                  </div>
+                  <PasswordStrengthIndicator id="password-rules" password={formData.password} className="-mt-1" />
+                </>
+              )}
+              {current.id === "licence" && (
+                <FileField
+                  label="Business licence"
+                  name="licenseFile"
+                  file={formData.licenseFile}
+                  onChange={handleChange}
+                  onRemove={() => setFormData((old) => ({ ...old, licenseFile: null }))}
+                  hint="A photo or a PDF"
+                  error={fieldErrors.licenseFile}
+                />
+              )}
+              <StepButtons
+                label={current.next}
+                last={step === STEPS.length}
+                busy={isPending && "Sending…"}
+                onBack={step > 1 ? () => open(step - 1) : undefined}
+              />
+            </form>
+            {step === 1 && <GoogleSignupLink />}
+          </FormContainer>
+        </StepSlide>
     </AuthLayout>
   );
 }

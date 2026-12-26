@@ -8,7 +8,7 @@ export default function AuthMessage({ tone, children }: { tone: "error" | "succe
     <div
       role={tone === "error" ? "alert" : "status"}
       className={cn(
-        "mb-6 rounded-lg border p-4 text-[0.9375rem] leading-relaxed",
+        "mb-6 rounded-xl border p-4 text-[0.9375rem] leading-relaxed",
         tone === "error" ? "border-red-300 bg-red-50 text-red-800" : "border-green-300 bg-green-50 text-green-900"
       )}
     >

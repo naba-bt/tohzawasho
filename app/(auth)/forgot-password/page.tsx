@@ -83,7 +83,16 @@ export default function ForgotPasswordPage() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      foot={
+        <>
+          Remembered it?{" "}
+          <Link href="/login" className={authLinkClass}>
+            Sign in
+          </Link>
+        </>
+      }
+    >
       <FormContainer
         title="Forgot your password?"
         subtitle="Type the email address of your account. We will send it a 6-digit code."
@@ -104,12 +113,6 @@ export default function ForgotPasswordPage() {
             {loading ? "Sending..." : "Send the code"}
           </Button>
         </form>
-        <p className="mt-8 border-t border-copper-200 pt-6 text-[0.9375rem] text-serve">
-          Remember your password?{" "}
-          <Link href="/login" className={authLinkClass}>
-            Sign in
-          </Link>
-        </p>
       </FormContainer>
     </AuthLayout>
   );

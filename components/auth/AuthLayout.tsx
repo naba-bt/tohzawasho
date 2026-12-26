@@ -1,51 +1,73 @@
 import Image from "next/image";
-import Link from "next/link";
 import { ReactNode } from "react";
 
-import { DevicePicture } from "@/components/landing/device-frames";
-import { SCREENS } from "@/components/landing/screens";
+import LandingHeader from "@/components/header/landing-header";
+import { Ground } from "@/components/landing/grounds";
+import { cn } from "@/lib/utils";
+import TableCard from "./TableCard";
+import css from "./auth.module.css";
 
 interface AuthLayoutProps {
   children: ReactNode;
-  /** Words over the product picture, on a laptop only. Without them the picture stands alone. */
-  aside?: ReactNode;
+  /** At sign-up: the restaurant's name so far. It appears on the table card beside the form. */
+  cardName?: string;
+  /** The other way to go, under the form: to sign in, or to register. */
+  foot?: ReactNode;
+  /** The way out, at the right end of the top bar. With it the bar has no menu and the form no foot: the first set-up, where every other page would send you back. */
+  exit?: ReactNode;
 }
 
-/**
- * Every page around signing in: the form on white, first and alone on a phone; on a laptop the real product beside it. The
- * pictures are lazy and hidden below that width, so a phone never downloads them.
- */
-export default function AuthLayout({ children, aside }: AuthLayoutProps) {
-  return (
-    <div className="min-h-dvh w-full bg-white font-sans lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      <div className="flex min-h-dvh flex-col px-5 sm:px-8">
-        <header className="flex h-16 shrink-0 items-center justify-between">
-          <Link
-            href="/"
-            className="flex items-center gap-3 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-4"
-          >
-            <Image src="/tzs-logo.png" alt="" width={190} height={215} className="h-11 w-auto" />
-            <span className="font-heading text-lg font-bold tracking-[-0.02em] text-serve-strong">
-              Toh Zawa Sho<span className="sr-only"> home page</span>
-            </span>
-          </Link>
-          <a
-            href="tel:+97517991226"
-            className="inline-flex min-h-11 items-center rounded-sm text-sm font-medium text-serve hover:text-copper-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Help: 17991226
-          </a>
-        </header>
-        <main className="mx-auto flex w-full max-w-[27rem] flex-1 flex-col py-8 sm:py-12 lg:justify-center">{children}</main>
-      </div>
+const HELP = (
+  <a
+    href="tel:+97517991226"
+    className="inline-flex min-h-11 items-center rounded-sm hover:text-copper-800 hover:underline hover:underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+  >
+    Help: 17991226
+  </a>
+);
 
-      <aside className="hidden overflow-hidden bg-copper-950 text-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-center lg:gap-[6vh] lg:pl-[8%]">
-        {aside && <div className="pr-[8%]">{aside}</div>}
-        <div className="relative w-[118%]">
-          <DevicePicture kind="tablet" screen={SCREENS.ordersRequest} className="ml-[7%] w-[93%]" />
-          <DevicePicture kind="phone" screen={SCREENS.guestMenu} className="absolute -bottom-[7%] left-0 w-[25%]" />
+/**
+ * Every page around signing in has the top bar of the site and one short form on the ground of the home page. The table card and
+ * the guest's phone stand beside the form, or below it where the window is higher than it is wide. Its pictures are lazy, so a
+ * small phone without room for them never downloads them.
+ */
+export default function AuthLayout({ children, cardName, foot, exit }: AuthLayoutProps) {
+  return (
+    <div
+      data-site
+      className="relative isolate flex min-h-dvh w-full flex-col overflow-x-clip font-sans selection:bg-copper-200 selection:text-copper-950"
+    >
+      <Ground tone="day" />
+      {exit ? (
+        <header className="absolute inset-x-0 top-0">
+          <div className="mx-auto flex h-16 max-w-[82.5rem] items-center gap-5 px-5 text-[0.9375rem] text-serve sm:px-8 lg:h-[4.5rem]">
+            <Image src="/tzs-logo.png" alt="Toh Zawa Sho" width={190} height={215} className="mr-auto h-11 w-auto" />
+            {HELP}
+            {exit}
+          </div>
+        </header>
+      ) : (
+        <LandingHeader />
+      )}
+      <div className={css.frame}>
+        <main
+          className={cn(
+            css.form,
+            "rounded-[1.75rem] bg-white shadow-[0_2px_4px_rgb(70_41_15/0.05),0_32px_64px_-32px_rgb(70_41_15/0.4)]"
+          )}
+        >
+          {children}
+          {!exit && (
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 border-t border-serve-strong/10 pt-3 text-[0.9375rem] text-serve">
+              {foot && <p className="py-2">{foot}</p>}
+              {HELP}
+            </div>
+          )}
+        </main>
+        <div className={css.picture}>
+          <TableCard name={cardName} />
         </div>
-      </aside>
+      </div>
     </div>
   );
 }

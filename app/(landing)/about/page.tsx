@@ -1,362 +1,147 @@
-"use client";
+import Image from "next/image";
+import Link from "next/link";
 
-import { useState } from "react";
-import {
-  CheckCircle,
-  Target,
-  Users,
-  Lightbulb,
-  Recycle,
-  DollarSign,
-  Star,
-  ImageOff,
-  ChevronDown,
-} from "lucide-react";
+import { DevicePicture } from "@/components/landing/device-frames";
+import { Ground } from "@/components/landing/grounds";
+import css from "@/components/landing/landing.module.css";
+import { LitWords } from "@/components/landing/lit-words";
+import { SCREENS } from "@/components/landing/screens";
+import { H2, LastCall, LEAD, WRAP } from "@/components/landing/sections";
+import { Button } from "@/components/ui/shadcn-button";
+import { cn } from "@/lib/utils";
+
+const NAME = [
+  { word: "Toh", means: "a meal" },
+  { word: "Zawa", means: "to eat" },
+  { word: "Sho", means: "come" },
+];
+
+const RULES = [
+  {
+    title: "Guests never install anything",
+    text: "They point a camera at the card and the menu opens in the phone's own browser. To order, they type a name. That is all we ask.",
+  },
+  {
+    title: "Your staff stay in charge",
+    text: "A table's first order waits until someone on your team accepts it. The app helps the waiter. It does not replace one.",
+  },
+  {
+    title: "The money goes to you",
+    text: "Guests pay you in cash or with their bank app, as they do now. Your staff record it. The payment never passes through us.",
+  },
+  {
+    title: "One price for the whole restaurant",
+    text: "There are two plans, paid monthly or yearly. Add as many dishes, tables and QR cards as you like in either one: the price stays the same.",
+  },
+];
 
 export default function AboutPage() {
-  const [openIndex, setOpenIndex] = useState(-1);
-
-  const problemSolutions = [
-    {
-      icon: Recycle,
-      problemTitle: "Environmental Impact & Constant Reprinting",
-      problemDesc:
-        "Traditional menus use excessive paper and plastic, contributing to waste. Every price change requires expensive reprinting, laminating, or creating entirely new menus.",
-      solutionTitle: "Complete Digital Menu Management",
-      solutionDesc:
-        "Restaurant owners get a powerful dashboard to create, edit, and organize their entire menu digitally - eliminating paper waste and reprinting costs forever.",
-      benefits: [
-        "Zero paper waste - completely eco-friendly",
-        "Update prices instantly with no reprinting",
-        "Add or remove items in seconds",
-        "Organize by categories effortlessly",
-      ],
-    },
-    {
-      icon: Star,
-      problemTitle: "Unprofessional Menu Patches",
-      problemDesc:
-        "Restaurants often paste paper over old prices or items, creating an unprofessional appearance that affects customer perception and brand image.",
-      solutionTitle: "Instant Professional Updates",
-      solutionDesc:
-        "Make changes through your dashboard and they appear instantly on all customer devices - always maintaining a polished, professional presentation.",
-      benefits: [
-        "No more taped-over prices or items",
-        "Changes reflect immediately everywhere",
-        "Always maintain professional appearance",
-        "Upload high-quality images for each item",
-      ],
-    },
-    {
-      icon: Users,
-      problemTitle: "Limited Menu Availability",
-      problemDesc:
-        "Large groups often wait for physical menus to be passed around, creating delays and frustration during peak hours when menus are scarce.",
-      solutionTitle: "Dynamic QR Code System",
-      solutionDesc:
-        "Generate unique QR codes for each table. Everyone in the group can scan and view the menu simultaneously on their own device - no waiting required.",
-      benefits: [
-        "Print QR codes once, use forever",
-        "Everyone views menu at the same time",
-        "Works for groups of any size",
-        "Professional printable QR designs",
-      ],
-    },
-    {
-      icon: ImageOff,
-      problemTitle: "Poor Information Quality",
-      problemDesc:
-        "Traditional menus lack visual appeal, detailed ingredient lists, and high-quality images that help customers make informed and confident choices.",
-      solutionTitle: "Rich Visual Experience",
-      solutionDesc:
-        "Customers access beautiful, image-rich menus with detailed descriptions, ingredients, and dietary information - all optimized for mobile viewing.",
-      benefits: [
-        "Stunning high-quality food photography",
-        "Detailed descriptions for every item",
-        "Clear ingredient and allergen information",
-        "Mobile-optimized for easy browsing",
-      ],
-    },
-    {
-      icon: DollarSign,
-      problemTitle: "Hidden Costs & Time Waste",
-      problemDesc:
-        "Between design costs, printing fees, laminating, and staff time spent managing physical menus, the true cost of traditional menus adds up quickly.",
-      solutionTitle: "Complete Cost Savings",
-      solutionDesc:
-        "One simple platform replaces all menu-related expenses. Update anytime without additional costs, and free up your staff to focus on customers.",
-      benefits: [
-        "Eliminate all printing and reprinting costs",
-        "No design or laminating fees",
-        "Save staff time on menu management",
-        "One affordable monthly subscription",
-      ],
-    },
-  ];
-
   return (
-    <main className="min-h-screen w-full flex flex-col px-6 sm:px-8 lg:px-12 pt-4">
-      <div className="container mx-auto pt-[100px] md:pt-[110px] lg:pt-[120px] pb-12">
-        {/* Hero Section */}
-        <div className="text-center mb-8">
-          <h1 className="text-4xl md:text-5xl font-bold text-[#CD8B65] leading-tight mb-6">
-            About Toh Zawa Sho
-          </h1>
-          <p className="text-xl text-gray-600 max-w-3xl mx-auto mb-8">
-            We&apos;re revolutionizing the restaurant industry by solving
-            age-old menu problems with modern digital solutions.
-          </p>
-          <div className="w-24 h-1 bg-[#CD8B65] mx-auto"></div>
-        </div>
-
-        {/* Mission Statement */}
-        <div className="bg-gradient-to-r from-[#CD8B65]/10 to-[#CD8B65]/5 rounded-2xl p-8 md:p-12 mb-16">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-            <div>
-              <div className="flex items-center justify-center gap-3 mb-6">
-                <Target className="h-8 w-8 text-[#CD8B65]" />
-                <h2 className="text-3xl font-bold text-gray-900">
-                  Our Mission
-                </h2>
-              </div>
-              <p className="text-lg text-gray-700 mb-6">
-                To eliminate the inefficiencies, waste, and frustrations of
-                traditional paper menus while empowering restaurants with
-                complete digital menu control and providing customers with rich,
-                interactive dining experiences.
-              </p>
-              <div className="flex items-center gap-3">
-                <CheckCircle className="h-5 w-5 text-green-600" />
-                <span className="text-gray-700">
-                  Sustainable and eco-friendly
-                </span>
-              </div>
-              <div className="flex items-center gap-3 mt-2">
-                <CheckCircle className="h-5 w-5 text-green-600" />
-                <span className="text-gray-700">
-                  Cost-effective for restaurants
-                </span>
-              </div>
-              <div className="flex items-center gap-3 mt-2">
-                <CheckCircle className="h-5 w-5 text-green-600" />
-                <span className="text-gray-700">
-                  Enhanced customer experience
-                </span>
-              </div>
-            </div>
-            <div className="relative h-[300px] md:h-[400px]">
-              <div className="w-full h-full rounded-2xl overflow-hidden">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/our-mission.png"
-                  alt="Our Mission - Digital Menu Revolution"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Combined: Problems & Solutions */}
-        <div className="mb-20">
-          <div className="text-center mb-16">
-            <h2 className="text-4xl font-bold text-gray-900 mb-6">
-              Problems We <span className="text-[#CD8B65]">Solve</span>
-            </h2>
-            <p className="text-lg md:text-xl text-gray-600 max-w-3xl mx-auto">
-              Traditional restaurant menus create multiple challenges.
-              Here&apos;s the problem, and how we solve it with our complete
-              digital solution:
+    <main>
+      <section className="relative isolate overflow-hidden side:flex side:min-h-[max(42rem,100svh)] side:items-center short:min-h-0">
+        <Ground tone="day" />
+        <div className={cn(WRAP, "relative z-10 w-full pt-28 stacked:text-center side:pb-24 short:pt-20")}>
+          <div className="side:max-w-[43%] short:max-w-[46%]">
+            <h1
+              className={cn(
+                css.settle,
+                "text-[clamp(2.75rem,0.6rem+5vw,5.25rem)] font-medium leading-[1] tracking-[-0.04em] text-serve-strong stacked:text-balance short:text-[clamp(1.75rem,4.6vw,2.5rem)]"
+              )}
+            >
+              <span className="whitespace-nowrap">Toh Zawa Sho</span> means “come and&nbsp;eat”
+            </h1>
+            <p className={cn(css.rise, LEAD, "mt-6 max-w-[46ch] stacked:mx-auto stacked:text-balance short:mt-3 sm:short:text-[0.9375rem] sm:short:leading-[1.4rem]")} style={{ animationDelay: "80ms" }}>
+              It is Dzongkha, and it is how you call people to the table. We make software for restaurants that takes over from
+              there: the menu, the order, the kitchen and the bill.
             </p>
-          </div>
-
-          <div className="max-w-5xl mx-auto space-y-4">
-            {problemSolutions.map((item, index) => {
-              const IconComponent = item.icon;
-              const isOpen = openIndex === index;
-
-              return (
-                <div
-                  key={index}
-                  className={`rounded-2xl border-2 transition-all duration-300 ${
-                    isOpen
-                      ? "border-[#CD8B65] bg-gradient-to-br from-[#F8F6EE] to-white shadow-xl"
-                      : "border-[#CD8B65]/20 bg-gradient-to-r from-[#CD8B65]/10 to-[#CD8B65]/5 shadow-md hover:border-[#CD8B65]/40 hover:shadow-lg"
-                  }`}
-                >
-                  {/* Accordion Header */}
-                  <button
-                    onClick={() => setOpenIndex(isOpen ? -1 : index)}
-                    className="w-full p-4 md:p-6 flex items-center justify-between gap-4 text-left"
-                  >
-                    <div className="flex items-center gap-4 flex-1">
-                      {/* Icon */}
-                      <div
-                        className={`flex-shrink-0 w-12 h-12 md:w-14 md:h-14 rounded-xl flex items-center justify-center transition-all duration-300 ${
-                          isOpen
-                            ? "bg-[#CD8B65] shadow-lg scale-110"
-                            : "bg-[#F8F6EE] border border-[#CD8B65]/20"
-                        }`}
-                      >
-                        <IconComponent
-                          className={`h-6 w-6 md:h-7 md:w-7 transition-colors duration-300 ${
-                            isOpen ? "text-white" : "text-[#CD8B65]"
-                          }`}
-                        />
-                      </div>
-
-                      {/* Title */}
-                      <div className="flex-1">
-                        <h3
-                          className={`text-base md:text-lg font-bold transition-colors duration-300 ${
-                            isOpen ? "text-[#CD8B65]" : "text-gray-900"
-                          }`}
-                        >
-                          {item.problemTitle}
-                        </h3>
-                      </div>
-                    </div>
-
-                    {/* Chevron */}
-                    <ChevronDown
-                      className={`w-6 h-6 text-[#CD8B65] transition-transform duration-300 flex-shrink-0 ${
-                        isOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </button>
-
-                  {/* Accordion Content */}
-                  <div
-                    className={`overflow-hidden transition-all duration-300 ${
-                      isOpen ? "max-h-[800px]" : "max-h-0"
-                    }`}
-                  >
-                    <div className="px-4 md:px-6 pb-4 md:pb-6 pt-2">
-                      <div className="pl-12 md:pl-[72px]">
-                        {/* Problem Section */}
-                        <div className="mb-6">
-                          <div className="inline-block px-3 py-1 bg-red-50 text-red-500 text-sm font-semibold rounded-full mb-3">
-                            THE PROBLEM
-                          </div>
-                          <p className="text-gray-600 text-base leading-relaxed">
-                            {item.problemDesc}
-                          </p>
-                        </div>
-
-                        <div className="h-px w-full bg-gradient-to-r from-[#CD8B65]/30 via-[#CD8B65]/10 to-transparent mb-6"></div>
-
-                        {/* Solution Section */}
-                        <div className="mb-6">
-                          <div className="inline-block px-3 py-1 bg-green-50 text-green-600 text-sm font-semibold rounded-full mb-3">
-                            OUR SOLUTION
-                          </div>
-                          <h4 className="text-base md:text-lg font-bold text-[#CD8B65] mb-3">
-                            {item.solutionTitle}
-                          </h4>
-                          <p className="text-gray-600 text-base leading-relaxed mb-4">
-                            {item.solutionDesc}
-                          </p>
-
-                          {/* Benefits Grid */}
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-4">
-                            {item.benefits.map((benefit, benefitIndex) => (
-                              <div
-                                key={benefitIndex}
-                                className="flex items-start gap-2"
-                              >
-                                <CheckCircle className="h-4 w-4 text-green-600 mt-0.5 flex-shrink-0" />
-                                <span className="text-gray-700 text-sm">
-                                  {benefit}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+            <dl
+              className={cn(css.rise, "mt-9 flex divide-x divide-copper-500/45 stacked:justify-center short:mt-4")}
+              style={{ animationDelay: "150ms" }}
+            >
+              {NAME.map(({ word, means }) => (
+                <div key={word} className="px-5 side:first:pl-0 sm:px-7 sm:short:px-4 xl:px-9">
+                  <dt className="font-heading text-2xl font-medium tracking-[-0.03em] text-copper-800 sm:text-[2rem] sm:short:text-2xl">{word}</dt>
+                  <dd className="mt-1 text-base text-serve">{means}</dd>
                 </div>
-              );
-            })}
+              ))}
+            </dl>
           </div>
         </div>
+        <div className={css.feast}>
+          <Image
+            src="/landing/table.webp"
+            width={1900}
+            height={1900}
+            priority
+            sizes="(min-width: 1024px) 62vw, 120vw"
+            alt="A round table seen from above, laid with momo, ema datshi, red rice and tea. On it lie a QR card and a phone that shows the menu."
+          />
+        </div>
+      </section>
 
-        {/* Why Choose Us */}
-        <div className="bg-[#F8F6EE] rounded-2xl p-8 md:p-12">
-          <div className="text-center mb-8">
-            <Lightbulb className="h-12 w-12 text-[#CD8B65] mx-auto mb-4" />
-            <h2 className="text-3xl font-bold text-[#CD8B65] mb-4">
-              Why Choose Toh Zawa Sho?
-            </h2>
+      <section className="relative isolate z-10 -mt-8 overflow-clip rounded-[2rem] bg-[#2b1a0f] py-20 text-white sm:-mt-14 sm:rounded-[3.5rem] lg:py-32">
+        <Ground tone="night" />
+        <div className={`${WRAP} pb-24 lg:pb-44 lg:pt-10`}>
+          <LitWords className="max-w-[24ch] text-balance font-heading [word-spacing:0.08em] text-[clamp(2rem,1rem+4.4vw,5rem)] font-medium leading-[1.06] tracking-[-0.04em]">
+            Good food is your work. Writing down the order, carrying it to the kitchen and adding up the bill can be ours.
+          </LitWords>
+        </div>
+        <div className={`${WRAP} grid gap-14 lg:grid-cols-12 lg:gap-10`}>
+          <div className="lg:col-span-5">
+            <div className="lg:sticky lg:top-32">
+              <h2 id="rules" className={`${H2} max-w-[13ch] scroll-mt-28 !text-white`}>Four rules we build the app by</h2>
+              <div className="relative mt-12 w-full max-w-[25rem]">
+                <Image
+                  src={SCREENS.qrCard.src}
+                  width={SCREENS.qrCard.width}
+                  height={SCREENS.qrCard.height}
+                  alt={SCREENS.qrCard.alt}
+                  sizes="260px"
+                  className="h-auto w-[62%] rounded-md shadow-[0_28px_56px_-16px_rgb(0_0_0/0.65)]"
+                />
+                <DevicePicture kind="phone" screen={SCREENS.guestMenu} className="absolute -bottom-10 right-0 w-[46%]" />
+              </div>
+            </div>
           </div>
+          <ol className="mt-6 lg:col-span-7 lg:mt-0">
+            {RULES.map((r) => (
+              <li key={r.title} className="border-t border-copper-200/30 py-9 first:border-t-0 first:pt-0 lg:py-14">
+                <h3 className="text-balance text-[clamp(1.625rem,1.2rem+1.8vw,2.75rem)] font-medium leading-[1.1] tracking-[-0.03em]">
+                  {r.title}
+                </h3>
+                <p className="mt-4 max-w-[52ch] text-balance text-base leading-relaxed text-copper-100 sm:text-lg">{r.text}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </section>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <div>
-              <h3 className="text-xl font-semibold text-gray-900 mb-4">
-                For Restaurant Owners
-              </h3>
-              <ul className="space-y-3">
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Complete control over your menu with instant updates
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Eliminate printing and reprinting costs forever
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Professional presentation that enhances your brand
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Easy-to-use dashboard for menu management
-                  </span>
-                </li>
-              </ul>
+      <section className="relative isolate overflow-hidden py-20 lg:py-32">
+        <Ground tone="mist" />
+        <div className={`${WRAP} grid gap-12 lg:grid-cols-12 lg:items-center lg:gap-10`}>
+          <div className="lg:col-span-5">
+            <h2 className={H2}>Made by NabaTech</h2>
+            <p className={`${LEAD} mt-5 max-w-[46ch]`}>
+              We are a software company in Thimphu. We look at each new restaurant ourselves before it opens, and the number on
+              this site is ours. Call it, or come and see us.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Button asChild className="h-12 rounded-full px-6 text-base md:h-12">
+                <Link href="/contact">Contact us</Link>
+              </Button>
+              <Button asChild variant="outline" className="h-12 rounded-full border-transparent bg-white/75 px-6 shadow-none hover:bg-white text-base md:h-12">
+                <Link href="/restaurants">See the restaurant screens</Link>
+              </Button>
             </div>
-
-            <div>
-              <h3 className="text-xl font-semibold text-gray-900 mb-4">
-                For Customers
-              </h3>
-              <ul className="space-y-3">
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Instant access to menus via QR code scanning
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Beautiful food images and detailed descriptions
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    Clear ingredient and dietary information
-                  </span>
-                </li>
-                <li className="flex items-start gap-3">
-                  <CheckCircle className="h-5 w-5 text-green-600 mt-0.5 flex-shrink-0" />
-                  <span className="text-gray-700">
-                    No waiting - everyone in your group can view simultaneously
-                  </span>
-                </li>
-              </ul>
-            </div>
+          </div>
+          <div className="relative pb-[8%] pr-[7%] lg:col-span-7">
+            <DevicePicture kind="tablet" screen={SCREENS.kitchenReady} />
+            <DevicePicture kind="phone" screen={SCREENS.guestStatus} className="absolute bottom-0 right-0 w-[24%]" />
           </div>
         </div>
-      </div>
+      </section>
+
+      <LastCall />
     </main>
   );
 }

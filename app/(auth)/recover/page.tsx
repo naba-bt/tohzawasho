@@ -33,7 +33,7 @@ export default async function RecoverPage({ searchParams }: { searchParams: Prom
     <AuthLayout>
       <StripTokenFromUrl />
       <FormContainer title="Recover your account" subtitle={`This reopens the account ${recovery.email}.`}>
-        <p className="mb-6 text-pretty leading-relaxed text-serve">
+        <p className="mb-6 text-balance leading-relaxed text-serve">
           Sign in with the Google account you want to use for it from now on. It replaces the one linked before.
         </p>
         {/* A full page navigation: the server checks the link again and sends you on to Google. */}

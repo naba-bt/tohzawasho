@@ -1,24 +1,17 @@
 import type { Metadata } from "next";
 
+import { ClosingTime } from "@/components/landing/closing-time";
 import { OrderStory } from "@/components/landing/order-story";
 import { Pricing } from "@/components/landing/pricing";
-import {
-  CallAWaiter,
-  DayInNumbers,
-  HowToStart,
-  KitchenAndBar,
-  LastCall,
-  MenuAndTables,
-  Questions,
-} from "@/components/landing/sections";
-import { SiteFooter } from "@/components/landing/site-footer";
+import { DayInNumbers, HowToStart, LastCall, Questions } from "@/components/landing/sections";
+import { ServicePanels } from "@/components/landing/service-panels";
 import { PLAN_PRICES, PLANS } from "@/lib/plans/prices";
 
 const DESCRIPTION =
   "Guests scan the QR card on their table, read your menu and order from their own phone. Your staff, kitchen and bar see every order, and the bill adds itself up.";
 
 export const metadata: Metadata = {
-  title: "QR Menus and Table Ordering for Restaurants in Bhutan",
+  title: "QR Menus and Table Ordering for Restaurants",
   description: DESCRIPTION,
   alternates: {
     canonical: "/",
@@ -57,16 +50,14 @@ export default function LandingPage() {
       />
       <main>
         <OrderStory />
-        <CallAWaiter />
-        <KitchenAndBar />
-        <MenuAndTables />
+        <ServicePanels />
+        <ClosingTime />
         <DayInNumbers />
         <Pricing />
         <HowToStart />
         <Questions />
         <LastCall />
       </main>
-      <SiteFooter />
     </>
   );
 }

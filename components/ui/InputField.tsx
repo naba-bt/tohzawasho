@@ -14,6 +14,8 @@ interface InputFieldProps {
   error?: string | string[] | null;
   /** A line of help under the field. */
   hint?: string;
+  /** The id of a text elsewhere that explains the field. */
+  describedBy?: string;
   /** What a browser or password manager may fill in here. */
   autoComplete?: string;
   inputMode?: React.HTMLAttributes<HTMLInputElement>["inputMode"];
@@ -29,12 +31,13 @@ export default function InputField({
   className = "",
   error,
   hint,
+  describedBy,
   autoComplete,
   inputMode,
 }: InputFieldProps) {
   const [showPassword, setShowPassword] = useState(false);
   const id = useId();
-  const described = [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
+  const described = [hint && `${id}-hint`, describedBy, error && `${id}-error`].filter(Boolean).join(" ") || undefined;
   const isFile = type === "file";
 
   return (
@@ -63,7 +66,7 @@ export default function InputField({
             type="button"
             onClick={() => setShowPassword(!showPassword)}
             aria-label={showPassword ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-            className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-md text-serve hover:text-serve-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-full text-serve hover:text-serve-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {showPassword ? <EyeOff aria-hidden className="size-5" /> : <Eye aria-hidden className="size-5" />}
           </button>

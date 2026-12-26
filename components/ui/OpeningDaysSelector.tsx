@@ -34,17 +34,17 @@ export default function OpeningDaysSelector({
 
   const choice = (on: boolean) =>
     cn(
-      "min-h-11 rounded-lg border px-4 text-[0.9375rem] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+      "min-h-11 rounded-full border text-sm font-medium min-[360px]:text-[0.9375rem] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
       on
         ? "border-copper-700 bg-copper-700 text-white"
         : "border-[#8C817B] bg-white text-serve-strong hover:border-serve hover:bg-copper-50"
     );
 
   return (
-    <fieldset aria-describedby={error ? "opening-days-error" : undefined}>
+    <fieldset aria-describedby={error ? "opening-days-error" : undefined} data-invalid={error ? true : undefined}>
       <legend className={labelClass}>Opening days</legend>
 
-      <div className="mb-3 flex flex-wrap gap-2">
+      <div className="mb-2 grid grid-cols-3 gap-2">
         {presets.map((p) => (
           <button key={p.value} type="button" aria-pressed={p.on} className={choice(p.on)} onClick={() => onPresetSelect(p.value)}>
             {p.label}
@@ -58,7 +58,7 @@ export default function OpeningDaysSelector({
             key={day}
             type="button"
             aria-pressed={selectedDays.includes(day)}
-            className={cn(choice(selectedDays.includes(day)), "px-0")}
+            className={choice(selectedDays.includes(day))}
             onClick={() => onChange(day)}
           >
             {day}
