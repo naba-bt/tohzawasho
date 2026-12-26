@@ -29,7 +29,7 @@ const billing = (over: Partial<Billing> = {}): Billing => ({
   businessId: "b1",
   today: TODAY,
   restaurant: { name: "Momo House", email: "momo@example.test", phone: null, location: "Thimphu", suspended: false },
-  summary: { plan: "premium", period: "monthly", state: "due_soon", trial: false, paidUntil: "2027-03-14", lastDayOfAccess: "2027-03-21", coming: null },
+  summary: { plan: "premium", period: "monthly", state: "due_soon", trial: false, paidUntil: "2027-03-14", lastDayOfAccess: "2027-03-21", coming: null, cancelled: false },
   next: { plan: "premium", period: "monthly" },
   offers: { renewal: DRAFT, upgrade: null, upgradeToNewPeriod: null },
   invoices: [],
@@ -85,7 +85,7 @@ describe("one restaurant's billing page", () => {
 
   it("without an end date only that can be set; a renewal already paid locks the next plan", () => {
     const open = billing({
-      summary: { plan: "premium", period: "monthly", state: "active", trial: false, paidUntil: null, lastDayOfAccess: null, coming: null },
+      summary: { plan: "premium", period: "monthly", state: "active", trial: false, paidUntil: null, lastDayOfAccess: null, coming: null, cancelled: false },
       offers: { renewal: null, upgrade: null, upgradeToNewPeriod: null },
     });
     expect(buttons(open)).toEqual(["Set end date", "Other invoice"]);

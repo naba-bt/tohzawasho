@@ -65,6 +65,8 @@ interface Restaurant {
   setupComplete?: boolean;
   /** Whether guests can order from their phones at this restaurant. Only a super admin changes this. */
   customerOrdering: boolean;
+  /** Whether its plan has ordering at all (Premium). Turning it off is always possible. */
+  orderingInPlan: boolean;
   /** Its plan, for the link to its billing page; null before setup. */
   subscription: Pick<BillingSummary, "plan" | "period" | "state" | "paidUntil"> | null;
 }
@@ -459,12 +461,12 @@ export default function RestaurantsPage() {
                         {restaurant.setupComplete !== false && (
                           <Badge
                             className={
-                              restaurant.customerOrdering
+                              restaurant.customerOrdering && restaurant.orderingInPlan
                                 ? "bg-blue-100 text-blue-800"
                                 : "bg-gray-100 text-gray-600"
                             }
                           >
-                            Ordering {restaurant.customerOrdering ? "on" : "off"}
+                            {restaurant.orderingInPlan ? `Ordering ${restaurant.customerOrdering ? "on" : "off"}` : "Ordering not in plan"}
                           </Badge>
                         )}
                       </div>
@@ -476,12 +478,15 @@ export default function RestaurantsPage() {
                       <Button
                         variant="outline"
                         size="sm"
+                        disabled={!restaurant.customerOrdering && !restaurant.orderingInPlan}
                         onClick={() => setOrderingTarget(restaurant)}
                       >
                         <Smartphone className="h-4 w-4 mr-2" />
                         {restaurant.customerOrdering
                           ? "Disable ordering"
-                          : "Enable ordering"}
+                          : restaurant.orderingInPlan
+                            ? "Enable ordering"
+                            : "Ordering is Premium only"}
                       </Button>
                     )}
                     {/* Changing a restaurant's status is the platform owner's alone; the server refuses anyone else too. */}

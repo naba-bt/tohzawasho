@@ -41,6 +41,8 @@ export interface BillingSummary extends PlanChoice {
   paidUntil: Day | null;
   lastDayOfAccess: Day | null;
   coming: ComingChange | null;
+  /** The owner has cancelled: it ends with the paid days, with no days of grace. */
+  cancelled: boolean;
 }
 
 function summaryOf(stored: Subscription, today: Day): BillingSummary {
@@ -56,6 +58,7 @@ function summaryOf(stored: Subscription, today: Day): BillingSummary {
     paidUntil: openEnded ? null : sub.paid_until,
     lastDayOfAccess: openEnded ? null : lastDayOfAccess(sub),
     coming: changes ? { ...next, from: sub.pending_from ?? renewalDraft(sub, today).covers_from, paid: sub.pending_from !== null } : null,
+    cancelled: sub.cancelled_at !== null,
   };
 }
 
@@ -289,6 +292,40 @@ export async function getRestaurantBilling(businessId: string, now: Date = new D
     }),
     endDateChanges: changes.rows,
   };
+}
+
+// --- where a restaurant stands, for the reminder on its own pages ---------------------------------------------------------
+
+export interface Standing {
+  today: Day;
+  summary: BillingSummary;
+  /** The open invoice for the days after the paid ones, when it can be paid as it is. */
+  renewal: { number: string; total: number } | null;
+}
+
+const isRenewal = (invoice: { kind: InvoiceKind }): boolean => invoice.kind === "renewal" || invoice.kind === "trial_end";
+
+/** The same as readStanding, from a billing page that has been read already. */
+export function standingOf({ today, summary, invoices }: RestaurantBilling): Standing {
+  const open = invoices.find((invoice) => isRenewal(invoice) && invoice.quote?.ok);
+  return { today, summary, renewal: open ? { number: open.number, total: open.total } : null };
+}
+
+/** Read with every page of the owner's dashboard, so it is two small queries and not the whole billing page. */
+export async function readStanding(businessId: string, now: Date = new Date()): Promise<Standing | null> {
+  const today = billingToday(now);
+  const [found, open] = await Promise.all([
+    pool.query<Subscription>(`SELECT ${SUBSCRIPTION_COLUMNS} FROM public.subscriptions WHERE business_id = $1`, [businessId]),
+    pool.query<InvoiceRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM public.subscription_invoices i WHERE i.business_id = $1 AND i.status = 'unpaid' AND i.kind IN ('renewal', 'trial_end')`,
+      [businessId],
+    ),
+  ]);
+  const row = found.rows[0];
+  if (!row) return null;
+  const invoice = open.rows[0]; // at most one is open (migration 066)
+  const payable = invoice !== undefined && paymentProblem(withChangeStarted(row, today), invoice, today) === null;
+  return { today, summary: summaryOf(row, today), renewal: payable ? { number: invoice.number, total: invoice.total } : null };
 }
 
 // --- one invoice, to print ---------------------------------------------------------------------------------------------

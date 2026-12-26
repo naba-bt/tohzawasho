@@ -65,6 +65,8 @@ suite("what a restaurant's plan allows (real database)", () => {
   let orderService: typeof import("@/lib/orders/service");
   let push: typeof import("@/lib/push/service");
   let plans: typeof import("@/lib/plans/subscription");
+  let mine: typeof import("@/lib/actions/subscription/actions");
+  let banner: typeof import("@/lib/plans/banner");
   let login: typeof import("@/app/api/auth/login/route");
   let attention: typeof import("@/app/api/staff/attention/route");
   let tableMenu: typeof import("@/app/api/t/[token]/availability/route");
@@ -101,6 +103,8 @@ suite("what a restaurant's plan allows (real database)", () => {
     orderService = await import("@/lib/orders/service");
     push = await import("@/lib/push/service");
     plans = await import("@/lib/plans/subscription");
+    mine = await import("@/lib/actions/subscription/actions");
+    banner = await import("@/lib/plans/banner");
     login = await import("@/app/api/auth/login/route");
     attention = await import("@/app/api/staff/attention/route");
     tableMenu = await import("@/app/api/t/[token]/availability/route");
@@ -268,7 +272,8 @@ suite("what a restaurant's plan allows (real database)", () => {
       await signIn(OWNER);
       const response = await attention.GET();
       expect(response.status).toBe(200);
-      const { items } = (await response.json()) as { items: Array<{ kind: string; id: string }> };
+      const { items, plan } = (await response.json()) as { items: Array<{ kind: string; id: string }>; plan: string };
+      expect(plan).toBe("basic");
       expect(items.map((i) => i.kind)).toEqual(["waiter_call"]);
       const callId = (await db.query(`SELECT id FROM public.waiter_calls`)).rows[0].id;
       expect(await calls.answerWaiterCall({ callId, answer: "done" })).toMatchObject({ success: true, state: "done" });
@@ -334,11 +339,14 @@ suite("what a restaurant's plan allows (real database)", () => {
   });
 
   describe("after the subscription has ended", () => {
-    it("refuses the owner everything except the Profile", async () => {
+    it("refuses the owner everything except Billing and the Profile", async () => {
       await ended();
       await signIn(OWNER);
       for (const [what, run] of [...premiumOnly(), ...basicList()]) expect(await errorOf(run()), what).toBe(HAS_ENDED);
-      expect((await attention.GET()).status).toBe(403);
+      const refused = await attention.GET();
+      expect([refused.status, (await refused.json()).plan]).toEqual([403, "none"]); // an open screen learns it here
+      expect((await mine.getMySubscription()).success).toBe(true);
+      expect(await banner.readBanner()).toMatchObject({ kind: "ended", late: true });
       expect((await profile.getProfileData()).success).toBe(true);
     });
 
@@ -424,6 +432,55 @@ suite("what a restaurant's plan allows (real database)", () => {
       expect((await db.query(`SELECT count(*)::int AS n FROM public.payments`)).rows[0].n).toBe(1);
     });
 
+    it("are listed with what is left to settle: not what is paid, closed or from after the switch", async () => {
+      const [unpaid, paid] = [await served(T1), await served(T2)];
+      const [withBill, gone] = [await seated(T1, unpaid.id), await seated(T2, paid.id)];
+      await signIn(OWNER);
+      await premium();
+      expect(await pay(paid)).toMatchObject({ success: true });
+      const alone = await seated(T2, null); // the next guests at the table that has paid
+      expect((await mine.getOpenBills()).success).toBe(false); // nothing is listed while the plan is Premium
+      expect(await sessionStatus(gone)).toBe("closed");
+      await switchToBasic();
+      const later = (await db.query(`INSERT INTO public.restaurant_tables (business_id, table_number) VALUES ($1, 'T3') RETURNING id`, [BIZ])).rows[0].id as string;
+      await served(later);
+      const answer = await mine.getOpenBills();
+      if (!answer.success) throw new Error(answer.error);
+      expect(answer.data.bills).toMatchObject([{ orderId: unpaid.id, takeaway: false, tableNumber: "T1", total: 100, items: [{ item_name: "Pork Momo", status: "served" }] }]);
+      expect(answer.data.visits).toMatchObject([{ sessionId: alone, tableId: T2, tableNumber: "T2" }]);
+      expect(await sessionStatus(withBill)).toBe("open"); // it has its bill in the list, not a line of its own
+      const until = (await db.query(`SELECT basic_since + interval '7 days' AS until FROM public.subscriptions WHERE business_id = $1`, [BIZ])).rows[0].until as Date;
+      expect(answer.data.until).toBe(new Date(until).toISOString());
+
+      expect(await banner.readBanner()).toMatchObject({ kind: "settle", opens: true, text: "You have 1 open bill from before you moved to Basic." });
+      expect(await pay(unpaid)).toMatchObject({ success: true });
+      expect(await tables.closeTable({ tableId: T2, sessionId: alone })).toMatchObject({ success: true });
+      expect(await mine.getOpenBills()).toEqual({ success: false, error: "Not found" });
+      expect(await banner.readBanner()).toBeNull();
+    });
+
+    it("with a dish nobody marked as served: it can be, for these bills only, and is then paid", async () => {
+      const cooking = async (tableId: string) => {
+        const order = await served(tableId);
+        await db.query(`UPDATE public.order_items SET status = 'preparing', served_at = NULL WHERE order_id = $1`, [order.id]);
+        await db.query(`UPDATE public.orders SET items = jsonb_set(items, '{0,status}', '"preparing"') WHERE id = $1`, [order.id]);
+        return order;
+      };
+      const old = await cooking(T1);
+      await signIn(OWNER);
+      await premium();
+      expect(await mine.markServedToSettle(old.id)).toEqual({ ok: false, error: "This bill is settled on the Orders page" });
+      await switchToBasic();
+      const late = await cooking(T2);
+      expect((await pay(old)).success).toBe(false); // why it is needed
+      expect(await mine.markServedToSettle(late.id)).toEqual({ ok: false, error: NOT_TO_SETTLE });
+      expect(await mine.markServedToSettle("not-an-id")).toMatchObject({ ok: false });
+      expect(await mine.markServedToSettle(old.id)).toMatchObject({ ok: true, total: 100, items: [{ status: "served" }] });
+      expect((await db.query(`SELECT order_id, status FROM public.order_items ORDER BY status`)).rows).toEqual([{ order_id: late.id, status: "preparing" }, { order_id: old.id, status: "served" }]);
+      expect(await pay(old)).toMatchObject({ success: true });
+      expect((await mine.markServedToSettle(old.id)).ok).toBe(false);
+    });
+
     it("can no longer be settled after seven days, and never by a waiter or by someone with nothing else", async () => {
       const order = await served();
       await switchToBasic();
@@ -433,6 +490,8 @@ suite("what a restaurant's plan allows (real database)", () => {
       await db.query(`UPDATE public.orders SET created_at = now() - interval '8 days' WHERE id = $1`, [order.id]);
       expect(await errorOf(pay(order))).toBe(NOT_IN_PLAN);
       expect(await errorOf(writeOff(order))).toBe(NOT_IN_PLAN);
+      expect(await errorOf(mine.getOpenBills())).toBe(NOT_IN_PLAN);
+      expect(await mine.markServedToSettle(order.id)).toEqual({ ok: false, error: NOT_IN_PLAN });
       await db.query(`UPDATE public.subscriptions SET basic_since = now() - interval '6 days 23 hours' WHERE business_id = $1`, [BIZ]);
       expect(await pay(order)).toMatchObject({ success: true });
     });

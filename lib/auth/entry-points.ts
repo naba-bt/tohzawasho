@@ -72,6 +72,12 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/billing/actions.ts#takeBackEndDate`]: P("platform:billing.manage", "manage"),
   [`${A}/billing/actions.ts#chooseNextPlan`]: P("platform:billing.manage", "manage"),
 
+  // --- a restaurant's own subscription ---
+  [`${A}/subscription/actions.ts#getMySubscription`]: P("billing:view"),
+  [`${A}/subscription/actions.ts#getMyInvoice`]: P("billing:view"),
+  [`${A}/subscription/actions.ts#getOpenBills`]: P("payment:record"),
+  [`${A}/subscription/actions.ts#markServedToSettle`]: P("payment:record"),
+
   // --- analytics ---
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),

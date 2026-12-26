@@ -6,7 +6,7 @@
 // first what it will do.
 import { useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ArrowUp, CalendarClock, ChevronRight, CircleCheck, FileCheck2, FileClock, FilePlus2, FileX2, Mail, MapPin, Phone, Repeat, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
+import { ArrowUp, CalendarClock, ChevronRight, CircleCheck, FileClock, FilePlus2, FileX2, Mail, MapPin, Phone, Repeat, TriangleAlert, Undo2, type LucideIcon } from "lucide-react";
 import { useCan } from "@/components/AuthProvider";
 import {
   CancelInvoiceDialog,
@@ -20,14 +20,14 @@ import {
   TakeBackPaymentDialog,
   UpgradeDialog,
 } from "@/components/billing/BillingDialogs";
+import { INVOICE_STATUS, invoiceTitle, Milestones, PlanPanel, Section } from "@/components/billing/parts";
 import { Pill, QUIET_PILL, RestaurantMark, StatePill } from "@/components/billing/StatePill";
 import { datesText, timeLeft } from "@/components/billing/standing";
 import { Button } from "@/components/ui/shadcn-button";
 import type { EndDateChangeView, InvoiceView, PaymentView, RestaurantBilling as Billing } from "@/lib/plans/billing-read";
-import { addDays, daysCovered, type Day } from "@/lib/plans/days";
+import { addDays, type Day } from "@/lib/plans/days";
 import { PLAN_PRICES } from "@/lib/plans/prices";
-import { dueSoonFrom } from "@/lib/plans/state";
-import { choiceText, dayText, daysText, KIND_NAMES, nu, PLAN_NAMES } from "@/lib/plans/words";
+import { choiceText, dayText, daysText, nu } from "@/lib/plans/words";
 import { cn } from "@/lib/utils";
 
 type Open =
@@ -131,24 +131,10 @@ function Contact({ icon: Icon, href, children }: { icon: LucideIcon; href?: stri
 /** The plan on the left, copper for Premium; on the right how long it still runs and the one thing to do next. */
 function Subscription({ billing, canManage, open }: { billing: Billing; canManage: boolean; open: OpenDialog }) {
   const { summary, offers, invoices, today } = billing;
-  const premium = summary.plan === "premium";
   const waiting = invoices.find((i) => i.status === "unpaid" && (i.kind === "renewal" || i.kind === "trial_end"));
   return (
     <Section title="Subscription" className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)]">
-      <div
-        className={cn(
-          "relative flex flex-col p-5 sm:p-6",
-          premium ? "bg-gradient-to-br from-copper-800 to-copper-950 text-white" : "bg-copper-100 text-copper-900",
-        )}
-      >
-        {premium && <span aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_80%_at_100%_100%,rgb(199_136_83/0.35),transparent_60%)]" />}
-        <p className="relative text-sm font-medium opacity-85">Plan</p>
-        <p className="relative font-heading text-3xl font-semibold tracking-tight">{PLAN_NAMES[summary.plan]}</p>
-        <p className="relative pt-3 text-sm lg:mt-auto lg:pt-8">
-          <span className="font-semibold tabular-nums">{nu(PLAN_PRICES[summary.plan][summary.period])}</span>
-          <span className="opacity-85"> a {summary.period === "monthly" ? "month" : "year"}</span>
-        </p>
-      </div>
+      <PlanPanel summary={summary} />
 
       <div className="flex min-w-0 flex-col gap-5 p-5 sm:p-6">
         <div>
@@ -180,38 +166,6 @@ function whatComesNext({ summary, next }: Billing, waiting: InvoiceView | undefi
   if (coming?.paid) return `${choiceText(coming)} from ${dayText(coming.from)}, already paid.`;
   if (waiting) return `The renewal invoice ${waiting.number} is waiting for payment.`;
   return `Next renewal: ${choiceText(next)}, ${nu(PLAN_PRICES[next.plan][next.period])}.`;
-}
-
-/** The three days that matter, on a line that fills up as they pass. */
-function Milestones({ today, trial, paidUntil, lastDayOfAccess }: { today: Day; trial: boolean; paidUntil: Day; lastDayOfAccess: Day }) {
-  const steps = [
-    { label: "Time to renew", day: dueSoonFrom({ paid_until: paidUntil }) },
-    { label: trial ? "Trial ends" : "Paid until", day: paidUntil },
-    ...(lastDayOfAccess > paidUntil ? [{ label: "Access ends", day: lastDayOfAccess }] : []),
-  ];
-  return (
-    <ol className="flex">
-      {steps.map((step, i) => {
-        const following = steps[i + 1];
-        const reached = today >= step.day;
-        const filled = following ? Math.min(1, Math.max(0, (daysCovered(step.day, today) - 1) / (daysCovered(step.day, following.day) - 1))) : 0;
-        return (
-          <li key={step.label} className={cn("min-w-0", following && "flex-1")}>
-            <span aria-hidden className="flex h-3 items-center">
-              <span className={cn("size-3 shrink-0 rounded-full border-2", reached ? "border-primary-strong bg-primary-strong" : "border-copper-200 bg-card")} />
-              {following && (
-                <span className="h-0.5 flex-1 bg-copper-200">
-                  <span className="block h-full origin-left bg-primary-strong" style={{ transform: `scaleX(${filled})` }} />
-                </span>
-              )}
-            </span>
-            <span className="mt-2 block pr-2 text-xs text-muted-foreground">{step.label}</span>
-            <span className="block pr-2 text-sm font-medium tabular-nums">{dayText(step.day)}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
 }
 
 // --- what else can be done -----------------------------------------------------------------------------------------------
@@ -267,18 +221,11 @@ function ManageItem({ icon: Icon, title, hint, onClick }: { icon: LucideIcon; ti
 
 // --- invoices ------------------------------------------------------------------------------------------------------------
 
-const INVOICE_STATUS: Record<InvoiceView["status"], { word: string; colour: string; icon: LucideIcon }> = {
-  unpaid: { word: "Unpaid", colour: "bg-status-pay-soft text-status-pay-ink", icon: FileClock },
-  paid: { word: "Paid", colour: "bg-status-ready-soft text-status-ready-ink", icon: FileCheck2 },
-  void: { word: "Cancelled", colour: QUIET_PILL, icon: FileX2 },
-};
-
 function InvoiceItem({ invoice, today, canManage, open }: { invoice: InvoiceView; today: Day; canManage: boolean; open: OpenDialog }) {
   const { quote, payment } = invoice;
   const { word, colour, icon: Icon } = INVOICE_STATUS[invoice.status];
   const unpaid = invoice.status === "unpaid";
   const overdue = unpaid && invoice.due_on < today;
-  const title = invoice.kind === "correction" ? invoice.description : `${KIND_NAMES[invoice.kind]}: ${choiceText(invoice)}`;
   return (
     <li className="flex gap-3.5 px-4 py-4 text-sm sm:px-5 sm:py-5">
       <span aria-hidden className={cn("grid size-10 shrink-0 place-items-center rounded-xl max-sm:hidden", colour)}>
@@ -288,7 +235,7 @@ function InvoiceItem({ invoice, today, canManage, open }: { invoice: InvoiceView
         <div>
           <div className="flex items-start justify-between gap-4">
             <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <span className="min-w-0 break-words font-semibold">{title}</span>
+              <span className="min-w-0 break-words font-semibold">{invoiceTitle(invoice)}</span>
               <Pill className={colour}>{word}</Pill>
             </p>
             <p className={cn("shrink-0 text-base font-semibold tabular-nums", invoice.status === "void" && "text-muted-foreground line-through")}>{nu(invoice.total)}</p>
@@ -416,13 +363,4 @@ function endDateChangeText({ days, previousPaidUntil }: EndDateChangeView): stri
   // From "no end date" the number of days says nothing.
   if (Math.abs(days) > 3650) return `End date set to ${to}`;
   return `${dayText(previousPaidUntil)} to ${to} (${days > 0 ? "+" : ""}${days} ${Math.abs(days) === 1 ? "day" : "days"})`;
-}
-
-function Section({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
-  return (
-    <section className="space-y-2">
-      <h2 className="text-base font-semibold">{title}</h2>
-      <div className={cn("overflow-hidden rounded-2xl border bg-card shadow-sm", className)}>{children}</div>
-    </section>
-  );
 }

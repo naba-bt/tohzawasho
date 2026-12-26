@@ -66,6 +66,10 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/billing/actions.ts#setEndDate`]: audited("service", `${B}#changeEndDate`, "subscription.extend", "subscription.invoice.void"),
   [`${A}/billing/actions.ts#takeBackEndDate`]: audited("service", `${B}#reverseEndDate`, "subscription.extend.reverse", "subscription.invoice.void"),
   [`${A}/billing/actions.ts#chooseNextPlan`]: audited("service", `${B}#chooseNext`, "subscription.change.request"),
+  [`${A}/subscription/actions.ts#getMySubscription`]: readOnly(),
+  [`${A}/subscription/actions.ts#getMyInvoice`]: readOnly(),
+  [`${A}/subscription/actions.ts#getOpenBills`]: readOnly(),
+  [`${A}/subscription/actions.ts#markServedToSettle`]: exempt(ROUTINE), // the payment that follows is the event
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: readOnly(),
   [`${A}/analytics/actions.ts#getPeakHoursAnalytics`]: readOnly(),

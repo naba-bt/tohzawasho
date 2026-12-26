@@ -6,10 +6,13 @@ import NoAccessNotice from "@/components/errors/NoAccessNotice";
 import UpdateNotice from "@/components/staff/UpdateNotice";
 import { AlertsBell } from "@/components/staff/AlertsBell";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
+import { BillingBanner } from "@/components/billing/BillingBanner";
 import { PinnedBell } from "@/components/owner-nav/pinned-bell";
 import { SoundBar } from "@/components/staff/SoundBar";
 import StationBar from "@/components/station/StationBar";
 import { getSidebarData } from "@/lib/actions/user/actions";
+import { currentPlan } from "@/lib/auth/current-plan";
+import { readBanner } from "@/lib/plans/banner";
 import { TabletSidebarDefault } from "@/components/owner-nav/tablet-sidebar";
 import { StaffAlertsProvider } from "@/components/staff/StaffAlerts";
 import {
@@ -44,11 +47,22 @@ export const dynamic = "force-dynamic";
 
 // The alert centre wraps every staff page, so new orders and requests ring and are counted wherever the person is
 // (components/staff/StaffAlerts.tsx); the bell and the "Sound is off" line are its only marks on the screen.
+async function BillingReminder() {
+  // No reminder is better than a broken page.
+  const banner = await readBanner().catch((error) => {
+    console.error("Error reading the billing reminder:", error);
+    return null;
+  });
+  return banner && <BillingBanner banner={banner} />;
+}
+
 export default async function Layout({ children }: { children: React.ReactNode }) {
   // The kitchen and the bar have one page, so they get a slim top bar instead of the side menu (read once per request: the
   // sidebar's own read is the same cached call).
   const who = await getSidebarData();
   const station = who.success && (who.data?.role === "kitchen" || who.data?.role === "bar") ? who.data : null;
+  // Once the subscription has ended nothing arrives any more, so there is no bell and no word about its sound.
+  const alerts = (await currentPlan().catch(() => null)) !== "none";
   return (
     <SidebarProvider>
       {/* The first thing Tab reaches: straight past the sidebar's links to the page itself. */}
@@ -82,20 +96,27 @@ export default async function Layout({ children }: { children: React.ReactNode }
               repeated the page's own title); the sidebar folds from its own button (SidebarBrand). */}
           <header className={`${station ? "hidden" : "flex"} h-14 shrink-0 items-center gap-2 px-4 md:hidden`}>
             <SidebarTrigger className="-ml-2 h-11 w-11" aria-label="Open menu" />
-            <div className="ml-auto shrink-0">
-              <AlertsBell />
-            </div>
+            {alerts && (
+              <div className="ml-auto shrink-0">
+                <AlertsBell />
+              </div>
+            )}
           </header>
           {/* From 768px the bell is shown in the page's header, after its buttons (PinnedBell, PageHeader). It is made
               here, not in each page, so it keeps its count while moving between pages instead of loading again. */}
-          {!station && (
+          {!station && alerts && (
             <PinnedBell>
               <AlertsBell />
             </PinnedBell>
           )}
           {/* The "Sound is off" line is the page's first row. */}
           <div id="main-content" tabIndex={-1} className={`flex min-w-0 flex-1 flex-col pt-2 outline-none md:pt-3 ${station ? "min-h-0" : ""}`}>
-            <SoundBar />
+            {alerts && <SoundBar />}
+            {!station && (
+              <Suspense fallback={null}>
+                <BillingReminder />
+              </Suspense>
+            )}
             <GoogleLinkBanner />
             {children}
           </div>

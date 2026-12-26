@@ -145,20 +145,22 @@ describe("holdsPermission and getEffectivePermissions", () => {
 });
 
 describe("pages", () => {
-  it("send a Basic owner to Tables and an owner whose subscription has ended to the Profile, each with the reason", async () => {
+  it("send a Basic owner to Tables with the reason, and an owner whose subscription has ended to Billing, which gives it itself", async () => {
     state.plan = BASIC;
     expect(await sentTo(() => requirePagePermission("payment:history"))).toBe("/owner-dashboard/tables?notice=not_in_plan");
     expect(await sentTo(() => requirePlanForPage("order:view"))).toBe("/owner-dashboard/tables?notice=not_in_plan");
     expect(await planHome()).toBe("/owner-dashboard/tables");
     state.plan = ENDED;
-    expect(await sentTo(() => requirePagePermission("table:manage"))).toBe("/owner-dashboard/profile?notice=plan_ended");
-    expect(await sentTo(() => requirePlanForPage("order:view"))).toBe("/owner-dashboard/profile?notice=plan_ended");
-    expect(await planHome()).toBe("/owner-dashboard/profile?notice=plan_ended");
+    expect(await sentTo(() => requirePagePermission("table:manage"))).toBe("/owner-dashboard/billing");
+    expect(await sentTo(() => requirePlanForPage("order:view"))).toBe("/owner-dashboard/billing");
+    expect(await planHome()).toBe("/owner-dashboard/billing");
   });
 
   it("never send anyone to a page that would send them on again", async () => {
     state.plan = BASIC;
     expect(await sentTo(() => requirePagePermission("table:manage"))).toBe("stays");
+    state.plan = ENDED;
+    expect(await sentTo(() => requirePagePermission("billing:view"))).toBe("stays");
   });
 
   it("keep the old answers for everyone else", async () => {
@@ -190,7 +192,7 @@ describe("pages", () => {
 describe("a refusal that came back from an action", () => {
   it("goes home by the plan, or as before", () => {
     expect(homeAfterRefusal("/owner-dashboard/order", NOT_IN_PLAN)).toBe("/owner-dashboard/tables?notice=not_in_plan");
-    expect(homeAfterRefusal("/owner-dashboard/order", HAS_ENDED)).toBe("/owner-dashboard/profile?notice=plan_ended");
+    expect(homeAfterRefusal("/owner-dashboard/order", HAS_ENDED)).toBe("/owner-dashboard/billing");
     expect(homeAfterRefusal("/owner-dashboard/order", FORBIDDEN_MESSAGE)).toBe("/owner-dashboard/order?notice=no_access");
     expect(homeAfterRefusal("/owner-dashboard/order", "Could not load")).toBe("/owner-dashboard/order");
   });

@@ -13,6 +13,8 @@
 //   for 8 seconds. A call is left off it on a page that lists the calls itself (WaiterCallsPanel, on Tables);
 // - counts what is waiting for the bell, the one count (the sidebar has none): requests until answered, new orders
 //   until seen on Orders;
+// - loads the page again when the restaurant's plan has changed, so a screen left open does not stay on a page the new plan
+//   does not have (the page sends the person on), and shows the ones it does;
 // - turns sound on with any tap anywhere, and tells the "Sound is off" bar when it cannot play.
 //
 // The kitchen and the bar keep their station screen's own queue and ringing; for them this only handles the sound.
@@ -28,7 +30,7 @@ import { useAlarm } from "@/lib/hooks/useAlarm";
 import type { AttentionItem } from "@/lib/staff/attention";
 import { isManagerRole } from "@/lib/types/order";
 import type { AlarmItem } from "@/lib/utils/alarm";
-import { KIND_LABEL, arrivals, badgeCount, latestReads, needsSomeone, ringFor } from "@/lib/utils/attention";
+import { KIND_LABEL, arrivals, badgeCount, latestReads, needsSomeone, ringFor, watchPlan } from "@/lib/utils/attention";
 import {
   getSoundState,
   installSoundUnlock,
@@ -256,10 +258,12 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     if (!listsItems) return;
     known.current = null; // a new person or role: the first read only records what is there
+    const seePlan = watchPlan(() => router.refresh());
     // Reads overlap (poll, live signals, focus); only the newest answer is applied, and none once this stops.
     const reads = latestReads(
       async () => {
-        const called = await readStaff<{ success: boolean; items?: AttentionItem[] }>("/api/staff/attention");
+        const called = await readStaff<{ success: boolean; items?: AttentionItem[]; plan?: string | null }>("/api/staff/attention");
+        seePlan(called.ok ? called.value.plan : called.refusal?.plan);
         return called.ok && called.value.success && called.value.items ? called.value.items : null;
       },
       (next) => applyRef.current(next),
@@ -294,7 +298,7 @@ export function StaffAlertsProvider({ children }: { children: React.ReactNode })
       reads.stop();
       runRead.current = () => {};
     };
-  }, [listsItems, userId]);
+  }, [listsItems, userId, router]);
 
   // --- a request or a call rings again every 60 s until it is tapped or answered (at most 3 more times) ---
   const waiting = useMemo(

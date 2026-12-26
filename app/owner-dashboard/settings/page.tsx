@@ -2,6 +2,7 @@
 import { getPaymentQr, getTaxSettings } from "@/lib/actions/settings/actions";
 import { requirePlanForPage } from "@/lib/auth/page-guard";
 import { requirePermission } from "@/lib/auth/roles";
+import { currentPlan } from "@/lib/auth/current-plan";
 import { isDelegationEnabled } from "@/lib/auth/permissions";
 import SettingsClient from "./settings-client";
 
@@ -23,6 +24,7 @@ export default async function SettingsPage() {
       initialPaymentQr={qr?.success && qr.data ? qr.data : null}
       canEditBilling={canEditBilling}
       canDelegate={canDelegate}
+      premium={(await currentPlan()) === "premium"}
     />
   );
 }

@@ -45,6 +45,7 @@ suite("subscription invoices and payments (real database)", () => {
   let billing: typeof import("@/lib/plans/billing");
   let read: typeof import("@/lib/plans/billing-read");
   let actions: typeof import("@/lib/actions/billing/actions");
+  let mine: typeof import("@/lib/actions/subscription/actions");
   let session: typeof import("@/lib/auth/session");
 
   beforeAll(async () => {
@@ -63,6 +64,7 @@ suite("subscription invoices and payments (real database)", () => {
     billing = await import("@/lib/plans/billing");
     read = await import("@/lib/plans/billing-read");
     actions = await import("@/lib/actions/billing/actions");
+    mine = await import("@/lib/actions/subscription/actions");
     session = await import("@/lib/auth/session");
     const dbModule = await import("@/lib/db");
     closePool = () => dbModule.pool.end();
@@ -695,6 +697,76 @@ suite("subscription invoices and payments (real database)", () => {
       const [shown] = (await read.getRestaurantBilling(BIZ, at("2027-03-10")))!.invoices;
       expect(shown).toMatchObject({ status: "unpaid", payment: null, takenBack: [{ amount: 1480, recordedBy: "super@example.test", reversalReason: "Wrong restaurant" }] });
       expect(await read.getPrintedInvoice(invoice.id)).toMatchObject({ number: invoice.number, total: 1480, payment: null, restaurant: { name: "Cafe A", location: "Thimphu" } });
+    });
+  });
+
+  describe("what a restaurant sees of its own", () => {
+    const SECRETS = ["super@example.test", "Gave a discount", "Wrong restaurant", "Agreed by phone"];
+    const signIn = async (userId: string) => {
+      jar.clear();
+      await session.createSession(userId);
+    };
+
+    it("its plan and invoices, without what the platform wrote down about them", async () => {
+      const today = (await db.query(`SELECT to_char(public.billing_today(), 'YYYY-MM-DD') AS d`)).rows[0].d as Day;
+      await subscription({ paid_until: today });
+      const renewal = await issueRenewal(today);
+      expect(await billing.recordPayment({ invoiceId: renewal.id, payment: { ...money(Number(renewal.total), today), note: "Gave a discount" } }, AUDIT)).toMatchObject({ ok: true });
+      await reverse(await paymentOf(renewal.id), today);
+      await pay(renewal, today);
+      await billing.issueCorrection({ businessId: BIZ, amount: 50, description: "Printed QR cards" }, AUDIT);
+      await billing.voidInvoice({ invoiceId: (await latest()).id, reason: "Agreed by phone" }, AUDIT);
+
+      await signIn(OWNER);
+      const answer = await mine.getMySubscription();
+      expect(answer).toMatchObject({ success: true, data: { summary: { plan: "premium" }, invoices: [{ kind: "correction", status: "void" }, { kind: "renewal", status: "paid", payment: { method: "mBOB", journalNumber: "998877" } }] } });
+      const printed = await mine.getMyInvoice(renewal.id);
+      expect(printed).toMatchObject({ success: true, data: { number: renewal.number, restaurant: { name: "Cafe A" }, payment: { method: "mBOB" } } });
+      for (const secret of SECRETS) expect(JSON.stringify([answer, printed]), secret).not.toContain(secret);
+    });
+
+    it("never those of another restaurant, and the staff see none", async () => {
+      await subscription({}, BIZ_B);
+      const theirs = await issueRenewal("2027-03-08", BIZ_B);
+      await signIn(OWNER);
+      const missing = { success: false, error: "Not found" };
+      expect(await mine.getMyInvoice(theirs.id)).toEqual(missing);
+      expect(await mine.getMyInvoice(randomUUID())).toEqual(missing);
+      expect(await mine.getMyInvoice("' OR 1=1")).toEqual(missing);
+      expect(await mine.getMySubscription()).toMatchObject({ success: true, data: { invoices: [] } });
+      await subscription({ paid_until: "2099-12-31" }); // Premium, so that the waiter can be signed in at all
+      await signIn(WAITER);
+      expect((await mine.getMySubscription()).success).toBe(false);
+      await signIn(SUPER);
+      expect((await mine.getMySubscription()).success).toBe(false);
+    });
+
+    it("works after the subscription has ended, when nothing else does", async () => {
+      await subscription({ paid_until: "2020-01-01" });
+      await signIn(OWNER);
+      expect(await mine.getMySubscription()).toMatchObject({ success: true, data: { summary: { state: "expired" }, notice: { kind: "ended" } } });
+    });
+
+    it("the reminder is the same whether read for every page or with the whole billing page", async () => {
+      const { standingOf } = read;
+      for (const [name, over, on] of [
+        ["nothing to pay yet", {}, "2027-02-20"],
+        ["a renewal waits", {}, "2027-03-09"],
+        ["grace", {}, "2027-03-16"],
+        ["ended, just now", {}, "2027-03-23"],
+        ["ended, too long for the invoice that waits", {}, "2027-08-20"],
+        ["trial", { trial_ends_on: "2027-03-14" }, "2027-03-10"],
+        ["cancelled", { cancelled_at: "2027-03-01" }, "2027-03-10"],
+        ["no end date", { paid_until: "2099-12-31" }, "2027-03-10"],
+      ] as Array<[string, Partial<Row>, Day]>) {
+        await db.query(`TRUNCATE public.subscription_payments, public.subscription_invoices CASCADE`);
+        await subscription(over);
+        if (name !== "nothing to pay yet" && name !== "cancelled" && name !== "no end date") await issueRenewal("2027-03-08");
+        const quick = await read.readStanding(BIZ, at(on));
+        expect(quick, name).toEqual(standingOf((await read.getRestaurantBilling(BIZ, at(on)))!));
+        expect(quick!.renewal === null, name).toBe(["nothing to pay yet", "cancelled", "no end date", "ended, too long for the invoice that waits"].includes(name));
+      }
+      expect(await read.readStanding(randomUUID())).toBeNull();
     });
   });
 

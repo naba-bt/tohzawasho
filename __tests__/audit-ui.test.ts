@@ -243,7 +243,7 @@ describe("navigation", () => {
     expect(ownerNavGroups(true).flatMap((g) => g.items)).toContain("activity");
     expect(ownerNavGroups(false).flatMap((g) => g.items)).not.toContain("activity");
     const restaurant = ownerNavGroups(true).find((g) => g.label === "Restaurant")!;
-    expect(restaurant.items).toEqual(["settings", "activity", "profile"]);
+    expect(restaurant.items).toEqual(["settings", "activity", "billing", "profile"]);
   });
 
   it("shows a restaurant admin Activity only with audit:view, and only while the pages are on", () => {

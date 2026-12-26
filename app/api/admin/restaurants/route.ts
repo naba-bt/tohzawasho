@@ -1,10 +1,15 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requirePermissionForRoute } from "@/lib/auth/roles";
 import { withTransaction } from "@/lib/db";
-import { listBillingRows } from "@/lib/plans/billing-read";
+import { listBillingRows, type BillingSummary } from "@/lib/plans/billing-read";
+import { isEnforced } from "@/lib/plans/enforced";
 import { auditContextFrom } from "@/lib/audit/context";
 import { recordAudit } from "@/lib/audit/record";
 import { NextRequest, NextResponse } from "next/server";
+
+/** Guests may order from their phones on Premium only. Without a subscription there is nothing to go by, and nothing is held back. */
+const orderingInPlan = (subscription: Pick<BillingSummary, "plan" | "state"> | undefined): boolean =>
+  !isEnforced() || !subscription || (subscription.plan === "premium" && subscription.state !== "expired");
 
 // Get all restaurants for super admin
 export async function GET() {
@@ -86,6 +91,7 @@ export async function GET() {
             ? orderingByBusiness.get(businessInfo.id) === true
             : false,
           subscription: planByBusiness.get(businessInfo?.id) ?? null,
+          orderingInPlan: orderingInPlan(planByBusiness.get(businessInfo?.id)),
           businessName: restaurant.business_name,
           ownerName: restaurant.business_name, // Using business name as owner name for now
           email: emailMap.get(restaurant.id) || "",

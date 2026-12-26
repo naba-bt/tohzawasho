@@ -98,6 +98,7 @@ export default function SettingsClient({
   initialPaymentQr,
   canEditBilling = true,
   canDelegate = false,
+  premium = true,
 }: {
   /** Loaded on the server; null makes the page fetch them itself. */
   initialSettings: TaxSettings | null;
@@ -106,6 +107,8 @@ export default function SettingsClient({
   canEditBilling?: boolean;
   /** The owner may choose which extra permissions the roles below them hold (shown only while that is turned on). */
   canDelegate?: boolean;
+  /** On Basic only the waiter call can be set: everything else belongs to orders, payments and staff. */
+  premium?: boolean;
 }) {
   const [isLoading, setIsLoading] = useState(initialSettings === null && canEditBilling);
   const [error, setError] = useState<string | null>(null);
@@ -191,11 +194,11 @@ export default function SettingsClient({
   return (
     <div className={shell}>
       {/* The shared header: the title rises in letter by letter, and the alerts bell sits on its right. */}
-      <PageHeader title="Settings" description="How your restaurant charges, serves and takes orders." />
+      <PageHeader title="Settings" description={premium ? "How your restaurant charges, serves and takes orders." : "How your restaurant serves its guests."} />
 
       <div className="mt-6 space-y-10">
         {canEditBilling && (
-        <SettingsGroup label="Billing" index={1}>
+        <SettingsGroup label="Checkout" index={1}>
           <SettingsSection
             icon={Percent}
             title="Tax and charges"
@@ -256,13 +259,15 @@ export default function SettingsClient({
         </SettingsGroup>
         )}
 
-        <SettingsGroup label="Kitchen" index={canEditBilling ? 2 : 1}>
-          <SeparateBarCard />
-        </SettingsGroup>
+        {premium && (
+          <SettingsGroup label="Kitchen" index={canEditBilling ? 2 : 1}>
+            <SeparateBarCard />
+          </SettingsGroup>
+        )}
 
-        <SettingsGroup label="Ordering" index={canEditBilling ? 3 : 2}>
-          <CustomerOrderingCard />
-          <WaiterCallCard />
+        <SettingsGroup label={premium ? "Ordering" : "Tables"} index={canEditBilling ? 3 : 2}>
+          {premium && <CustomerOrderingCard />}
+          <WaiterCallCard premium={premium} />
         </SettingsGroup>
 
         {canDelegate && (

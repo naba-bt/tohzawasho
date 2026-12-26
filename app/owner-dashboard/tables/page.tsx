@@ -4,6 +4,7 @@ import { getCurrentUserContext } from "@/lib/auth/business";
 import { requirePagePermission } from "@/lib/auth/page-guard";
 import { can } from "@/lib/auth/permissions";
 import { pool } from "@/lib/db";
+import { getOpenBills } from "@/lib/actions/subscription/actions";
 import { waiterCallEnabled } from "@/lib/sessions/waiter-call";
 import TablesClient from "./tables-client";
 
@@ -11,9 +12,10 @@ import TablesClient from "./tables-client";
 // client falls back to fetching them itself (and shows the usual retry on error).
 export default async function TablesPage() {
   await requirePagePermission("table:manage");
-  const [result, context] = await Promise.all([
+  const [result, context, openBills] = await Promise.all([
     getTables().catch(() => null),
     getCurrentUserContext().catch(() => null),
+    getOpenBills().catch(() => null),
   ]);
   // Whether guests can call a waiter here. If it cannot be read the panel is left out until a call arrives.
   const waiterCallsOn = context?.businessId ? await waiterCallEnabled(pool, context.businessId).catch(() => false) : false;
@@ -24,6 +26,7 @@ export default async function TablesPage() {
       initialTables={result?.success && result.tables ? result.tables : null}
       canCustomizeQrCard={canCustomizeQrCard}
       waiterCallsOn={waiterCallsOn}
+      openBills={openBills?.success ? openBills.data : null}
     />
   );
 }
