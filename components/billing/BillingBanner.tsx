@@ -2,11 +2,12 @@
 // components/billing/BillingBanner.tsx
 // The reminder on top of every owner page (docs/plans/subscription-plans.md, 8.3). Hiding it lasts for the day, on this device; it comes
 // back the next day, and at once when it has something else to say. Billing says the same in its own page, and Tables has the open bills.
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { X } from "lucide-react";
 import { NoticeBox } from "@/components/billing/NoticeBox";
+import { hiddenKey, watchBanner } from "@/lib/client/banner-watch";
 import type { Banner } from "@/lib/plans/banner";
 
 const HIDDEN = "tzs_billing_banner_hidden";
@@ -31,9 +32,20 @@ function hide(what: string): void {
   for (const listener of [...listeners]) listener();
 }
 
-export function BillingBanner({ banner }: { banner: Banner }) {
+/** The layout keeps its first answer while pages change, so this asks for the page again when another reminder is due. */
+export function BillingReminder({ banner }: { banner: Banner | null }) {
+  const router = useRouter();
+  const shown = useRef(banner);
+  useEffect(() => {
+    shown.current = banner;
+  }, [banner]);
+  useEffect(() => watchBanner(() => shown.current, () => router.refresh()), [router]);
+  return banner && <BillingBanner banner={banner} />;
+}
+
+function BillingBanner({ banner }: { banner: Banner }) {
   const pathname = usePathname();
-  const what = `${banner.today} ${banner.kind}`;
+  const what = hiddenKey(banner);
   const hidden = useSyncExternalStore(subscribe, () => read() === what, () => true);
   const shownThere = pathname === "/owner-dashboard/billing" || (banner.kind === "settle" && pathname === "/owner-dashboard/tables");
   if (hidden || shownThere) return null;

@@ -70,6 +70,7 @@ suite("what a restaurant's plan allows (real database)", () => {
   let banner: typeof import("@/lib/plans/banner");
   let login: typeof import("@/app/api/auth/login/route");
   let attention: typeof import("@/app/api/staff/attention/route");
+  let reminder: typeof import("@/app/api/staff/billing-reminder/route");
   let queue: typeof import("@/app/api/staff/station-queue/route");
   let tableMenu: typeof import("@/app/api/t/[token]/availability/route");
   let restaurantMenu: typeof import("@/app/api/r/[businessId]/availability/route");
@@ -109,6 +110,7 @@ suite("what a restaurant's plan allows (real database)", () => {
     banner = await import("@/lib/plans/banner");
     login = await import("@/app/api/auth/login/route");
     attention = await import("@/app/api/staff/attention/route");
+    reminder = await import("@/app/api/staff/billing-reminder/route");
     queue = await import("@/app/api/staff/station-queue/route");
     tableMenu = await import("@/app/api/t/[token]/availability/route");
     restaurantMenu = await import("@/app/api/r/[businessId]/availability/route");
@@ -358,6 +360,40 @@ suite("what a restaurant's plan allows (real database)", () => {
         expect(await signInWithPassword("owner@example.test")).toMatchObject({ status: 200, signedIn: true });
         expect(await signInWithPassword("super@example.test")).toMatchObject({ status: 200, signedIn: true });
       }
+    });
+  });
+
+  describe("an open page asking for its billing reminder", () => {
+    const asked = async () => {
+      const response = await reminder.GET();
+      return [response.status, response.headers.get("cache-control"), (await response.json()).banner?.kind ?? null];
+    };
+    const paidUntil = async (offset: number) => setSubscription({ plan: "premium", paid_until: await day(offset) });
+
+    it("learns that payment is due and that the days of grace have begun, while the plan stays Premium", async () => {
+      await signIn(OWNER);
+      for (const [offset, kind] of [[7, null], [6, "due_soon"], [0, "due_soon"], [-1, "grace"], [-7, "grace"], [-8, "ended"]] as const) {
+        await paidUntil(offset);
+        expect(await asked(), String(offset)).toEqual([200, "no-store", kind]);
+      }
+    });
+
+    it("is told the same as the page shows, and the invoice only when they may see the subscription", async () => {
+      await paidUntil(-1);
+      for (const who of [OWNER, MANAGER]) {
+        await signIn(who);
+        expect((await (await reminder.GET()).json()).banner, who).toEqual(JSON.parse(JSON.stringify(await banner.readBanner())));
+      }
+    });
+
+    it("tells staff, and someone who is not signed in, nothing", async () => {
+      await paidUntil(-1);
+      for (const who of [WAITER, COOK]) {
+        await signIn(who);
+        expect(await asked(), who).toEqual([200, "no-store", null]);
+      }
+      jar.clear();
+      expect(await asked()).toEqual([200, "no-store", null]);
     });
   });
 

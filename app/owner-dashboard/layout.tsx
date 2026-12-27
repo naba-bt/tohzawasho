@@ -6,12 +6,13 @@ import NoAccessNotice from "@/components/errors/NoAccessNotice";
 import UpdateNotice from "@/components/staff/UpdateNotice";
 import { AlertsBell } from "@/components/staff/AlertsBell";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
-import { BillingBanner } from "@/components/billing/BillingBanner";
+import { BillingReminder } from "@/components/billing/BillingBanner";
 import { PinnedBell } from "@/components/owner-nav/pinned-bell";
 import { SoundBar } from "@/components/staff/SoundBar";
 import StationBar from "@/components/station/StationBar";
 import { getSidebarData } from "@/lib/actions/user/actions";
 import { currentPlan } from "@/lib/auth/current-plan";
+import { isRestaurantManagerRole } from "@/lib/auth/routing";
 import { readBanner } from "@/lib/plans/banner";
 import { TabletSidebarDefault } from "@/components/owner-nav/tablet-sidebar";
 import { StaffAlertsProvider } from "@/components/staff/StaffAlerts";
@@ -45,17 +46,17 @@ export const viewport: Viewport = { themeColor: "#FBFEF9" };
 
 export const dynamic = "force-dynamic";
 
-// The alert centre wraps every staff page, so new orders and requests ring and are counted wherever the person is
-// (components/staff/StaffAlerts.tsx); the bell and the "Sound is off" line are its only marks on the screen.
-async function BillingReminder() {
+async function Reminder() {
   // No reminder is better than a broken page.
   const banner = await readBanner().catch((error) => {
     console.error("Error reading the billing reminder:", error);
     return null;
   });
-  return banner && <BillingBanner banner={banner} />;
+  return <BillingReminder banner={banner} />;
 }
 
+// The alert centre wraps every staff page, so new orders and requests ring and are counted wherever the person is
+// (components/staff/StaffAlerts.tsx); the bell and the "Sound is off" line are its only marks on the screen.
 export default async function Layout({ children }: { children: React.ReactNode }) {
   // The kitchen and the bar have one page, so they get a slim top bar instead of the side menu (read once per request: the
   // sidebar's own read is the same cached call).
@@ -112,9 +113,9 @@ export default async function Layout({ children }: { children: React.ReactNode }
           {/* The "Sound is off" line is the page's first row. */}
           <div id="main-content" tabIndex={-1} className={`flex min-w-0 flex-1 flex-col pt-2 outline-none md:pt-3 ${station ? "min-h-0" : ""}`}>
             {alerts && <SoundBar />}
-            {!station && (
+            {isRestaurantManagerRole(who.data?.role) && (
               <Suspense fallback={null}>
-                <BillingReminder />
+                <Reminder />
               </Suspense>
             )}
             <GoogleLinkBanner />

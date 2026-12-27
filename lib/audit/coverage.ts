@@ -264,6 +264,7 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${R}/order/update-item-status/route.ts#PATCH`]: exempt(ROUTINE),
   [`${R}/orders/stream/route.ts#GET`]: readOnly(),
   [`${R}/staff/attention/route.ts#GET`]: readOnly(),
+  [`${R}/staff/billing-reminder/route.ts#GET`]: readOnly(),
   [`${R}/staff/order-page/route.ts#GET`]: readOnly(),
   [`${R}/staff/session-board/route.ts#GET`]: readOnly(),
   [`${R}/staff/station-queue/route.ts#GET`]: readOnly(),
