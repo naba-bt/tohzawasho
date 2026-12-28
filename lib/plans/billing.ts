@@ -10,12 +10,13 @@
 import type { PoolClient } from "pg";
 import type { AuditContext } from "@/lib/audit/envelope";
 import { recordAudit } from "@/lib/audit/record";
-import { queryOne, withTransaction } from "@/lib/db";
+import { pool, queryOne, withTransaction } from "@/lib/db";
 import { addDays, daysCovered, type Day } from "@/lib/plans/days";
 import { isEnforced } from "@/lib/plans/enforced";
 import {
   afterPayment,
   afterReversal,
+  closedTooLong,
   nextChoice,
   paymentProblem,
   renewalDraft,
@@ -31,7 +32,17 @@ import {
   type ShownInvoice,
   type UpgradeRefusal,
 } from "@/lib/plans/invoicing";
-import { billingToday, effectivePlan, firstExpiredDay, isOpenEnded, withChangeStarted, type Subscription } from "@/lib/plans/state";
+import { queueNotice } from "@/lib/plans/notices";
+import {
+  billingToday,
+  dueSoonFrom,
+  effectivePlan,
+  firstExpiredDay,
+  isOpenEnded,
+  subscriptionState,
+  withChangeStarted,
+  type Subscription,
+} from "@/lib/plans/state";
 import { SUBSCRIPTION_COLUMNS } from "@/lib/plans/subscription";
 import { choiceText, dayText, daysText, nu, PLAN_NAMES } from "@/lib/plans/words";
 
@@ -59,6 +70,8 @@ interface Change {
   restaurant: string | null;
   now: Date;
   today: Day;
+  /** The subscription as it was read. */
+  stored: Subscription;
   /** The subscription as the change leaves it; saved at the end. */
   sub: Subscription;
 }
@@ -103,7 +116,7 @@ async function change<T extends object>(
         [businessId],
       );
       const today = billingToday(now);
-      const tx: Change = { db, audit, businessId, restaurant: named.rows[0]?.name ?? null, now, today, sub: withChangeStarted(rows[0], today) };
+      const tx: Change = { db, audit, businessId, restaurant: named.rows[0]?.name ?? null, now, today, stored: rows[0], sub: withChangeStarted(rows[0], today) };
       const started = tx.sub;
       const result = await work(tx);
       if (tx.sub !== rows[0]) await saveSubscription(tx, [rows[0], started]);
@@ -140,10 +153,11 @@ async function saveSubscription(tx: Change, before: readonly Subscription[]): Pr
     });
   }
   // Staff accounts are part of Premium. The sign-in check refuses them anyway; this ends what is still open.
-  if (isEnforced() && effectivePlan(sub, tx.today) !== "premium") {
-    await tx.db.query(`DELETE FROM public.sessions WHERE user_id IN (SELECT id FROM public.user_profiles WHERE employer_business_id = $1)`, [tx.businessId]);
-  }
+  if (isEnforced() && effectivePlan(sub, tx.today) !== "premium") await endStaffSessions(tx);
 }
+
+const endStaffSessions = (tx: Change) =>
+  tx.db.query(`DELETE FROM public.sessions WHERE user_id IN (SELECT id FROM public.user_profiles WHERE employer_business_id = $1)`, [tx.businessId]);
 
 // --- the steps the changes are made of -------------------------------------------------------------------------------
 
@@ -180,8 +194,11 @@ function refuseUnlessShown(draft: InvoiceDraft, shown: ShownInvoice): void {
   refuse(`This has changed. The invoice would now be for ${choiceText(draft)}, ${daysText(draft.covers_from, draft.covers_to)}: ${nu(draft.total)}. Close this and look again.`);
 }
 
-/** Issues an invoice under the next number of the year. The counter is held until the end, so a failure gives the number back. */
-async function issue(tx: Change, draft: InvoiceDraft, extra: { description?: string; reason?: string } = {}): Promise<Invoice> {
+/**
+ * Issues an invoice under the next number of the year. The counter is held until the end, so a failure gives the number back. The
+ * owner gets an e-mail about it, unless `reminded`: the reminder that is queued with it already names it.
+ */
+async function issue(tx: Change, draft: InvoiceDraft, extra: { description?: string; reason?: string; reminded?: boolean } = {}): Promise<Invoice> {
   const year = Number(tx.today.slice(0, 4));
   const counter = await tx.db.query<{ last_number: number }>(
     `INSERT INTO public.invoice_counters (year, last_number) VALUES ($1, 1)
@@ -205,6 +222,7 @@ async function issue(tx: Change, draft: InvoiceDraft, extra: { description?: str
     changes: { amount: draft.total },
     detail: { kind: draft.kind, plan: draft.plan, period: draft.period, covers_from: draft.covers_from, covers_to: draft.covers_to, reason: extra.reason },
   });
+  if (!extra.reminded) await queueNotice(tx.db, tx.businessId, { kind: "invoice_issued", invoiceId: rows[0].id });
   return rows[0];
 }
 
@@ -244,11 +262,11 @@ async function pay(tx: Change, invoice: Invoice, payment: ReceivedPayment): Prom
   }
 
   // clock_timestamp(), not now(): the order of two changes is the order they got the lock in, not the order they asked for it.
-  await tx.db.query(
+  const recorded = await tx.db.query<{ id: string }>(
     `INSERT INTO public.subscription_payments (invoice_id, paid_on, method, journal_number, amount, note, previous_paid_until, previous_plan,
                                                previous_period, previous_pending_plan, previous_pending_period, previous_pending_from,
                                                previous_cancelled_at, previous_renewal_day, voided_invoice_id, reissued_invoice_id, recorded_by, recorded_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, clock_timestamp())`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, clock_timestamp()) RETURNING id`,
     [
       invoice.id, payment.paidOn, payment.method, payment.journalNumber, invoice.total, payment.note, before.paid_until, before.plan,
       before.period, before.pending_plan, before.pending_period, before.pending_from, before.cancelled_at, before.renewal_day,
@@ -256,6 +274,7 @@ async function pay(tx: Change, invoice: Invoice, payment: ReceivedPayment): Prom
     ],
   );
   await tx.db.query(`UPDATE public.subscription_invoices SET status = 'paid' WHERE id = $1`, [invoice.id]);
+  await queueNotice(tx.db, tx.businessId, { kind: "payment_received", paymentId: recorded.rows[0].id });
   await recordAudit(tx.db, tx.audit, {
     action: "subscription.payment.record",
     businessId: tx.businessId,
@@ -605,6 +624,8 @@ export async function chooseNext(input: { businessId: string } & PlanChoice, aud
         target: { type: "restaurant", id: tx.businessId, label: tx.restaurant },
         changes: { plan: { from: was.plan, to: input.plan }, period: { from: was.period, to: input.period } },
       });
+      // Tells us what the restaurant chose. What we chose for them ourselves is no news to us.
+      if (tx.audit.businessId === tx.businessId) await queueNotice(tx.db, tx.businessId, { kind: "change_requested", paidUntil: sub.paid_until });
     }
     const waiting = await openRenewal(tx);
     if (waiting && (waiting.plan !== input.plan || waiting.period !== input.period)) {
@@ -612,5 +633,90 @@ export async function chooseNext(input: { businessId: string } & PlanChoice, aud
       await issue(tx, renewalDraft(tx.sub, tx.today));
     }
     return {};
+  });
+}
+
+// --- the daily job (section 12.8; lib/jobs/billing.ts runs it) -----------------------------------------------------------
+
+export interface RestaurantToBill {
+  businessId: string;
+  /** Suspended by the platform: no invoices and no e-mails until it is back (section 6.10). */
+  suspended: boolean;
+}
+
+/**
+ * The restaurants the daily job has to look at: the paid days end soon or have ended, or a change of plan has come. The last only
+ * while the plans are enforced (section 12.9). One without an end date is never among them.
+ */
+export async function restaurantsToBill(now: Date): Promise<RestaurantToBill[]> {
+  const today = billingToday(now);
+  const { rows } = await pool.query<Pick<Subscription, "paid_until" | "pending_from"> & { business_id: string; status: string }>(
+    `SELECT s.business_id, to_char(s.paid_until, 'YYYY-MM-DD') AS paid_until, to_char(s.pending_from, 'YYYY-MM-DD') AS pending_from, p.status
+       FROM public.subscriptions s
+       JOIN public.business_information b ON b.id = s.business_id
+       JOIN public.user_profiles p ON p.id = b.user_id
+      ORDER BY s.paid_until, s.business_id`,
+  );
+  const changeCame = (row: (typeof rows)[number]) => isEnforced() && row.pending_from !== null && today >= row.pending_from;
+  return rows
+    .filter((row) => !isOpenEnded(row) && (today >= dueSoonFrom(row) || changeCame(row)))
+    .map((row) => ({ businessId: row.business_id, suspended: row.status !== "approved" }));
+}
+
+export interface BillingDayResult {
+  /** held: due, but it may not be issued yet. */
+  invoice: "issued" | "held" | null;
+  /** Access ended since the last run. */
+  expired: boolean;
+  /** A change that was chosen and paid for started today. */
+  changeStarted: boolean;
+}
+
+/**
+ * One restaurant's day. Doing it twice changes nothing: there is one open renewal at a time, one of each reminder per period, and
+ * an end of access is dealt with once for each last paid day.
+ *
+ * While the plans are not enforced it only issues the renewal and reminds of it: nobody is signed out or told that access ends.
+ */
+export async function runBillingDay(
+  input: { businessId: string; suspended: boolean; mayInvoice: boolean },
+  audit: AuditContext,
+  now: Date,
+): Promise<BillingResult<BillingDayResult>> {
+  return change(input.businessId, audit, now, async (tx) => {
+    const { sub, today } = tx;
+    const state = subscriptionState(sub, today);
+    const result: BillingDayResult = { invoice: null, expired: false, changeStarted: tx.sub !== tx.stored };
+
+    if (!input.suspended && sub.cancelled_at === null && !isOpenEnded(sub) && today >= dueSoonFrom(sub)) {
+      let open = (await openRenewal(tx)) !== undefined;
+      // Closed for long: an invoice would only be right on the day it is paid, so one is issued when they come back (section 6.9).
+      if (!open && !closedTooLong(sub, today)) {
+        if (input.mayInvoice) await issue(tx, renewalDraft(sub, today), { reminded: state === "due_soon" });
+        result.invoice = input.mayInvoice ? "issued" : "held";
+        open = input.mayInvoice;
+      }
+      if (state === "due_soon" && open) await queueNotice(tx.db, tx.businessId, { kind: "due_soon", paidUntil: sub.paid_until });
+      if (isEnforced() && state === "grace") await queueNotice(tx.db, tx.businessId, { kind: "plan_ended", paidUntil: sub.paid_until });
+      if (isEnforced() && state === "expired") await queueNotice(tx.db, tx.businessId, { kind: "access_stopped", paidUntil: sub.paid_until });
+    }
+
+    if (isEnforced() && state === "expired") {
+      const { rowCount } = await tx.db.query(
+        `UPDATE public.subscriptions SET expiry_handled_for = paid_until WHERE business_id = $1 AND expiry_handled_for IS DISTINCT FROM paid_until`,
+        [tx.businessId],
+      );
+      if (rowCount === 1) {
+        result.expired = true;
+        await endStaffSessions(tx);
+        await recordAudit(tx.db, tx.audit, {
+          action: "subscription.expire",
+          businessId: tx.businessId,
+          target: { type: "restaurant", id: tx.businessId, label: tx.restaurant },
+          detail: { paid_until: sub.paid_until },
+        });
+      }
+    }
+    return result;
   });
 }
