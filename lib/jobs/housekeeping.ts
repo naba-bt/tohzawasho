@@ -5,7 +5,7 @@
 import { pool } from "@/lib/db";
 import { pruneStaleAuthData } from "@/lib/auth/session";
 import { AUDIT_RETENTION } from "@/lib/audit/record";
-import { BILLING_JOB, billTheDay, claimBillingDay, type BillingDay } from "@/lib/jobs/billing";
+import { billTheDayIfDue, type BillingDay } from "@/lib/jobs/billing";
 import { log } from "@/lib/log";
 
 export const AUTH_CLEANUP_EVERY = "24 hours";
@@ -117,14 +117,10 @@ export async function runDailyHousekeeping(now: Date = new Date()): Promise<Hous
     }
   }
   // Once per billing day, which starts at 04:00 in Bhutan, and not 24 hours after the last time like the others.
-  if (await claimBillingDay(now)) {
-    try {
-      result.billing = await billTheDay(now);
-      if (result.billing.failed > 0) await giveBack(BILLING_JOB);
-    } catch (error) {
-      log.error("billing_day failed; it will be tried again", { error });
-      await giveBack(BILLING_JOB);
-    }
+  try {
+    result.billing = await billTheDayIfDue(now);
+  } catch (error) {
+    log.error("billing_day failed; it will be tried again", { error });
   }
   return result;
 }

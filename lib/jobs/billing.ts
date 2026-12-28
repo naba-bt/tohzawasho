@@ -13,7 +13,10 @@ import { invalidateAvailability } from "@/lib/menu/availability";
 import { restaurantsToBill, runBillingDay } from "@/lib/plans/billing";
 import { missingCompanyDetails } from "@/lib/plans/company";
 
-export const BILLING_JOB = "billing_day";
+const BILLING_JOB = "billing_day";
+/** There while a day's work is not finished: when it was last tried. */
+const RETRY_JOB = "billing_day_retry";
+const RETRY_EVERY = "1 hour";
 
 export interface BillingDay {
   /** Restaurants looked at: the paid days end soon or have ended, or a change of plan has come. */
@@ -35,6 +38,26 @@ export async function claimBillingDay(now: Date): Promise<boolean> {
     [BILLING_JOB, now],
   );
   return rowCount === 1;
+}
+
+/** True for exactly one caller an hour, while a day's work is not finished. */
+async function claimRetry(now: Date): Promise<boolean> {
+  const { rowCount } = await pool.query(`UPDATE public.housekeeping_runs SET last_run = $2 WHERE job = $1 AND last_run <= $2::timestamptz - $3::interval`, [
+    RETRY_JOB, now, RETRY_EVERY,
+  ]);
+  return rowCount === 1;
+}
+
+/**
+ * The day's work, when it is due; null when it is not. Work that failed, or that a restart cut off, is tried again every hour and
+ * not every minute: a restaurant that fails each time must not fill the log.
+ */
+export async function billTheDayIfDue(now: Date): Promise<BillingDay | null> {
+  if (!(await claimBillingDay(now)) && !(await claimRetry(now))) return null;
+  await pool.query(`INSERT INTO public.housekeeping_runs (job, last_run) VALUES ($1, $2) ON CONFLICT (job) DO UPDATE SET last_run = excluded.last_run`, [RETRY_JOB, now]);
+  const day = await billTheDay(now);
+  if (day.failed === 0) await pool.query(`DELETE FROM public.housekeeping_runs WHERE job = $1`, [RETRY_JOB]);
+  return day;
 }
 
 /** One restaurant that fails is logged and does not stop the others. */

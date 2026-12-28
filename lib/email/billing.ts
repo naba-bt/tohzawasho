@@ -114,5 +114,7 @@ ${lines.map((line) => `      <p style="color:#374151;line-height:1.6;margin:0 0 
 }
 
 export async function sendBillingMail(to: string, mail: BillingMail): Promise<{ success: boolean; error?: string }> {
-  return sendEmail({ to, ...renderBillingMail(mail, process.env.NEXT_PUBLIC_APP_URL ?? "") });
+  const siteUrl = process.env.NEXT_PUBLIC_APP_URL;
+  if (!siteUrl) return { success: false, error: "NEXT_PUBLIC_APP_URL is not set, so the button would lead nowhere" };
+  return sendEmail({ to, ...renderBillingMail(mail, siteUrl) });
 }

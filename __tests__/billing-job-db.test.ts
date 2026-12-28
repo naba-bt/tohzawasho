@@ -232,15 +232,19 @@ suite("the daily billing job (real database)", () => {
       expect(await queued(BIZ_B)).toEqual([]);
     });
 
-    it("one restaurant that is busy does not stop the others, and it is tried again", async () => {
+    it("one restaurant that is busy does not stop the others, and it is tried again after an hour, not every minute", async () => {
       await set({ paid_until: LAST }, BIZ_B);
       await db.query("BEGIN");
       await db.query(`SELECT 1 FROM public.subscriptions WHERE business_id = $1 FOR UPDATE`, [BIZ]);
-      const day = await housekeeping.runDailyHousekeeping(at("2027-03-08")).finally(() => db.query("ROLLBACK"));
-      expect(day.billing).toEqual({ ...NOTHING, restaurants: 2, invoices: 1, failed: 1 });
+      const minutesLater = async (minutes: number) => (await housekeeping.runDailyHousekeeping(new Date(at("2027-03-08").getTime() + minutes * 60_000))).billing;
+      const first = await minutesLater(0).finally(() => db.query("ROLLBACK"));
+      expect(first).toEqual({ ...NOTHING, restaurants: 2, invoices: 1, failed: 1 });
       expect(await list()).toEqual([]);
-      expect((await housekeeping.runDailyHousekeeping(at("2027-03-08"))).billing).toMatchObject({ invoices: 1, failed: 0 });
-      expect((await housekeeping.runDailyHousekeeping(at("2027-03-08"))).billing).toBeNull();
+      expect(await minutesLater(1)).toBeNull();
+      expect(await minutesLater(59)).toBeNull();
+      const retries = await Promise.all([minutesLater(60), minutesLater(60)]);
+      expect(retries.filter(Boolean)).toEqual([{ ...NOTHING, restaurants: 2, invoices: 1 }]);
+      expect(await minutesLater(180)).toBeNull(); // done, so there is nothing left to try again
       expect([...(await list()), ...(await list(BIZ_B))]).toHaveLength(2);
     }, 30_000);
   });
@@ -465,6 +469,13 @@ suite("the daily billing job (real database)", () => {
       expect(await deliver("2027-03-08")).toEqual({ sent: 0, failed: 1, dropped: 0 });
       await again();
       expect(await deliver("2027-03-08")).toEqual({ sent: 1, failed: 0, dropped: 0 });
+    });
+
+    it("does not send a button that leads nowhere", async () => {
+      await run("2027-03-08");
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
+      expect(await deliver("2027-03-08")).toEqual({ sent: 0, failed: 1, dropped: 0 });
+      expect(mail.sendEmail).not.toHaveBeenCalled();
     });
 
     it("runs with the tick", async () => {
