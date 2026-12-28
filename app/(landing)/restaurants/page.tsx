@@ -13,6 +13,11 @@ import { cn } from "@/lib/utils";
 const CARD = cn(css.lift, "relative isolate flex flex-col overflow-hidden rounded-[1.75rem] p-7 sm:p-9");
 const CARD_TITLE = "text-balance text-2xl font-medium leading-tight tracking-[-0.025em] sm:text-[1.75rem]";
 
+/** The plan a card needs, in the same words as on the home page. A card without it is in both plans (lib/plans/features.ts). */
+const InPremium = ({ className = "text-copper-800" }: { className?: string }) => (
+  <p className={cn("mt-4 text-sm font-medium", className)}>Included in Premium</p>
+);
+
 const KINDS = [
   { icon: Utensils, name: "Restaurant" },
   { icon: Coffee, name: "Café" },
@@ -37,7 +42,7 @@ export default function RestaurantsPage() {
           <h2 className={`${H2} max-w-[16ch] !text-white`}>Each job gets its own screen</h2>
           <p className="mt-5 max-w-[56ch] text-balance text-base leading-relaxed text-copper-100 sm:text-lg">
             Give everyone an account with their job on it. They sign in and see that screen, and nothing they do not need.
-            Staff accounts come with Premium.
+            Staff accounts, their screens and the owner&apos;s sales figures come with Premium.
           </p>
           <RoleScreens />
         </div>
@@ -54,6 +59,7 @@ export default function RestaurantsPage() {
               <p className="mt-3 max-w-[48ch] text-balance leading-relaxed text-copper-100">
                 Equally, by dish or by percentage. Each person can pay a different way, and the shares always add up to the bill.
               </p>
+              <InPremium className="text-copper-200" />
               <div className="-mb-[16%] mt-8" data-zoom>
                 <DevicePicture kind="tablet" screen={SCREENS.split} />
               </div>
@@ -81,6 +87,7 @@ export default function RestaurantsPage() {
               <p className="mt-3 max-w-[44ch] text-balance leading-relaxed text-serve">
                 Make an account for each waiter, cook and bartender. Remove it the day they leave.
               </p>
+              <InPremium />
               <div className="-mb-[12%] -mr-[42%] mt-8 sm:-mr-[24%] lg:-mr-[46%]" data-zoom>
                 <PagePicture screen={SCREENS.staff} sizes="(min-width: 1024px) 700px, 120vw" />
               </div>
@@ -91,6 +98,7 @@ export default function RestaurantsPage() {
               <p className="mt-3 max-w-[50ch] text-balance leading-relaxed text-serve">
                 Take the order at the counter or on the phone, add the packaging, and the kitchen gets it with the others.
               </p>
+              <InPremium />
               <div className="-mb-[16%] mt-8" data-zoom>
                 <DevicePicture kind="tablet" screen={SCREENS.takeaway} />
               </div>

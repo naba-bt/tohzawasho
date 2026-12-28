@@ -27,10 +27,10 @@ export async function POST(request: NextRequest) {
     const licenseFile = form.get("licenseFile");
     if (!businessName || businessName.length > 200) return fail("Business name is required");
     if (!phoneNumber || phoneNumber.length > 40) return fail("Phone number is required");
-    if (!(licenseFile instanceof File) || licenseFile.size === 0) return fail("Business license file is required");
+    if (!(licenseFile instanceof File) || licenseFile.size === 0) return fail("Business licence file is required");
 
     const checked = validateBusinessLicenseFile(licenseFile);
-    if (!checked.valid) return fail(checked.error ?? "Invalid license file");
+    if (!checked.valid) return fail(checked.error ?? "Invalid licence file");
 
     // Cheap checks first, so a bad address does not leave an uploaded file behind.
     if (!normalizeEmail(email)) return fail("Enter a valid email address");
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
     const upload = await uploadFileWithServiceRole(licenseFile, "business-licenses", "", generateUniqueFileName(licenseFile.name, businessName));
     if (!upload.success) {
       console.error("Upload error:", upload.error);
-      return fail(upload.error || "Failed to upload license file", 500);
+      return fail(upload.error || "Failed to upload licence file", 500);
     }
     const draft = await createSignupDraft({ businessName, email, phoneNumber, businessLicenseUrl: upload.url ?? null });
     if ("error" in draft) return fail(draft.error);

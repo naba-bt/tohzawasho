@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           {
             success: false,
-            error: uploadResult.error || "Failed to upload license file",
+            error: uploadResult.error || "Failed to upload licence file",
           },
           { status: 500 }
         );
@@ -97,7 +97,7 @@ export async function POST(request: NextRequest) {
       });
     } else {
       return NextResponse.json(
-        { success: false, error: "Business license file is required" },
+        { success: false, error: "Business licence file is required" },
         { status: 400 }
       );
     }

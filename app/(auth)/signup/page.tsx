@@ -133,7 +133,7 @@ export default function SignupPage() {
             setError(
               compressionError instanceof Error
                 ? compressionError.message
-                : "Failed to process license file. Please try a smaller file or convert to JPG/PNG."
+                : "Failed to process licence file. Please try a smaller file or convert to JPG/PNG."
             );
             return;
           }
