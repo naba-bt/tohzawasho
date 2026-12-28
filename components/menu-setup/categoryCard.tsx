@@ -51,6 +51,7 @@ import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression"
 import type { MenuCategoryKind } from "@/lib/types/menu-management";
 import { formatPriceRange, formatSizePrice } from "@/lib/utils/menu-price";
 import { parsePriceInput } from "@/lib/utils/price-input";
+import { photoToSave } from "@/lib/utils/image-url";
 import { setItemAvailability, setItemHidden, type DatabaseMenuItem } from "./availability";
 import { AvailabilityButton } from "./MenuQuickAccess";
 
@@ -269,7 +270,7 @@ function MenuItemForm({
     setIsSaving(true);
 
     try {
-      let finalImageUrl = imagePreviewUrl;
+      let uploadedUrl: string | undefined;
 
       // Upload new image if selected
       if (selectedImageFile) {
@@ -279,10 +280,14 @@ function MenuItemForm({
           uploadMenuItemImage,
         );
         if (uploadResult.success && uploadResult.url) {
-          finalImageUrl = uploadResult.url;
+          uploadedUrl = uploadResult.url;
         } else {
           console.error("Image upload failed:", uploadResult.error);
-          toast.error("The photo did not upload. The dish is saved with its current photo.");
+          toast.error(
+            editItem
+              ? "The photo did not upload. The dish is saved with its current photo."
+              : "The photo did not upload. The dish is saved without a photo.",
+          );
         }
         setIsUploadingImage(false);
       }
@@ -308,7 +313,7 @@ function MenuItemForm({
         is_vegetarian: isVegetarian,
         has_multiple_sizes: hasMultipleSizes,
         sizes: sizesData,
-        image_url: finalImageUrl,
+        image_url: photoToSave(editItem?.image_url, uploadedUrl),
       };
 
       onSave(itemData);
