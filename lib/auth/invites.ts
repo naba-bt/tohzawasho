@@ -246,7 +246,7 @@ export async function findOpenInvite(token: string): Promise<InvitePreview | nul
 }
 
 /** What the login page can say when an invitation does not go through. */
-export type InviteFailure = "invite_invalid" | "invite_email_mismatch" | "invite_unavailable" | "invite_account_exists" | "invite_google_in_use";
+export type InviteFailure = "invite_invalid" | "invite_email_mismatch" | "invite_unavailable" | "invite_plan" | "invite_account_exists" | "invite_google_in_use";
 
 export type AcceptResult = { ok: true; userId: string; role: InvitableRole } | { ok: false; code: InviteFailure };
 
@@ -301,7 +301,7 @@ export async function acceptInvite(input: { inviteId: string; subject: string; e
         );
         if (owner.rows[0]?.status !== "approved") return deny("invite_unavailable");
         // Restaurant admins are part of Premium: an invitation sent before a change of plan waits until it is again.
-        if ((await readPlanAccess(invite.business_id, client, { lock: true })).plan !== "premium") return deny("invite_unavailable");
+        if ((await readPlanAccess(invite.business_id, client, { lock: true })).plan !== "premium") return deny("invite_plan");
       } else if (ROLE_SCOPE[by.role as Role] !== "platform" || byBusiness !== "") {
         return deny("invite_unavailable");
       }

@@ -26,13 +26,21 @@ export function addDays(day: Day, days: number): Day {
   return fromUtc(toUtc(day) + days * DAY_MS);
 }
 
-/** `months` later on the same day of the month, or on the month's last day when it is shorter (as Postgres does it). */
-export function addMonths(day: Day, months: number): Day {
+/** The day of the month, 1 to 31. */
+export function dayOfMonth(day: Day): number {
+  return new Date(toUtc(day)).getUTCDate();
+}
+
+/**
+ * `months` later on the same day of the month, or on the month's last day when it is shorter (as Postgres does it). `onDay`
+ * asks for another day of the month: from 28 February, one month later on the 31st is 31 March.
+ */
+export function addMonths(day: Day, months: number, onDay: number = dayOfMonth(day)): Day {
   const from = new Date(toUtc(day));
   const year = from.getUTCFullYear();
   const month = from.getUTCMonth() + months;
   const lastOfMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  return fromUtc(Date.UTC(year, month, Math.min(from.getUTCDate(), lastOfMonth)));
+  return fromUtc(Date.UTC(year, month, Math.min(onDay, lastOfMonth)));
 }
 
 /** How many days `from` to `to` covers, counting both. 0 or less when `to` is before `from`. */

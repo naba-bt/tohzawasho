@@ -79,11 +79,9 @@ export async function requirePermission(permission: Permission): Promise<RoleChe
   }
   if (!context.businessId) return { ok: false, error: "Business not found" };
 
+  // Not noted as a refused access: the person is allowed to do it, and the log is for people trying what they may not.
   const refused = await refusedByPlan(context.role, context.businessId, permission);
-  if (refused) {
-    if (refused !== PLAN_UNREADABLE_MESSAGE) await noteAccessDenied(context.userId, permission);
-    return { ok: false, error: refused };
-  }
+  if (refused) return { ok: false, error: refused };
 
   return { ok: true, userId: context.userId, businessId: context.businessId, role: context.role };
 }

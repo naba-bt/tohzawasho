@@ -65,6 +65,8 @@ export const PERMISSION_ROLES = {
   "platform:account-audit.view": ["super-admin"], // who changed which account, across every restaurant
   "platform:audit.view": ["super-admin"], // the platform Activity page (docs/plans/audit-logging.md). Delegable to a platform admin: only signup and feature decisions
   "platform:security-log.view": ["super-admin"], // sign-ins, failures and refusals across the platform, with IP and device. Never delegable
+  "platform:billing.view": PLATFORM_STAFF, // the platform Billing page: every restaurant's subscription, invoices and payments
+  "platform:billing.manage": ["super-admin"], // issue and cancel invoices, record and take back payments, move an end date, change a plan. Delegable
   "platform:signin-rollout.view": ["super-admin"], // who has linked Google and who has not, and which roles still use a password
 
   // --- Restaurant: setup and settings --------------------------------------------------------
@@ -177,6 +179,7 @@ export const DELEGABLE = {
   // The Activity page: a platform admin sees only signup and feature decisions, a restaurant admin only the events their own
   // permissions allow. The two security-log permissions are deliberately NOT here: absence is what makes them never delegable.
   "platform:audit.view": ["platform-admin"],
+  "platform:billing.manage": ["platform-admin"],
   // From the owner to a restaurant admin. The two billing ones are reserved until the Billing page exists.
   "billing:view": ["restaurant-admin"],
   "billing:manage": ["restaurant-admin"],

@@ -56,6 +56,22 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   // --- admin (platform) ---
   [`${A}/admin/actions.ts#setRestaurantCustomerOrdering`]: P("restaurant:features.manage"),
 
+  // --- subscriptions (platform) ---
+  [`${A}/billing/actions.ts#getSubscriptions`]: P("platform:billing.view"),
+  [`${A}/billing/actions.ts#getSubscriptionAttention`]: P("platform:billing.view"),
+  [`${A}/billing/actions.ts#getRestaurantSubscription`]: P("platform:billing.view"),
+  [`${A}/billing/actions.ts#getSubscriptionInvoice`]: P("platform:billing.view"),
+  [`${A}/billing/actions.ts#issueRenewalInvoice`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#issueUpgradeInvoice`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#issueCorrectionInvoice`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#cancelInvoice`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#recordSubscriptionPayment`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#replaceInvoice`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#takeBackPayment`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#setEndDate`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#takeBackEndDate`]: P("platform:billing.manage", "manage"),
+  [`${A}/billing/actions.ts#chooseNextPlan`]: P("platform:billing.manage", "manage"),
+
   // --- analytics ---
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),

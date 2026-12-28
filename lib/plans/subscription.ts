@@ -16,6 +16,10 @@ import { FULL_ACCESS, NO_ACCESS, planAccess, type PlanAccess, type Subscription 
 /** The pool, or the caller's own transaction. */
 export type PlanDb = { query: (sql: string, params?: unknown[]) => Promise<{ rows: unknown[] }> };
 
+/** The columns of a Subscription, the dates as text (lib/plans/days.ts). */
+export const SUBSCRIPTION_COLUMNS = `plan, period, to_char(paid_until, 'YYYY-MM-DD') AS paid_until, to_char(trial_ends_on, 'YYYY-MM-DD') AS trial_ends_on,
+  grace_days, pending_plan, pending_period, to_char(pending_from, 'YYYY-MM-DD') AS pending_from, cancelled_at, basic_since, renewal_day`;
+
 /**
  * What the restaurant may use right now. `lock` holds the row until the caller's transaction ends (FOR SHARE), so a change of
  * plan and the change being made cannot cross each other.
@@ -23,9 +27,7 @@ export type PlanDb = { query: (sql: string, params?: unknown[]) => Promise<{ row
 export async function readPlanAccess(businessId: string, db?: PlanDb, { lock = false } = {}): Promise<PlanAccess> {
   if (!isEnforced()) return FULL_ACCESS;
   const { rows } = await (db ?? pool).query(
-    `SELECT plan, period, to_char(paid_until, 'YYYY-MM-DD') AS paid_until, to_char(trial_ends_on, 'YYYY-MM-DD') AS trial_ends_on,
-            grace_days, pending_plan, pending_period, to_char(pending_from, 'YYYY-MM-DD') AS pending_from, cancelled_at, basic_since
-       FROM public.subscriptions WHERE business_id = $1${lock ? " FOR SHARE" : ""}`,
+    `SELECT ${SUBSCRIPTION_COLUMNS} FROM public.subscriptions WHERE business_id = $1${lock ? " FOR SHARE" : ""}`,
     [businessId],
   );
   const subscription = rows[0] as Subscription | undefined;
@@ -46,7 +48,7 @@ export async function readGuestAccess(businessId: string, db?: PlanDb): Promise<
  */
 export async function staffRefusal(role: Role | string | null, employerBusinessId: string | null): Promise<StaffRefusal | null> {
   if (!isEnforced() || role === "restaurant-owner" || !employerBusinessId) return null;
-  const { plan } = await readPlanAccess(employerBusinessId);
+  const { plan } = await currentPlanAccess(employerBusinessId); // the same answer the permission checks of this request use
   if (plan === "premium") return null;
   return plan === "basic" ? "plan_no_staff" : "plan_ended";
 }

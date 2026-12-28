@@ -9,6 +9,7 @@ import NoAccessNotice from "@/components/errors/NoAccessNotice";
 import { GoogleLinkBanner } from "@/components/account/GoogleLinkBanner";
 import { PLATFORM_ROLES } from "@/lib/auth/routing";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
+import { getSubscriptionAttention } from "@/lib/actions/billing/actions";
 
 import {
   SidebarInset,
@@ -33,16 +34,17 @@ export const metadata: Metadata = {
   },
 };
 
-export default function SuperAdminLayout({
+export default async function SuperAdminLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const billingAttention = await getSubscriptionAttention();
   return (
     <ProtectedRoute allowedRoles={PLATFORM_ROLES}>
       <SidebarProvider>
         {/* A client component cannot read the server-only flag, so it is evaluated here and passed down. */}
-        <SuperAdminSidebar className="bg-background" activityEnabled={isAuditUiEnabled()} />
+        <SuperAdminSidebar className="bg-background" activityEnabled={isAuditUiEnabled()} billingAttention={billingAttention} />
         <SidebarInset>
           <header className="flex h-16 shrink-0 items-center gap-2 transition-[width,height] ease-linear group-has-[[data-collapsible=icon]]/sidebar-wrapper:h-12">
             <div className="flex items-center gap-2 px-4">

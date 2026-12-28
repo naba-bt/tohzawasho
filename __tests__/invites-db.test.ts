@@ -591,7 +591,7 @@ suite("invitations (real database)", () => {
       try {
         const plan = (name: string) => db.query(`UPDATE public.subscriptions SET plan = $2, paid_until = public.billing_today() + 20 WHERE business_id = $1`, [BIZ_A, name]);
         await plan("basic");
-        expect(where(await accept(first.token))).toBe("/login?error=invite_unavailable");
+        expect(where(await accept(first.token))).toBe("/login?error=invite_plan");
         expect((await inviteRow("new.admin@gmail.test")).status).toBe("open");
         expect(await count("user_identities")).toBe(0);
         await plan("premium");

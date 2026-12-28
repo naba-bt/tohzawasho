@@ -66,12 +66,15 @@ afterEach(() => {
 });
 
 describe("requirePermission and the plan", () => {
-  it("refuses what the plan does not include, in words of its own, and logs it like any refusal", async () => {
+  it("refuses what the plan does not include, in words of its own, and does not log it as someone trying what they may not", async () => {
     state.plan = BASIC;
     expect(await requirePermission("order:create")).toEqual({ ok: false, error: NOT_IN_PLAN });
     state.plan = ENDED;
     expect(await requirePermission("menu:edit")).toEqual({ ok: false, error: HAS_ENDED });
-    expect(state.denied).toEqual(["order:create", "menu:edit"]);
+    expect(state.denied).toEqual([]);
+    signIn("kitchen");
+    await requirePermission("menu:edit"); // the role may not: that is noted, as ever
+    expect(state.denied).toEqual(["menu:edit"]);
   });
 
   it("lets through what the plan includes, also after it has ended", async () => {

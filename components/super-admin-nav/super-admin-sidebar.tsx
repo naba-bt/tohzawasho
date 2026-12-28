@@ -2,7 +2,7 @@
 "use client";
 
 import type * as React from "react";
-import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users, KeyRound, History } from "lucide-react";
+import { Shield, Building2, UserCheck, BarChart3, UserCog, ShieldCheck, Users, KeyRound, History, CreditCard } from "lucide-react";
 
 import { useAuthProfile } from "@/components/AuthProvider";
 import { shows } from "@/lib/auth/permissions";
@@ -40,6 +40,12 @@ const data = {
       title: "Restaurants",
       url: "/super-admin-dashboard/restaurants",
       icon: Building2,
+    },
+    {
+      title: "Billing",
+      url: "/super-admin-dashboard/billing",
+      icon: CreditCard,
+      needs: "platform:billing.view" as const,
     },
     {
       title: "Permissions",
@@ -88,16 +94,20 @@ const data = {
 
 export function SuperAdminSidebar({
   activityEnabled = false,
+  billingAttention = 0,
   ...props
-}: React.ComponentProps<typeof Sidebar> & { activityEnabled?: boolean }) {
+}: React.ComponentProps<typeof Sidebar> & { activityEnabled?: boolean; /** Restaurants whose subscription needs a look. */ billingAttention?: number }) {
   const { profile } = useAuthProfile();
   // Filter on what the person may do now (defaults plus grants, from the profile), not on the role's defaults alone: a platform
   // admin who was granted platform:audit.view must see the link. The page and its action check again on the server.
-  const items = data.navMain.filter((item) => {
+  const shown = data.navMain.filter((item) => {
     if ("only" in item && item.only === "activity" && !activityEnabled) return false;
     if ("until" in item && item.until === "activity" && activityEnabled) return false;
     return !("needs" in item && item.needs) || shows(profile?.role, profile?.permissions, item.needs);
   });
+  const items = shown.map((item) =>
+    item.title === "Billing" ? { ...item, badge: { count: billingAttention, what: "restaurants with a payment or a change of plan coming" } } : item,
+  );
   return (
     <Sidebar className="bg-background" collapsible="icon" {...props}>
       <SidebarHeader>

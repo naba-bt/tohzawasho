@@ -32,6 +32,7 @@ export const GOOGLE_ERROR_MESSAGES: Record<string, string> = {
   invite_invalid: "That invitation link has expired, was cancelled or was already used. Ask for a new one.",
   invite_email_mismatch: "You signed in with a different Google account than the one that was invited. Use the invited email address.",
   invite_unavailable: "This invitation cannot be accepted right now. Ask the person who invited you.",
+  invite_plan: "This restaurant's plan does not include restaurant admins right now. Ask the owner.",
   invite_account_exists: "An account with this email already exists. Sign in instead.",
   invite_google_in_use: "That Google account already belongs to another account here.",
   ...STAFF_REFUSAL_MESSAGES,

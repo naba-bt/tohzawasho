@@ -38,7 +38,7 @@ export const PLATFORM_AREAS = ["/super-admin-dashboard", "/api/admin"] as const;
 export const RESTAURANT_AREAS = ["/owner-dashboard", "/restaurant-dashboard", "/api/restaurant"] as const;
 
 /** Pages that need a signed-in person but belong to no one area. */
-export const SIGNED_IN_PAGES = ["/receipt", "/menu-preview", "/information-setup"] as const;
+export const SIGNED_IN_PAGES = ["/receipt", "/invoice", "/menu-preview", "/information-setup"] as const;
 
 /**
  * The pages that really exist in the two dashboards. The proxy sends a person away from a page they may not use, and says
@@ -65,6 +65,8 @@ export const PLATFORM_DASHBOARD_PAGES = [
   "/super-admin-dashboard/account",
   "/super-admin-dashboard/account-history",
   "/super-admin-dashboard/activity",
+  "/super-admin-dashboard/billing",
+  "/super-admin-dashboard/billing/[businessId]",
   "/super-admin-dashboard/dashboard",
   "/super-admin-dashboard/pending-registrations",
   "/super-admin-dashboard/permissions",
@@ -73,10 +75,13 @@ export const PLATFORM_DASHBOARD_PAGES = [
   "/super-admin-dashboard/sign-in-methods",
 ] as const;
 
-const DASHBOARD_PAGES: ReadonlySet<string> = new Set([...OWNER_DASHBOARD_PAGES, ...PLATFORM_DASHBOARD_PAGES]);
+// A folder in [brackets] stands for one part of the address, whatever it is.
+const DASHBOARD_PAGES: readonly RegExp[] = [...OWNER_DASHBOARD_PAGES, ...PLATFORM_DASHBOARD_PAGES].map(
+  (page) => new RegExp(`^${page.replace(/\[[^\]]+\]/g, "[^/]+")}/?$`),
+);
 
 /** Is this the address of a dashboard page that exists (a trailing slash does not matter)? */
-export const isDashboardPage = (path: string): boolean => DASHBOARD_PAGES.has(path.length > 1 ? path.replace(/\/$/, "") : path);
+export const isDashboardPage = (path: string): boolean => DASHBOARD_PAGES.some((page) => page.test(path));
 
 const within = (path: string, prefix: string): boolean => path === prefix || path.startsWith(`${prefix}/`);
 

@@ -36,6 +36,7 @@ const sub = (over: Partial<Subscription> = {}): Subscription => ({
   pending_from: null,
   cancelled_at: null,
   basic_since: null,
+  renewal_day: null,
   ...over,
 });
 /** The state on each day from `from` to `to`, counted from paid_until. */
@@ -348,7 +349,7 @@ describe("one source for the plan in force", () => {
   // What is stored is not always what applies today (a renewal paid early starts later), so a file that reads the table must
   // hand the row to effectivePlan / effectivePeriod. Add a file here only when it does, or when it is the payment, the upgrade
   // or the daily job, which write it (section 12.2).
-  const MAY_USE_THE_TABLE: string[] = ["lib/plans/subscription.ts"];
+  const MAY_USE_THE_TABLE: string[] = ["lib/plans/billing-read.ts", "lib/plans/billing.ts", "lib/plans/subscription.ts"];
 
   const files = (dir: string): string[] =>
     readdirSync(dir).flatMap((name) => {

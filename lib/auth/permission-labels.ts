@@ -83,6 +83,12 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
     description:
       "See the history of signup approvals and rejections and of restaurant feature changes. Not security events, and not who has been given access.",
   },
+  "platform:billing.manage": {
+    group: "money",
+    title: "Manage subscriptions",
+    description: "Issue and cancel subscription invoices, record and take back payments, move an end date and change a restaurant's plan.",
+    warning: "Recording a payment gives a restaurant its access, and taking one back can end it.",
+  },
   "restaurant:suspend": {
     group: "oversight",
     title: "Suspend and reactivate restaurants",
@@ -111,7 +117,7 @@ export const GRANTEE_LABELS: Record<string, RoleLabel> = {
   bar: { title: "Bar", by_default: "Work the bar queue." },
   "platform-admin": {
     title: "Platform admins",
-    by_default: "Review signups, see every restaurant and switch its features.",
+    by_default: "Review signups, see every restaurant and its subscription, and switch its features.",
   },
 };
 

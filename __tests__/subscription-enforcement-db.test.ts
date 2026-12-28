@@ -75,6 +75,8 @@ suite("what a restaurant's plan allows (real database)", () => {
     admin = new pg.Client({ connectionString: ADMIN_URL });
     await admin.connect();
     await admin.query(`CREATE DATABASE ${dbName}`);
+    // As on the server. orders.created_at is stored by the database's own clock, so elsewhere a new bill would look hours old.
+    await admin.query(`ALTER DATABASE ${dbName} SET timezone TO 'UTC'`);
     const url = new URL(ADMIN_URL!);
     url.pathname = `/${dbName}`;
     process.env.DATABASE_URL = url.toString();
