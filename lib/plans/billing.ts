@@ -325,15 +325,21 @@ export async function issueRenewal(
 /**
  * Issues the invoice that brings Premium before the next renewal. Nothing changes until it is paid, except that a renewal that is
  * waiting is replaced by one for Premium, so the two can be paid together. After the paid days it is a normal Premium renewal.
+ *
+ * An upgrade invoice that is still open is replaced by one at today's price. Not with `unlessOpen`, for the restaurant itself: they
+ * may be paying it right now, and pressing twice must not give them two.
  */
 export async function issueUpgrade(
-  input: { businessId: string; newPeriod: PlanChoice["period"] | null; shown: ShownInvoice },
+  input: { businessId: string; newPeriod: PlanChoice["period"] | null; shown: ShownInvoice; unlessOpen?: boolean },
   audit: AuditContext,
   now: Date = new Date(),
 ): Promise<BillingResult<{ number: string }>> {
   return change(input.businessId, audit, now, async (tx) => {
     notOpenEnded(tx.sub);
     const waiting = await openRenewal(tx);
+    const earlier = await openInvoices(tx, ["upgrade"]);
+    const toPay = input.unlessOpen ? earlier.find((old) => paymentProblem(tx.sub, old, tx.today) === null) : undefined;
+    if (toPay) refuse(`${toPay.number} is already waiting to be paid for this upgrade`);
     const period = nextChoice(tx.sub).period;
 
     const upgrade = upgradeDraft(tx.sub, tx.today, input.newPeriod);
@@ -342,7 +348,7 @@ export async function issueUpgrade(
     refuseUnlessShown(draft, input.shown);
     if (waiting && !upgrade.ok && waiting.plan === "premium" && waiting.period === draft.period) refuse(`${waiting.number} is already for Premium`);
 
-    for (const old of await openInvoices(tx, ["upgrade"])) await voidOne(tx, old, "Replaced by a new upgrade invoice");
+    for (const old of earlier) await voidOne(tx, old, "Replaced by a new upgrade invoice");
     if (waiting && !upgrade.ok) await voidOne(tx, waiting, "Premium was chosen instead");
     const { number } = await issue(tx, draft);
     if (waiting && upgrade.ok && draft.continues_period && waiting.plan !== "premium") {
@@ -574,6 +580,9 @@ export async function reverseEndDate(input: { extensionId: string; reason: strin
 /**
  * Chooses the plan and period of the next renewal. Costs nothing now and changes nothing before that day; an open renewal is
  * replaced by one for the choice. Refused while a renewal that is already paid brings its own (section 6.6).
+ *
+ * The open renewal counts as well as what was chosen: an upgrade that was asked for but not paid has made it one for Premium, and
+ * choosing Basic brings the Basic one back.
  */
 export async function chooseNext(input: { businessId: string } & PlanChoice, audit: AuditContext, now: Date = new Date()): Promise<BillingResult> {
   return change(input.businessId, audit, now, async (tx) => {
@@ -584,18 +593,19 @@ export async function chooseNext(input: { businessId: string } & PlanChoice, aud
       const way = was.plan === "basic" ? " To stay on Premium, upgrade: the difference for that period is invoiced." : "";
       refuse(`${choiceText(was)} is already paid from ${dayText(sub.pending_from)}.${way}`);
     }
-    if (was.plan === input.plan && was.period === input.period) return {};
-    tx.sub = {
-      ...sub,
-      pending_plan: input.plan === sub.plan ? null : input.plan,
-      pending_period: input.period === sub.period ? null : input.period,
-    };
-    await recordAudit(tx.db, tx.audit, {
-      action: "subscription.change.request",
-      businessId: tx.businessId,
-      target: { type: "restaurant", id: tx.businessId, label: tx.restaurant },
-      changes: { plan: { from: was.plan, to: input.plan }, period: { from: was.period, to: input.period } },
-    });
+    if (was.plan !== input.plan || was.period !== input.period) {
+      tx.sub = {
+        ...sub,
+        pending_plan: input.plan === sub.plan ? null : input.plan,
+        pending_period: input.period === sub.period ? null : input.period,
+      };
+      await recordAudit(tx.db, tx.audit, {
+        action: "subscription.change.request",
+        businessId: tx.businessId,
+        target: { type: "restaurant", id: tx.businessId, label: tx.restaurant },
+        changes: { plan: { from: was.plan, to: input.plan }, period: { from: was.period, to: input.period } },
+      });
+    }
     const waiting = await openRenewal(tx);
     if (waiting && (waiting.plan !== input.plan || waiting.period !== input.period)) {
       await voidOne(tx, waiting, `${PLAN_NAMES[input.plan]}, ${input.period} was chosen instead`);

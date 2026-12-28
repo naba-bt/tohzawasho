@@ -75,6 +75,8 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   // --- a restaurant's own subscription ---
   [`${A}/subscription/actions.ts#getMySubscription`]: P("billing:view"),
   [`${A}/subscription/actions.ts#getMyInvoice`]: P("billing:view"),
+  [`${A}/subscription/actions.ts#upgradeMyPlan`]: P("billing:manage", "changeMine"),
+  [`${A}/subscription/actions.ts#chooseMyNextPlan`]: P("billing:manage", "changeMine"),
   [`${A}/subscription/actions.ts#getOpenBills`]: P("payment:record"),
   [`${A}/subscription/actions.ts#markServedToSettle`]: P("payment:record"),
 

@@ -4,6 +4,7 @@
 import Link from "next/link";
 import { Check, ChevronRight, TriangleAlert } from "lucide-react";
 import { CopyButton } from "@/components/billing/CopyButton";
+import { MyPlanActions } from "@/components/billing/MyPlanActions";
 import { NoticeBox } from "@/components/billing/NoticeBox";
 import { INVOICE_STATUS, invoiceTitle, Milestones, PlanPanel, Section } from "@/components/billing/parts";
 import { Pill, StatePill } from "@/components/billing/StatePill";
@@ -56,7 +57,8 @@ export default function MyBilling({ billing }: { billing: OwnerBilling }) {
 
 // --- the plan and its dates ----------------------------------------------------------------------------------------------
 
-function PlanCard({ billing: { summary, today, enforced, next, invoices } }: { billing: OwnerBilling }) {
+function PlanCard({ billing }: { billing: OwnerBilling }) {
+  const { summary, today, enforced, next, invoices } = billing;
   const { state, trial, paidUntil, lastDayOfAccess } = summary;
   const ended = state === "grace" || state === "expired";
   const left = ended && !enforced ? `Your ${trial ? "trial" : "plan"} has ended` : timeLeft(summary, today);
@@ -67,12 +69,17 @@ function PlanCard({ billing: { summary, today, enforced, next, invoices } }: { b
         <div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <p className="font-heading text-2xl font-semibold tracking-tight">{left ?? "No end date yet"}</p>
-            <StatePill state={state} />
+            <StatePill state={state} word={ended && !enforced ? "Ended" : undefined} />
           </div>
           <p className="mt-1 max-w-prose text-pretty text-sm text-muted-foreground">{datesText(summary, enforced)}</p>
         </div>
         {paidUntil !== null && <Milestones today={today} trial={trial} paidUntil={paidUntil} lastDayOfAccess={enforced ? lastDayOfAccess : null} />}
-        {paidUntil !== null && <p className="mt-auto border-t pt-4 text-sm">{whatComesNext(summary, next, invoices)}</p>}
+        {paidUntil !== null && (
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t pt-4 text-sm">
+            <p className="min-w-0 flex-1 basis-52">{whatComesNext(summary, next, invoices)}</p>
+            <MyPlanActions billing={billing} />
+          </div>
+        )}
       </div>
     </Section>
   );
@@ -85,13 +92,14 @@ function datesText({ state, trial, paidUntil, lastDayOfAccess }: OwnerBilling["s
   return state === "grace" && enforced ? `${paid} Access stops on ${dayText(addDays(lastDayOfAccess, 1))} at 4:00 am.` : paid;
 }
 
-function whatComesNext({ coming, cancelled, paidUntil }: OwnerBilling["summary"], next: OwnerBilling["next"], invoices: OwnerInvoice[]): string {
+function whatComesNext({ coming, cancelled, trial, paidUntil }: OwnerBilling["summary"], next: OwnerBilling["next"], invoices: OwnerInvoice[]): string {
   if (coming?.paid) return `${choiceText(coming)} from ${dayText(coming.from)}, already paid.`;
   if (cancelled && paidUntil !== null) return `Cancelled: it ends on ${dayText(paidUntil)} and does not renew.`;
-  const price = nu(PLAN_PRICES[next.plan][next.period]);
+  const price = nu(PLAN_PRICES[next.plan][next.period]).replace(" ", "\u00a0"); // "Nu." stays with its amount
   if (coming) return `Changes to ${choiceText(coming)} on ${dayText(coming.from)}, ${price}.`;
   const waiting = invoices.some((invoice) => invoice.status === "unpaid" && (invoice.kind === "renewal" || invoice.kind === "trial_end"));
-  return waiting ? `Renews as ${choiceText(next)} when the invoice is paid.` : `Next renewal: ${choiceText(next)}, ${price}.`;
+  if (waiting) return `${trial ? "Goes on" : "Renews"} as ${choiceText(next)} when the invoice is paid.`;
+  return `${trial ? "After the trial" : "Next renewal"}: ${choiceText(next)}, ${price}.`;
 }
 
 // --- what there is to pay ------------------------------------------------------------------------------------------------
@@ -117,13 +125,16 @@ function ToPay({ invoices, today }: { invoices: OwnerInvoice[]; today: Day }) {
                 We are correcting this invoice. Please wait for the new one before you pay.
               </p>
             ) : (
-              <p className="flex flex-wrap items-center gap-x-2">
-                <span className="text-muted-foreground">Payment reference</span>
-                <span className="flex items-center gap-1 font-semibold tabular-nums">
-                  {invoice.number}
-                  <CopyButton value={invoice.number} label="the payment reference" />
-                </span>
-              </p>
+              <>
+                {invoice.kind === "upgrade" && <p>You have Premium for these days once we have recorded the payment.</p>}
+                <p className="flex flex-wrap items-center gap-x-2">
+                  <span className="text-muted-foreground">Payment reference</span>
+                  <span className="flex items-center gap-1 font-semibold tabular-nums">
+                    {invoice.number}
+                    <CopyButton value={invoice.number} label="the payment reference" />
+                  </span>
+                </p>
+              </>
             )}
             <Button asChild size="sm" variant="outline">
               <Link href={`/invoice/${invoice.id}`}>

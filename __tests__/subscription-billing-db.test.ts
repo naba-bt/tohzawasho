@@ -678,6 +678,117 @@ suite("subscription invoices and payments (real database)", () => {
     });
   });
 
+  // --- what a restaurant does itself --------------------------------------------------------------------------------------------
+
+  describe("a restaurant changing its own plan", () => {
+    const signIn = async (userId: string) => {
+      jar.clear();
+      await session.createSession(userId);
+    };
+    const mySubscription = async () => {
+      const answer = await mine.getMySubscription();
+      if (!answer.success) throw new Error(answer.error);
+      return answer.data;
+    };
+    const daysFromNow = async (days: number): Promise<Day> => (await db.query(`SELECT to_char(public.billing_today() + $1::int, 'YYYY-MM-DD') AS d`, [days])).rows[0].d;
+    /** The signed-in people's own events: theirs have no request id in common with AUDIT. */
+    const eventsBy = async (userId: string) => (await db.query<{ action: string }>(`SELECT action FROM public.audit_log WHERE actor_id = $1 ORDER BY at, action`, [userId])).rows.map((r) => r.action);
+
+    it("asks for Premium: one invoice for the days left, at the price shown, and Premium only once it is paid", async () => {
+      await subscription({ plan: "basic", paid_until: await daysFromNow(19) });
+      await signIn(OWNER);
+      const { upgrade, next } = await mySubscription();
+      expect(upgrade).toMatchObject({ kind: "upgrade", plan: "premium", period: "monthly", covers_from: await daysFromNow(0), covers_to: await daysFromNow(19) });
+      expect(next).toEqual({ plan: "basic", period: "monthly" });
+      const already = (await eventsBy(OWNER)).length;
+
+      const ask = () => mine.upgradeMyPlan({ shown: upgrade! });
+      expect(await mine.upgradeMyPlan({ shown: { ...upgrade!, total: 1 } })).toMatchObject({ success: false, error: expect.stringContaining("This has changed.") });
+      expect(await invoices()).toEqual([]);
+      // Pressed twice, or on two devices: still one invoice.
+      const answers = await Promise.all([ask(), ask()]);
+      expect(answers.map((a) => a.success).sort()).toEqual([false, true]);
+      const invoice = await latest();
+      expect(answers.find((a) => !a.success)).toEqual({ success: false, error: `${invoice.number} is already waiting to be paid for this upgrade` });
+      expect(await list()).toEqual([`upgrade premium ${upgrade!.total} unpaid`]);
+      expect((await eventsBy(OWNER)).slice(already)).toEqual(["subscription.invoice.issue"]);
+      expect(await stored()).toMatchObject({ plan: "basic", paid_until: await daysFromNow(19) });
+      expect((await mySubscription()).upgrade).toBeNull();
+
+      expect(await billing.recordPayment({ invoiceId: invoice.id, payment: money(upgrade!.total, await daysFromNow(0)) }, AUDIT)).toMatchObject({ ok: true });
+      expect(await stored()).toMatchObject({ plan: "premium", period: "monthly", paid_until: await daysFromNow(19), pending_plan: null });
+    });
+
+    it("changes their mind after asking for Premium: choosing Basic brings its renewal back", async () => {
+      await subscription({ plan: "basic", paid_until: await daysFromNow(3) });
+      await billing.issueRenewal({ businessId: BIZ, shown: await shownRenewal(new Date()) }, AUDIT);
+      await signIn(OWNER);
+      const before = await mySubscription();
+      expect(await mine.upgradeMyPlan({ shown: before.upgrade! })).toMatchObject({ success: true });
+      expect((await mySubscription()).next).toEqual({ plan: "premium", period: "monthly" }); // what the open renewal says
+      expect(await mine.chooseMyNextPlan({ plan: "basic", period: "monthly" })).toMatchObject({ success: true });
+      expect((await mySubscription()).next).toEqual({ plan: "basic", period: "monthly" });
+      expect((await list()).filter((line) => line.endsWith("unpaid"))).toEqual([`upgrade premium ${before.upgrade!.total} unpaid`, "renewal basic 480 unpaid"]);
+      // The upgrade is still there to be paid, and then the renewal is for Premium again.
+      await billing.recordPayment({ invoiceId: (await invoices()).find((i) => i.kind === "upgrade")!.id, payment: money(before.upgrade!.total, await daysFromNow(0)) }, AUDIT);
+      expect((await list()).at(-1)).toBe("renewal premium 1480 unpaid");
+    });
+
+    it("chooses the next plan, in the trial too, until that renewal is paid", async () => {
+      const last = await daysFromNow(3);
+      await subscription({ paid_until: last, trial_ends_on: last });
+      await signIn(OWNER);
+      expect(await mySubscription()).toMatchObject({ choosesFrom: await daysFromNow(4), upgrade: null, summary: { trial: true } });
+      expect(await mine.chooseMyNextPlan({ plan: "basic", period: "yearly" })).toMatchObject({ success: true });
+      expect(await stored()).toMatchObject({ plan: "premium", pending_plan: "basic", pending_period: "yearly", pending_from: null, paid_until: last });
+      expect(await invoices()).toEqual([]);
+
+      await billing.issueRenewal({ businessId: BIZ, shown: await shownRenewal(new Date()) }, AUDIT);
+      expect(await list()).toEqual(["trial_end basic 4890 unpaid"]);
+      await billing.recordPayment({ invoiceId: (await latest()).id, payment: money(4890, await daysFromNow(0)) }, AUDIT);
+      expect((await mine.chooseMyNextPlan({ plan: "premium", period: "yearly" }))).toMatchObject({ success: false, error: expect.stringContaining("already paid from") });
+      // The way back to Premium is the difference for the renewal that is paid.
+      const after = await mySubscription();
+      expect(after).toMatchObject({ choosesFrom: null, upgrade: { covers_from: await daysFromNow(4), total: 14960 - 4890 } });
+    });
+
+    it("only for their own restaurant, and only with the permission", async () => {
+      const last = await daysFromNow(19);
+      await subscription({ plan: "basic", paid_until: last });
+      await subscription({ plan: "basic", paid_until: last }, BIZ_B);
+      const shown = (await page(new Date())).offers.upgrade!;
+      const untouched = async () => {
+        expect(await invoices()).toEqual([]);
+        expect(await stored()).toMatchObject({ plan: "basic", pending_plan: null });
+      };
+      const both = async () => [await mine.upgradeMyPlan({ shown }), await mine.chooseMyNextPlan({ plan: "premium", period: "yearly" })];
+      await signIn(OWNER_B);
+      // Another restaurant named in the request is not listened to.
+      expect(await mine.chooseMyNextPlan({ plan: "premium", period: "yearly", businessId: BIZ } as never)).toMatchObject({ success: true });
+      expect(await stored(BIZ_B)).toMatchObject({ pending_plan: "premium", pending_period: "yearly" });
+      await untouched();
+      for (const who of [SUPER, null]) {
+        jar.clear();
+        if (who) await signIn(who);
+        expect((await both()).map((a) => a.success), String(who)).toEqual([false, false]);
+      }
+      vi.stubEnv("SUBSCRIPTIONS_ENFORCED", "");
+      await signIn(WAITER);
+      expect((await both()).map((a) => a.success)).toEqual([false, false]);
+      await signIn(OWNER);
+      expect(await mine.chooseMyNextPlan({ plan: "gold", period: "monthly" } as never)).toMatchObject({ success: false });
+      await untouched();
+    });
+
+    it("nothing to choose or upgrade without an end date", async () => {
+      await subscription({ paid_until: "2099-12-31" });
+      await signIn(OWNER);
+      expect(await mySubscription()).toMatchObject({ choosesFrom: null, upgrade: null });
+      expect(await mine.chooseMyNextPlan({ plan: "basic", period: "monthly" })).toMatchObject({ success: false });
+      expect(await stored()).toMatchObject({ pending_plan: null });
+    });
+  });
+
   // --- the pages ----------------------------------------------------------------------------------------------------------------
 
   describe("what the Billing pages show", () => {
@@ -765,7 +876,9 @@ suite("subscription invoices and payments (real database)", () => {
     it("its plan and invoices, without what the platform wrote down about them", async () => {
       const today = (await db.query(`SELECT to_char(public.billing_today(), 'YYYY-MM-DD') AS d`)).rows[0].d as Day;
       await subscription({ paid_until: today });
-      const renewal = await issueRenewal(today);
+      // By the clock, like the correction below: at noon it would be the newer of the two for everyone who runs this in the morning.
+      expect(await billing.issueRenewal({ businessId: BIZ, shown: await shownRenewal(new Date()) }, AUDIT)).toMatchObject({ ok: true });
+      const renewal = await latest();
       expect(await billing.recordPayment({ invoiceId: renewal.id, payment: { ...money(Number(renewal.total), today), note: "Gave a discount" } }, AUDIT)).toMatchObject({ ok: true });
       await reverse(await paymentOf(renewal.id), today);
       await pay(renewal, today);

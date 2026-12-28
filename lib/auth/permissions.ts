@@ -84,7 +84,7 @@ export const PERMISSION_ROLES = {
   "audit:view": ["restaurant-owner"], // the restaurant Activity page. Delegable to a restaurant admin, who then sees only what their own permissions allow
   "access-log:view": ["restaurant-owner"], // staff sign-ins and failures for this restaurant, without IP. Never delegable
   "billing:view": ["restaurant-owner"], // the Billing page: the restaurant's own subscription and its invoices (docs/plans/subscription-plans.md)
-  "billing:manage": ["restaurant-owner"], // choose, upgrade or cancel the plan. Reserved: nothing asks for it yet
+  "billing:manage": ["restaurant-owner"], // on that page: upgrade to Premium, and choose the plan of the next renewal
   "permissions:delegate": ["restaurant-owner"], // choose which extra permissions the roles below the owner hold. Never delegable
 
   // --- Restaurant: service -------------------------------------------------------------------

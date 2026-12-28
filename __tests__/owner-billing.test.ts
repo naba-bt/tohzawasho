@@ -1,12 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import MyBilling from "@/components/billing/MyBilling";
 import { adminNavGroups, navForPlan, ownerNavGroups, type NavGroup } from "@/lib/owner/pages";
 import type { BillingSummary, Standing } from "@/lib/plans/billing-read";
 import { billingNotice, settleNotice, shownOnEveryPage } from "@/lib/plans/notice";
 import type { OwnerBilling, OwnerInvoice } from "@/lib/plans/owner-read";
+import { upgradeDraft } from "@/lib/plans/invoicing";
 import type { EffectivePlan } from "@/lib/plans/state";
+
+const may = vi.hoisted(() => ({ change: true }));
+vi.mock("@/components/AuthProvider", () => ({ useCan: () => may.change }));
+vi.mock("@/lib/actions/subscription/actions", () => ({}));
+const { default: MyBilling } = await import("@/components/billing/MyBilling");
+beforeEach(() => {
+  may.change = true;
+});
 
 // What a restaurant reads about its own subscription (docs/plans/subscription-plans.md, 8.1, 8.3 and 8.4): the reminder in every state, the
 // Billing page, and the sidebar by plan. The rows behind it are in subscription-billing-db.test.ts.
@@ -72,7 +80,8 @@ const invoice = (over: Partial<OwnerInvoice> = {}): OwnerInvoice => ({
   amount: 1480, credit: 0, total: 1480, status: "unpaid", issued_on: "2027-03-08", due_on: "2027-03-14", description: null, payment: null, outdated: false, ...over,
 });
 const billing = (over: Partial<OwnerBilling> = {}): OwnerBilling => ({
-  today: "2027-03-09", enforced: true, summary: SUMMARY, next: { plan: "premium", period: "monthly" }, notice: billingNotice(standing(), true), invoices: [invoice()], ...over,
+  today: "2027-03-09", enforced: true, summary: SUMMARY, next: { plan: "premium", period: "monthly" }, choosesFrom: "2027-03-15", upgrade: null,
+  notice: billingNotice(standing(), true), invoices: [invoice()], ...over,
 });
 const text = (page: OwnerBilling) => renderToStaticMarkup(createElement(MyBilling, { billing: page })).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").replaceAll("&#x27;", "'");
 
@@ -103,6 +112,33 @@ describe("the Billing page", () => {
     expect(text(billing({ summary: { ...SUMMARY, cancelled: true } }))).toContain("Cancelled: it ends on 14 Mar 2027 and does not renew.");
   });
 
+  it("offers what can be done now, and only to whoever may change the plan", () => {
+    const offered = upgradeDraft(
+      { plan: "basic", period: "monthly", paid_until: "2027-03-14", trial_ends_on: null, grace_days: 7, pending_plan: null, pending_period: null, pending_from: null, cancelled_at: null, basic_since: null, renewal_day: null },
+      "2027-03-09",
+    );
+    const upgrade = offered.ok ? offered.draft : null;
+    const basic = { summary: { ...SUMMARY, plan: "basic" }, next: { plan: "basic", period: "monthly" } } as const;
+    const buttons = (over: Partial<OwnerBilling>) => ["Upgrade to Premium", "Stay on Premium", "Change next plan", "Choose your plan"].filter((label) => text(billing({ invoices: [], notice: null, ...over })).includes(label));
+    expect(buttons({ ...basic, upgrade })).toEqual(["Upgrade to Premium", "Change next plan"]);
+    expect(buttons(basic)).toEqual(["Change next plan"]); // its invoice is already among the ones to pay
+    expect(buttons({})).toEqual(["Change next plan"]);
+    expect(buttons({ summary: { ...SUMMARY, trial: true, state: "trial" } })).toEqual(["Choose your plan"]);
+    expect(buttons({ choosesFrom: null, upgrade })).toEqual(["Stay on Premium"]); // the renewal is paid, and it is for Basic
+    expect(buttons({ choosesFrom: null })).toEqual([]);
+    expect(buttons({ choosesFrom: null, summary: { ...SUMMARY, state: "active", paidUntil: null, lastDayOfAccess: null } })).toEqual([]);
+    may.change = false;
+    expect(buttons({ ...basic, upgrade })).toEqual([]);
+  });
+
+  it("an upgrade to pay says what paying it brings; a trial goes on, it does not renew", () => {
+    expect(text(billing({ invoices: [invoice({ kind: "upgrade" })] }))).toContain("You have Premium for these days once we have recorded the payment.");
+    expect(text(billing())).not.toContain("You have Premium for these days");
+    const trial = { ...SUMMARY, trial: true };
+    expect(text(billing({ summary: trial }))).toContain("Goes on as Premium, monthly when the invoice is paid.");
+    expect(text(billing({ summary: trial, invoices: [] }))).toContain("After the trial: Premium, monthly, Nu. 1,480.00.");
+  });
+
   it("in the days of grace it says when access stops, to the hour", () => {
     expect(text(billing({ today: "2027-03-18", summary: { ...SUMMARY, state: "grace" } }))).toContain("Paid until 14 Mar 2027. Access stops on 22 Mar 2027 at 4:00 am.");
   });
@@ -114,7 +150,8 @@ describe("the Billing page", () => {
         const over = { today: at.today, summary: at.summary };
         const page = text(billing({ ...over, enforced: false, notice: billingNotice(at, false) }));
         expect(page, state).not.toMatch(/access|of grace left/i);
-        if (state === "grace" || state === "expired") expect(page).toContain(`Your ${trial ? "trial" : "plan"} has ended`);
+        if (state === "grace" || state === "expired") expect(page).toMatch(new RegExp(`Your ${trial ? "trial" : "plan"} has ended\\s+Ended\\s`));
+        expect(page, state).not.toMatch(/Grace|Expired/);
         expect(text(billing({ ...over, notice: billingNotice(at, true) })), state).toMatch(/last day of access/i);
       }
     }

@@ -110,7 +110,7 @@ describe("the wording", () => {
   });
 
   it("hides only what nothing in the app asks for yet", () => {
-    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual(["billing:manage"]);
+    expect(DELEGABLE_PERMISSIONS.filter((p) => PERMISSION_LABELS[p].hidden)).toEqual([]);
   });
 
   it("offers the two Activity permissions only while the Activity pages are on", () => {
@@ -118,7 +118,7 @@ describe("the wording", () => {
       expect(isOffered(p, false), p).toBe(false);
       expect(isOffered(p, true), p).toBe(true);
     }
-    expect(isOffered("billing:manage", true)).toBe(false);
+    expect(isOffered("billing:manage", false)).toBe(true);
     expect(isOffered("billing:view", false)).toBe(true);
     expect(isOffered("session:answer", false)).toBe(true);
   });

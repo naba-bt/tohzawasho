@@ -68,6 +68,8 @@ export const AUDIT_COVERAGE: Record<string, Coverage> = {
   [`${A}/billing/actions.ts#chooseNextPlan`]: audited("service", `${B}#chooseNext`, "subscription.change.request"),
   [`${A}/subscription/actions.ts#getMySubscription`]: readOnly(),
   [`${A}/subscription/actions.ts#getMyInvoice`]: readOnly(),
+  [`${A}/subscription/actions.ts#upgradeMyPlan`]: audited("service", `${B}#issueUpgrade>${B}#issue`, "subscription.invoice.issue", "subscription.invoice.void"),
+  [`${A}/subscription/actions.ts#chooseMyNextPlan`]: audited("service", `${B}#chooseNext`, "subscription.change.request"),
   [`${A}/subscription/actions.ts#getOpenBills`]: readOnly(),
   [`${A}/subscription/actions.ts#markServedToSettle`]: audited("service", "lib/orders/settle.ts#serveToSettle>lib/orders/service.ts#recordLineChange", "order.settle.serve"),
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: readOnly(),
