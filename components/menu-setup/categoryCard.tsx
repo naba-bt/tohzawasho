@@ -51,7 +51,7 @@ import { uploadImageWithCompression } from "@/lib/utils/upload-with-compression"
 import type { MenuCategoryKind } from "@/lib/types/menu-management";
 import { formatPriceRange, formatSizePrice } from "@/lib/utils/menu-price";
 import { parsePriceInput } from "@/lib/utils/price-input";
-import { photoToSave } from "@/lib/utils/image-url";
+import { DEFAULT_MENU_IMAGE, normalizeMenuImageUrl, photoToSave } from "@/lib/utils/image-url";
 import { setItemAvailability, setItemHidden, type DatabaseMenuItem } from "./availability";
 import { AvailabilityButton } from "./MenuQuickAccess";
 
@@ -149,7 +149,7 @@ function MenuItemForm({
   // Image handling
   const [selectedImageFile, setSelectedImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string>(
-    editItem?.image_url || "/default-food-img.png",
+    normalizeMenuImageUrl(editItem?.image_url),
   );
   const [isUploadingImage, setIsUploadingImage] = useState(false);
 
@@ -187,7 +187,7 @@ function MenuItemForm({
             }))
           : [{ size_name: "", price: "" }],
       );
-      setImagePreviewUrl(editItem.image_url || "/default-food-img.png");
+      setImagePreviewUrl(normalizeMenuImageUrl(editItem.image_url));
     }
   }, [editItem]);
 
@@ -283,8 +283,9 @@ function MenuItemForm({
           uploadedUrl = uploadResult.url;
         } else {
           console.error("Image upload failed:", uploadResult.error);
+          // A dish on the standard picture (or with a saved blob: address) has no photo to keep.
           toast.error(
-            editItem
+            photoToSave(editItem?.image_url) !== DEFAULT_MENU_IMAGE
               ? "The photo did not upload. The dish is saved with its current photo."
               : "The photo did not upload. The dish is saved without a photo.",
           );
@@ -1090,7 +1091,7 @@ export default function CategoryCard({
                       {/* Item Image */}
                       <div className="relative w-12 h-12 rounded-md overflow-hidden flex-shrink-0">
                         <Image
-                          src={item.image_url || "/default-food-img.png"}
+                          src={normalizeMenuImageUrl(item.image_url)}
                           alt={item.name}
                           fill
                           sizes="48px"
