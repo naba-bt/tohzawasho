@@ -65,9 +65,9 @@ export const PERMISSION_LABELS: Record<DelegablePermission, PermissionLabel> = {
   },
   "billing:manage": {
     group: "money",
-    title: "Manage the subscription",
-    description: "Reserved for choosing and changing the plan.",
-    hidden: true,
+    title: "Change the subscription",
+    description: "On Billing: upgrade to Premium, and choose the plan of the next renewal. They also need \"See the subscription\".",
+    warning: "This can create an invoice for the restaurant.",
   },
   "audit:view": {
     group: "oversight",

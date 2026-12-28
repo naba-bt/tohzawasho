@@ -1,11 +1,11 @@
 // lib/plans/owner-read.ts
 // What a restaurant sees of its own subscription (docs/plans/subscription-plans.md, 8.1): the platform's billing page (billing-read.ts)
 // with only what is theirs to know. Everything is picked by name, so something added there for the platform (who recorded a
-// payment, a note, a reason, what an action would cost) never reaches an owner by itself.
+// payment, a note, a reason, an action only we have) never reaches an owner by itself.
 import { getPrintedInvoice, getRestaurantBilling, standingOf, type BillingSummary, type InvoiceView, type PaymentView, type PrintedInvoice } from "@/lib/plans/billing-read";
 import type { Day } from "@/lib/plans/days";
 import { isEnforced } from "@/lib/plans/enforced";
-import type { PlanChoice } from "@/lib/plans/invoicing";
+import type { InvoiceDraft, PlanChoice } from "@/lib/plans/invoicing";
 import { billingNotice, type BillingNotice } from "@/lib/plans/notice";
 
 type Shown = "id" | "number" | "kind" | "plan" | "period" | "covers_from" | "covers_to" | "amount" | "credit" | "total" | "status" | "issued_on" | "due_on" | "description";
@@ -39,8 +39,12 @@ export interface OwnerBilling {
   /** False: nobody loses anything yet, so nothing on the page says that access stops (section 12.9). */
   enforced: boolean;
   summary: BillingSummary;
-  /** The plan and period the next renewal is for. */
+  /** The plan and period the next renewal is for: what its invoice says once there is one. */
   next: PlanChoice;
+  /** The first day of the renewal they can still choose a plan for. Null: no end date yet, or it is already paid. */
+  choosesFrom: Day | null;
+  /** The invoice that brings Premium now. Null: nothing to upgrade, or it is already among the invoices to pay. */
+  upgrade: InvoiceDraft | null;
   notice: BillingNotice | null;
   /** The newest first. */
   invoices: OwnerInvoice[];
@@ -49,11 +53,17 @@ export interface OwnerBilling {
 export async function getOwnerBilling(businessId: string, now: Date = new Date()): Promise<OwnerBilling | null> {
   const billing = await getRestaurantBilling(businessId, now);
   if (!billing) return null;
+  const { summary, offers } = billing;
+  const open = billing.invoices.filter((invoice) => invoice.status === "unpaid");
+  const renewal = open.find((invoice) => invoice.kind === "renewal" || invoice.kind === "trial_end");
+  const upgradeWaits = open.some((invoice) => invoice.kind === "upgrade" && invoice.quote?.ok);
   return {
     today: billing.today,
     enforced: isEnforced(),
-    summary: billing.summary,
-    next: billing.next,
+    summary,
+    next: renewal ? { plan: renewal.plan, period: renewal.period } : billing.next,
+    choosesFrom: summary.coming?.paid ? null : (offers.renewal?.covers_from ?? null),
+    upgrade: upgradeWaits ? null : offers.upgrade,
     notice: billingNotice(standingOf(billing), isEnforced()),
     invoices: billing.invoices.map((invoice) => ({ ...own(invoice), outdated: invoice.quote !== null && !invoice.quote.ok })),
   };

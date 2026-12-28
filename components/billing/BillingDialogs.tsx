@@ -2,16 +2,13 @@
 // components/billing/BillingDialogs.tsx
 // The dialogs of a restaurant's Billing page. Each says what it will do before it is done, with the figures the server worked out
 // (lib/plans/billing-read.ts) and sends them along; the server issues exactly that invoice, or refuses when it has changed since.
-import { useId, useState, useTransition, type FormEvent, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
+import { useId, useState, type ReactNode } from "react";
 import { CalendarCheck2, Repeat, type LucideIcon } from "lucide-react";
-import toast from "react-hot-toast";
+import { ActionDialog, Choices, DraftLines, FIGURES, PlanChoices } from "@/components/billing/dialog-parts";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ResponsiveModal } from "@/components/ui/ResponsiveModal";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Button } from "@/components/ui/shadcn-button";
 import { Textarea } from "@/components/ui/textarea";
 import {
   cancelInvoice,
@@ -25,89 +22,14 @@ import {
   takeBackEndDate,
   takeBackPayment,
 } from "@/lib/actions/billing/actions";
-import { attempt } from "@/lib/client/stale-build";
 import type { EndDateChangeView, InvoiceView, PaymentView, RestaurantBilling } from "@/lib/plans/billing-read";
 import { addDays, type Day } from "@/lib/plans/days";
 import type { InvoiceDraft, PlanChoice } from "@/lib/plans/invoicing";
-import { PERIODS, PLAN_PRICES, PLANS } from "@/lib/plans/prices";
-import { choiceText, dayText, daysText, nu, PERIOD_NAMES, PLAN_NAMES } from "@/lib/plans/words";
+import { PLAN_PRICES } from "@/lib/plans/prices";
+import { choiceText, dayText, nu } from "@/lib/plans/words";
 import { cn } from "@/lib/utils";
 import { zonedDayKey } from "@/lib/utils/timezone";
 import { PAYMENT_METHODS, type PaymentFields } from "@/lib/validations/billing";
-
-type Saved<T> = { success: true; data: T } | { success: false; error: string };
-
-/** The frame of every dialog here: the form, the error under it, and a button that cannot be pressed twice. */
-function ActionDialog<T>({
-  title,
-  description,
-  confirmLabel,
-  destructive = false,
-  save,
-  done,
-  onClose,
-  children,
-}: {
-  title: string;
-  description?: string;
-  confirmLabel: string;
-  destructive?: boolean;
-  save: () => Promise<Saved<T>>;
-  /** What to say once it is saved. */
-  done: (data: T) => string;
-  onClose: () => void;
-  children?: ReactNode;
-}) {
-  const form = useId();
-  const router = useRouter();
-  const [saving, start] = useTransition();
-  const [error, setError] = useState<string | null>(null);
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    setError(null);
-    start(async () => {
-      const result = await attempt(save);
-      if (!result.ok) return setError("Could not reach the server. Reload the page to see whether this was saved before trying again.");
-      if (!result.value.success) {
-        setError(result.value.error);
-        return router.refresh(); // somebody else may have changed it: the page behind the dialog shows how it is now
-      }
-      toast.success(done(result.value.data));
-      onClose();
-    });
-  };
-
-  return (
-    <ResponsiveModal
-      open
-      onOpenChange={(open) => !open && onClose()}
-      locked={saving}
-      title={title}
-      description={description}
-      className="sm:max-w-lg"
-      footer={
-        <>
-          <Button type="button" variant="outline" size="touch" onClick={onClose} disabled={saving}>
-            Close
-          </Button>
-          <Button type="submit" form={form} size="touch" variant={destructive ? "destructive" : "default"} disabled={saving}>
-            {saving ? "Saving…" : confirmLabel}
-          </Button>
-        </>
-      }
-    >
-      <form id={form} onSubmit={submit} noValidate className="space-y-4">
-        {children}
-        {error && (
-          <p role="alert" className="rounded-lg bg-status-late-soft px-3 py-2.5 text-sm text-status-late-ink">
-            {error}
-          </p>
-        )}
-      </form>
-    </ResponsiveModal>
-  );
-}
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
   const id = useId();
@@ -125,69 +47,6 @@ function ReasonField({ label = "Reason", placeholder, value, onChange }: { label
     <Field label={label}>
       {(id) => <Textarea id={id} data-autofocus rows={2} maxLength={300} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />}
     </Field>
-  );
-}
-
-/** One of a few. Real radio buttons, so the keyboard and a screen reader treat them as one question. */
-function Choices<V extends string>({ legend, value, onChange, options, columns = false }: {
-  legend: string;
-  value: V;
-  onChange: (value: V) => void;
-  options: Array<{ value: V; label: string; detail?: string }>;
-  columns?: boolean;
-}) {
-  const name = useId();
-  return (
-    <fieldset>
-      <legend className="mb-1.5 text-sm font-medium">{legend}</legend>
-      <div className={cn("grid gap-2", columns && "grid-cols-2")}>
-        {options.map((option) => (
-          <label
-            key={option.value}
-            className={cn(
-              "flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border px-3.5 py-3 text-sm transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",
-              value === option.value ? "border-primary-strong bg-copper-50 ring-1 ring-primary-strong" : "hover:bg-muted",
-            )}
-          >
-            <input type="radio" name={name} checked={value === option.value} onChange={() => onChange(option.value)} className="mt-0.5 size-4 shrink-0 accent-primary-strong" />
-            <span className="min-w-0">
-              <span className="block font-medium">{option.label}</span>
-              {option.detail && <span className="block text-muted-foreground">{option.detail}</span>}
-            </span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
-  );
-}
-
-/** The box with the figures of a dialog, always the first thing in it. */
-const FIGURES = "rounded-xl bg-copper-50 px-4 py-3.5 text-sm";
-const ROW = "flex items-baseline justify-between gap-4";
-
-/** What will be invoiced, line by line, as it will stand on the invoice. */
-function DraftLines({ draft }: { draft: InvoiceDraft }) {
-  const difference = draft.kind === "upgrade" && draft.continues_period; // for days that are already paid as Basic
-  return (
-    <dl className={cn("space-y-1", FIGURES)}>
-      <div className={ROW}>
-        <dt className="font-medium">
-          {difference ? "Difference between Basic and Premium" : choiceText(draft)}
-          <span className="block font-normal text-muted-foreground">{daysText(draft.covers_from, draft.covers_to)}</span>
-        </dt>
-        <dd className="shrink-0 tabular-nums">{nu(draft.amount)}</dd>
-      </div>
-      {draft.credit > 0 && (
-        <div className={ROW}>
-          <dt>Unused Basic days</dt>
-          <dd className="shrink-0 tabular-nums">- {nu(draft.credit)}</dd>
-        </div>
-      )}
-      <div className={cn(ROW, "!mt-3 border-t border-copper-200 pt-2.5 font-semibold")}>
-        <dt>Total</dt>
-        <dd className="shrink-0 font-heading text-xl tabular-nums tracking-tight">{nu(draft.total)}</dd>
-      </div>
-    </dl>
   );
 }
 
@@ -480,14 +339,7 @@ export function NextPlanDialog({ billing, onClose }: { billing: RestaurantBillin
       done={() => `The next renewal is ${choiceText(choice)}`}
       onClose={onClose}
     >
-      <Choices legend="Plan" columns value={choice.plan} onChange={(plan) => setChoice({ ...choice, plan })} options={PLANS.map((plan) => ({ value: plan, label: PLAN_NAMES[plan] }))} />
-      <Choices
-        legend="Paid"
-        columns
-        value={choice.period}
-        onChange={(period) => setChoice({ ...choice, period })}
-        options={PERIODS.map((period) => ({ value: period, label: PERIOD_NAMES[period], detail: nu(PLAN_PRICES[choice.plan][period]) }))}
-      />
+      <PlanChoices choice={choice} onChange={setChoice} />
     </ActionDialog>
   );
 }

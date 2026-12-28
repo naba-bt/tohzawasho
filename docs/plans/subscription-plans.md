@@ -127,6 +127,27 @@ What the code does where this plan was silent or turned out to need a change:
 | The invoice shows no owner name: the app does not store one | 7.2 |
 | Guest pages already open or cached can show the old plan for up to 15 minutes after enforcement is turned on | 13 |
 
+### Notes from building PR 5 (2026-12-28): the simple version
+
+The product owner asked to keep this simple (2026-12-27). An owner can do **two things** on Billing, and nothing else:
+
+1. **Upgrade to Premium**, any time. They pay the price difference for the days left. Premium starts when the payment is recorded.
+   The end date and monthly or yearly stay as they are.
+2. **Choose the plan of the next renewal**: Basic or Premium, monthly or yearly. It starts when the paid days are over.
+
+Example: Basic monthly with 15 of 30 days left. The upgrade costs (1,480 − 480) × 15 ÷ 30 = Nu. 500, and the next renewal is
+Nu. 1,480.
+
+| Point | Where |
+|---|---|
+| No **Cancel subscription**: an owner who wants to stop does not pay, and the 7 days of grace apply as for everyone. `cancelled_at` stays in the table and the rules understand it, but nothing sets it | 6.8 |
+| No refunds: what is paid is paid | 7.8 |
+| An owner cannot change between monthly and yearly in the middle of a period. The super admin still can, together with an upgrade | 6.5 step 4, 6.7 |
+| An owner has at most one upgrade invoice to pay: pressing Upgrade again is refused while it can still be paid | 6.5 |
+| An owner does not cancel an upgrade invoice, they leave it unpaid. If it had turned the open renewal into one for Premium, choosing Basic for the next renewal brings the Basic one back | 6.5 steps 5 and 6 |
+| An owner who has already paid a Basic renewal and wants to keep Premium sees **Stay on Premium** (the difference for that period) | 6.5, 6.6 |
+| The "no trial" checkbox on approval is not built. It has no use before trials start, so it moves to PR 8 | 6.1 |
+
 ---
 
 ## 1. Goal and scope
@@ -384,11 +405,12 @@ the moment it was recorded, so bills opened during Grace can still be settled fo
    (monthly or yearly), rounded to the ngultrum, where `days_left` counts today.
    Example: yearly Basic, 9 months left of 12: about Nu. 11,220 − Nu. 3,670 = **about Nu. 7,550**.
 3. Premium unlocks the moment that invoice's payment is recorded. `paid_until` does not move.
-4. If the owner also wants to change the period (Basic monthly to Premium yearly), the upgrade is done as a **new period
-   starting today**: invoice = full new price − credit for the unused Basic days. `paid_until` becomes the new period's end.
+4. If the period changes too (Basic monthly to Premium yearly; only the super admin can do this, see the notes on PR 5), the
+   upgrade is done as a **new period starting today**: invoice = full new price − credit for the unused Basic days. `paid_until` becomes the new period's end.
 5. If a renewal invoice is already open (from the first due-soon day), it is voided and reissued for Premium, and the upgrade charge
    covers only the days left before it.
-6. An unpaid upgrade invoice changes nothing. It can be cancelled by the owner (voided) and never blocks renewal.
+6. An unpaid upgrade invoice changes nothing and never blocks renewal. The owner simply leaves it unpaid; the super admin can
+   void it.
 
 **An invoice must still describe the subscription when it is paid (added after review).** The plan must not trust the
 subscription's columns more than the invoices: an invoice is the record of what was sold. Every invoice stores
@@ -536,7 +558,10 @@ owner's undo or choice, with the same message. Only an upgrade can change it.
 
 At the next renewal, as a pending change (`pending_period`, applied from `pending_from`, like a downgrade in 6.3). The renewal invoice is for the new period. (Combined with an upgrade, see 6.5 step 4.)
 
-### 6.8 Cancelling (Proposed)
+### 6.8 Cancelling (Decided 2026-12-27: not built)
+
+There is no cancel button. An owner who wants to stop does not pay the renewal: grace, then expired, like any renewal. The rest of
+this section is kept as the design in case it is wanted later.
 
 - The owner presses **Cancel subscription** on Billing and confirms. Nothing changes until `paid_until`: no renewal invoice
   is issued and no reminder emails are sent, only one "your subscription ends on …" note.
@@ -552,7 +577,7 @@ At the next renewal, as a pending change (`pending_period`, applied from `pendin
   (by **Reissue from today and record payment**, as in 6.9). A reopen invoice that starts a new period has
   `continues_period = false`, `covers_from` = the payment day, and sets `paid_until` to the new period's end in the same
   transaction (6.5, check 3). One that continues the old period has `continues_period = true`.
-- **No refunds** for the unused part of a period (Proposed; see question 17.3).
+- **No refunds** for the unused part of a period (7.8).
 
 ### 6.9 Coming back after expiry
 
@@ -670,9 +695,9 @@ Covered in 6.4 and 6.9: within grace or within 30 days of the first expired day 
 Bank transfer and the Bhutanese bank apps (the existing `BANK_OPTIONS` list), and Cash. A journal number is required for
 everything except Cash, which gets a receipt number we write by hand.
 
-### 7.8 Refunds (Proposed)
+### 7.8 Refunds (Decided 2026-12-27: none)
 
-None by default. If we decide to refund (for example a double payment), the super admin reverses the payment and the money
+What is paid is paid. When money came that was not owed (for example a double payment), the super admin reverses the payment and the money
 is returned outside the system; the reversal reason records it.
 
 ### 7.9 Printing
@@ -694,9 +719,8 @@ since Basic has no admins). Available in every state, and the only page apart fr
   Due soon, Grace, Expired) and days left.
 - **Trial card:** "Choose your plan for after the trial" (6.1).
 - **What's included:** the plan's features; for Basic a short "Premium adds …" list and **Upgrade**.
-- **Change plan or period:** Upgrade (6.5), Switch to Basic (6.6), Switch to yearly or monthly (6.7). Each shows the
-  effect and the date it starts before confirming.
-- **Cancel subscription** (6.8).
+- **Upgrade to Premium** (6.5) and **Change next plan** (6.6, 6.7): Basic or Premium, monthly or yearly, from the next renewal.
+  Each shows the price or the effect, and when it starts, before confirming. Nothing else (notes on PR 5).
 - **Invoices:** number, what it covers, amount, due date, status, View / Print.
 - **How to pay:** our bank details, "quote the invoice number".
 
@@ -726,7 +750,7 @@ Not to waiters, kitchen or bar (a reminder about money does not belong on a kitc
 | Due soon | "Your plan renews on 15 Mar. Pay invoice TZS-… (Nu. 1,480.00)." |
 | Grace | "Your plan ended on 14 Mar. Pay within N days to keep access." (red) |
 | Wind-down after moving to Basic | "You have N open bills from before you moved to Basic. Settle them by 22 Apr." |
-| Cancelled | "Your subscription ends on 14 Mar." |
+| Cancelled (not used, 6.8) | "Your subscription ends on 14 Mar." |
 
 The banner can be hidden for the day but comes back the next day. It links to Billing. A page that stays open checks every
 minute, and when someone comes back to it, whether another reminder is due (the plan itself does not change from due soon to
@@ -778,7 +802,7 @@ wording to agree before PR 4. They fix **what is shown and in what order**; colo
 │ Premium adds staff, orders, payments,│
 │ reports and the activity log.        │
 │ [   Upgrade to Premium · Nu. 7,550 ] │
-│ Switch to monthly · Cancel           │
+│ [   Change next plan               ] │
 │                                      │
 │ Invoices                             │
 │ TZS-2027-0004  Nu. 4,890   Paid  ›   │
@@ -1035,7 +1059,7 @@ Never plan-checked. The Restaurants page shows the plan; the platform dashboard 
 **Nothing is deleted** by any plan or subscription change. Menu, tables, QR codes, staff accounts, grants, orders,
 payments, receipts, business days, audit log and push subscriptions all stay. The audit log keeps its normal retention
 (24 months). Proposed: an expired restaurant's data is kept **indefinitely** until the owner asks for deletion
-(question 17.4).
+(question 17.3).
 
 ---
 
@@ -1055,7 +1079,6 @@ retried with a growing wait, never sent twice. Period notices are unique on `(bu
 | Plan ended (grace starts) | first grace day | owner |
 | Access stopped | first expired day | owner |
 | Payment received | payment recorded | owner |
-| Subscription cancelled / ends on … | cancel pressed | owner |
 | Pending change requested | owner chooses a change | our support address (`SUPPORT_EMAIL`) |
 
 - Templates live in a new file `lib/email/billing.ts`, calling the existing `sendEmail`. The SMTP setup in
@@ -1231,7 +1254,7 @@ is in the agreed list, so nothing slips into Basic by accident.
 | Permission | Who | Notes |
 |---|---|---|
 | `billing:view` | owner; grantable to restaurant admin | the Billing page |
-| `billing:manage` (exists, reserved) | owner; grantable to restaurant admin | choose plan, upgrade, cancel |
+| `billing:manage` | owner; grantable to restaurant admin | upgrade, choose the next plan |
 | `waiter-call:configure` | owner, restaurant admin | split from `settings:manage` |
 | `platform:billing.view` | super admin, platform admin | super-admin Billing page |
 | `platform:billing.manage` | super admin; grantable to platform admin | record, reverse, issue, void, extend, change plan |
@@ -1333,7 +1356,7 @@ the new flow.
 
 ## 14. Security and abuse
 
-- Owners can never set their own plan, `paid_until` or invoice status. (The owner's Upgrade / Switch / Cancel only issue
+- Owners can never set their own plan, `paid_until` or invoice status. (The owner's Upgrade and Change next plan only issue
   an invoice or record a pending change; access is only ever **gained** when a super admin records a payment or extends, and only ever **lowered** by a super
   admin's reversal (7.6) or by the daily job.) Every write that does is `platform:billing.manage`.
 - The owner's Billing page shows only their own business (the business comes from the signed-in user, never the request,
@@ -1453,7 +1476,7 @@ the new flow.
 - Two concurrent record-payments: one wins.
 - The daily job twice in a row issues each invoice and email once.
 - Downgrade with an open order switches on `pending_from` without waiting; the order is then in the wind-down list.
-- Cancelled restaurant: no renewal invoice is issued; **Choose a plan and reopen** issues one; undoing a cancellation
+- Only if cancelling is built (6.8). Cancelled restaurant: no renewal invoice is issued; **Choose a plan and reopen** issues one; undoing a cancellation
   before `paid_until` brings the normal renewal invoice back.
 - Audit coverage passes with the new events.
 - **Kill switch (12.9):** flag off, a restaurant past `paid_until + 7` with a signed-in waiter; run the daily job twice;
@@ -1488,10 +1511,10 @@ the right charge, downgrade with an open table, cancel and undo, printing an inv
 | 2 | Enforcement (12.5) behind `SUBSCRIPTIONS_ENFORCED` (off), with the database tests | None (flag off) |
 | 3 | Super-admin Billing page, invoices, record and reverse payment, extend, void, change plan, printable invoice, audit events | Super admin can manage subscriptions |
 | 4 | Owner Billing page, banner, expired screen, sidebar and settings by plan, Settings "Billing" group renamed "Checkout" | Owners see their plan |
-| 5 | Trial choice card, upgrade (pro-rata), downgrade, period change, cancel, "no trial" on approval | Owners can change plans |
+| 5 | Owners upgrade (pro-rata) and choose the plan of the next renewal, also in the trial (the simple version: see the notes on PR 5) | Owners can change plans |
 | 6 | Daily billing job and the email queue with templates; consequences gated by `SUBSCRIPTIONS_ENFORCED` (12.9) | Invoices and due-soon reminders run themselves; nobody loses access |
 | 7 | Pilot on TEST Cafe with `SUBSCRIPTIONS_ENFORCED` on in the test setup | One test restaurant |
-| 8 | Move the two live restaurants, set the go-live date, start trials for restaurants created since PR 1, turn enforcement on in production (13) | Subscriptions are live |
+| 8 | "No trial" on approval, move the two live restaurants, set the go-live date, start trials for restaurants created since PR 1, turn enforcement on in production (13) | Subscriptions are live |
 | 9 | Plans and prices on the landing page (`app/(landing)/about/page.tsx` still says "One affordable monthly subscription") | Public wording |
 
 Each PR lists what was and was not tested. Migrations are applied by file name on deploy, so PR 1's number may need renaming
@@ -1516,13 +1539,13 @@ if another PR takes it first. Rolling back the app does not roll back the migrat
 | 2026-12-13 | Free trial: 2 months of Premium for every new restaurant |
 | 2026-12-13 | Upgrades: charge the difference for the days left, upgrade at once |
 | 2026-12-13 | Company not GST-registered: no GST on invoices; prices exclusive of GST |
+| 2026-12-27 | Owners can only upgrade now, or choose the plan of the next renewal: no cancel button, no refunds, no change between monthly and yearly in the middle of a period |
 
 **Open (need an answer before the PR named)**
 
 1. **Our invoice details:** company name, address, TPN, bank account(s), signatory. *(Owner to supply; before PR 3.)*
 2. **Free period for the two live restaurants:** until which date? *(Before PR 8.)*
-3. **Refunds:** none by default (7.8)? *(Before PR 5.)*
-4. **Data of expired restaurants:** keep indefinitely until asked (10)? *(Before PR 8.)*
+3. **Data of expired restaurants:** keep indefinitely until asked (10)? *(Before PR 8.)*
 
 **Proposed in this plan, for reviewers to confirm or challenge**
 
@@ -1531,12 +1554,10 @@ if another PR takes it first. Rolling back the app does not roll back the migrat
 - Downgrades and period changes start on the first day of the paid renewal period (`pending_from`), never on the payment day (6.3, 6.6, 6.7).
 - Once a renewal is paid, its pending change is locked; only an upgrade (price difference on that period) can override it (6.5, 6.6).
 - A downgrade switches on the day with no waiting; a 7-day wind-down settles the bills that were open (6.6).
-- A cancelled restaurant comes back with "Choose a plan and reopen" by the owner, or "Issue invoice" by the super admin (6.8).
 - Upgrade in Grace or Expired is a normal full-period invoice; an upgrade removes a cancellation and clears a pending downgrade (6.5).
 - Late payment: within 30 days of the first expired day the period continues; later a new period starts (5.3, 6.9).
 - A payment is refused when its invoice no longer describes the subscription; an upgrade payment re-prices the open renewal (6.5).
 - Extend voids the open renewal, trial-end and upgrade invoices it makes stale; an overpayment on a reissue is refunded outside the system (6.5).
-- No grace for a cancelled subscription (6.8).
 - Suspension does not pause the clock (6.10).
 - Full payments only in version 1 (7.6).
 - Settings "Billing" group renamed "Checkout" (8.1).

@@ -34,10 +34,11 @@ export function Pill({ className, dot, children }: { className: string; dot?: st
 
 export const QUIET_PILL = "bg-status-idle-soft text-status-idle-ink";
 
-export function StatePill({ state }: { state: SubscriptionState }) {
+/** `word` in place of the state's own name, in the same colour. */
+export function StatePill({ state, word = STATE_NAMES[state] }: { state: SubscriptionState; word?: string }) {
   return (
     <Pill className={STATE_COLOURS[state]} dot={state === "expired" ? "bg-white" : STATE_DOTS[state]}>
-      {STATE_NAMES[state]}
+      {word}
     </Pill>
   );
 }

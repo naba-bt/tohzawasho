@@ -2,14 +2,18 @@
 "use server";
 
 // A restaurant's own subscription, for its Billing page (docs/plans/subscription-plans.md, 8.1), and the bills left open when it
-// moved to Basic (6.6). The restaurant always comes from the signed-in person, never from the request. Nothing here changes
-// the subscription: that is the platform's (lib/actions/billing/actions.ts).
+// moved to Basic (6.6). The restaurant always comes from the signed-in person, never from the request. They can do two things
+// themselves: ask for Premium now, and choose the plan of the next renewal. Neither gives them anything before we have recorded
+// a payment; everything else is the platform's (lib/actions/billing/actions.ts).
 import { revalidatePath, revalidateTag } from "next/cache";
-import { auditContextFrom } from "@/lib/audit/context";
+import type { z } from "zod";
+import { auditContextFrom, type AuditContext } from "@/lib/audit/context";
 import { EntitlementLost } from "@/lib/auth/entitlement";
 import { requirePermission } from "@/lib/auth/roles";
 import { readOpenBills, serveToSettle, type OpenBills, type ServedToSettle } from "@/lib/orders/settle";
+import { chooseNext, issueUpgrade, type BillingResult } from "@/lib/plans/billing";
 import { getOwnerBilling, getOwnerInvoice, type InvoiceToPrint, type OwnerBilling } from "@/lib/plans/owner-read";
+import { myChoiceInput, myUpgradeInput } from "@/lib/validations/billing";
 
 type Loaded<T> = { success: true; data: T } | { success: false; error: string };
 
@@ -37,6 +41,37 @@ export async function getMyInvoice(invoiceId: string): Promise<Loaded<InvoiceToP
   const access = await requirePermission("billing:view");
   if (!access.ok) return { success: false, error: access.error };
   return load("the invoice", async () => (UUID.test(invoiceId) ? getOwnerInvoice(access.businessId, invoiceId) : null));
+}
+
+/** Both changes go through here: who asks, what they sent, and the change, for their own restaurant. */
+async function changeMine<S extends z.ZodTypeAny, T extends object>(
+  schema: S,
+  input: unknown,
+  run: (input: z.output<S>, businessId: string, audit: AuditContext) => Promise<BillingResult<T>>,
+): Promise<Loaded<T>> {
+  try {
+    const access = await requirePermission("billing:manage");
+    if (!access.ok) return { success: false, error: access.error };
+    const checked = schema.safeParse(input);
+    if (!checked.success) return { success: false, error: checked.error.issues[0]?.message ?? "Please check what you chose" };
+    const result = await run(checked.data, access.businessId, await auditContextFrom(access));
+    if (!result.ok) return { success: false, error: result.error };
+    revalidatePath("/owner-dashboard", "layout"); // the reminder on every page may name another invoice now
+    revalidatePath("/super-admin-dashboard", "layout");
+    return { success: true, data: result };
+  } catch (error) {
+    console.error("Error changing a restaurant's own subscription:", error);
+    return { success: false, error: "Could not save this. Nothing was changed. Please try again." };
+  }
+}
+
+/** Issues the invoice that brings Premium, exactly as it was shown. Premium starts when we have recorded its payment. */
+export async function upgradeMyPlan(input: z.input<typeof myUpgradeInput>) {
+  return changeMine(myUpgradeInput, input, ({ shown }, businessId, audit) => issueUpgrade({ businessId, newPeriod: null, shown, unlessOpen: true }, audit));
+}
+
+export async function chooseMyNextPlan(input: z.input<typeof myChoiceInput>) {
+  return changeMine(myChoiceInput, input, (choice, businessId, audit) => chooseNext({ businessId, ...choice }, audit));
 }
 
 /** Not found when there is nothing to settle, which is nearly always. */

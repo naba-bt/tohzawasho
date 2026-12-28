@@ -1,5 +1,6 @@
 // lib/validations/billing.ts
-// What the platform's Billing page sends (lib/actions/billing/actions.ts). The messages are read by the person filling it in.
+// What the Billing pages send: the platform's (lib/actions/billing/actions.ts) and the restaurant's own
+// (lib/actions/subscription/actions.ts). The messages are read by the person filling it in.
 import { z } from "zod";
 import { addDays } from "@/lib/plans/days";
 import { PERIODS, PLANS } from "@/lib/plans/prices";
@@ -68,6 +69,10 @@ export const endDateInput = z.object({
   received: z.object({ invoiceId, payment }).nullable(),
 });
 export const reverseEndDateInput = z.object({ extensionId: id("Choose a change"), reason });
+
+// A restaurant's own page. Which restaurant is never sent: it is the one of whoever is signed in.
+export const myUpgradeInput = z.object({ shown });
+export const myChoiceInput = z.object({ plan: z.enum(PLANS), period: z.enum(PERIODS) });
 
 /** What a form sends: before the checks above have cleaned it up. */
 export type PaymentFields = z.input<typeof payment>;
