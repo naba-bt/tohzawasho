@@ -1,42 +1,52 @@
 // app/invoice/[invoiceId]/page.tsx
-// A subscription invoice on one A4 page, to print or save as a PDF (docs/plans/subscription-plans.md, 7.2). For the platform; the
-// restaurant's owner gets it with their own Billing page. Paper is white whatever the screen, so the colours are fixed.
+// A subscription invoice on one A4 page, to print or save as a PDF (docs/plans/subscription-plans.md, 7.2). For the platform, and for
+// the restaurant it was sent to. Paper is white whatever the screen, so the colours are fixed.
+import { cache } from "react";
 import type { Metadata } from "next";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { CompanyDetailsNotice } from "@/components/billing/CompanyDetailsNotice";
 import { getSubscriptionInvoice } from "@/lib/actions/billing/actions";
-import type { PrintedInvoice } from "@/lib/plans/billing-read";
+import { getMyInvoice } from "@/lib/actions/subscription/actions";
+import { getCurrentUserContext } from "@/lib/auth/business";
+import { isPlatformRole } from "@/lib/auth/routing";
 import { COMPANY } from "@/lib/plans/company";
+import type { InvoiceToPrint } from "@/lib/plans/owner-read";
 import { choiceText, dayText, daysText, nu } from "@/lib/plans/words";
 import InvoiceControls from "./InvoiceControls";
 import styles from "./invoice.module.css";
 
+/** The invoice, and whether the platform is reading it. Null when it does not exist or is not theirs: the page never says which. */
+const load = cache(async (invoiceId: string): Promise<{ invoice: InvoiceToPrint; forPlatform: boolean } | null> => {
+  const forPlatform = isPlatformRole((await getCurrentUserContext())?.role);
+  const result = await (forPlatform ? getSubscriptionInvoice(invoiceId) : getMyInvoice(invoiceId));
+  return result.success ? { invoice: result.data, forPlatform } : null;
+});
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // The browser offers the page's title as the name of the PDF.
-  const result = await getSubscriptionInvoice((await params).invoiceId);
-  return { title: { absolute: result.success ? result.data.number : "Invoice" }, robots: { index: false, follow: false } };
+  const found = await load((await params).invoiceId);
+  return { title: { absolute: found?.invoice.number ?? "Invoice" }, robots: { index: false, follow: false } };
 }
 
 interface Props {
   params: Promise<{ invoiceId: string }>;
 }
 
-const STAMP: Record<PrintedInvoice["status"], string | null> = { unpaid: null, paid: "Paid", void: "Cancelled" };
+const STAMP: Record<InvoiceToPrint["status"], string | null> = { unpaid: null, paid: "Paid", void: "Cancelled" };
 
 export default async function InvoicePage({ params }: Props) {
-  const result = await getSubscriptionInvoice((await params).invoiceId);
-  // One that does not exist and one the person may not read give the same answer, so the page never says which.
-  if (!result.success) notFound();
-  const invoice = result.data;
+  const found = await load((await params).invoiceId);
+  if (!found) notFound();
+  const { invoice, forPlatform } = found;
   const { restaurant, payment } = invoice;
   const stamp = STAMP[invoice.status];
 
   return (
     <main className={styles.page}>
       <div className="mx-auto mb-4 w-full max-w-[210mm] space-y-3 print:hidden">
-        <InvoiceControls businessId={invoice.businessId} />
-        <CompanyDetailsNotice />
+        <InvoiceControls backTo={forPlatform ? `/super-admin-dashboard/billing/${invoice.businessId}` : "/owner-dashboard/billing"} />
+        {forPlatform && <CompanyDetailsNotice />}
       </div>
 
       <article className={styles.paper}>
@@ -136,7 +146,7 @@ export default async function InvoicePage({ params }: Props) {
   );
 }
 
-function Line({ invoice }: { invoice: PrintedInvoice }) {
+function Line({ invoice }: { invoice: InvoiceToPrint }) {
   if (invoice.kind === "correction") return <>{invoice.description}</>;
   return (
     <>

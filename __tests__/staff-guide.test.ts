@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+
+const plan = vi.hoisted(() => ({ now: "premium" }));
+vi.mock("@/lib/auth/page-guard", () => ({ requirePlanForPage: async () => {} }));
+vi.mock("@/lib/auth/current-plan", () => ({ currentPlan: async () => plan.now }));
+
 import GuidePage from "@/app/owner-dashboard/guide/page";
 
 // The printed guide must use the words the screens use (plan 9.5 rule 7), or a guide that says "Done" next to a
@@ -10,7 +14,9 @@ import GuidePage from "@/app/owner-dashboard/guide/page";
 // looked for in the source of the screen that shows it.
 
 const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
-const text = renderToStaticMarkup(createElement(GuidePage)).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const html = async () => renderToStaticMarkup(await GuidePage());
+const words = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+const text = words(await html());
 
 describe("the printed guide", () => {
   it("teaches the status words on a table and the kitchen's two buttons", () => {
@@ -56,9 +62,27 @@ describe("the printed guide", () => {
     expect(text).toContain("Add to Home Screen"); // iPhone (Safari)
   });
 
-  it("prints only the guide", () => {
-    const html = renderToStaticMarkup(createElement(GuidePage));
-    expect(html).toContain('id="staff-guide"');
-    expect(html).toContain("@media print");
+  it("prints only the guide", async () => {
+    const page = await html();
+    expect(page).toContain('id="staff-guide"');
+    expect(page).toContain("@media print");
+  });
+});
+
+describe("the guide by plan", () => {
+  afterEach(() => void (plan.now = "premium"));
+
+  it("says nothing about plans on Premium", () => {
+    expect(text).not.toContain("Premium");
+  });
+
+  it("marks on Basic what only Premium has, and leaves the rest unmarked", async () => {
+    plan.now = "basic";
+    const page = await html();
+    const basic = words(page);
+    for (const title of ["Kitchen and bar", "What the colours on a table mean", "Ready to serve"]) expect(basic).toMatch(new RegExp(`${title} Premium`));
+    expect(basic).not.toMatch(/The floor Premium/);
+    expect(basic).toContain("not in your Basic plan");
+    expect(page).toContain('href="/owner-dashboard/billing"');
   });
 });

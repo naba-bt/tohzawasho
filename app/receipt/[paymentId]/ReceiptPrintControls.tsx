@@ -16,6 +16,8 @@ const RETURN_AFTER_SECONDS = 3;
 function returnLabel(returnTo: string): string {
   if (returnTo.startsWith("/owner-dashboard/transactions")) return "Transactions";
   if (returnTo.startsWith("/owner-dashboard/order")) return "Orders";
+  if (returnTo.startsWith("/owner-dashboard/tables")) return "Tables";
+  if (returnTo.startsWith("/owner-dashboard/billing")) return "Billing";
   return "Dashboard";
 }
 

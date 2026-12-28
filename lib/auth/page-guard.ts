@@ -6,6 +6,7 @@
 // It also turns away an owner whose plan does not open the page (docs/plans/subscription-plans.md, 12.5 and 9.10).
 import { redirect } from "next/navigation";
 import { getCurrentUserContext } from "@/lib/auth/business";
+import { currentPlan } from "@/lib/auth/current-plan";
 import { homeAfterPlanRefusal } from "@/lib/auth/refusal";
 import { requirePermission } from "@/lib/auth/roles";
 import { isRole, type Permission } from "@/lib/auth/permissions";
@@ -41,9 +42,6 @@ export async function requirePlanForPage(permission: Permission): Promise<void> 
 
 /** Where the signed-in person's plan puts their home, or null when it is the usual one. */
 export async function planHome(): Promise<string | null> {
-  if (!isEnforced()) return null;
-  const context = await getCurrentUserContext();
-  if (!context?.businessId) return null;
-  const { plan } = await currentPlanAccess(context.businessId);
+  const plan = await currentPlan();
   return plan === "premium" ? null : plan === "basic" ? BASIC_HOME : ENDED_HOME;
 }

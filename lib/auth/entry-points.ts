@@ -72,6 +72,12 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   [`${A}/billing/actions.ts#takeBackEndDate`]: P("platform:billing.manage", "manage"),
   [`${A}/billing/actions.ts#chooseNextPlan`]: P("platform:billing.manage", "manage"),
 
+  // --- a restaurant's own subscription ---
+  [`${A}/subscription/actions.ts#getMySubscription`]: P("billing:view"),
+  [`${A}/subscription/actions.ts#getMyInvoice`]: P("billing:view"),
+  [`${A}/subscription/actions.ts#getOpenBills`]: P("payment:record"),
+  [`${A}/subscription/actions.ts#markServedToSettle`]: P("payment:record"),
+
   // --- analytics ---
   [`${A}/analytics/actions.ts#getRevenueAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),
   [`${A}/analytics/actions.ts#getMenuItemAnalytics`]: P("analytics:view", "requireAnalyticsAccess"),
@@ -323,6 +329,7 @@ export const ENTRY_POLICIES: Record<string, EntryPolicy> = {
   ["app/api/order/update-item-status/route.ts#PATCH"]: D(`${A}/order/actions.ts#updateItemStatus`, "updateItemStatus"),
   ["app/api/orders/stream/route.ts#GET"]: P("order:view"), // or waiter-call:answer, which then hears only calls. Kitchen and bar still receive the full order JSON of every change (to be reviewed: what they may see)
   ["app/api/staff/attention/route.ts#GET"]: P("order:view"), // or waiter-call:answer, which then gets only calls
+  ["app/api/staff/billing-reminder/route.ts#GET"]: X("self", "the reminder on the signed-in owner's own pages, null for anyone else; the restaurant comes from the session"),
   ["app/api/staff/order-page/route.ts#GET"]: D(`${A}/order/actions.ts#getOrderPageBootstrap`, "getOrderPageBootstrap"),
   ["app/api/staff/session-board/route.ts#GET"]: D(`${A}/session/actions.ts#getSessionBoard`, "getSessionBoard"),
   ["app/api/staff/station-queue/route.ts#GET"]: D(`${A}/station/actions.ts#getStationQueue`, "getStationQueue"),

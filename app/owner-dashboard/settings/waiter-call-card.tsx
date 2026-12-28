@@ -11,7 +11,7 @@ import toast from "react-hot-toast";
 import { getWaiterCallSetting, setWaiterCallEnabled } from "@/lib/actions/waiter-call/actions";
 import { SectionError, SectionSkeleton, SettingsSection, ToggleSwitch } from "./settings-ui";
 
-export default function WaiterCallCard() {
+export default function WaiterCallCard({ premium }: { premium: boolean }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
@@ -57,7 +57,9 @@ export default function WaiterCallCard() {
           label="Let guests call a waiter"
           description={
             enabled
-              ? "You see each call on Tables and Orders, your waiters on Orders. It rings on your phones too."
+              ? premium
+                ? "You see each call on Tables and Orders, your waiters on Orders. It rings on your phones too."
+                : "You see and hear each call while Toh Zawa Sho is open."
               : "Guests don't see the button."
           }
         />

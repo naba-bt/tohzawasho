@@ -11,7 +11,8 @@ import {
 import { getSidebarData } from "@/lib/actions/user/actions";
 import { getEffectivePermissions } from "@/lib/auth/roles";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
-import { adminNavGroups, ownerNavGroups, staffNavGroups } from "@/lib/owner/pages";
+import { currentPlan } from "@/lib/auth/current-plan";
+import { adminNavGroups, navForPlan, ownerNavGroups, staffNavGroups } from "@/lib/owner/pages";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { SidebarBrand } from "./sidebar-brand";
@@ -47,7 +48,9 @@ export async function AppSidebar({
   // An admin's sidebar depends on what the owner granted (Activity is delegable), so it reads the effective permissions like staff do.
   const adminGroups =
     sidebarData.role === "restaurant-admin" ? adminNavGroups((await getEffectivePermissions().catch(() => null))?.permissions, activityEnabled) : [];
-  const navGroups = isStaff ? staffGroups : sidebarData.role === "restaurant-admin" ? adminGroups : ownerNavGroups(activityEnabled);
+  // Staff are only signed in on Premium, so the plan takes nothing from their list. If it cannot be read every link shows, and the pages decide.
+  const plan = await currentPlan().catch(() => "premium" as const);
+  const navGroups = isStaff ? staffGroups : navForPlan(sidebarData.role === "restaurant-admin" ? adminGroups : ownerNavGroups(activityEnabled), plan);
 
   const formatBusinessType = businessTypeLabel;
 

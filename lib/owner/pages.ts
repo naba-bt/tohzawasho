@@ -1,5 +1,7 @@
 // lib/owner/pages.ts
 import type { Permission } from "@/lib/auth/permissions";
+import { planIncludes, type BusinessPermission } from "@/lib/plans/features";
+import type { EffectivePlan } from "@/lib/plans/state";
 
 // The owner dashboard's pages: one name each, used by the sidebar, the header breadcrumb and the page
 // title, so they never disagree. The urls keep the folder names (employee, order, menu-setup).
@@ -13,6 +15,7 @@ export type OwnerPageKey =
   | "transactions"
   | "settings"
   | "activity"
+  | "billing"
   | "profile"
   | "guide"
   | "setup";
@@ -26,6 +29,7 @@ export const OWNER_PAGES: Record<OwnerPageKey, { title: string; icon: string }> 
   transactions: { title: "Transactions", icon: "Receipt" },
   settings: { title: "Settings", icon: "Settings" },
   activity: { title: "Activity", icon: "History" },
+  billing: { title: "Billing", icon: "CreditCard" },
   profile: { title: "Profile", icon: "Store" },
   guide: { title: "Guide", icon: "BookOpen" },
   setup: { title: "Setup", icon: "ListChecks" },
@@ -39,7 +43,7 @@ export interface NavGroup {
 // Owners see everything, grouped by when they use it; waiter, kitchen and bar staff see Orders only.
 export const OWNER_NAV_GROUPS: NavGroup[] = [
   { label: "Business", items: ["dashboard", "order", "tables", "menu-setup", "employee", "transactions"] },
-  { label: "Restaurant", items: ["settings", "activity", "profile"] },
+  { label: "Restaurant", items: ["settings", "activity", "billing", "profile"] },
   { label: "Help", items: ["guide"] },
 ];
 
@@ -52,16 +56,17 @@ export const ADMIN_NAV_GROUPS: NavGroup[] = [
   { label: "Help", items: ["guide"] },
 ];
 
-// A restaurant admin's sidebar is a list that depends on what the owner granted: the Dashboard (analytics:view) and Activity
-// (audit:view) are delegable, so each joins only for an admin who holds it, and Activity only while its pages are switched on
-// (lib/audit/flag.ts). `permissions` is what getEffectivePermissions returned.
+// A restaurant admin's sidebar is a list that depends on what the owner granted: the Dashboard (analytics:view), Activity
+// (audit:view) and Billing (billing:view) are delegable, so each joins only for an admin who holds it, and Activity only while its
+// pages are switched on (lib/audit/flag.ts). `permissions` is what getEffectivePermissions returned.
 export function adminNavGroups(permissions: readonly string[] | undefined, activityEnabled = false): NavGroup[] {
   const dashboard = !!permissions?.includes("analytics:view");
   const activity = activityEnabled && !!permissions?.includes("audit:view");
-  if (!dashboard && !activity) return ADMIN_NAV_GROUPS;
+  const billing = !!permissions?.includes("billing:view");
+  if (!dashboard && !activity && !billing) return ADMIN_NAV_GROUPS;
   return ADMIN_NAV_GROUPS.map((g) => {
     if (g.label === "Business" && dashboard) return { ...g, items: ["dashboard" as const, ...g.items] };
-    if (g.label === "Restaurant" && activity) return { ...g, items: [...g.items, "activity" as const] };
+    if (g.label === "Restaurant") return { ...g, items: [...g.items, ...(activity ? ["activity" as const] : []), ...(billing ? ["billing" as const] : [])] };
     return g;
   });
 }
@@ -71,6 +76,31 @@ export function ownerNavGroups(activityEnabled = false): NavGroup[] {
   return activityEnabled
     ? OWNER_NAV_GROUPS
     : OWNER_NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((key) => key !== "activity") }));
+}
+
+/** What each page is part of. It opens on a plan that includes this; Profile has none and opens on every one. */
+const PAGE_PLAN: Record<OwnerPageKey, BusinessPermission | null> = {
+  dashboard: "analytics:view",
+  order: "order:view",
+  tables: "table:manage",
+  "menu-setup": "menu:edit",
+  employee: "staff:manage",
+  transactions: "payment:history",
+  settings: "waiter-call:configure", // the one setting that is in every plan
+  activity: "audit:view",
+  billing: "billing:view",
+  profile: null,
+  guide: "menu:view",
+  setup: "settings:manage",
+};
+
+/** The same sidebar without the pages the plan does not open (docs/plans/subscription-plans.md, 9.10): the pages themselves refuse too. */
+export function navForPlan(groups: NavGroup[], plan: EffectivePlan): NavGroup[] {
+  const opens = (page: OwnerPageKey) => {
+    const permission = PAGE_PLAN[page];
+    return permission === null || planIncludes(plan, permission);
+  };
+  return groups.map((group) => ({ ...group, items: group.items.filter(opens) })).filter((group) => group.items.length > 0);
 }
 
 export const STAFF_NAV_GROUPS: NavGroup[] = [{ label: "Service", items: ["order"] }];

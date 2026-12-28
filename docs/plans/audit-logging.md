@@ -187,6 +187,7 @@ Action names are `domain.thing.verb`. "Tx" means written inside the change's tra
 | `session.guest.remove`, `session.phones.unblock`, `session.first-order.decide`, `session.large-order.decide`, `session.resume.decide`, `session.join.decide`, `session.next-group.seat`, `session.table.empty` | `session/actions.ts` | the decision (approved or declined), table | Tx |
 | `order.update`, `order.table.switch`, `order.cancel`, `order.line.cancel` | `order/actions.ts#updateOrder`, `#switchOrderTable`, `session/actions.ts#cancelOrder`, `app/api/table-session/lines/[id]/cancel` | lines added and removed (counts and names), total from → to, table from → to | `order.update`: Tx (`editStaffOrder` locks the order in its transaction, so the row records the locked before and after). `order.cancel`, `order.line.cancel`: Tx (session service). `order.table.switch`: after until converted, then Tx; it moves a bill, so convert it in phase 4 (5.5) |
 | `station.lines.undo`, `order.serve.undo` | `station/actions.ts#undoLines`, `#undoServe` | lines, table | Tx (5.5): `undoLineMoves` runs `undoStationTicket` once per order and `undoServe` runs `unserveLines`, each in its own transaction. One row per order moved, written inside it |
+| `order.settle.serve` | `subscription/actions.ts#markServedToSettle` | lines, table | Tx: `serveToSettle`. Only for a bill from before a move to Basic, and only when a dish was not marked served |
 
 ### 5.3 Security and access events, `category = 'security'`
 

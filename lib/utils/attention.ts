@@ -80,6 +80,19 @@ export function latestReads<T>(read: () => Promise<T | null>, apply: (value: T) 
   };
 }
 
+/**
+ * Calls `onChange` when the restaurant's plan is another one than at the read before. A read that could not say the plan (it
+ * failed, or the subscription could not be read) changes nothing.
+ */
+export function watchPlan(onChange: () => void): (plan: string | null | undefined) => void {
+  let known: string | null = null;
+  return (plan) => {
+    if (!plan || plan === known) return;
+    if (known !== null) onChange();
+    known = plan;
+  };
+}
+
 /** "now", "1 min", "12 min": how long ago, as the Requests cards say it. */
 export function ageText(at: string, now: number): string {
   const minutes = Math.floor((now - new Date(at).getTime()) / 60_000);

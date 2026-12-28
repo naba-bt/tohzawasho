@@ -2,7 +2,7 @@
 // sound, the badge count, the shared live connection, and when sound counts as on.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AttentionItem } from "@/lib/staff/attention";
-import { KIND_LABEL, ageText, arrivals, badgeCount, bellList, latestReads, ringFor } from "@/lib/utils/attention";
+import { KIND_LABEL, ageText, arrivals, badgeCount, bellList, latestReads, ringFor, watchPlan } from "@/lib/utils/attention";
 
 const item = (id: string, kind: AttentionItem["kind"], table = "1"): AttentionItem => ({ id, kind, table, at: "2026-11-29T10:00:00.000Z" });
 
@@ -35,6 +35,23 @@ describe("a table calling a waiter", () => {
   it("does not ring, and is not counted, once someone is on the way", () => {
     expect(ringFor([call("c", "on_the_way", "karma")])).toBeNull();
     expect(badgeCount([call("c", "on_the_way", "karma"), call("d", "open")], new Set())).toBe(1);
+  });
+});
+
+describe("the restaurant's plan, watched by an open screen", () => {
+  it("says so once when it is another one than before, and not for the first one or one that could not be read", () => {
+    let changes = 0;
+    const see = watchPlan(() => void (changes += 1));
+    for (const plan of ["premium", "premium", null, undefined, "premium"]) see(plan);
+    expect(changes).toBe(0);
+    see("basic");
+    see("basic");
+    expect(changes).toBe(1);
+    see(null); // then the same plan again: nothing changed in between
+    see("basic");
+    expect(changes).toBe(1);
+    see("premium");
+    expect(changes).toBe(2);
   });
 });
 

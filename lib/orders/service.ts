@@ -1653,10 +1653,10 @@ const refusal = (c: { late: number }): ServiceError => ({
 
 // What an owner's reversal or override of a dish says in the activity log (plan 5.2): the table and the dishes ("2 × Momo"),
 // written in the reversal's own transaction. Staff-made, so it is audited; the press it undoes is routine and is not.
-async function recordLineChange(
+export async function recordLineChange(
   client: PoolClient,
   audit: AuditContext,
-  action: "station.lines.undo" | "station.lines.back" | "order.serve.undo" | "order.line.cancel",
+  action: "station.lines.undo" | "station.lines.back" | "order.serve.undo" | "order.line.cancel" | "order.settle.serve",
   orderId: string,
   lineIds: string[],
 ): Promise<void> {

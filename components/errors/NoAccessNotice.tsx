@@ -7,12 +7,11 @@
 import { useEffect } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import toast from "react-hot-toast";
-import { NO_ACCESS_NOTICE, NOT_IN_PLAN_NOTICE, PLAN_ENDED_NOTICE, type Notice } from "@/lib/auth/routing";
+import { NO_ACCESS_NOTICE, NOT_IN_PLAN_NOTICE, type Notice } from "@/lib/auth/routing";
 
 const WORDS: Record<Notice, string> = {
   [NO_ACCESS_NOTICE]: "You don't have access to that page.",
   [NOT_IN_PLAN_NOTICE]: "Your plan doesn't include that page.",
-  [PLAN_ENDED_NOTICE]: "Your subscription has ended.",
 };
 
 export default function NoAccessNotice() {

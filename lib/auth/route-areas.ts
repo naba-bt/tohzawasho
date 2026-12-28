@@ -49,6 +49,7 @@ export const SIGNED_IN_PAGES = ["/receipt", "/invoice", "/menu-preview", "/infor
 export const OWNER_DASHBOARD_PAGES = [
   "/owner-dashboard",
   "/owner-dashboard/activity",
+  "/owner-dashboard/billing",
   "/owner-dashboard/dashboard",
   "/owner-dashboard/employee",
   "/owner-dashboard/guide",

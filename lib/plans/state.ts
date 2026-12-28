@@ -157,11 +157,14 @@ export function withChangeStarted(sub: Subscription, today: Day, since?: string)
   };
 }
 
+/** The moment from which the bills that were open at a switch to Basic can no longer be settled. */
+export const settleEnds = (since: string): Date => new Date(Date.parse(since) + SETTLE_DAYS * 24 * HOUR_MS);
+
 /** What the subscription gives right now: the plan, and whether bills from before a switch to Basic can still be settled. */
 export function planAccess(sub: Subscription, now: Date = new Date()): PlanAccess {
   const today = billingToday(now);
   const plan = effectivePlan(sub, today);
   const since = plan === "basic" ? withChangeStarted(sub, today).basic_since : null;
-  const settling = since !== null && now.getTime() < Date.parse(since) + SETTLE_DAYS * 24 * HOUR_MS;
+  const settling = since !== null && now < settleEnds(since);
   return { plan, settleBefore: settling ? since : null };
 }

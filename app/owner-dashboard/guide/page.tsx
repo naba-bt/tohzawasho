@@ -1,11 +1,14 @@
 // app/owner-dashboard/guide/page.tsx
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Check, ConciergeBell, Play, ShoppingBag } from "lucide-react";
 import PrintButton from "./print-button";
 import { PageHeader } from "@/components/owner-nav/page-header";
 import { PageShell } from "@/components/owner-nav/page-shell";
 import { cn } from "@/lib/utils";
+import { currentPlan } from "@/lib/auth/current-plan";
+import { requirePlanForPage } from "@/lib/auth/page-guard";
 import { takeawayEnabled } from "@/lib/billing/switches";
 
 export const metadata: Metadata = { title: "Quick guide" };
@@ -34,10 +37,16 @@ const CHIPS = [
   { text: "Ready to pay", tone: "bg-status-pay-soft text-status-pay-ink", dot: "bg-status-pay-dot", meaning: "All served: the bill is next." },
 ];
 
-function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+/** On Basic: a part about something the plan does not have. */
+const PremiumMark = () => <span className="ml-2 rounded-full bg-copper-100 px-2 py-0.5 align-middle font-sans text-xs font-semibold text-copper-900">Premium</span>;
+
+function Section({ title, premium = false, children, className }: { title: string; premium?: boolean; children: ReactNode; className?: string }) {
   return (
     <section className={cn("break-inside-avoid", className)}>
-      <h3 className="mb-2 font-heading text-base font-semibold print:mb-1">{title}</h3>
+      <h3 className="mb-2 font-heading text-base font-semibold print:mb-1">
+        {title}
+        {premium && <PremiumMark />}
+      </h3>
       <div className="space-y-2 text-sm leading-relaxed text-muted-foreground print:space-y-1 print:text-[inherit] print:leading-snug">{children}</div>
     </section>
   );
@@ -52,11 +61,14 @@ function ScreenButton({ className, children }: { className: string; children: Re
   );
 }
 
-function Column({ title, who, children }: { title: string; who: string; children: ReactNode }) {
+function Column({ title, who, premium = false, children }: { title: string; who: string; premium?: boolean; children: ReactNode }) {
   return (
     <div className="space-y-6 print:space-y-3">
       <div className="border-b pb-2 print:pb-1">
-        <h2 className="font-heading text-lg font-bold">{title}</h2>
+        <h2 className="font-heading text-lg font-bold">
+          {title}
+          {premium && <PremiumMark />}
+        </h2>
         <p className="text-sm text-muted-foreground">{who}</p>
       </div>
       {children}
@@ -64,7 +76,9 @@ function Column({ title, who, children }: { title: string; who: string; children
   );
 }
 
-export default function GuidePage() {
+export default async function GuidePage() {
+  await requirePlanForPage("menu:view"); // in both plans; not after the subscription has ended
+  const basic = (await currentPlan()) === "basic";
   return (
     <PageShell>
       <style>{PRINT_ONLY_THE_GUIDE}</style>
@@ -74,6 +88,14 @@ export default function GuidePage() {
         description="One page for your staff. Print it and put it where they will see it."
         actions={<PrintButton />}
       />
+      {basic && (
+        <p className="max-w-prose text-pretty text-sm text-muted-foreground print:hidden">
+          What is marked <strong className="text-foreground">Premium</strong> is not in your Basic plan.{" "}
+          <Link href="/owner-dashboard/billing" className="font-medium text-primary-ink underline-offset-4 hover:underline">
+            See your plan
+          </Link>
+        </p>
+      )}
 
       <article
         id="staff-guide"
@@ -85,7 +107,7 @@ export default function GuidePage() {
         </header>
 
         <div className="grid gap-10 lg:grid-cols-2 lg:gap-14 print:grid-cols-2 print:gap-8">
-          <Column title="Kitchen and bar" who="The station screen: new dishes, then Preparing, then Ready.">
+          <Column title="Kitchen and bar" who="The station screen: new dishes, then Preparing, then Ready." premium={basic}>
             <Section title="Two buttons">
               <ul className="space-y-2">
                 <li className="flex items-center gap-4 rounded-lg border p-3 print:p-2">
@@ -150,8 +172,8 @@ export default function GuidePage() {
             </Section>
           </Column>
 
-          <Column title="The floor" who="The Orders page: the owner and the waiters.">
-            <Section title="What the colours on a table mean">
+          <Column title="The floor" who={basic ? "The Tables page." : "The Orders page: the owner and the waiters."}>
+            <Section title="What the colours on a table mean" premium={basic}>
               <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 print:grid-cols-2">
                 {CHIPS.map((c) => (
                   <li key={c.text} className="rounded-lg border p-3 print:p-2">
@@ -165,7 +187,7 @@ export default function GuidePage() {
               </ul>
             </Section>
 
-            <Section title="Ready to serve">
+            <Section title="Ready to serve" premium={basic}>
               <div className="flex items-center gap-4 rounded-lg border p-3 print:p-2">
                 <ScreenButton className="bg-primary-strong text-white">Serve 2</ScreenButton>
                 <span className="text-foreground">Tap it when you carry the dishes to the table.</span>
@@ -179,13 +201,13 @@ export default function GuidePage() {
               <p className="flex gap-2">
                 <ConciergeBell className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />
                 <span>
-                  It rings and shows at the top of Orders. Go to the table, then tap{" "}
+                  It rings and shows at the top of {basic ? "Tables" : "Orders"}. Go to the table, then tap{" "}
                   <strong className="text-foreground">Done</strong>.
                 </span>
               </p>
             </Section>
 
-            <Section title="Guests ordering from their phones (owner)">
+            <Section title="Guests ordering from their phones (owner)" premium={basic}>
               <p>
                 A table&apos;s first order, and friends asking to join it, wait under{" "}
                 <strong className="text-foreground">Requests</strong> until you tap{" "}
@@ -195,7 +217,7 @@ export default function GuidePage() {
             </Section>
 
             {takeawayEnabled() && (
-              <Section title="Takeaway">
+              <Section title="Takeaway" premium={basic}>
                 <p className="flex gap-2">
                   <ShoppingBag className="mt-0.5 size-4 shrink-0 text-primary-ink" aria-hidden />
                   <span>

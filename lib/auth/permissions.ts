@@ -83,8 +83,8 @@ export const PERMISSION_ROLES = {
   "account-audit:view": ["restaurant-owner"], // who changed which account in this restaurant
   "audit:view": ["restaurant-owner"], // the restaurant Activity page. Delegable to a restaurant admin, who then sees only what their own permissions allow
   "access-log:view": ["restaurant-owner"], // staff sign-ins and failures for this restaurant, without IP. Never delegable
-  "billing:view": ["restaurant-owner"], // the subscription and its invoices. Reserved for the Billing page (docs/plans/subscription-plans.md)
-  "billing:manage": ["restaurant-owner"], // choose, upgrade or cancel the plan. Reserved for the same page
+  "billing:view": ["restaurant-owner"], // the Billing page: the restaurant's own subscription and its invoices (docs/plans/subscription-plans.md)
+  "billing:manage": ["restaurant-owner"], // choose, upgrade or cancel the plan. Reserved: nothing asks for it yet
   "permissions:delegate": ["restaurant-owner"], // choose which extra permissions the roles below the owner hold. Never delegable
 
   // --- Restaurant: service -------------------------------------------------------------------
@@ -180,7 +180,7 @@ export const DELEGABLE = {
   // permissions allow. The two security-log permissions are deliberately NOT here: absence is what makes them never delegable.
   "platform:audit.view": ["platform-admin"],
   "platform:billing.manage": ["platform-admin"],
-  // From the owner to a restaurant admin. The two billing ones are reserved until the Billing page exists.
+  // From the owner to a restaurant admin.
   "billing:view": ["restaurant-admin"],
   "billing:manage": ["restaurant-admin"],
   "audit:view": ["restaurant-admin"],

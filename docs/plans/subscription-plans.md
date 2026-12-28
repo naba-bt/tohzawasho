@@ -728,7 +728,9 @@ Not to waiters, kitchen or bar (a reminder about money does not belong on a kitc
 | Wind-down after moving to Basic | "You have N open bills from before you moved to Basic. Settle them by 22 Apr." |
 | Cancelled | "Your subscription ends on 14 Mar." |
 
-The banner can be hidden for the day but comes back the next day. It links to Billing.
+The banner can be hidden for the day but comes back the next day. It links to Billing. A page that stays open checks every
+minute, and when someone comes back to it, whether another reminder is due (the plan itself does not change from due soon to
+grace).
 
 ### 8.3a Screen sketches at 360px (added after review)
 
