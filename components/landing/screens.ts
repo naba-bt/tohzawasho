@@ -1,5 +1,5 @@
 // components/landing/screens.ts
-// The real screens on the public site: taken from the app running with demo data (a made-up restaurant, "Demo Kitchen").
+// The real screens on the public site: taken from the app running with demo data (a made-up restaurant, "Red Rice House").
 // Nothing here is a drawing, except the phone's and the tablet's own bars at the top. When a screen in the app changes, take the picture again rather than editing it.
 
 export interface Screen {

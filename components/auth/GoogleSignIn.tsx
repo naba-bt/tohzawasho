@@ -63,6 +63,17 @@ export function SignInNotice({ leading = false }: { leading?: boolean }) {
   );
 }
 
+/** The line with "or" between the form's own button and the Google one. */
+export function OrLine() {
+  return (
+    <div className="mb-6 flex items-center gap-3 text-sm text-serve">
+      <span className="h-px flex-1 bg-copper-200" />
+      or
+      <span className="h-px flex-1 bg-copper-200" />
+    </div>
+  );
+}
+
 /** `leading`: Google is the main way in (owners and admins have no password), so the button comes first, without an "or". */
 export function GoogleSignIn({ leading = false }: { leading?: boolean }) {
   const { google: available } = useProviders();
@@ -70,13 +81,7 @@ export function GoogleSignIn({ leading = false }: { leading?: boolean }) {
 
   return (
     <div className={leading ? undefined : "mt-6"}>
-      {!leading && (
-        <div className="mb-6 flex items-center gap-3 text-sm text-serve">
-          <span className="h-px flex-1 bg-copper-200" />
-          or
-          <span className="h-px flex-1 bg-copper-200" />
-        </div>
-      )}
+      {!leading && <OrLine />}
       {/* A full page navigation: the server redirects on to Google. */}
       <Button asChild variant="outline" className={submitClass}>
         <a href="/api/auth/google/start">

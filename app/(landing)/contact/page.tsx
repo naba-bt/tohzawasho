@@ -14,16 +14,16 @@ export default function ContactPage() {
       {/* The ground is the picture's own wall, so the words and the picture stand in one room. */}
       <section
         data-ground="day"
-        className="relative isolate min-h-[52rem] overflow-hidden bg-[#f6e7d3] side:min-h-[calc(max(40rem,100svh)+4rem)] short:min-h-[100svh] md:stacked:min-h-[60rem]"
+        className="relative isolate min-h-[52rem] overflow-hidden bg-[#f1e9dc] side:min-h-[calc(max(40rem,100svh)+4rem)] short:min-h-[100svh] md:stacked:min-h-[60rem]"
       >
         <div className={css.counter}>
           <Image
             src="/landing/counter.webp"
-            alt="A restaurant counter with a phone that is calling Toh Zawa Sho, a service bell, a notebook and a cup of tea."
+            alt="A restaurant counter with a phone that is calling Toh Zawa Sho, a brass service bell, a notebook and a cup of coffee."
             fill
             priority
             sizes="(min-width: 1024px) 110vw, 1500px"
-            className="object-cover object-[84%_100%] side:object-[72%_100%]"
+            className="object-cover object-right-bottom"
           />
         </div>
         <div className={cn(WRAP, "pt-28 stacked:pb-[19rem] stacked:text-center side:flex side:min-h-[calc(max(40rem,100svh)+4rem)] side:flex-col side:justify-center side:pb-[15.5rem] side:pt-24 short:min-h-0 short:pb-[12.5rem] short:pt-20")}>

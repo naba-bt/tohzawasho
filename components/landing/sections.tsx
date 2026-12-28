@@ -146,16 +146,16 @@ export function LastCall() {
             <Button asChild className="h-12 rounded-full px-6 text-base md:h-12">
               <Link href="/signup">Register your restaurant</Link>
             </Button>
-            <Button asChild variant="outline" className="h-12 rounded-full border-transparent bg-white/75 px-6 text-base shadow-none hover:bg-white md:h-12">
+            <Button asChild variant="outline" className="h-12 rounded-full border-transparent bg-white/90 px-6 text-base shadow-none hover:bg-white md:h-12">
               <a href="tel:+97517991226">Call +975 17991226</a>
             </Button>
           </div>
           <div className={css.room}>
             <Image
               src="/landing/dining-room.webp"
-              alt="A small dining room. On every table stands a QR card with the number of that table."
+              alt="A small sunlit dining room. A QR card with its own number stands on every table, and the one in front is laid with momo and tea."
               fill
-              sizes="(min-width: 640px) 1600px, 800px"
+              sizes="(min-width: 640px) 1600px, 1000px"
               className="object-cover object-bottom"
             />
           </div>
