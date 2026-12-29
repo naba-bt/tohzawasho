@@ -1,5 +1,5 @@
 import { FileCheck2, Upload, X } from "lucide-react";
-import { useId } from "react";
+import { useId, useRef } from "react";
 
 import { errorClass, labelClass } from "@/components/ui/field-styles";
 import { cn } from "@/lib/utils";
@@ -34,6 +34,7 @@ export default function FileField({
   error?: string | null;
 }) {
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
   return (
     <div className="mb-6">
       <label htmlFor={id} className={labelClass}>
@@ -59,6 +60,7 @@ export default function FileField({
             <span className="block text-serve">{file ? size(file.size) : hint}</span>
           </span>
           <input
+            ref={input}
             id={id}
             type="file"
             name={name}
@@ -72,7 +74,11 @@ export default function FileField({
         {file && onRemove && (
           <button
             type="button"
-            onClick={onRemove}
+            onClick={() => {
+              // The browser keeps the file it was given, and says nothing when the same one is chosen again.
+              if (input.current) input.current.value = "";
+              onRemove();
+            }}
             aria-label={`Remove ${file.name}`}
             className="grid w-11 shrink-0 place-items-center rounded-full text-serve hover:bg-red-50 hover:text-red-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >

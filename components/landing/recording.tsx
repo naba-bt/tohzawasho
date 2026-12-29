@@ -36,16 +36,23 @@ export function Recording({
   const [playing, setPlaying] = useState(false);
   /** The visitor's own choice wins over the automatic start. */
   const choice = useRef<"play" | "pause" | null>(null);
+  /** The same as `playing`, for the event handlers below. */
+  const running = useRef(false);
+  /** The timer that starts the recordings again. */
+  const rest = useRef(0);
 
   const register = useCallback((el: HTMLVideoElement | null) => {
     if (el) videos.current.add(el);
   }, []);
 
   const play = useCallback(() => {
+    running.current = true;
     setPlaying(true);
     videos.current.forEach((v) => void v.play().catch(() => setPlaying(false)));
   }, []);
   const pause = useCallback(() => {
+    running.current = false;
+    window.clearTimeout(rest.current);
     setPlaying(false);
     videos.current.forEach((v) => v.pause());
   }, []);
@@ -56,10 +63,10 @@ export function Recording({
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches || !!connection?.saveData;
 
     // Two recordings of the same moment stay together: when the longest ends, all start again after a short rest.
-    let rest = 0;
     const onEnded = () => {
-      if (![...all].every((v) => v.ended)) return;
-      rest = window.setTimeout(() => {
+      if (!running.current || ![...all].every((v) => v.ended)) return;
+      window.clearTimeout(rest.current);
+      rest.current = window.setTimeout(() => {
         all.forEach((v) => {
           v.currentTime = 0;
           void v.play().catch(() => {});
@@ -72,16 +79,13 @@ export function Recording({
       ([entry]) => {
         const wanted = choice.current ? choice.current === "play" : !calm;
         if (entry.isIntersecting && wanted) play();
-        else if (!entry.isIntersecting) {
-          window.clearTimeout(rest);
-          pause();
-        }
+        else if (!entry.isIntersecting) pause();
       },
       { threshold: 0.35 }
     );
     if (box.current) seen.observe(box.current);
     return () => {
-      window.clearTimeout(rest);
+      window.clearTimeout(rest.current);
       seen.disconnect();
       all.forEach((v) => v.removeEventListener("ended", onEnded));
     };
