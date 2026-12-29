@@ -74,7 +74,7 @@ export default function AboutPage() {
             height={1900}
             priority
             sizes="(min-width: 1024px) 62vw, 120vw"
-            alt="A round wooden table seen from above, laid with momo, ema datshi, red rice and tea. On it lie a QR card and a phone that shows the menu."
+            alt="A round wooden table seen from above, laid for two with momo, ema datshi, red rice, cucumber and tea. On it lie a QR card and a phone that shows the menu."
           />
         </div>
       </section>

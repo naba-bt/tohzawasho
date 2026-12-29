@@ -121,7 +121,13 @@ export function Pricing() {
 
           <div className="flex flex-col relative isolate overflow-hidden rounded-[1.75rem] bg-[#2b1a0f] p-6 text-white sm:p-8 lg:col-span-7">
             <Ground tone="night" />
-            <h3 className="text-2xl font-medium tracking-[-0.02em]">Premium</h3>
+            {/* The label is less tall than the heading, so the rows of both cards still line up. */}
+            <h3 className="flex items-center gap-3 text-2xl font-medium tracking-[-0.02em]">
+              Premium{" "}
+              <span className="whitespace-nowrap rounded-full bg-copper-200 px-3 py-1 font-sans text-sm font-medium leading-5 tracking-normal text-[#2b1a0f] [word-spacing:0]">
+                Best value
+              </span>
+            </h3>
             <p className="mb-6 mt-2 text-balance leading-relaxed text-copper-100">
               The menu, and everything from the order to the bill.
             </p>

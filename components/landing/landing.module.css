@@ -481,3 +481,79 @@
     transform: none;
   }
 }
+
+/* The ground of the bar at the top. It thins out under the bar, so there is no edge between the bar and the page. */
+.haze {
+  mask-image: linear-gradient(#000 52%, rgb(0 0 0 / 0.76) 68%, rgb(0 0 0 / 0.28) 85%, transparent);
+  -webkit-mask-image: linear-gradient(#000 52%, rgb(0 0 0 / 0.76) 68%, rgb(0 0 0 / 0.28) 85%, transparent);
+}
+
+/* The menu of a phone or an upright iPad fills the window. It opens from the bar downwards, and the links follow one by one. */
+.menu[data-state="open"] {
+  animation: unroll 460ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+.menu[data-state="closed"] {
+  animation: rollUp 300ms cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+/* The page inside leaves with its ground, not before it. */
+.menuPage[data-state="closed"] {
+  animation: vanish 300ms ease both;
+}
+.menuItem {
+  animation: rise 420ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.cross > path {
+  transform-origin: 12px 12px;
+  animation: cross 320ms 60ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+.cross > path:first-child {
+  --from: -7px;
+  transform: rotate(45deg);
+}
+.cross > path:last-child {
+  --from: 7px;
+  transform: rotate(-45deg);
+}
+@keyframes unroll {
+  from {
+    clip-path: inset(0 0 100%);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes rollUp {
+  from {
+    clip-path: inset(0);
+  }
+  to {
+    clip-path: inset(0 0 100%);
+  }
+}
+@keyframes vanish {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes cross {
+  from {
+    transform: translateY(var(--from));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu[data-state="open"] {
+    animation: appear 200ms ease both;
+  }
+  .menu[data-state="closed"] {
+    animation: vanish 200ms ease both;
+  }
+  .menuItem,
+  .cross > path {
+    animation: none;
+  }
+}
