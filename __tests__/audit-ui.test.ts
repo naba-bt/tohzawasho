@@ -6,6 +6,11 @@ import { encodeCursor } from "@/lib/audit/query-cursor";
 import { isAuditUiEnabled } from "@/lib/audit/flag";
 import { shows } from "@/lib/auth/permissions";
 import { adminNavGroups, ownerNavGroups, OWNER_NAV_GROUPS } from "@/lib/owner/pages";
+// Loaded here and not inside a test: the pages bring the whole icon library, which on a slow disk takes longer to read than a
+// test may last.
+import accountHistoryPage from "../app/super-admin-dashboard/account-history/page";
+import platformPage from "../app/super-admin-dashboard/activity/page";
+import restaurantPage from "../app/owner-dashboard/activity/page";
 
 // The Activity screens' pure logic (docs/plans/audit-logging.md, test 7): the URL parser, the sentences, the navigation.
 
@@ -310,30 +315,26 @@ describe("the pages in both flag states", () => {
 
   it("are not found while the flag is off, without asking for any data", async () => {
     nav.calls.length = 0;
-    const platform = (await import("../app/super-admin-dashboard/activity/page")).default;
-    const restaurant = (await import("../app/owner-dashboard/activity/page")).default;
-    await expect(platform(params)).rejects.toThrow("NEXT_NOT_FOUND");
-    await expect(restaurant(params)).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(platformPage(params)).rejects.toThrow("NEXT_NOT_FOUND");
+    await expect(restaurantPage(params)).rejects.toThrow("NEXT_NOT_FOUND");
     expect(actions.platform).not.toHaveBeenCalled();
     expect(actions.restaurant).not.toHaveBeenCalled();
   });
 
   it("leaves the old account history alone while off, and redirects it to Activity when on", async () => {
     nav.calls.length = 0;
-    const old = (await import("../app/super-admin-dashboard/account-history/page")).default;
-    await expect(old(params)).rejects.toThrow("NEXT_REDIRECT");
+    await expect(accountHistoryPage(params)).rejects.toThrow("NEXT_REDIRECT");
     expect(nav.calls).not.toContain("redirect:/super-admin-dashboard/activity"); // off: it ran its own flow (and refused the mocked failure)
     nav.calls.length = 0;
     process.env.AUDIT_LOG_UI_ENABLED = "true";
-    await expect(old(params)).rejects.toThrow("NEXT_REDIRECT");
+    await expect(accountHistoryPage(params)).rejects.toThrow("NEXT_REDIRECT");
     expect(nav.calls).toEqual(["redirect:/super-admin-dashboard/activity"]);
   });
 
   it("shows a plain error, with no cause, when loading fails", async () => {
     process.env.AUDIT_LOG_UI_ENABLED = "true";
     actions.platform.mockResolvedValue({ success: false, error: "Could not load activity" });
-    const platform = (await import("../app/super-admin-dashboard/activity/page")).default;
-    const element = (await platform(params)) as { props: { children: unknown[] } };
+    const element = (await platformPage(params)) as { props: { children: unknown[] } };
     expect(JSON.stringify(element)).toContain("Could not load activity");
     expect(JSON.stringify(element)).not.toContain("ECONNREFUSED");
   });
