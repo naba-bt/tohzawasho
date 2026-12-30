@@ -148,6 +148,19 @@ Nu. 1,480.
 | An owner who has already paid a Basic renewal and wants to keep Premium sees **Stay on Premium** (the difference for that period) | 6.5, 6.6 |
 | The "no trial" checkbox on approval is not built. It has no use before trials start, so it moves to PR 8 | 6.1 |
 
+### Notes from building PR 6 (2026-12-29)
+
+| Point | Where |
+|---|---|
+| **The job issues no invoice while our TPN, bank account or signatory is missing** (`lib/plans/company.ts`). The renewal is counted as held, no reminder is queued for it, and the next run after they are filled in issues it. The super admin can still issue one by hand | 12.8 step 1 |
+| **A second switch, `BILLING_EMAILS_ENABLED` (off)**, for the e-mails only: they are queued, not sent, until the new sender address works. They are not sent either while our own details are missing. Queued ones are dropped after 3 days, on or off, so switching it on sends no old news | 11 |
+| Each e-mail is written when it is sent, from what is true then. One that is no longer true (paid since, cancelled since, restaurant suspended) is dropped | 11 |
+| The renewal invoice and its reminder are one e-mail, not two | 11 |
+| "Trial started" is not built yet: no trial starts before go-live, so it comes with PR 8. There is no "moving to Basic" e-mail: "payment received" says from when Basic starts | 11, 12.9 |
+| The job runs in the first minute after 04:00 in Bhutan. If one restaurant fails, the others go on and the job tries again every hour until it is done | 12.8 |
+| A restaurant closed for more than 30 days gets no invoice from the job: the period would have to start on the day it is paid (6.9) | 12.8 step 1 |
+| Nothing has to end the 7 days in which open bills can be settled: that is worked out from the date | 12.8 step 4 |
+
 ---
 
 ## 1. Goal and scope
@@ -1345,9 +1358,11 @@ Steps (PR 8):
    2-month trial. **Start trials for the restaurants created since PR 1** (they have the 2099 row and are neither A nor B):
    set `trial_ends_on = paid_until = go_live_on + 2 months − 1 day`, one audited step per restaurant, so none of them
    loses part of the two months.
-5. Turn on `SUBSCRIPTIONS_ENFORCED`. Guest pages are cached for up to 15 minutes, so a menu can show the old plan's buttons that
+5. Fill in our own details (`lib/plans/company.ts`): without them no renewal is issued. Turn on `BILLING_EMAILS_ENABLED` once the new
+   sender address works.
+6. Turn on `SUBSCRIPTIONS_ENFORCED`. Guest pages are cached for up to 15 minutes, so a menu can show the old plan's buttons that
    long; the server refuses them from the first second.
-6. Their first invoices are issued on the first due-soon day before that date, like any renewal.
+7. Their first invoices are issued on the first due-soon day before that date, like any renewal.
 
 Restaurants approved but not yet set up at launch get the trial when they finish setup (6.2). Pending signups go through
 the new flow.

@@ -5,6 +5,7 @@
 import { pool } from "@/lib/db";
 import { pruneStaleAuthData } from "@/lib/auth/session";
 import { AUDIT_RETENTION } from "@/lib/audit/record";
+import { billTheDayIfDue, type BillingDay } from "@/lib/jobs/billing";
 import { log } from "@/lib/log";
 
 export const AUTH_CLEANUP_EVERY = "24 hours";
@@ -90,11 +91,11 @@ export async function pruneAuditLog(options: { batch?: number; budgetMs?: number
   return { deleted, batches, backlog: oldestExpiredAt !== null, oldestExpiredAt, overdue };
 }
 
-export type Housekeeping = { authCleanup: AuthCleanup | null; auditPrune: AuditPrune | null };
+export type Housekeeping = { authCleanup: AuthCleanup | null; auditPrune: AuditPrune | null; billing: BillingDay | null };
 
 /** The daily jobs that are due, run now. A failing job is logged and tried again on the next tick. */
-export async function runDailyHousekeeping(): Promise<Housekeeping> {
-  const result: Housekeeping = { authCleanup: null, auditPrune: null };
+export async function runDailyHousekeeping(now: Date = new Date()): Promise<Housekeeping> {
+  const result: Housekeeping = { authCleanup: null, auditPrune: null, billing: null };
   if (await claimHousekeeping("auth_cleanup", AUTH_CLEANUP_EVERY)) {
     try {
       result.authCleanup = await runAuthCleanup();
@@ -114,6 +115,12 @@ export async function runDailyHousekeeping(): Promise<Housekeeping> {
       log.error("audit_prune failed; it will be tried again", { error });
       await giveBack("audit_prune");
     }
+  }
+  // Once per billing day, which starts at 04:00 in Bhutan, and not 24 hours after the last time like the others.
+  try {
+    result.billing = await billTheDayIfDue(now);
+  } catch (error) {
+    log.error("billing_day failed; it will be tried again", { error });
   }
   return result;
 }

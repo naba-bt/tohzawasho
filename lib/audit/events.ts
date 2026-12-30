@@ -120,6 +120,10 @@ export const AUDIT_EVENTS = {
     category: "audit", group: "platform", target: "subscription_extension", changes: ["paid_until"], detail: ["reason"],
     template: "changed the end date of {target} back to {changes.paid_until.to}",
   }),
+  "subscription.expire": def({
+    category: "audit", group: "platform", target: "restaurant", detail: ["paid_until"],
+    template: "ended the access of {target}, which was paid until {detail.paid_until}",
+  }),
 
   // ===== Money ================================================================================================
   "payment.record": def({

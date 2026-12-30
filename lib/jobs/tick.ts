@@ -11,9 +11,11 @@
 // deliveries never take the same row.
 
 import { withTransaction } from "@/lib/db";
+import { deliverBillingMail, type BillingMailResult } from "@/lib/jobs/billing-mail";
 import { runDailyHousekeeping, type Housekeeping } from "@/lib/jobs/housekeeping";
 import { deliverOutbox, type OutboxResult } from "@/lib/jobs/outbox";
 import { deliverInvites, type InviteDeliveryResult } from "@/lib/auth/invite-delivery";
+import { log } from "@/lib/log";
 import { sweepExpiredSessions } from "@/lib/sessions/service";
 
 // An arbitrary constant that names this lock; hashtext keeps it a bigint without a magic number.
@@ -33,6 +35,7 @@ export type TickResult =
       housekeeping: Housekeeping;
       outbox: OutboxResult;
       inviteMail: InviteDeliveryResult;
+      billingMail: BillingMailResult;
     };
 
 export async function runTick(): Promise<TickResult> {
@@ -69,6 +72,10 @@ export async function runTick(): Promise<TickResult> {
     console.error("[tick] invite mail failed:", (error as Error).message);
     return { sent: 0, failed: 0, dropped: 0, pruned: 0 };
   });
+  const billingMail = await deliverBillingMail().catch((error) => {
+    log.error("billing mail failed; it will be tried again", { error });
+    return { sent: 0, failed: 0, dropped: 0 };
+  });
   return {
     ran: true,
     closedSessions: swept.sessions.closed,
@@ -80,5 +87,6 @@ export async function runTick(): Promise<TickResult> {
     housekeeping,
     outbox,
     inviteMail,
+    billingMail,
   };
 }
