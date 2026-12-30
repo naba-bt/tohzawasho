@@ -1,3 +1,6 @@
+import { errorClass, labelClass } from "@/components/ui/field-styles";
+import { cn } from "@/lib/utils";
+
 interface OpeningDaysSelectorProps {
   selectedDays: string[];
   onChange: (day: string) => void;
@@ -23,60 +26,39 @@ export default function OpeningDaysSelector({
     selectedDays.length === 2 &&
     ["Sat", "Sun"].every((day) => selectedDays.includes(day));
 
-  return (
-    <div>
-      <label className="text-text font-normal block mb-2 md:mb-3">
-        Opening Days
-      </label>
+  const presets = [
+    { value: "all", label: "Every day", on: isAllSelected },
+    { value: "weekdays", label: "Weekdays", on: isWeekdaysSelected },
+    { value: "weekends", label: "Weekends", on: isWeekendsSelected },
+  ] as const;
 
-      {/* Preset buttons with improved spacing */}
-      <div className="flex flex-wrap gap-2 mb-3 md:mb-4">
-        <button
-          type="button"
-          className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
-            isAllSelected
-              ? "bg-primary/10 border-primary text-primary-ink"
-              : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-          }`}
-          onClick={() => onPresetSelect("all")}
-        >
-          All
-        </button>
-        <button
-          type="button"
-          className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
-            isWeekdaysSelected
-              ? "bg-primary/10 border-primary text-primary-ink"
-              : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-          }`}
-          onClick={() => onPresetSelect("weekdays")}
-        >
-          Weekdays
-        </button>
-        <button
-          type="button"
-          className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
-            isWeekendsSelected
-              ? "bg-primary/10 border-primary text-primary-ink"
-              : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-          }`}
-          onClick={() => onPresetSelect("weekends")}
-        >
-          Weekends
-        </button>
+  const choice = (on: boolean) =>
+    cn(
+      "min-h-11 rounded-full border text-sm font-medium min-[360px]:text-[0.9375rem] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+      on
+        ? "border-copper-700 bg-copper-700 text-white"
+        : "border-[#8C817B] bg-white text-serve-strong hover:border-serve hover:bg-copper-50"
+    );
+
+  return (
+    <fieldset aria-describedby={error ? "opening-days-error" : undefined} data-invalid={error ? true : undefined}>
+      <legend className={labelClass}>Opening days</legend>
+
+      <div className="mb-2 grid grid-cols-3 gap-2">
+        {presets.map((p) => (
+          <button key={p.value} type="button" aria-pressed={p.on} className={choice(p.on)} onClick={() => onPresetSelect(p.value)}>
+            {p.label}
+          </button>
+        ))}
       </div>
 
-      {/* Individual day buttons with responsive sizing */}
-      <div className="flex flex-wrap gap-2 md:gap-3">
+      <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
         {daysOfWeek.map((day) => (
           <button
             key={day}
             type="button"
-            className={`px-3 py-1.5 rounded-full border text-sm md:text-base md:px-4 md:py-2 transition-colors ${
-              selectedDays.includes(day)
-                ? "bg-primary/10 border-primary text-primary-ink"
-                : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
-            }`}
+            aria-pressed={selectedDays.includes(day)}
+            className={choice(selectedDays.includes(day))}
             onClick={() => onChange(day)}
           >
             {day}
@@ -84,7 +66,11 @@ export default function OpeningDaysSelector({
         ))}
       </div>
 
-      {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
-    </div>
+      {error && (
+        <p id="opening-days-error" className={errorClass}>
+          {error}
+        </p>
+      )}
+    </fieldset>
   );
 }

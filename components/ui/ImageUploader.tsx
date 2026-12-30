@@ -226,17 +226,18 @@ export default function ImageUploader({
             </div>
           </>
         ) : (
-          <div
+          <button
+            type="button"
             onClick={triggerCoverPhotoInput}
-            className="flex flex-col items-center justify-center h-full cursor-pointer hover:bg-gray-200 transition-colors"
+            className="flex h-full w-full cursor-pointer flex-col items-center justify-center pb-10 transition-colors hover:bg-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <Upload className="h-8 w-8 text-gray-400 mb-2" />
-            <p className="text-gray-500 text-sm text-center px-4">
+            <Upload aria-hidden className="mb-2 h-8 w-8 text-gray-500" />
+            <span className="px-4 text-center text-sm text-gray-600">
               Click to upload cover photo
               <br />
-              <span className="text-xs text-gray-400">(Max 5MB, JPG/PNG)</span>
-            </p>
-          </div>
+              <span className="text-xs">(Max 5MB, JPG/PNG)</span>
+            </span>
+          </button>
         )}
 
         {compact && coverPreviewUrl && (
@@ -295,12 +296,14 @@ export default function ImageUploader({
             </div>
           </>
         ) : (
-          <div
+          <button
+            type="button"
             onClick={triggerLogoInput}
-            className="flex items-center justify-center h-full bg-gray-100 cursor-pointer hover:bg-gray-200 transition-colors"
+            aria-label="Upload your logo"
+            className="flex h-full w-full cursor-pointer items-center justify-center rounded-full bg-gray-100 transition-colors hover:bg-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <Camera className="h-8 w-8 sm:h-10 sm:w-10 text-gray-400" />
-          </div>
+            <Camera aria-hidden className="h-8 w-8 text-gray-500 sm:h-10 sm:w-10" />
+          </button>
         )}
       </div>
 

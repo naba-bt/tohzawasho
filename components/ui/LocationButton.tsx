@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import dynamic from "next/dynamic";
 import { LocateFixedIcon } from "lucide-react";
+
+import { controlClass, errorClass, labelClass } from "@/components/ui/field-styles";
 
 interface LocationInputProps {
   value: string;
@@ -21,6 +23,7 @@ export default function LocationInput({
   onMapClick,
   error,
 }: LocationInputProps) {
+  const id = useId();
   const [isMapOpen, setIsMapOpen] = useState(false);
 
   // Simulate an input change event to update parent state
@@ -50,52 +53,36 @@ export default function LocationInput({
 
   return (
     <div>
-      <label className="text-text font-normal block mb-2 md:mb-3">
+      <label htmlFor={id} className={labelClass}>
         Location
       </label>
-      <div
-        className={`w-full px-1 flex justify-between items-center rounded-lg border focus:outline-none focus:border-primary ${
-          error ? "border-red-500" : "border-text/40"
-        }`}
-      >
+      <div className="relative">
         <input
+          id={id}
           type="text"
           name="location"
-          placeholder="Ex: Below Changangkha Lhakhang"
+          placeholder="Street or landmark"
           value={value}
           onChange={onChange}
-          className={`w-full py-3 focus:outline-none placeholder-slate-400 px-2`}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
+          className={controlClass(error, "pr-14")}
         />
-        {/* <div className="flex mt-2 justify-end sm:mt-3"> */}
         <button
           type="button"
-          // className="bg-white rounded-md md:px-4 md:py-2.5 flex items-center gap-2 hover:bg-gray-50 transition-colors "
           onClick={openMap}
+          aria-label="Choose the place on a map"
+          className="absolute right-0.5 top-1/2 grid size-11 -translate-y-1/2 place-items-center rounded-md text-copper-800 hover:bg-copper-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <LocateFixedIcon className="text-primary-ink" />
-          {/* <svg
-            xmlns="http://www.w3.org/2000/svg"
-            width="20"
-            height="24"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#e07c35"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="lucide lucide-map-pin"
-          >
-            <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
-            <circle cx="12" cy="10" r="3" />
-          </svg> */}
-          {/* <span className="text-primary-ink md:text-base">Locate on Map</span> */}
+          <LocateFixedIcon aria-hidden className="size-5" />
         </button>
-        {/* </div> */}
       </div>
 
-      {/* Responsive button layout */}
-
-      {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+      {error && (
+        <p id={`${id}-error`} className={errorClass}>
+          {error}
+        </p>
+      )}
 
       {/* Map Modal */}
       {isMapOpen && (

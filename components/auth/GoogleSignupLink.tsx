@@ -1,31 +1,27 @@
 "use client";
 
-// "Sign up with Google instead of a password": a link under the signup form, shown only when the server says new
-// restaurants may sign up with Google (GET /api/auth/providers).
+// "Sign up with Google" under the first step of the signup form, for owners who do not want to set a password. It shows
+// only when the server says new restaurants may sign up with Google (GET /api/auth/providers).
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/shadcn-button";
+import { submitClass } from "@/components/auth/auth-styles";
+import { GoogleIcon } from "@/components/auth/GoogleIcon";
+import { OrLine } from "@/components/auth/GoogleSignIn";
+import { useProviders } from "@/components/auth/useProviders";
 
 export function GoogleSignupLink() {
-  const [available, setAvailable] = useState(false);
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/auth/providers")
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { googleSignup?: boolean } | null) => {
-        if (!cancelled) setAvailable(body?.googleSignup === true);
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { googleSignup: available } = useProviders();
   if (!available) return null;
+
   return (
-    <p className="mt-4 text-center text-sm text-text">
-      Prefer not to set a password?{" "}
-      <Link href="/signup/google" className="font-medium text-primary-ink hover:underline">
-        Sign up with Google
-      </Link>
-    </p>
+    <div className="mt-6">
+      <OrLine />
+      <Button asChild variant="outline" className={submitClass}>
+        <Link href="/signup/google">
+          <GoogleIcon className="mr-1 !size-5" />
+          Sign up with Google
+        </Link>
+      </Button>
+    </div>
   );
 }

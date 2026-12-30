@@ -43,7 +43,7 @@ export const secondStepSchema = z.object({
     .any()
     .refine(
       (file) => file !== null && file !== undefined,
-      "Business license file is required"
+      "Business licence file is required"
     )
     .refine((file) => {
       if (!file) return false;

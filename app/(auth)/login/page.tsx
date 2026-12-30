@@ -1,10 +1,12 @@
 // app/(auth)/login/page.tsx
 "use client";
 
+import { authLinkClass, submitClass } from "@/components/auth/auth-styles";
 import AuthLayout from "@/components/auth/AuthLayout";
+import AuthMessage from "@/components/auth/AuthMessage";
 import FormContainer from "@/components/auth/FormContainer";
 import { useAuth } from "@/components/AuthProvider";
-import { GoogleSignIn } from "@/components/auth/GoogleSignIn";
+import { GoogleSignIn, SignInNotice } from "@/components/auth/GoogleSignIn";
 import { useProviders } from "@/components/auth/useProviders";
 import InputField from "@/components/ui/InputField";
 import { Button } from "@/components/ui/shadcn-button";
@@ -75,11 +77,13 @@ export default function LoginPage() {
 
   const passwordForm = (
     <form onSubmit={handleSubmit}>
+      {error && <AuthMessage tone="error">{error}</AuthMessage>}
+
       <InputField
         type="text"
-        placeholder={googleFirst ? "Username or email" : "Email address or username"}
-        label={googleFirst ? "Username or Email" : "Email or Username"}
+        label={googleFirst ? "Username or email" : "Email or username"}
         name="identifier"
+        autoComplete="username"
         value={formData.identifier}
         onChange={handleChange}
         error={error && formData.identifier === "" ? "This field is required" : undefined}
@@ -87,79 +91,68 @@ export default function LoginPage() {
 
       <InputField
         type="password"
-        placeholder="Enter Password"
         label="Password"
         name="password"
+        autoComplete="current-password"
         value={formData.password}
         onChange={handleChange}
         error={error && formData.password === "" ? "This field is required" : undefined}
       />
 
-      {error && (
-        <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-600 rounded-md text-sm">
-          {error}
-        </div>
-      )}
+      <Button type="submit" disabled={loading} className={submitClass}>
+        {loading ? "Signing in..." : "Sign in"}
+      </Button>
 
       {/* A reset code only means something while some role besides staff still has a password. */}
       {providers.passwordForOthers && (
-        <Link
-          href="/forgot-password"
-          className="block text-right text-primary-ink mb-4 text-sm hover:underline"
-        >
-          Forgot password?
-        </Link>
+        <p className="mt-3">
+          <Link href="/forgot-password" className={`${authLinkClass} inline-flex min-h-11 items-center text-[0.9375rem]`}>
+            Forgot password?
+          </Link>
+        </p>
       )}
 
-      <Button type="submit" disabled={loading} className="w-full">
-        {loading ? (
-          <>
-            <div className="animate-spin mr-2 h-4 w-4 border-2 border-white border-t-transparent rounded-full"></div>
-            Signing in...
-          </>
-        ) : (
-          "Login"
-        )}
-      </Button>
-
-      {!googleFirst && (
-        <Suspense fallback={null}>
-          <GoogleSignIn />
-        </Suspense>
-      )}
+      {!googleFirst && <GoogleSignIn />}
     </form>
   );
 
   return (
-    <AuthLayout>
+    <AuthLayout
+      foot={
+        <>
+          New here?{" "}
+          <Link href="/signup" className={authLinkClass}>
+            Register
+          </Link>
+        </>
+      }
+    >
       <FormContainer
-        title={googleFirst ? "Sign in" : "Login to Your Account"}
-        subtitle={googleFirst ? "Owners and admins sign in with Google" : "Welcome back! Please enter your details"}
+        title="Sign in"
+        subtitle={
+          googleFirst
+            ? "Owners and admins sign in with Google."
+            : "Owners use their email. Waiters, kitchen and bar use the username they were given."
+        }
       >
+        <Suspense fallback={null}>
+          <SignInNotice leading={googleFirst} />
+        </Suspense>
+
         {googleFirst ? (
           <>
-            <Suspense fallback={null}>
-              <GoogleSignIn leading />
-            </Suspense>
-            <details className="mt-6 rounded-md border border-gray-200 p-3" open={!!error}>
-              <summary className="cursor-pointer text-sm font-medium">Sign in with a password</summary>
-              <p className="mb-4 mt-1 text-xs text-gray-500">For staff (waiter, kitchen, bar) and the platform team.</p>
+            <GoogleSignIn leading />
+            <details className="mt-6 rounded-xl border border-copper-200 p-4" open={!!error}>
+              <summary className="cursor-pointer rounded-sm font-medium text-serve-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Sign in with a password
+              </summary>
+              <p className="mb-5 mt-1 text-sm text-serve">For staff (waiter, kitchen, bar) and the platform team.</p>
               {passwordForm}
             </details>
           </>
         ) : (
           passwordForm
         )}
-
-        <p className="text-center mt-6 text-sm text-gray-600">
-          Don&apos;t have an account?{" "}
-          <Link
-            href="/signup"
-            className="text-primary-ink font-medium hover:underline"
-          >
-            Sign up
-          </Link>
-        </p>
       </FormContainer>
     </AuthLayout>
   );
