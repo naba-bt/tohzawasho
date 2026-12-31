@@ -196,6 +196,8 @@ Use two customer phones (or a phone and a private tab), the owner's laptop, the 
 - *Anything about the idle lock or sessions:* leave a table idle past the limit (set *session idle minutes* low in the
   database for this restaurant only), then **Add** from the customer phone: it asks the owner to reopen the table.
 
+The subscription (trial, grace, expired, Basic) has its own checklist: `docs/subscription-pilot.md`.
+
 ## Keeping it tidy
 
 - Close the tables when you finish: on the Requests tab **Seat the next group** (the group pays at the counter) or ⋯, **Cancel order**; then **Paid** or **Write off this bill** on Orders → Tables. A group that is paying stays until its bill is paid or written off.

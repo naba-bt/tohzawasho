@@ -161,6 +161,14 @@ Nu. 1,480.
 | A restaurant closed for more than 30 days gets no invoice from the job: the period would have to start on the day it is paid (6.9) | 12.8 step 1 |
 | Nothing has to end the 7 days in which open bills can be settled: that is worked out from the date | 12.8 step 4 |
 
+### Notes from building PR 7 (2026-12-31)
+
+| Point | Where |
+|---|---|
+| The trial run is a checklist, `docs/subscription-pilot.md`, and a script that puts a TEST restaurant into any state, `db/ops/set-test-subscription.sql`. The app itself did not change | 15, 16 |
+| There is no separate test server, so the trial run on the live server switches `SUBSCRIPTIONS_ENFORCED` on for everyone for a short time. That is safe before go-live, because every other restaurant is on Premium without an end date; the script says so, or names the ones that are not, before the switch is touched | 12.9 |
+| The super admin pages still cannot set an end date in the past, on purpose | 6.11 |
+
 ---
 
 ## 1. Goal and scope
@@ -1528,7 +1536,7 @@ the right charge, downgrade with an open table, cancel and undo, printing an inv
 | 4 | Owner Billing page, banner, expired screen, sidebar and settings by plan, Settings "Billing" group renamed "Checkout" | Owners see their plan |
 | 5 | Owners upgrade (pro-rata) and choose the plan of the next renewal, also in the trial (the simple version: see the notes on PR 5) | Owners can change plans |
 | 6 | Daily billing job and the email queue with templates; consequences gated by `SUBSCRIPTIONS_ENFORCED` (12.9) | Invoices and due-soon reminders run themselves; nobody loses access |
-| 7 | Pilot on TEST Cafe with `SUBSCRIPTIONS_ENFORCED` on in the test setup | One test restaurant |
+| 7 | Trial run on TEST Cafe (`docs/subscription-pilot.md`): the checklist, and a script that moves its dates | None |
 | 8 | "No trial" on approval, move the two live restaurants, set the go-live date, start trials for restaurants created since PR 1, turn enforcement on in production (13) | Subscriptions are live |
 | 9 | Plans and prices on the landing page (`app/(landing)/about/page.tsx` still says "One affordable monthly subscription") | Public wording |
 
