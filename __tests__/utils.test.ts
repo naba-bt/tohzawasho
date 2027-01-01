@@ -3,6 +3,8 @@ import { BANK_OPTIONS } from "@/lib/types/order";
 import {
   getDefaultMenuImage,
   normalizeMenuImageUrl,
+  isTemporaryImageUrl,
+  photoToSave,
 } from "@/lib/utils/image-url";
 import {
   checkPasswordStrength,
@@ -35,6 +37,30 @@ describe("BANK_OPTIONS", () => {
   it("keeps Cash first (matches the DB check constraint)", () => {
     expect(BANK_OPTIONS[0]).toBe("Cash");
     expect(new Set(BANK_OPTIONS).size).toBe(BANK_OPTIONS.length);
+  });
+});
+
+describe("temporary photo addresses", () => {
+  const blob = "blob:https://example.test/9cc91f41";
+  const saved = "/storage/v1/object/public/menu-items/a.jpg";
+
+  it("shows the placeholder for a stored blob: address, raw or already rewritten", () => {
+    for (const value of [blob, `/storage/v1/object/public/${blob}`]) {
+      expect(isTemporaryImageUrl(value), value).toBe(true);
+      expect(normalizeMenuImageUrl(value), value).toBe(getDefaultMenuImage());
+    }
+  });
+
+  it("keeps the saved photo when the upload failed", () => {
+    expect(photoToSave(saved, undefined)).toBe(saved);
+  });
+
+  it("takes the uploaded photo when there is one", () => {
+    expect(photoToSave(saved, "/storage/v1/object/public/menu-items/b.jpg")).toBe("/storage/v1/object/public/menu-items/b.jpg");
+  });
+
+  it("falls back to the placeholder for a new dish or a saved blob: address", () => {
+    for (const value of [undefined, null, "", blob]) expect(photoToSave(value, undefined)).toBe(getDefaultMenuImage());
   });
 });
 

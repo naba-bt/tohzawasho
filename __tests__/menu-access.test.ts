@@ -282,3 +282,21 @@ describe("cached reads", () => {
     expect(state.dbCalls).toBe(callsAfterWarmUp);
   });
 });
+
+describe("a temporary photo address", () => {
+  const preview = "blob:https://example.test/9cc91f41";
+
+  it.each([
+    ["createMenuItem", () => createMenuItem({ category_id: "cat-a", name: "Momo", description: "", image_url: preview } as never)],
+    ["updateMenuItem", () => updateMenuItem("item-a", { image_url: preview } as never)],
+    ["updateMenuItem, rewritten", () => updateMenuItem("item-a", { image_url: `/storage/v1/object/public/${preview}` } as never)],
+    [
+      "completeMenuSetup",
+      () => completeMenuSetup({ categories: [{ name: "Mains", items: [{ name: "Momo", price: "100", image_url: preview }] }] } as never),
+    ],
+  ])("is refused by %s, and nothing changes", async (_name, call) => {
+    const before = JSON.stringify(state.tables);
+    expect(await call()).toMatchObject({ success: false, error: "The photo did not upload. Choose it again." });
+    expect(JSON.stringify(state.tables)).toBe(before);
+  });
+});

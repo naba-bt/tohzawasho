@@ -28,6 +28,7 @@ import { auditContextFrom } from "@/lib/audit/context";
 import { diffChanges, hasChanges } from "@/lib/audit/diff";
 import { recordAuditAfter } from "@/lib/audit/record";
 import { sortMenuByName } from "@/lib/utils/menu-sort";
+import { isTemporaryImageUrl } from "@/lib/utils/image-url";
 import { isValidPrice, MAX_PRICE } from "@/lib/utils/price-input";
 
 // Templates whose categories belong under "Drinks" on the customer menu's Food / Drinks switch.
@@ -456,6 +457,8 @@ function badSizePrice(sizes: Array<{ price: number }> | undefined): string | nul
     ? null
     : `Every price must be a number from 0 to ${MAX_PRICE.toLocaleString("en-IN")}.`;
 }
+const TEMPORARY_PHOTO = "The photo did not upload. Choose it again.";
+
 // Create menu item with sizes
 export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
   success: boolean;
@@ -476,6 +479,7 @@ export async function createMenuItem(data: CreateMenuItemDTO): Promise<{
 
     const priceProblem = badSizePrice(data.sizes);
     if (priceProblem) return { success: false, error: priceProblem };
+    if (isTemporaryImageUrl(data.image_url)) return { success: false, error: TEMPORARY_PHOTO };
 
     // A new dish goes after the others in its category on the guest menu (which follows display_order),
     // not tied with them at 0: it takes the next order up unless one is given.
@@ -620,6 +624,7 @@ export async function updateMenuItem(
 
     const priceProblem = badSizePrice(data.sizes);
     if (priceProblem) return { success: false, error: priceProblem };
+    if (isTemporaryImageUrl(data.image_url)) return { success: false, error: TEMPORARY_PHOTO };
 
     const sizesBefore = data.sizes ? await sizesOf(itemId) : null;
 
@@ -816,6 +821,10 @@ export async function completeMenuSetup(setupData: MenuSetupData): Promise<{
     const businessId = access.businessId;
 
     const supabase = await createSupabaseServerClient();
+
+    if (setupData.categories.some((c) => c.items.some((i) => isTemporaryImageUrl(i.image_url)))) {
+      return { success: false, error: TEMPORARY_PHOTO };
+    }
 
     // Start a transaction by creating all categories first
     const categoryPromises = setupData.categories.map(

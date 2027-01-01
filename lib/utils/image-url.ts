@@ -2,6 +2,18 @@ export const DEFAULT_MENU_IMAGE = "/default-food-img.png";
 /** The same kind of picture with a glass, for drinks with no photo. */
 export const DEFAULT_DRINK_IMAGE = "/default-drink-img.svg";
 
+// A `blob:` address is a preview that only works in the browser tab that made it, never a saved photo. It is matched
+// anywhere in the value: a stored one comes back from normalising as "/storage/v1/object/public/blob:...".
+export function isTemporaryImageUrl(imageUrl?: string | null): boolean {
+  return Boolean(imageUrl?.includes("blob:"));
+}
+
+// The photo to store with a dish: the newly uploaded one, or else the one already saved. Never the form's preview.
+export function photoToSave(savedUrl?: string | null, uploadedUrl?: string | null): string {
+  if (uploadedUrl) return uploadedUrl;
+  return savedUrl && !isTemporaryImageUrl(savedUrl) ? savedUrl : DEFAULT_MENU_IMAGE;
+}
+
 function ensureHttpsForSupabase(url: string): string {
   if (url.startsWith("http://") && url.includes(".supabase.co")) {
     return `https://${url.slice("http://".length)}`;
@@ -85,7 +97,7 @@ function buildPublicStorageUrl(pathOrBucketPath: string): string | null {
 
 export function normalizeMenuImageUrl(imageUrl?: string | null): string {
   const raw = (imageUrl || "").trim();
-  if (!raw) return DEFAULT_MENU_IMAGE;
+  if (!raw || isTemporaryImageUrl(raw)) return DEFAULT_MENU_IMAGE;
 
   if (raw.startsWith("//")) return `https:${raw}`;
 
