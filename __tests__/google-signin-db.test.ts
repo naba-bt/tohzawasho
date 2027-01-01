@@ -209,7 +209,8 @@ suite("Google sign-in (real database)", () => {
       expect(row.state_hash).not.toBe(start.state);
       expect(row.browser_hash).not.toBe(start.cookie?.split("=")[1]);
       expect(row.code_verifier_enc.startsWith("v1.")).toBe(true);
-      expect(new Date(row.expires_at).getTime() - Date.now()).toBeLessThanOrEqual(10 * 60 * 1000);
+      // Both times are the database's: its clock can be ahead of this computer's (Docker), so Date.now() is not compared.
+      expect(new Date(row.expires_at).getTime() - new Date(row.created_at).getTime()).toBe(10 * 60 * 1000);
     });
 
     it("sets an httpOnly browser-binding cookie scoped to the Google routes, one per flow", async () => {
