@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/shadcn-button";
 import type { DashboardAnalytics } from "@/lib/analytics/dashboard-data";
 import { getDayCard } from "@/lib/actions/day/actions";
 import type { DayCard } from "@/lib/actions/day/actions";
+import { openReopeningSource } from "@/lib/client/reopening-source";
 import { useOrderRealtime } from "@/lib/hooks/useOrderRealtime";
 import { cn } from "@/lib/utils";
 
@@ -228,24 +229,21 @@ export default function DashboardClient({
   // reaches the dashboard when both requests hit the same process (for example
   // `next start` or a single server), not across Vercel instances.
   useEffect(() => {
-    const evtSource = new EventSource("/api/analytics/dashboard/stream");
-    evtSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (data?.type === "analytics-updated") {
-          scheduleRefresh(100);
+    const stream = openReopeningSource("/api/analytics/dashboard/stream", (evtSource) => {
+      evtSource.onmessage = (event) => {
+        try {
+          const data = JSON.parse(event.data);
+          if (data?.type === "analytics-updated") {
+            scheduleRefresh(100);
+          }
+        } catch {
+          // Ignore malformed events
         }
-      } catch {
-        // Ignore malformed events
-      }
-    };
-
-    evtSource.onerror = () => {
-      // Let the browser retry automatically (EventSource does built-in backoff)
-    };
+      };
+    });
 
     return () => {
-      evtSource.close();
+      stream.close();
     };
   }, [scheduleRefresh]);
 

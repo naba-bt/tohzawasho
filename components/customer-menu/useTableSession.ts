@@ -9,6 +9,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { openReopeningSource } from "@/lib/client/reopening-source";
 import type { BasketView } from "@/lib/sessions/basket";
 import type { ElsewhereOrder } from "@/lib/sessions/elsewhere";
 import type { ResumeOffer } from "@/lib/sessions/resume";
@@ -182,14 +183,15 @@ export function useTableSession(
     };
     if (waiting) return every(WAITING_MS);
     if (state !== "member") return;
-    const source = new EventSource(`/api/table-session/stream?tableId=${encodeURIComponent(tableId)}`);
     const ask = () => void refresh();
-    source.addEventListener("connected", ask);
-    source.addEventListener("changed", ask);
-    source.addEventListener("ended", ask);
+    const stream = openReopeningSource(`/api/table-session/stream?tableId=${encodeURIComponent(tableId)}`, (source) => {
+      source.addEventListener("connected", ask);
+      source.addEventListener("changed", ask);
+      source.addEventListener("ended", ask);
+    });
     const stop = every(BACKSTOP_MS);
     return () => {
-      source.close();
+      stream.close();
       stop();
     };
   }, [enabled, state, waiting, refresh, tableId]);
