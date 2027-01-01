@@ -1,7 +1,8 @@
 # The subscription trial run (PR 7)
 
 Before the plans are switched on for everyone (PR 8), one restaurant goes through all of it: **TEST Cafe**
-(`docs/test-restaurant.md`). First on your own computer, then on the live server. It takes about an hour.
+(`docs/test-restaurant.md`). First on your own computer, then on the live server. It takes about an hour, plus one step that
+waits for the next morning.
 
 Waiting for a plan to end takes weeks, so a small script moves the dates: `db/ops/set-test-subscription.sql`. It refuses every
 restaurant whose name does not start with TEST (on a dev database it takes any). The super admin pages cannot do this on
@@ -22,15 +23,20 @@ In a second window, choose the state (here `grace`), and reload the page:
 Get-Content -Raw db/ops/set-test-subscription.sql | docker exec -i <db container> psql -q -U <db user> -d <db name> -v ON_ERROR_STOP=1 -v owner_email=<owner e-mail> -v state=grace
 ```
 
-The first line it prints says how the restaurant **was**. Write it down if you want to go back to it.
+Read the lines that start with `NOTICE`. The first names the database, and says which restaurants the script accepts there. The
+second says how the restaurant **was**: write it down if you want to go back to it.
 
 ## 2. On the live server
 
 **Before:** the version with PRs 0 to 6 is deployed, and TEST Cafe is set up with its kitchen and waiter logins.
 
-1. **Look first.** Run the script with `state=check`. It changes nothing. Go on only when it says *"Every other restaurant is on
-   Premium without an end date: switching the plans on changes nothing for them."* If it says **DO NOT SWITCH THE PLANS ON**, stop:
-   the restaurants it names would lose something.
+1. **Look first.** Run the script with `state=check`. It changes nothing. Go on only when all three `NOTICE` lines are right:
+   - The first says *"only a restaurant whose name starts with TEST is accepted"*. If it says **ANY restaurant is accepted**, stop:
+     the live database has a name like a dev one, and nothing protects a real restaurant from a wrong e-mail.
+   - The second starts with *"TEST Cafe was:"*. Any other name is the wrong restaurant, even one that starts with TEST. Look at
+     this line every time you run the script.
+   - The third says *"Every other restaurant is on Premium without an end date: switching the plans on changes nothing for
+     them."* If it says **DO NOT SWITCH THE PLANS ON**, stop: the restaurants it names would lose something.
 
    ```powershell
    Get-Content -Raw db/ops/set-test-subscription.sql | ssh <server> "docker exec -i tohzawasho-db psql -q -U <db user> -d <db name> -v ON_ERROR_STOP=1 -v owner_email=<test owner e-mail> -v state=check"
@@ -39,7 +45,8 @@ The first line it prints says how the restaurant **was**. Write it down if you w
 2. **Switch the plans on:** `SUBSCRIPTIONS_ENFORCED=true` in `app/.env` on the server, then `docker compose up -d` in `app/`. The app
    restarts, so do it when no restaurant is busy.
 3. Go through the checklist below.
-4. **Switch them off again:** empty the value, `docker compose up -d`. They go on for good in PR 8.
+4. **Switch them off again:** empty the value, `docker compose up -d`. They go on for good in PR 8. Do it the same day, unless you
+   also do the overnight step at the end of the checklist: then do it the next morning.
 
 Until go-live (PR 8) every new restaurant also starts on Premium without an end date, so one that joins during the trial run is
 not touched either.
@@ -90,9 +97,12 @@ guest. **Guests:** an open menu follows within about 20 seconds, but a menu that
 - [ ] The owner's Tables page has **Settle open bills** with that bill, and until when.
 - [ ] **Record payment** asks whether all dishes were served, takes the payment and opens the receipt.
 
-**The next morning after 4:00** (leave it on `due_soon` overnight)
+**The next morning after 4:00** (leave it on `due_soon` overnight, with the plans still switched on)
 - [ ] The minute job issued the renewal by itself. This needs our own details in `lib/plans/company.ts` (TPN, bank account, who
       signs). Without them the Billing page of the super admin says they are missing, and no invoice comes: that is right too.
+
+Leaving the plans on for a night is safe for the others: `check` said that every other restaurant is on Premium without an end
+date, and a new one starts that way too. Run `check` once more before you leave it. Then do step 4 in the morning.
 
 **Afterwards**
 - [ ] `no_end`: TEST Cafe is like every other restaurant again.

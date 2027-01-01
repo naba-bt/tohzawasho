@@ -5,7 +5,8 @@
 --
 -- It only touches a restaurant whose name starts with TEST. On a dev database (its name says dev, test, rehearsal or scratch)
 -- any restaurant will do. Everything else is refused before a row is written, so a typo in the e-mail can never end the access
--- of a real restaurant.
+-- of a real restaurant. The first NOTICE names the database and says which of the two rules is in force; the second names the
+-- restaurant it took.
 --
 --   ssh <server> docker exec -i tohzawasho-db psql -U <db user> -d <db name> -v ON_ERROR_STOP=1 \
 --       -v owner_email='<the test owner login email>' -v state=grace < db/ops/set-test-subscription.sql
@@ -33,6 +34,7 @@ DO $$
 DECLARE
   owner_login text := current_setting('pilot.owner_email');
   wanted      text := current_setting('pilot.state');
+  any_name    boolean := current_database() ~* '(dev|test|rehearsal|scratch)';
   today       date := public.billing_today();
   biz         uuid;
   biz_name    text;
@@ -44,6 +46,12 @@ DECLARE
   cancelled   integer := 0;
   others      text;
 BEGIN
+  IF any_name THEN
+    RAISE NOTICE 'Database "%": by its name a dev database, so ANY restaurant is accepted.', current_database();
+  ELSE
+    RAISE NOTICE 'Database "%": only a restaurant whose name starts with TEST is accepted.', current_database();
+  END IF;
+
   SELECT b.id, p.business_name INTO biz, biz_name
     FROM public.users u
     JOIN public.user_profiles p ON p.id = u.id AND p.role = 'restaurant-owner'
@@ -52,7 +60,7 @@ BEGIN
   IF biz IS NULL THEN
     RAISE EXCEPTION 'No restaurant whose owner signs in as %. Nothing was changed.', owner_login;
   END IF;
-  IF biz_name NOT LIKE 'TEST%' AND current_database() !~* '(dev|test|rehearsal|scratch)' THEN
+  IF biz_name NOT LIKE 'TEST%' AND NOT any_name THEN
     RAISE EXCEPTION 'Refused: the name "%" does not start with TEST. Nothing was changed.', biz_name;
   END IF;
 

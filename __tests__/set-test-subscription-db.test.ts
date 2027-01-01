@@ -144,6 +144,17 @@ suite("moving the TEST restaurant's subscription (real database)", () => {
     expect(subscriptionState(await read(REAL_BIZ, dev), billingToday())).toBe("grace");
   });
 
+  it("says first which database it is and which restaurants it accepts there, then which one it took", async () => {
+    await run("test-owner@example.test", "check");
+    expect(said[0]).toBe(`Database "${live}": only a restaurant whose name starts with TEST is accepted.`);
+    expect(said[1]).toMatch(/^TEST Cafe was: /);
+    said.length = 0;
+    // The TEST restaurant too: what matters is that a wrong e-mail would not be refused here.
+    await run("test-owner@example.test", "check", dev);
+    expect(said[0]).toBe(`Database "${dev}": by its name a dev database, so ANY restaurant is accepted.`);
+    expect(said[1]).toMatch(/^TEST Cafe was: /);
+  });
+
   it("check changes nothing, and says whether another restaurant would lose something", async () => {
     await run("test-owner@example.test", "check");
     expect(await read(TEST_BIZ)).toMatchObject({ paid_until: "2099-12-31" });
