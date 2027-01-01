@@ -183,8 +183,8 @@ suite("account recovery and the sign-in rollout (real database)", () => {
       expect(row).toMatchObject({ user_id: OWNER, reason: "lost phone", verified_by: "video call, saw the licence", used_at: null, revoked_at: null });
       expect(row.token_hash).toHaveLength(64);
       expect(row.token_hash).not.toBe(token);
-      expect(new Date(row.expires_at).getTime() - Date.now()).toBeLessThanOrEqual(3600_000);
-      expect(new Date(row.expires_at).getTime() - Date.now()).toBeGreaterThan(3500_000);
+      // Both times are the database's: its clock can be ahead of this computer's (Docker), so Date.now() is not compared.
+      expect(new Date(row.expires_at).getTime() - new Date(row.created_at).getTime()).toBe(3600_000);
       expect(await count("sessions")).toBe(0);
       const audit = (await rows(`SELECT * FROM public.account_audit_log`))[0];
       expect(audit).toMatchObject({ actor_id: null, actor_role: "operator", action: "recovery", target_id: OWNER, target_label: "owner@example.test" });
